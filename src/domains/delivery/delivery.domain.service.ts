@@ -1245,7 +1245,6 @@ export class DeliveryDomainService {
     }
   }
 
-  // `admin`: who submitted it, named on a box over capacity record (spec 0043, AC-6).
   // Spec 0058: an admin withdraws the open offer they saw on the delivery page (`courierId` and `offeredAt`, which may
   // be null for an old untimed offer). DeliveryEventService ends it and records it; this names the admin and returns
   // the delivery as it is now. An empty reason (after trimming) counts as none.
@@ -1254,7 +1253,8 @@ export class DeliveryDomainService {
     input: { courierId: string; offeredAt: Date | null; reason?: string | null },
     admin: AdminRef
   ) {
-    const note = input.reason && input.reason.length > 0 ? input.reason : null
+    const trimmed = input.reason?.trim() ?? ''
+    const note = trimmed.length > 0 ? trimmed : null
     await this.deliveryEventService.withdrawOfferAsAdmin({
       deliveryId,
       courierId: input.courierId,
@@ -1347,6 +1347,7 @@ export class DeliveryDomainService {
     return this.getByIdOrThrow(deliveryId)
   }
 
+  // `admin`: who submitted it, named on a box over capacity record (spec 0043, AC-6).
   async submitDeliveryEvent(event: ISubmitDeliveryEvent, message?: string, admin?: AdminRef) {
     const actor = EnumEventActor.ADMIN
     // Spec 0054 (cross check 5): an admin's own words go on the record untranslated, as a note.

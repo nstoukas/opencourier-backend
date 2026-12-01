@@ -1087,7 +1087,8 @@ export class DeliveryEventService {
   }): Promise<void> {
     const { deliveryId, courierId, offeredAt, admin, note } = args
     const delivery = await this.deliveryRepository.findById(deliveryId)
-    if (!delivery) throw new NotFoundException('Delivery not found')
+    // agy GA review: the project's 404 (an ApiException), which ErrorLoggingInterceptor does not log as an error.
+    if (!delivery) throw new DeliveryNotFoundException('Delivery not found')
     // AC-6: an open offer, and the very one the admin saw. `getTime` compares the moments (two Dates never ===).
     const sameOfferedAt =
       offeredAt === null ? delivery.offeredAt === null : delivery.offeredAt?.getTime() === offeredAt.getTime()
