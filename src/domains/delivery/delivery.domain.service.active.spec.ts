@@ -16,7 +16,7 @@ import { DeliveryEventService } from 'src/services/delivery-event/delivery-event
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
 import { ConfigDomainService } from '../config/config.domain.service'
-import { CantUpdateDeliveryStatusError } from 'src/errors'
+import { ADMIN_REJECTED_REFUSED_MESSAGE, CantUpdateDeliveryStatusError } from 'src/errors'
 
 describe('DeliveryDomainService', () => {
   let service: DeliveryDomainService
@@ -1059,6 +1059,57 @@ describe('DeliveryDomainService', () => {
       await expect(
         service.submitDeliveryEvent(submitEventPayload as any)
       ).rejects.toThrow(new BadRequestException('Use POST /api/admin/v1/deliveries/:id/reassign to reassign a delivery'))
+    })
+
+    // Spec 0056 (AC-2, AC-4): REJECTED is a rider's own answer to an offer, never an admin action.
+    describe('Spec 0056 (AC-2, AC-4): REJECTED is refused on the admin route', () => {
+      test('refuses REJECTED with BadRequestException(ADMIN_REJECTED_REFUSED_MESSAGE) when an offer is out and does not call processDeliveryEvent', async () => {
+        // Stub a live offered delivery so restoring the old case or falling into the switch's default branch
+        // would resolve (silent 200) instead of throwing.
+        mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+          id: 'del-offered',
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          matchedCourierId: 'courier-offered',
+          offeredAt: new Date(),
+          courierId: null,
+        } as any)
+
+        const call = service.submitDeliveryEvent({
+          deliveryId: 'del-offered',
+          eventType: EnumDeliveryEventType.REJECTED,
+        })
+
+        await expect(call).rejects.toThrow(BadRequestException)
+        await expect(call).rejects.toThrow(ADMIN_REJECTED_REFUSED_MESSAGE)
+        expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+        expect(mockDeliveryRepository.findByIdOrThrow).not.toHaveBeenCalled()
+        expect(mockCacheService.addWithOwnExpiry).not.toHaveBeenCalled()
+      })
+
+      test('refuses REJECTED with BadRequestException(ADMIN_REJECTED_REFUSED_MESSAGE) when no offer is out and does not call processDeliveryEvent', async () => {
+        // Stub a waiting delivery with matchedCourierId = null so a regression would resolve or emit an admin REJECTED event.
+        mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+          id: 'del-waiting',
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          matchedCourierId: null,
+          offeredAt: null,
+          courierId: null,
+        } as any)
+
+        const call = service.submitDeliveryEvent(
+          {
+            deliveryId: 'del-waiting',
+            eventType: EnumDeliveryEventType.REJECTED,
+          },
+          'Retry matching'
+        )
+
+        await expect(call).rejects.toThrow(BadRequestException)
+        await expect(call).rejects.toThrow(ADMIN_REJECTED_REFUSED_MESSAGE)
+        expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+        expect(mockDeliveryRepository.findByIdOrThrow).not.toHaveBeenCalled()
+        expect(mockCacheService.addWithOwnExpiry).not.toHaveBeenCalled()
+      })
     })
 
     test('refuses ACCEPTED event with BadRequestException when courierId is missing (spec 0022, AC-7)', async () => {

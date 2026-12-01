@@ -12,8 +12,10 @@ import {
   EnumReviewOutcome,
   EnumReviewTopic,
 } from '@prisma/types'
+import { ADMIN_REJECTED_REFUSED_MESSAGE } from 'src/errors'
 import { el } from './el'
 import { en } from './en'
+import { codeForSentence, ERROR_SENTENCE_CODES } from './error-sentences'
 import { renderEventMessage, translate } from './translate'
 
 // Every leaf of a translation object as `a.b.c` → text.
@@ -312,5 +314,22 @@ describe('Server translations (spec 0054, AC-8)', () => {
       expect(elMsg).toBe(elExpected)
       expect(elMsg).toContain('courier-r172')
     }
+  })
+
+  // Spec 0056 (row 183, AC-2): ADMIN_REJECTED_REFUSED sentence mapping and en/el translations
+  test('ADMIN_REJECTED_REFUSED is mapped in ERROR_SENTENCE_CODES and present in en and el with exact English wording (Spec 0056, AC-2)', () => {
+    const specEnglishSentence = "Declining is the rider's answer to an offer. To move it, hand it to another rider."
+    expect(ADMIN_REJECTED_REFUSED_MESSAGE).toBe(specEnglishSentence)
+
+    // ERROR_SENTENCE_CODES and codeForSentence must resolve the refusal sentence to its code.
+    expect(ERROR_SENTENCE_CODES).toContainEqual([ADMIN_REJECTED_REFUSED_MESSAGE, 'ADMIN_REJECTED_REFUSED'])
+    expect(codeForSentence(ADMIN_REJECTED_REFUSED_MESSAGE)).toBe('ADMIN_REJECTED_REFUSED')
+
+    // English copy in en.ts must match ADMIN_REJECTED_REFUSED_MESSAGE word for word.
+    expect(en.server.error.ADMIN_REJECTED_REFUSED).toBe(ADMIN_REJECTED_REFUSED_MESSAGE)
+
+    // Greek copy in el.ts must exist and be non-empty.
+    expect(typeof el.server.error.ADMIN_REJECTED_REFUSED).toBe('string')
+    expect(el.server.error.ADMIN_REJECTED_REFUSED.trim().length).toBeGreaterThan(0)
   })
 })

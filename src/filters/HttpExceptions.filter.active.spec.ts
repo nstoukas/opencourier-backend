@@ -1,6 +1,7 @@
 import 'reflect-metadata'
 import {
   ArgumentsHost,
+  BadRequestException,
   ConflictException,
   Controller,
   Get,
@@ -14,6 +15,7 @@ import { Response } from 'express'
 import request from 'supertest'
 import { HttpExceptionFilter } from './HttpExceptions.filter'
 import {
+  ADMIN_REJECTED_REFUSED_MESSAGE,
   ApiException,
   CantUpdateDeliveryStatusError,
   DeliveryNotFoundException,
@@ -57,6 +59,11 @@ class TestFilterController {
   @Get('delivery-not-found')
   throwDeliveryNotFound() {
     throw new DeliveryNotFoundException('Delivery not found')
+  }
+
+  @Get('admin-rejected-refused')
+  throwAdminRejectedRefused() {
+    throw new BadRequestException(ADMIN_REJECTED_REFUSED_MESSAGE)
   }
 }
 
@@ -295,6 +302,19 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         })
       })
 
+      it('answers HTTP 400 with code ADMIN_REJECTED_REFUSED for BadRequestException carrying ADMIN_REJECTED_REFUSED_MESSAGE (Spec 0056, AC-2, AC-4)', () => {
+        const error = new BadRequestException(ADMIN_REJECTED_REFUSED_MESSAGE)
+        filter.catch(error, mockHost)
+
+        expect(mockResponse.status).toHaveBeenCalledWith(400)
+        expect(mockResponse.json).toHaveBeenCalledWith({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: ADMIN_REJECTED_REFUSED_MESSAGE,
+          code: 'ADMIN_REJECTED_REFUSED',
+        })
+      })
+
       it('preserves code and params when Nest HttpException was thrown with refusalBody', () => {
         const body = refusalBody(HttpStatus.CONFLICT, {
           code: 'LEAVE_TOO_SOON',
@@ -412,6 +432,17 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
       expect(res.status).toBe(404)
       expect(res.body.statusCode).toBe(404)
       expect(res.body.code).toBe('DELIVERY_NOT_FOUND')
+    })
+
+    it('answers HTTP 400 with code ADMIN_REJECTED_REFUSED through global filter (Spec 0056, AC-2, AC-4)', async () => {
+      const res = await request(app.getHttpServer()).get('/test-errors/admin-rejected-refused')
+      expect(res.status).toBe(400)
+      expect(res.body).toEqual({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: ADMIN_REJECTED_REFUSED_MESSAGE,
+        code: 'ADMIN_REJECTED_REFUSED',
+      })
     })
   })
 })
