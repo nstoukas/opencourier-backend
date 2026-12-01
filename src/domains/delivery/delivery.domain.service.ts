@@ -52,7 +52,7 @@ import { DeliveryEntity } from './entities/delivery.entity'
 import { IDeliveryCreate } from './interfaces/IDeliveryCreate'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { CacheService } from 'src/services/cache/cache.service'
-import { addCourierToRejectedList, removeCourierFromRejectedList } from 'src/services/cache/rejected-couriers'
+import { SkipListClaim, addCourierToRejectedList, takeBackSkipListEntry } from 'src/services/cache/rejected-couriers'
 import {
   ADMIN_REJECTED_REFUSED_MESSAGE,
   BOX_SIZE_LOCKED_MESSAGE,
@@ -694,12 +694,13 @@ export class DeliveryDomainService {
     }
 
     // Put the courier on this delivery's skip list BEFORE the offer is cleared, so a matcher running
-    // in between (a rider coming Online, a retry) cannot offer it straight back to them. True only
-    // when this call added them, so a failed decline below takes back only its own entry. A failed
-    // write is logged, not thrown: the decline must still go through.
-    let addedToSkipList = false
+    // in between (a rider coming Online, a retry) cannot offer it straight back to them. The claim is
+    // the entry this call wrote (spec 0060), so a failed decline below takes back only that entry, never
+    // one a racing withdraw or expiry wrote. Null when the add failed. A failed write is logged, not
+    // thrown: the decline must still go through.
+    let claim: SkipListClaim | null = null
     try {
-      addedToSkipList = await this.addCourierToRejectedList(deliveryId, courierId)
+      claim = await this.addCourierToRejectedList(deliveryId, courierId)
     } catch (error) {
       this.logger.error(
         `Could not add courier ${courierId} to the skip list of ${deliveryId}: ${errorSummaryForLog(error)}`
@@ -722,11 +723,11 @@ export class DeliveryDomainService {
         { matchedCourierId: null, offeredAt: null, offerExpiresAt: null, stopSequence: Prisma.DbNull }
       )
     } catch (error) {
-      if (addedToSkipList) await this.undoOwnSkipListEntry(deliveryId, courierId)
+      if (claim) await this.undoOwnSkipListEntry(deliveryId, claim)
       throw error
     }
     if (!declined) {
-      if (addedToSkipList) await this.undoOwnSkipListEntry(deliveryId, courierId)
+      if (claim) await this.undoOwnSkipListEntry(deliveryId, claim)
       throw new OfferHasEndedException()
     }
 
@@ -932,28 +933,21 @@ export class DeliveryDomainService {
   // Review of row 144: the undo of a failed decline's own skip entry is cleanup, so it never throws. Without
   // this, a settings read or Redis failure here would replace the decline's real error (say, the database
   // being down). If it fails, the rider sits out this one delivery for the co-op's skip time.
-  private async undoOwnSkipListEntry(deliveryId: string, courierId: string): Promise<void> {
+  // Spec 0060: it takes back only the entry this act wrote (its claim), so a racing act's entry for the
+  // same rider stays.
+  private async undoOwnSkipListEntry(deliveryId: string, claim: SkipListClaim): Promise<void> {
     try {
-      await this.removeCourierFromRejectedList(deliveryId, courierId)
+      await takeBackSkipListEntry(this.cacheService, deliveryId, claim)
     } catch (error) {
-      this.logger.error(
-        `Could not take courier ${courierId} back off the skip list of ${deliveryId}: ${errorSummaryForLog(error)}`
-      )
+      this.logger.error(`Could not take an entry back off the skip list of ${deliveryId}: ${errorSummaryForLog(error)}`)
     }
   }
 
-  // Returns true only when this call is what put the courier on the list. The caller needs
-  // that: an entry left over from an earlier genuine rejection is not ours to remove.
-  // The list itself lives in src/services/cache/rejected-couriers.ts, shared with the offer expiry.
-  async addCourierToRejectedList(deliveryId: string, courierId: string): Promise<boolean> {
+  // Writes a skip list entry of this call's own and returns it (spec 0060): the claim is the only entry
+  // the caller may take back later. The list itself lives in src/services/cache/rejected-couriers.ts,
+  // shared with the offer expiry.
+  async addCourierToRejectedList(deliveryId: string, courierId: string): Promise<SkipListClaim> {
     return addCourierToRejectedList(this.cacheService, deliveryId, courierId, await this.offerSkipSeconds())
-  }
-
-  // Mirror of addCourierToRejectedList: drops one courier from this delivery's exclusion list
-  // and leaves everyone else on it. Only used to undo an entry this service added moments
-  // earlier for a reassignment that then did not happen.
-  async removeCourierFromRejectedList(deliveryId: string, courierId: string): Promise<void> {
-    return removeCourierFromRejectedList(this.cacheService, deliveryId, courierId)
   }
 
   // `box`: spec 0043 (AC-6). The admin's confirm to put the new rider past a full box, and who they are.
@@ -1047,13 +1041,13 @@ export class DeliveryDomainService {
       throw error
     }
 
-    // True only if this call is what excluded the dropped courier — see addCourierToRejectedList.
-    let droppedCourierWasExcludedByUs = false
+    // The entry this call wrote for the dropped courier (spec 0060), the only one it may take back.
+    let claim: SkipListClaim
     try {
-      droppedCourierWasExcludedByUs = await this.addCourierToRejectedList(deliveryId, droppedCourierId)
+      claim = await this.addCourierToRejectedList(deliveryId, droppedCourierId)
     } catch (error) {
-      // false: the rejected-list write is the thing that failed, so there is no entry of ours to undo.
-      await this.rollbackReassignmentAward(compensationId, 'REASSIGNMENT_DID_NOT_TAKE_EFFECT', logContext, false)
+      // null: the skip list write is the thing that failed, so there is no entry of ours to undo.
+      await this.rollbackReassignmentAward(compensationId, 'REASSIGNMENT_DID_NOT_TAKE_EFFECT', logContext, null)
       throw error
     }
 
@@ -1145,7 +1139,7 @@ export class DeliveryDomainService {
         compensationId,
         'REASSIGNMENT_DID_NOT_TAKE_EFFECT',
         logContext,
-        droppedCourierWasExcludedByUs
+        claim
       )
 
       throw new CantUpdateDeliveryStatusError(
@@ -1204,9 +1198,9 @@ export class DeliveryDomainService {
     await this.deliveryEventService.recordBoxEvent(overEvent, current.status)
   }
 
-  // Unwinds a reassignment attempt that did not happen: removes the award row, and — when we
-  // are the ones who added it — takes the dropped courier back off this delivery's rejected
-  // list, since they never actually lost the delivery.
+  // Unwinds a reassignment attempt that did not happen: removes the award row, and takes back the
+  // skip list entry this attempt wrote (its claim, spec 0060), since the dropped courier never
+  // actually lost the delivery. Null when there is no entry of ours to take back.
   // Deliberately never throws: the caller's own error is the one the admin should see, and a
   // failed cleanup must not hide it. Each failed cleanup is logged under its own stage so the
   // leftover is findable.
@@ -1216,7 +1210,7 @@ export class DeliveryDomainService {
     compensationId: string,
     stage: ReassignmentFailureStage,
     logContext: Omit<ReassignmentAwardLogContext, 'compensationId' | 'stage'>,
-    undoRejectedListEntry: boolean
+    claim: SkipListClaim | null
   ): Promise<void> {
     this.logger.error(formatReassignmentAwardFailure({ ...logContext, compensationId, stage }))
 
@@ -1229,10 +1223,10 @@ export class DeliveryDomainService {
       )
     }
 
-    if (!undoRejectedListEntry) return
+    if (claim === null) return
 
     try {
-      await this.removeCourierFromRejectedList(logContext.deliveryId, logContext.droppedCourierId)
+      await takeBackSkipListEntry(this.cacheService, logContext.deliveryId, claim)
     } catch (cacheError) {
       this.logger.error(
         formatReassignmentAwardFailure({

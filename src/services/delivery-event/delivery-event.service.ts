@@ -118,7 +118,7 @@ import { DeliveryCourierDto } from 'src/rest-api/delivery/courier/dtos/delivery.
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CacheService } from '../cache/cache.service'
-import { addCourierToRejectedList, removeCourierFromRejectedList } from '../cache/rejected-couriers'
+import { SkipListClaim, addCourierToRejectedList, takeBackSkipListEntry } from '../cache/rejected-couriers'
 import { OfferPushService } from '../pushNotification/offer-push.service'
 import { occurredAtForTap, TAP_AGE_WORTH_A_LOOK_MS } from 'src/domains/delivery-event/utils/occurred-at.util'
 import { DispatchStopRepository } from 'src/persistence/repositories/dispatch-stop.repository'
@@ -1193,10 +1193,11 @@ export class DeliveryEventService {
     // status change (value 5). A failed write here must not stop the delivery moving on, so it is
     // logged and the rider may simply be offered it again.
     // An offer ended because dispatch stopped is not the rider's miss (spec 0014, AC-5): no skip list.
-    let addedToSkipList = false
+    // The claim is the entry this call wrote (spec 0060), null when none was written.
+    let claim: SkipListClaim | null = null
     if (reason !== 'STOPPED') {
       try {
-        addedToSkipList = await addCourierToRejectedList(this.cacheService, deliveryId, courierId, await this.offerSkipSeconds())
+        claim = await addCourierToRejectedList(this.cacheService, deliveryId, courierId, await this.offerSkipSeconds())
       } catch (error) {
         this.logger.error(
           `Could not add courier ${courierId} to the skip list of ${deliveryId}: ${errorSummaryForLog(error)}`
@@ -1215,13 +1216,13 @@ export class DeliveryEventService {
         stopSequence: Prisma.DbNull,
       })
     } catch (error) {
-      if (addedToSkipList) await this.undoSkipListEntry(deliveryId, courierId)
+      if (claim) await this.undoSkipListEntry(deliveryId, claim)
       throw error
     }
     if (!ended) {
       // The offer had already changed, so this rider's turn did not end here. Take back only the
-      // entry this call added; one left over from an earlier decline is not ours to remove.
-      if (addedToSkipList) await this.undoSkipListEntry(deliveryId, courierId)
+      // entry this call wrote; one a racing decline wrote is not ours to remove (spec 0060).
+      if (claim) await this.undoSkipListEntry(deliveryId, claim)
       this.logger.log(`Offer of delivery ${deliveryId} to courier ${courierId} had already changed; nothing ended`)
     }
     return ended
@@ -1305,14 +1306,13 @@ export class DeliveryEventService {
   }
 
   // Never throws: undoing a skip list entry is cleanup, and its failure only means the rider sits
-  // out this one delivery for the co-op's skip time (offerSkipMinutes).
-  private async undoSkipListEntry(deliveryId: string, courierId: string): Promise<void> {
+  // out this one delivery for the co-op's skip time (offerSkipMinutes). Spec 0060: it takes back only the
+  // entry the act wrote (its claim), never another act's entry for the same rider.
+  private async undoSkipListEntry(deliveryId: string, claim: SkipListClaim): Promise<void> {
     try {
-      await removeCourierFromRejectedList(this.cacheService, deliveryId, courierId)
+      await takeBackSkipListEntry(this.cacheService, deliveryId, claim)
     } catch (error) {
-      this.logger.error(
-        `Could not take courier ${courierId} off the skip list of ${deliveryId}: ${errorSummaryForLog(error)}`
-      )
+      this.logger.error(`Could not take an entry back off the skip list of ${deliveryId}: ${errorSummaryForLog(error)}`)
     }
   }
 
@@ -1407,9 +1407,10 @@ export class DeliveryEventService {
     for (const member of members) {
       // Before the offer is cleared, as for a single decline, so a matcher running in between cannot offer
       // it straight back to this rider. A failed write is logged: the decline must still go through.
-      let addedToSkipList = false
+      // The entry this decline wrote on this member (spec 0060), null when the add failed.
+      let claim: SkipListClaim | null = null
       try {
-        addedToSkipList = await addCourierToRejectedList(this.cacheService, member.id, courierId, await this.offerSkipSeconds())
+        claim = await addCourierToRejectedList(this.cacheService, member.id, courierId, await this.offerSkipSeconds())
       } catch (error) {
         this.logger.error(
           `Could not add courier ${courierId} to the skip list of ${member.id}: ${errorSummaryForLog(error)}`
@@ -1428,7 +1429,7 @@ export class DeliveryEventService {
           { matchedCourierId: null, offeredAt: null, offerExpiresAt: null, offerGroupId: null, stopSequence: Prisma.DbNull }
         )
       } finally {
-        if (!declined && addedToSkipList) await this.undoSkipListEntry(member.id, courierId)
+        if (!declined && claim) await this.undoSkipListEntry(member.id, claim)
       }
       if (declined) ended.push(member)
     }
@@ -1701,29 +1702,37 @@ export class DeliveryEventService {
   // courier spell and its retry). No pay and no charge either way (AC-7). A missed write (a cancel,
   // reassign, dispatch stop or second hand back got there first) is saved as a failed row (value 1).
   async handBack(deliveryId: string, courierId: string, oldStatus: EnumDeliveryStatus): Promise<boolean> {
-    let addedToSkipList = false
+    // The entry this act wrote (spec 0060), null when the add failed.
+    let claim: SkipListClaim | null = null
     try {
-      addedToSkipList = await addCourierToRejectedList(this.cacheService, deliveryId, courierId, await this.offerSkipSeconds())
+      claim = await addCourierToRejectedList(this.cacheService, deliveryId, courierId, await this.offerSkipSeconds())
     } catch (error) {
       this.logger.error(
         `Could not put rider ${courierId} on the skip list of delivery ${deliveryId}: ${errorSummaryForLog(error)}`
       )
     }
 
-    const written = await this.deliveryRepository.updateIfMatches(
-      deliveryId,
-      { status: oldStatus, courierId },
-      {
-        status: EnumDeliveryStatus.ASSIGNING_COURIER,
-        courierId: null,
-        matchedCourierId: null,
-        offeredAt: null,
-        offerExpiresAt: null,
-        acceptedAt: null,
-        handBackUntil: null,
-        arrivedAtPickupAt: null,
-      }
-    )
+    // Spec 0060 (AC-4): a write that throws ended nothing, so the entry is taken back before the error goes on.
+    let written: boolean
+    try {
+      written = await this.deliveryRepository.updateIfMatches(
+        deliveryId,
+        { status: oldStatus, courierId },
+        {
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          courierId: null,
+          matchedCourierId: null,
+          offeredAt: null,
+          offerExpiresAt: null,
+          acceptedAt: null,
+          handBackUntil: null,
+          arrivedAtPickupAt: null,
+        }
+      )
+    } catch (error) {
+      if (claim) await this.undoSkipListEntry(deliveryId, claim)
+      throw error
+    }
 
     const event: DeliveryHandedBackEvent = {
       deliveryId,
@@ -1737,7 +1746,7 @@ export class DeliveryEventService {
 
     if (!written) {
       // agy review of row 144: the shared undo, which logs and never throws.
-      if (addedToSkipList) await this.undoSkipListEntry(deliveryId, courierId)
+      if (claim) await this.undoSkipListEntry(deliveryId, claim)
       try {
         await this.saveDeliveryEvent(event, { transitionSuccessful: false, oldStatus, newStatus: oldStatus })
       } catch (error) {
@@ -1794,31 +1803,39 @@ export class DeliveryEventService {
     const oldStatus = delivery.status
     const waitPayOwed = await this.isWaitPayOwed(delivery, occurredAt)
 
-    let addedToSkipList = false
+    // The entry this act wrote (spec 0060), null when the add failed.
+    let claim: SkipListClaim | null = null
     try {
-      addedToSkipList = await addCourierToRejectedList(this.cacheService, deliveryId, courierId, await this.offerSkipSeconds())
+      claim = await addCourierToRejectedList(this.cacheService, deliveryId, courierId, await this.offerSkipSeconds())
     } catch (error) {
       this.logger.error(
         `Could not put rider ${courierId} on the skip list of delivery ${deliveryId}: ${errorSummaryForLog(error)}`
       )
     }
 
-    const written = await this.deliveryRepository.updateIfMatches(
-      deliveryId,
-      { status: oldStatus, courierId },
-      {
-        status: EnumDeliveryStatus.ASSIGNING_COURIER,
-        courierId: null,
-        matchedCourierId: null,
-        offeredAt: null,
-        offerExpiresAt: null,
-        acceptedAt: null,
-        handBackUntil: null,
-        arrivedAtPickupAt: null,
-        undispatchedAt: occurredAt,
-        ...(waitPayOwed ? { waitPayOwedAt: new Date() } : {}),
-      }
-    )
+    // Spec 0060 (AC-4): a write that throws ended nothing, so the entry is taken back before the error goes on.
+    let written: boolean
+    try {
+      written = await this.deliveryRepository.updateIfMatches(
+        deliveryId,
+        { status: oldStatus, courierId },
+        {
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          courierId: null,
+          matchedCourierId: null,
+          offeredAt: null,
+          offerExpiresAt: null,
+          acceptedAt: null,
+          handBackUntil: null,
+          arrivedAtPickupAt: null,
+          undispatchedAt: occurredAt,
+          ...(waitPayOwed ? { waitPayOwedAt: new Date() } : {}),
+        }
+      )
+    } catch (error) {
+      if (claim) await this.undoSkipListEntry(deliveryId, claim)
+      throw error
+    }
 
     const event: DeliveryWaitUndispatchedEvent = {
       deliveryId,
@@ -1832,7 +1849,7 @@ export class DeliveryEventService {
 
     if (!written) {
       // agy review of row 144: the shared undo, which logs and never throws.
-      if (addedToSkipList) await this.undoSkipListEntry(deliveryId, courierId)
+      if (claim) await this.undoSkipListEntry(deliveryId, claim)
       try {
         await this.saveDeliveryEvent(event, { transitionSuccessful: false, oldStatus, newStatus: oldStatus })
       } catch (error) {
@@ -3273,34 +3290,42 @@ export class DeliveryEventService {
     const endedAt = new Date()
     const waitPayOwed = await this.isWaitPayOwedAfterMove(delivery, endedAt)
 
-    let addedToSkipList = false
+    // The entry this act wrote (spec 0060), null when the add failed.
+    let claim: SkipListClaim | null = null
     try {
-      addedToSkipList = await addCourierToRejectedList(this.cacheService, deliveryId, courierId, await this.offerSkipSeconds())
+      claim = await addCourierToRejectedList(this.cacheService, deliveryId, courierId, await this.offerSkipSeconds())
     } catch (error) {
       this.logger.error(
         `Could not put rider ${courierId} on the skip list of delivery ${deliveryId}: ${errorSummaryForLog(error)}`
       )
     }
 
-    const written = await this.deliveryRepository.updateIfMatches(
-      deliveryId,
-      { status: oldStatus, courierId },
-      {
-        status: EnumDeliveryStatus.ASSIGNING_COURIER,
-        courierId: null,
-        matchedCourierId: null,
-        offeredAt: null,
-        offerExpiresAt: null,
-        acceptedAt: null,
-        handBackUntil: null,
-        arrivedAtPickupAt: null,
-        undispatchedAt: endedAt,
-        ...(waitPayOwed ? { waitPayOwedAt: new Date() } : {}),
-      }
-    )
+    // Spec 0060 (AC-4): a write that throws ended nothing, so the entry is taken back before the error goes on.
+    let written: boolean
+    try {
+      written = await this.deliveryRepository.updateIfMatches(
+        deliveryId,
+        { status: oldStatus, courierId },
+        {
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          courierId: null,
+          matchedCourierId: null,
+          offeredAt: null,
+          offerExpiresAt: null,
+          acceptedAt: null,
+          handBackUntil: null,
+          arrivedAtPickupAt: null,
+          undispatchedAt: endedAt,
+          ...(waitPayOwed ? { waitPayOwedAt: new Date() } : {}),
+        }
+      )
+    } catch (error) {
+      if (claim) await this.undoSkipListEntry(deliveryId, claim)
+      throw error
+    }
 
     if (!written) {
-      if (addedToSkipList) await this.undoSkipListEntry(deliveryId, courierId)
+      if (claim) await this.undoSkipListEntry(deliveryId, claim)
       return null
     }
 

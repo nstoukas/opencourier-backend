@@ -29,6 +29,11 @@ function checkRedisReachable(urlStr: string): boolean {
 
 const redisUrl = process.env.REDIS_URL || 'redis://localhost:6389'
 const isRedisAvailable = checkRedisReachable(redisUrl)
+// Spec 0060 (AC-8): with REQUIRE_REDIS=1 an unreachable Redis fails this file instead of skipping it, so a
+// run that was meant to race real Redis can never pass having tested nothing.
+if (!isRedisAvailable && process.env.REQUIRE_REDIS === '1') {
+  throw new Error(`REQUIRE_REDIS=1 is set, but Redis at ${redisUrl} could not be reached`)
+}
 const describeSuite = isRedisAvailable ? describe : describe.skip
 
 // Scope row 148: Each rider on a delivery's skip list has their own end time in a Redis sorted set.
