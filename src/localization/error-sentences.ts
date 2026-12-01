@@ -44,8 +44,8 @@ import {
 import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 import { SPLIT_SENTENCES } from 'src/domains/split/split'
 import {
-  BOX_SIZE_LOCKED_MESSAGE,
   ADMIN_REJECTED_REFUSED_MESSAGE,
+  BOX_SIZE_LOCKED_MESSAGE,
   COURIER_EMAIL_TAKEN_MESSAGE,
   COURIER_PHONE_TAKEN_MESSAGE,
   OFFER_HAS_ENDED_MESSAGE,
