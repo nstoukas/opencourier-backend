@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Logger } from '@nestjs/common'
+import { BadRequestException, ConflictException, InternalServerErrorException, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import {
@@ -27,6 +27,7 @@ import { DeliveryCalculationService } from 'src/services/delivery-calculation/de
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
 import {
   FINISH_ALREADY_MOVED_MESSAGE,
+  FINISH_FAILED_MESSAGE,
   FINISH_NO_RIDER_MESSAGE,
   FINISH_NOT_AFTER_PICKUP_MESSAGE,
   FINISH_TIME_OUT_OF_RANGE_MESSAGE,
@@ -82,6 +83,7 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
         processDeliveryEvent: jest.fn().mockResolvedValue(undefined),
         latestJobStepOccurredAt: jest.fn().mockResolvedValue(latestStepAt),
         adminFinishLanded: jest.fn().mockResolvedValue(true),
+        adminFinishBroke: jest.fn().mockResolvedValue(false),
         handleCourierStatusChanged: jest.fn().mockResolvedValue(undefined),
         notifyJobFinishedByDispatch: jest.fn().mockResolvedValue(undefined),
         refuseIfDispatchStopped: jest.fn().mockResolvedValue(undefined),
@@ -189,10 +191,27 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
           { id: 'admin-2', email: null, username: 'ops-user' }
         )
 
-        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledWith(
+        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenLastCalledWith(
           expect.objectContaining({
             messageCode: 'DROPPED_OFF_BY_ADMIN',
             messageParams: { admin: 'ops-user', note: 'No signal' },
+          })
+        )
+
+        mockDeliveryRepository.findByIdOrThrow
+          .mockResolvedValueOnce(pickedUpDelivery())
+          .mockResolvedValueOnce(pickedUpDelivery({ status: EnumDeliveryStatus.DROPPED_OFF }))
+
+        await service.finishForRider(
+          deliveryId,
+          { reason: 'Dead battery', deliveredAt: validDeliveredAt },
+          { id: 'admin-3', email: null, username: null }
+        )
+
+        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            messageCode: 'DROPPED_OFF_BY_ADMIN',
+            messageParams: { admin: 'admin-3', note: 'Dead battery' },
           })
         )
       })
@@ -349,9 +368,10 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
       })
     })
 
-    describe('AC-7: lost race answers 409 FinishAlreadyMovedException with riderSetOffline', () => {
-      test('when adminFinishLanded is false and setRiderOffline was true, throws FinishAlreadyMovedException with riderSetOffline: true', async () => {
+    describe('AC-7 & decision 182.8: lost race answers 409 FinishAlreadyMovedException; broken write answers 500 FINISH_FAILED', () => {
+      test('when adminFinishLanded is false, adminFinishBroke is false, and setRiderOffline was true, throws FinishAlreadyMovedException with riderSetOffline: true', async () => {
         mockDeliveryEventService.adminFinishLanded.mockResolvedValueOnce(false)
+        mockDeliveryEventService.adminFinishBroke.mockResolvedValueOnce(false)
 
         let caught: unknown
         try {
@@ -364,6 +384,7 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
           caught = err
         }
 
+        expect(mockDeliveryEventService.adminFinishBroke).toHaveBeenCalledWith(deliveryId, EnumDeliveryStatus.PICKED_UP)
         expect(caught).toBeInstanceOf(FinishAlreadyMovedException)
         expect((caught as FinishAlreadyMovedException).getStatus()).toBe(409)
         expect((caught as FinishAlreadyMovedException).getResponse()).toEqual({
@@ -380,8 +401,9 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
         expect(mockDeliveryEventService.notifyJobFinishedByDispatch).not.toHaveBeenCalled()
       })
 
-      test('when adminFinishLanded is false and setRiderOffline was false/omitted, throws FinishAlreadyMovedException with riderSetOffline: false', async () => {
+      test('when adminFinishLanded is false, adminFinishBroke is false, and setRiderOffline was false/omitted, throws FinishAlreadyMovedException with riderSetOffline: false', async () => {
         mockDeliveryEventService.adminFinishLanded.mockResolvedValueOnce(false)
+        mockDeliveryEventService.adminFinishBroke.mockResolvedValueOnce(false)
 
         let caught: unknown
         try {
@@ -394,6 +416,7 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
           caught = err
         }
 
+        expect(mockDeliveryEventService.adminFinishBroke).toHaveBeenCalledWith(deliveryId, EnumDeliveryStatus.PICKED_UP)
         expect(caught).toBeInstanceOf(FinishAlreadyMovedException)
         expect((caught as FinishAlreadyMovedException).getResponse()).toEqual({
           code: 'FINISH_ALREADY_MOVED',
@@ -402,6 +425,38 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
           riderSetOffline: false,
         })
         expect(mockCourierRepository.changeStatus).not.toHaveBeenCalled()
+        expect(mockCourierRepository.clearLocationIfOfflineAndFree).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.notifyJobFinishedByDispatch).not.toHaveBeenCalled()
+      })
+
+      test('when adminFinishLanded is false and adminFinishBroke is true, throws 500 InternalServerErrorException with FINISH_FAILED_MESSAGE and logs deliveryId without reason (decision 182.8)', async () => {
+        mockDeliveryEventService.adminFinishLanded.mockResolvedValueOnce(false)
+        mockDeliveryEventService.adminFinishBroke.mockResolvedValueOnce(true)
+        const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined)
+        const secretReason = 'PRIVATE_ADMIN_NOTE_DO_NOT_LOG'
+
+        let caught: unknown
+        try {
+          await service.finishForRider(
+            deliveryId,
+            { reason: secretReason, deliveredAt: validDeliveredAt, setRiderOffline: true },
+            admin
+          )
+        } catch (err) {
+          caught = err
+        }
+
+        expect(mockDeliveryEventService.adminFinishBroke).toHaveBeenCalledWith(deliveryId, EnumDeliveryStatus.PICKED_UP)
+        expect(caught).toBeInstanceOf(InternalServerErrorException)
+        expect((caught as InternalServerErrorException).getStatus()).toBe(500)
+        expect((caught as InternalServerErrorException).message).toBe(FINISH_FAILED_MESSAGE)
+
+        expect(errorSpy).toHaveBeenCalledTimes(1)
+        const logged = errorSpy.mock.calls.map((c) => c.map(String).join(' ')).join('\n')
+        expect(logged).toContain(deliveryId)
+        expect(logged).not.toContain(secretReason)
+
+        // Must NOT erase location or notify rider when the finish broke
         expect(mockCourierRepository.clearLocationIfOfflineAndFree).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.notifyJobFinishedByDispatch).not.toHaveBeenCalled()
       })
@@ -556,13 +611,17 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
     let domainService: DeliveryDomainService
     let eventService: DeliveryEventService
     let loggedLines: string[]
+    let errorLogs: string[]
 
     beforeEach(() => {
       jest.spyOn(Date, 'now').mockReturnValue(nowMs)
       loggedLines = []
+      errorLogs = []
       for (const method of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
         jest.spyOn(Logger.prototype, method).mockImplementation((...args: unknown[]) => {
-          loggedLines.push(args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' '))
+          const line = args.map((a) => (typeof a === 'string' ? a : JSON.stringify(a))).join(' ')
+          loggedLines.push(line)
+          if (method === 'error') errorLogs.push(line)
         })
       }
 
@@ -591,7 +650,7 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
           return true
         }),
         findIdsWaitingForCourierOldestFirst: jest.fn().mockResolvedValue([]),
-        findOpenOfferIdsForCourier: jest.fn().mockResolvedValue([]),
+        findOpenOffersForCourier: jest.fn().mockResolvedValue([]),
         clearOfferIfMatches: jest.fn().mockResolvedValue(false),
       }
 
@@ -750,6 +809,9 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
 
       // Privacy invariant: the admin's free-text reason never appears in any log line
       expect(loggedLines.join('\n')).not.toContain(secretReason)
+
+      // Happy path must not hit any unexpected logger.error (catches broken mocks in handleCourierStatusChanged)
+      expect(errorLogs).toEqual([])
     })
 
     test('AC-7 race at conditional write: throws 409 FinishAlreadyMovedException(riderSetOffline: true), leaves winner status intact, and records failed ADMIN_FINISH_TOO_LATE row', async () => {
@@ -808,6 +870,35 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
         messageParams: { admin: 'nikos@coop.gr' },
         occurredAt: deliveredAt,
       })
+    })
+
+    test('decision 182.8 broken write (status unchanged after DB failure): throws 500 InternalServerErrorException with FINISH_FAILED_MESSAGE and logs deliveryId without reason', async () => {
+      // Simulate a transient DB failure during the status update; delivery stays PICKED_UP.
+      updateIfMatchesOverride = () => {
+        throw new Error('DB connection reset')
+      }
+      const secretReason = 'SENSITIVE_BROKEN_WRITE_REASON'
+
+      let caught: unknown
+      try {
+        await domainService.finishForRider(
+          deliveryId,
+          { reason: secretReason, deliveredAt, setRiderOffline: true },
+          admin
+        )
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(InternalServerErrorException)
+      expect((caught as InternalServerErrorException).getStatus()).toBe(500)
+      expect((caught as InternalServerErrorException).message).toBe(FINISH_FAILED_MESSAGE)
+      expect(errorLogs.join('\n')).toContain(deliveryId)
+      expect(loggedLines.join('\n')).not.toContain(secretReason)
+      // handleCourierStatusChanged calls clearLocationIfOfflineAndFree once before the drop off; the post-landing call must not run.
+      expect(courierRepository.clearLocationIfOfflineAndFree).toHaveBeenCalledTimes(1)
+      expect(websocketDispatcher.sendJobFinishedByDispatch).not.toHaveBeenCalled()
+      expect(offerPushService.jobFinishedByDispatch).not.toHaveBeenCalled()
     })
   })
 })

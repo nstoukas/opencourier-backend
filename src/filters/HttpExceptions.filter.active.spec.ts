@@ -8,6 +8,7 @@ import {
   HttpException,
   HttpStatus,
   INestApplication,
+  InternalServerErrorException,
 } from '@nestjs/common'
 import { Test, TestingModule } from '@nestjs/testing'
 import { HttpAdapterHost } from '@nestjs/core'
@@ -21,6 +22,7 @@ import {
   DeliveryNotFoundException,
   ErrorCode,
   FINISH_ALREADY_MOVED_MESSAGE,
+  FINISH_FAILED_MESSAGE,
   FINISH_NO_RIDER_MESSAGE,
   FINISH_NOT_AFTER_PICKUP_MESSAGE,
   FINISH_TIME_OUT_OF_RANGE_MESSAGE,
@@ -94,6 +96,11 @@ class TestFilterController {
   @Get('finish-already-moved-offline-false')
   throwFinishAlreadyMovedOfflineFalse() {
     throw new FinishAlreadyMovedException(false)
+  }
+
+  @Get('finish-failed')
+  throwFinishFailed() {
+    throw new InternalServerErrorException(FINISH_FAILED_MESSAGE)
   }
 }
 
@@ -394,6 +401,17 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         })
       })
 
+      it('answers HTTP 500 with code FINISH_FAILED for InternalServerErrorException carrying FINISH_FAILED_MESSAGE (Spec 0055, decision 182.8)', () => {
+        filter.catch(new InternalServerErrorException(FINISH_FAILED_MESSAGE), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(500)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          statusCode: 500,
+          error: 'Internal Server Error',
+          message: FINISH_FAILED_MESSAGE,
+          code: 'FINISH_FAILED',
+        })
+      })
+
       it('preserves code and params when Nest HttpException was thrown with refusalBody', () => {
         const body = refusalBody(HttpStatus.CONFLICT, {
           code: 'LEAVE_TOO_SOON',
@@ -568,6 +586,15 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         code: 'FINISH_ALREADY_MOVED',
         message: FINISH_ALREADY_MOVED_MESSAGE,
         riderSetOffline: false,
+      })
+
+      const finishFailed = await request(app.getHttpServer()).get('/test-errors/finish-failed')
+      expect(finishFailed.status).toBe(500)
+      expect(finishFailed.body).toEqual({
+        statusCode: 500,
+        error: 'Internal Server Error',
+        message: FINISH_FAILED_MESSAGE,
+        code: 'FINISH_FAILED',
       })
     })
   })

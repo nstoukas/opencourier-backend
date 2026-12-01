@@ -162,7 +162,7 @@ describe('DeliveryFinishForRiderAdminInput through ValidationPipe (Spec 0055, AC
   })
 
   describe('AC-8: setRiderOffline validation', () => {
-    test.each(['true', 'false', 1, 0, 'yes', []])(
+    test.each(['true', 'false', 1, 0, 'yes', [], null])(
       'refuses non-boolean setRiderOffline %j with 400 (@RefuseIfNotSentAsBoolean)',
       async (setRiderOffline) => {
         await expect(transform({ ...validBody, setRiderOffline })).rejects.toBeInstanceOf(BadRequestException)

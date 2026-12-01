@@ -330,6 +330,84 @@ describe('DeliveryEventService finish-for-rider (Spec 0055, AC-5, AC-7, AC-10)',
     })
   })
 
+  describe('decision 182.8: adminFinishBroke', () => {
+    test('returns true when the delivery is missing', async () => {
+      deliveryRepository.findById.mockResolvedValueOnce(null)
+
+      await expect(service.adminFinishBroke(deliveryId, EnumDeliveryStatus.PICKED_UP)).resolves.toBe(true)
+      expect(deliveryEventRepository.findManyByDeliveryId).not.toHaveBeenCalled()
+    })
+
+    test.each([
+      EnumDeliveryStatus.PICKED_UP,
+      EnumDeliveryStatus.ON_THE_WAY,
+      EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+    ])('returns true when delivery status still equals statusBefore (%s)', async (statusBefore) => {
+      deliveryRepository.findById.mockResolvedValueOnce({ id: deliveryId, status: statusBefore })
+
+      await expect(service.adminFinishBroke(deliveryId, statusBefore)).resolves.toBe(true)
+      expect(deliveryEventRepository.findManyByDeliveryId).not.toHaveBeenCalled()
+    })
+
+    test('returns true when delivery is DROPPED_OFF with no successful DROPPED_OFF event', async () => {
+      deliveryRepository.findById.mockResolvedValueOnce({ id: deliveryId, status: EnumDeliveryStatus.DROPPED_OFF })
+      deliveryEventRepository.findManyByDeliveryId.mockResolvedValueOnce([
+        {
+          id: 'evt-picked-up',
+          type: EnumDeliveryEventType.PICKED_UP,
+          actor: EnumEventActor.COURIER,
+          transitionSuccessful: true,
+        },
+        {
+          id: 'evt-failed-drop',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          actor: EnumEventActor.ADMIN,
+          transitionSuccessful: false,
+        },
+      ])
+
+      await expect(service.adminFinishBroke(deliveryId, EnumDeliveryStatus.PICKED_UP)).resolves.toBe(true)
+    })
+
+    test('returns true when delivery is DROPPED_OFF with an empty event list', async () => {
+      deliveryRepository.findById.mockResolvedValueOnce({ id: deliveryId, status: EnumDeliveryStatus.DROPPED_OFF })
+      deliveryEventRepository.findManyByDeliveryId.mockResolvedValueOnce([])
+
+      await expect(service.adminFinishBroke(deliveryId, EnumDeliveryStatus.PICKED_UP)).resolves.toBe(true)
+    })
+
+    test.each([
+      ['rider (COURIER)', EnumEventActor.COURIER],
+      ['another admin (ADMIN)', EnumEventActor.ADMIN],
+    ])(
+      'returns false when delivery is DROPPED_OFF with a successful DROPPED_OFF event by %s (lost race)',
+      async (_label, actor) => {
+        deliveryRepository.findById.mockResolvedValueOnce({ id: deliveryId, status: EnumDeliveryStatus.DROPPED_OFF })
+        deliveryEventRepository.findManyByDeliveryId.mockResolvedValueOnce([
+          {
+            id: 'evt-winner',
+            type: EnumDeliveryEventType.DROPPED_OFF,
+            actor,
+            transitionSuccessful: true,
+          },
+        ])
+
+        await expect(service.adminFinishBroke(deliveryId, EnumDeliveryStatus.PICKED_UP)).resolves.toBe(false)
+      }
+    )
+
+    test.each([
+      EnumDeliveryStatus.CANCELED,
+      EnumDeliveryStatus.FAILED,
+      EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+    ])('returns false when delivery moved to another status (%s) (lost race)', async (movedToStatus) => {
+      deliveryRepository.findById.mockResolvedValueOnce({ id: deliveryId, status: movedToStatus })
+
+      await expect(service.adminFinishBroke(deliveryId, EnumDeliveryStatus.PICKED_UP)).resolves.toBe(false)
+      expect(deliveryEventRepository.findManyByDeliveryId).not.toHaveBeenCalled()
+    })
+  })
+
   describe('AC-10: notifyJobFinishedByDispatch', () => {
     test.each([true, false])(
       'sends JOB_FINISHED_BY_DISPATCH live and by push with shortId (first 8 chars), finishedAt ISO and setOffline=%s',
