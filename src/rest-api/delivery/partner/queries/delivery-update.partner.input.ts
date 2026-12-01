@@ -178,8 +178,14 @@ export class DeliveryUpdatePartnerInput implements DeliveryUpdateDetails {
   @IsDate()
   dropoffDeadlineAt?: Date | null
 
-  // Spec 0043 (AC-3): a new size, only while no rider has been offered or holds the order (409 after).
-  @ApiProperty({ required: false, enum: BoxSize })
+  // Spec 0043 (AC-3): a different size, only while no rider has been offered or holds the order (409 after).
+  // Spec 0057: the same size on an order whose size was assumed confirms it, at any time before the order ends.
+  @ApiProperty({
+    required: false,
+    enum: BoxSize,
+    description:
+      'A different size changes it while no rider has been offered the order (409 after); the same size confirms an assumed one.',
+  })
   @IsOptional()
   @IsEnum(BoxSize)
   boxSize?: BoxSize

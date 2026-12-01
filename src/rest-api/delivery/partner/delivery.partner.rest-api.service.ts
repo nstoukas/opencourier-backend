@@ -530,6 +530,12 @@ export class DeliveryPartnerRestApiService {
     // Row 166: the delivery now points at the row this edit made, so it stays.
     if (pointMoved) madePoint.used = true
 
+    // Spec 0057 (AC-2): the confirmation on the record, once the write has landed. Before the tip event (review of row
+    // 184): it never throws, so a failing tip event in the same edit cannot cost it its line.
+    if (sizeConfirm) {
+      await this.deliveryDomainService.recordBoxSizeConfirmed(delivery)
+    }
+
     // Row 160 (value 1): the tip is rider pay, so a change is on the record, with both amounts. An edit that
     // leaves it as it was writes nothing. No status change, so never through processDeliveryEvent.
     if (newTips !== delivery.tips) {
@@ -552,10 +558,6 @@ export class DeliveryPartnerRestApiService {
     // Row 167 (value 1): the size is capacity the matcher reads, so its change is on the record, once it has landed.
     if (sizeChange) {
       await this.deliveryDomainService.recordBoxSizeChanged(delivery, sizeChange)
-    }
-    // Spec 0057 (AC-2): the confirmation on the record, once the write has landed.
-    if (sizeConfirm) {
-      await this.deliveryDomainService.recordBoxSizeConfirmed(delivery)
     }
 
     // Row 102 (agy review, value 1): the point feeds the matcher and the rider's route, so a move is
