@@ -6,7 +6,7 @@ import { DeliveryEventDomainService } from 'src/domains/delivery-event/delivery-
 import { DeliveryIssueDomainService } from 'src/domains/delivery-issue/delivery-issue.domain.service'
 import { DeliveryIssueForAdmin } from 'src/persistence/repositories/delivery-issue.repository'
 import { DeliveryEventEntity } from 'src/domains/delivery-event/entities/delivery-event.entity'
-import { DeliveryNotFoundException, OFFER_NOT_OPEN_SENTENCE } from 'src/errors'
+import { ApiException, DeliveryNotFoundException, ErrorCode, OFFER_NOT_OPEN_SENTENCE } from 'src/errors'
 import { ROLES_KEY } from 'src/decorators/roles.decorator'
 import {
   EnumDeliveryEventSource,
@@ -712,7 +712,7 @@ describe('DeliveryAdminRestApiController', () => {
       expect(calledInput.offeredAt).toBeNull()
     })
 
-    test('propagates ConflictException(OFFER_NOT_OPEN_SENTENCE) and NotFoundException without swallowing them', async () => {
+    test('propagates ConflictException(OFFER_NOT_OPEN_SENTENCE) and DeliveryNotFoundException without swallowing them', async () => {
       mockDeliveryDomainService.withdrawOffer.mockRejectedValueOnce(new ConflictException(OFFER_NOT_OPEN_SENTENCE))
       await expect(
         controller.withdrawOffer(
@@ -722,14 +722,16 @@ describe('DeliveryAdminRestApiController', () => {
         )
       ).rejects.toThrow(ConflictException)
 
-      mockDeliveryDomainService.withdrawOffer.mockRejectedValueOnce(new NotFoundException('Delivery not found'))
-      await expect(
-        controller.withdrawOffer(
-          'del-missing',
-          { courierId: 'courier-42', offeredAt: '2026-12-01T18:30:00Z' },
-          mockAdmin
-        )
-      ).rejects.toThrow(NotFoundException)
+      // Project's 404 (ApiException with code DELIVERY_NOT_FOUND), not Nest's NotFoundException.
+      mockDeliveryDomainService.withdrawOffer.mockRejectedValueOnce(new DeliveryNotFoundException('Delivery not found'))
+      const notFoundErr = await controller
+        .withdrawOffer('del-missing', { courierId: 'courier-42', offeredAt: '2026-12-01T18:30:00Z' }, mockAdmin)
+        .catch((err) => err)
+
+      expect(notFoundErr).toBeInstanceOf(DeliveryNotFoundException)
+      expect(notFoundErr).toBeInstanceOf(ApiException)
+      expect(notFoundErr.code).toBe(ErrorCode.DELIVERY_NOT_FOUND)
+      expect(notFoundErr.getStatus()).toBe(404)
     })
   })
 })

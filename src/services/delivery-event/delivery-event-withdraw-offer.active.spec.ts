@@ -1,4 +1,4 @@
-import { ConflictException, Logger, NotFoundException } from '@nestjs/common'
+import { ConflictException, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import {
@@ -26,7 +26,13 @@ import { CacheService } from '../cache/cache.service'
 import { CacheHelpers } from '../cache/cache.helpers'
 import { OfferPushService } from '../pushNotification/offer-push.service'
 import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
-import { OFFER_NOT_OPEN_SENTENCE, OfferHasEndedException } from 'src/errors'
+import {
+  ApiException,
+  DeliveryNotFoundException,
+  ErrorCode,
+  OFFER_NOT_OPEN_SENTENCE,
+  OfferHasEndedException,
+} from 'src/errors'
 import { STACK_CHANGED_SENTENCE } from 'src/domains/delivery/stack'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 
@@ -140,7 +146,7 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
       }),
       findByIdOrThrow: jest.fn(async (id: string) => {
         const row = deliveries.get(id)
-        if (!row) throw new NotFoundException('Delivery not found')
+        if (!row) throw new DeliveryNotFoundException('Delivery not found')
         return new DeliveryEntity(row as any)
       }),
       update: jest.fn(async (id: string, data: Record<string, unknown>) => {
@@ -403,8 +409,9 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
       expect(after.offerGroupId).toBeNull()
       expect(after.stopSequence).toBeNull()
 
-      // Never went through processDeliveryEvent
+      // Never went through processDeliveryEvent or stack partner release (this is a single offer)
       expect(processSpy).not.toHaveBeenCalled()
+      expect(deliveryRepository.releaseOpenGroupPartners).not.toHaveBeenCalled()
 
       // Exactly one successful OFFER_WITHDRAWN row with actor ADMIN, courierId = rider, and reason as `note`
       const withdrawnRows = savedEvents.filter((e) => e.type === EnumDeliveryEventType.OFFER_WITHDRAWN)
@@ -535,6 +542,20 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
       // The order stays offered to courierB (never overwritten by a second offer)
       expect(deliveries.get(deliveryId)!.matchedCourierId).toBe(courierB)
       expect(websocketDispatcher.sendOfferToCourier).not.toHaveBeenCalled()
+    })
+
+    test('a single offer (no offerGroupId) never calls releaseOpenGroupPartners', async () => {
+      deliveries.set(deliveryId, makeDelivery(deliveryId, { offerGroupId: null }))
+
+      await eventService.withdrawOfferAsAdmin({
+        deliveryId,
+        courierId: courierA,
+        offeredAt,
+        admin: 'nikos@coop.gr',
+        note: null,
+      })
+
+      expect(deliveryRepository.releaseOpenGroupPartners).not.toHaveBeenCalled()
     })
   })
 
@@ -741,6 +762,70 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
       expect(savedEvents.filter((e) => e.type === EnumDeliveryEventType.OFFER_WITHDRAWN)).toHaveLength(1)
       expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
     })
+
+    test('if courierRepository.findById throws, logs the error, still saves OFFER_WITHDRAWN, runs matching, arms the backstop, and resolves', async () => {
+      courierRepository.findById.mockRejectedValueOnce(new Error('Courier lookup failed'))
+
+      await expect(
+        eventService.withdrawOfferAsAdmin({
+          deliveryId,
+          courierId: courierA,
+          offeredAt,
+          admin: 'nikos@coop.gr',
+          note: null,
+        })
+      ).resolves.toBeUndefined()
+
+      expect(errorLogs.some((line) => line.includes(courierA) && line.includes(deliveryId))).toBe(true)
+      expect(savedEvents.filter((e) => e.type === EnumDeliveryEventType.OFFER_WITHDRAWN)).toHaveLength(1)
+      expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
+      const backstopCalls = bullMQService.addJob.mock.calls.filter((c: unknown[]) => c[0] === 'no-courier-retry')
+      expect(backstopCalls.length).toBeGreaterThanOrEqual(1)
+      expect(backstopCalls[0][1]).toEqual({ deliveryId })
+    })
+
+    test('if saveDeliveryEvent throws, logs the error, still runs offerOrWait, arms the backstop, and resolves', async () => {
+      // First create() is OFFER_WITHDRAWN inside saveDeliveryEvent; reject it so saveDeliveryEvent throws.
+      deliveryEventRepository.create.mockRejectedValueOnce(new Error('Event insert failed'))
+      const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait')
+
+      await expect(
+        eventService.withdrawOfferAsAdmin({
+          deliveryId,
+          courierId: courierA,
+          offeredAt,
+          admin: 'nikos@coop.gr',
+          note: 'Phone died',
+        })
+      ).resolves.toBeUndefined()
+
+      expect(errorLogs.some((line) => line.includes(deliveryId))).toBe(true)
+      expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
+      expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
+      const backstopCalls = bullMQService.addJob.mock.calls.filter((c: unknown[]) => c[0] === 'no-courier-retry')
+      expect(backstopCalls.length).toBeGreaterThanOrEqual(1)
+      expect(backstopCalls[0][1]).toEqual({ deliveryId })
+    })
+
+    test('if offerOrWait throws, logs the error, still arms the backstop, and resolves', async () => {
+      jest.spyOn(eventService, 'offerOrWait').mockRejectedValueOnce(new Error('Matcher crashed'))
+
+      await expect(
+        eventService.withdrawOfferAsAdmin({
+          deliveryId,
+          courierId: courierA,
+          offeredAt,
+          admin: 'nikos@coop.gr',
+          note: null,
+        })
+      ).resolves.toBeUndefined()
+
+      expect(errorLogs.some((line) => line.includes(deliveryId))).toBe(true)
+      expect(savedEvents.filter((e) => e.type === EnumDeliveryEventType.OFFER_WITHDRAWN)).toHaveLength(1)
+      const backstopCalls = bullMQService.addJob.mock.calls.filter((c: unknown[]) => c[0] === 'no-courier-retry')
+      expect(backstopCalls).toHaveLength(1)
+      expect(backstopCalls[0][1]).toEqual({ deliveryId })
+    })
   })
 
   // =========================================================================
@@ -830,19 +915,43 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
   // null on both sides only.
   // =========================================================================
   describe('AC-6: stale and mismatch guards (409 OFFER_NOT_OPEN)', () => {
-    test('throws 404 NotFoundException when delivery does not exist', async () => {
-      await expect(
-        eventService.withdrawOfferAsAdmin({
+    test('throws 404 DeliveryNotFoundException (ApiException with code DELIVERY_NOT_FOUND) when delivery does not exist', async () => {
+      // Must be the project's ApiException 404 (skipped by ErrorLoggingInterceptor), not Nest's NotFoundException.
+      const err = await eventService
+        .withdrawOfferAsAdmin({
           deliveryId: 'del-missing',
           courierId: courierA,
           offeredAt,
           admin: 'nikos@coop.gr',
           note: null,
         })
-      ).rejects.toThrow(NotFoundException)
+        .catch((e) => e)
 
+      expect(err).toBeInstanceOf(DeliveryNotFoundException)
+      expect(err).toBeInstanceOf(ApiException)
+      expect(err.code).toBe(ErrorCode.DELIVERY_NOT_FOUND)
+      expect(err.getStatus()).toBe(404)
       expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
       expect(cacheService.addWithOwnExpiry).not.toHaveBeenCalled()
+      expect(savedEvents).toHaveLength(0)
+    })
+
+    test('a delivery in ASSIGNING_COURIER with courierId set answers 409 OFFER_NOT_OPEN before touching the skip list or clearing the offer', async () => {
+      // An accept has already taken the row (`courierId` set) while status is still ASSIGNING_COURIER.
+      deliveries.set(deliveryId, makeDelivery(deliveryId, { courierId: courierA }))
+
+      const call = eventService.withdrawOfferAsAdmin({
+        deliveryId,
+        courierId: courierA,
+        offeredAt,
+        admin: 'nikos@coop.gr',
+        note: null,
+      })
+
+      await expect(call).rejects.toThrow(ConflictException)
+      await expect(call).rejects.toThrow(OFFER_NOT_OPEN_SENTENCE)
+      expect(cacheService.addWithOwnExpiry).not.toHaveBeenCalled()
+      expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
       expect(savedEvents).toHaveLength(0)
     })
 
@@ -989,6 +1098,32 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
       )
     })
 
+    test('if an accept takes the offer (sets courierId while still ASSIGNING_COURIER) between read and clear, withdraw loses with 409 OFFER_NOT_OPEN and leaves courierId intact', async () => {
+      // Simulate the first write of acceptDelivery setting courierId while status is still ASSIGNING_COURIER.
+      const origAdd = cacheService.addWithOwnExpiry
+      cacheService.addWithOwnExpiry = jest.fn(async (...args: unknown[]) => {
+        const res = await origAdd(...args)
+        const row = deliveries.get(deliveryId)!
+        deliveries.set(deliveryId, { ...row, courierId: courierA })
+        return res
+      })
+
+      const call = eventService.withdrawOfferAsAdmin({
+        deliveryId,
+        courierId: courierA,
+        offeredAt,
+        admin: 'nikos@coop.gr',
+        note: null,
+      })
+
+      await expect(call).rejects.toThrow(ConflictException)
+      await expect(call).rejects.toThrow(OFFER_NOT_OPEN_SENTENCE)
+      expect(deliveries.get(deliveryId)!.courierId).toBe(courierA)
+      expect(deliveries.get(deliveryId)!.matchedCourierId).toBe(courierA)
+      expect(savedEvents).toHaveLength(0)
+      expect(cacheService.removeMember).toHaveBeenCalledTimes(1)
+    })
+
     test('when the withdraw lands first, a subsequent rider accept is refused with OfferHasEndedException', async () => {
       await eventService.withdrawOfferAsAdmin({
         deliveryId,
@@ -1008,18 +1143,33 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
       deliveries.set(deliveryId, makeDelivery(deliveryId, { offerGroupId }))
       deliveries.set(partnerDeliveryId, makeDelivery(partnerDeliveryId, { offerGroupId }))
 
-      // Rider reads partner while it still has offerGroupId; withdraw clears deliveryId before takeOfferGroup runs.
+      // Rider reads partner while it still carries offerGroupId (entering acceptStack); before takeOfferGroup runs,
+      // the real admin withdraw ends deliveryId and releases partnerDeliveryId, so takeOfferGroup fails with STACK_CHANGED.
       const origTake = deliveryRepository.takeOfferGroup
       deliveryRepository.takeOfferGroup = jest.fn(async (gId: string, cId: string, at: Date | null) => {
-        // Withdraw cleared deliveryId (without yet releasing partner, or even after release)
-        const d1 = deliveries.get(deliveryId)!
-        deliveries.set(deliveryId, { ...d1, matchedCourierId: null, offeredAt: null, offerGroupId: null })
+        await eventService.withdrawOfferAsAdmin({
+          deliveryId,
+          courierId: courierA,
+          offeredAt,
+          admin: 'nikos@coop.gr',
+          note: null,
+        })
         return origTake(gId, cId, at)
       })
 
       const call = domainService.acceptDelivery(partnerDeliveryId, courierA)
       await expect(call).rejects.toThrow(ConflictException)
       await expect(call).rejects.toThrow(STACK_CHANGED_SENTENCE)
+
+      // Withdraw landed on deliveryId, while the partner remains offered alone (not accepted)
+      expect(deliveries.get(deliveryId)!.matchedCourierId).toBeNull()
+      expect(savedEvents.filter((e) => e.type === EnumDeliveryEventType.OFFER_WITHDRAWN)).toHaveLength(1)
+      expect(deliveries.get(partnerDeliveryId)).toMatchObject({
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        matchedCourierId: courierA,
+        courierId: null,
+        offerGroupId: null,
+      })
     })
   })
 
@@ -1156,14 +1306,48 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
       })
     })
 
-    test.each(['', undefined, null])('treats empty reason %j as no reason (OFFER_WITHDRAWN_BY_ADMIN)', async (reason) => {
-      await domainService.withdrawOffer(deliveryId, { courierId: courierA, offeredAt, reason }, admin)
+    test.each(['', '   ', undefined, null])(
+      'treats empty or whitespace-only reason %j as note null (OFFER_WITHDRAWN_BY_ADMIN)',
+      async (reason) => {
+        const withdrawSpy = jest.spyOn(eventService, 'withdrawOfferAsAdmin')
 
+        await domainService.withdrawOffer(deliveryId, { courierId: courierA, offeredAt, reason }, admin)
+
+        expect(withdrawSpy).toHaveBeenCalledWith(
+          expect.objectContaining({
+            deliveryId,
+            courierId: courierA,
+            offeredAt,
+            note: null,
+          })
+        )
+        const withdrawnRows = savedEvents.filter((e) => e.type === EnumDeliveryEventType.OFFER_WITHDRAWN)
+        expect(withdrawnRows).toHaveLength(1)
+        expect(withdrawnRows[0]).toMatchObject({
+          messageCode: 'OFFER_WITHDRAWN_BY_ADMIN',
+          messageParams: { admin: 'nikos@coop.gr', courierId: courierA },
+        })
+      }
+    )
+
+    test('trims surrounding whitespace from reason ("  x  " sends note "x")', async () => {
+      const withdrawSpy = jest.spyOn(eventService, 'withdrawOfferAsAdmin')
+
+      await domainService.withdrawOffer(deliveryId, { courierId: courierA, offeredAt, reason: '  x  ' }, admin)
+
+      expect(withdrawSpy).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          courierId: courierA,
+          offeredAt,
+          note: 'x',
+        })
+      )
       const withdrawnRows = savedEvents.filter((e) => e.type === EnumDeliveryEventType.OFFER_WITHDRAWN)
       expect(withdrawnRows).toHaveLength(1)
       expect(withdrawnRows[0]).toMatchObject({
-        messageCode: 'OFFER_WITHDRAWN_BY_ADMIN',
-        messageParams: { admin: 'nikos@coop.gr', courierId: courierA },
+        messageCode: 'OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON',
+        messageParams: { admin: 'nikos@coop.gr', courierId: courierA, note: 'x' },
       })
     })
   })
