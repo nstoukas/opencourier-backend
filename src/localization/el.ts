@@ -22,6 +22,8 @@ export const el: Translations = {
         'Το κατάστημα επιβεβαίωσε το μέγεθος κουτιού: $t(server.enum.boxSize.{{size}}) ({{units}} μονάδες)',
       BOX_SIZE_SET_BY_SPLIT:
         'Ο διαχειριστής {{adminId}} όρισε το μέγεθος σε $t(server.enum.boxSize.{{size}}) με τον διαχωρισμό (ήταν $t(server.enum.boxSize.{{wasSize}}))',
+      BOX_SIZE_CONFIRMED_BY_SPLIT:
+        'Ο διαχειριστής {{adminId}} επιβεβαίωσε το μέγεθος $t(server.enum.boxSize.{{size}}) ({{units}} μονάδες) με τον διαχωρισμό',
       BOX_OVER_CAPACITY_CONFIRMED:
         'Ο/Η {{admin}} επιβεβαίωσε την ανάθεση αυτής της παραγγελίας ({{deliveryUnits}} μονάδες) σε διανομέα που ήδη μεταφέρει {{heldUnits}} από {{boxUnits}} μονάδες, {{totalUnits}} συνολικά',
       BOX_OVER_CAPACITY_CONFIRMED_UNNAMED:

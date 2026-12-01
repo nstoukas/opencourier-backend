@@ -36,6 +36,7 @@ import { isUniqueConstraintError } from 'src/prisma.util'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import type {
   DeliveryBoxSizeChangedEvent,
+  DeliveryBoxSizeConfirmedEvent,
   DeliveryCanceledEvent,
   DeliveryPartnerChargedForSplitEvent,
   DeliverySplitClosedEvent,
@@ -256,11 +257,15 @@ export class SplitRequestService {
     const legPay = quote.baseFee + quote.distanceFee
     // splitLegsProblem guarantees 2 to 4 legs; the first is the one the rider keeps.
     const keptSize = legs[0]?.boxSize ?? delivery.boxSize
+    // Spec 0059 (AC-9): a kept size leaves the stored units alone; only a new size takes today's units.
+    const sizeChanged = keptSize !== delivery.boxSize
+    // Spec 0059 (AC-1, AC-4): only a kept size that was assumed can be confirmed by this split.
+    const mayConfirm = !sizeChanged && delivery.boxSizeAssumed
     const waitOwedAt = await this.deliveryEventService.splitWaitOwedAt(request.createdAt, now)
 
     // Row 11 review: two splits of one order's legs at once can both pick the same next leg number; the
     // order's unique (restaurant, reference, leg number) key lets one in, and the other is told to look again.
-    const created: CreatedLeg[] = await this.prisma
+    const { legsMade: created, confirmedBySplit } = await this.prisma
       .$transaction(async (tx) => {
       const claimed = await this.splitRequestRepository.closeIfOpen(
         request.id,
@@ -282,6 +287,19 @@ export class SplitRequestService {
           data: { legCount: numbers.legCount },
         })
       }
+      // Spec 0059 (AC-5): the flag is cleared by its own write, conditional on it still being set, so if a
+      // restaurant's edit confirms the same size at the same moment only one of the two clears it (PostgreSQL
+      // makes the second writer wait for the row, then check the condition again). It runs after the siblings'
+      // write, so this transaction still locks rows in the order it always has. A count of 1 means this split
+      // is the act that confirmed the size; it rolls back with everything else if a later step throws (AC-6).
+      let confirmed = false
+      if (mayConfirm) {
+        const cleared = await tx.delivery.updateMany({
+          where: { id: delivery.id, boxSize: keptSize, boxSizeAssumed: true },
+          data: { boxSizeAssumed: false },
+        })
+        confirmed = cleared.count === 1
+      }
       // The kept leg, still at the restaurant with the same rider, or nothing happens (cross check 9).
       const kept = await tx.delivery.updateMany({
         where: {
@@ -291,7 +309,8 @@ export class SplitRequestService {
         },
         data: {
           boxSize: keptSize,
-          boxUnits: boxUnitsFor(keptSize, units),
+          // A spread of nothing adds no field, so a kept size leaves boxUnits as stored (spec 0059 AC-9).
+          ...(sizeChanged ? { boxUnits: boxUnitsFor(keptSize, units) } : {}),
           boxSizeAssumed: false,
           legNumber: numbers.keptNumber,
           legCount: numbers.legCount,
@@ -302,7 +321,7 @@ export class SplitRequestService {
       // Cross check 9: the kept size is the stated exception to spec 0043's "no size change once offered",
       // so the rider's box is checked again with it, inside the same transaction. The rider's other orders
       // count as spec 0043 counts them (heldBoxUnitsSql, which already includes this one at its new size).
-      if (keptSize !== delivery.boxSize) {
+      if (sizeChanged) {
         const rows = await tx.$queryRaw<Array<{ held: number }>>(
           Prisma.sql`SELECT (${heldBoxUnitsSql(Prisma.sql`${request.courierId}`)}) AS "held"`
         )
@@ -411,7 +430,8 @@ export class SplitRequestService {
           charged: Boolean(delivery.partnerId),
         })
       }
-      return legsMade
+      // The legs and whether this split confirmed an assumed size, for the steps after the commit.
+      return { legsMade, confirmedBySplit: confirmed }
     })
       .catch((error: unknown) => {
         if (error instanceof Error && isUniqueConstraintError(error)) {
@@ -443,7 +463,7 @@ export class SplitRequestService {
     await this.afterClose(`record the confirm of split ${request.id}`, () =>
       this.deliveryEventService.recordSplitEvent(confirmed, delivery.status)
     )
-    if (keptSize !== delivery.boxSize) {
+    if (sizeChanged) {
       // Cross check 9: the stated exception to spec 0043's "no size change once offered".
       const sizeEvent: DeliveryBoxSizeChangedEvent = {
         deliveryId: delivery.id,
@@ -454,6 +474,19 @@ export class SplitRequestService {
       }
       await this.afterClose(`record the size change of split ${request.id}`, () =>
         this.deliveryEventService.recordBoxEvent(sizeEvent, delivery.status)
+      )
+    } else if (confirmedBySplit) {
+      // Spec 0059 (AC-1, AC-3): the kept size was assumed and this split cleared the mark, so the trail says
+      // who confirmed it. A changed size never gets this line: a chosen size is a confirmed size (spec 0057).
+      const confirmedEvent: DeliveryBoxSizeConfirmedEvent = {
+        deliveryId: delivery.id,
+        type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
+        actor: EnumEventActor.ADMIN,
+        source: EnumDeliveryEventSource.OPENCOURIER,
+        ...eventText('BOX_SIZE_CONFIRMED_BY_SPLIT', { adminId: admin.id, size: keptSize, units: delivery.boxUnits }),
+      }
+      await this.afterClose(`record the size confirmation of split ${request.id}`, () =>
+        this.deliveryEventService.recordBoxEvent(confirmedEvent, delivery.status)
       )
     }
     if (!delivery.partnerId) {

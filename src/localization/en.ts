@@ -22,6 +22,8 @@ export const en = {
       BOX_SIZE_CONFIRMED_BY_RESTAURANT:
         'Box size confirmed by the restaurant: $t(server.enum.boxSize.{{size}}) ({{units}} units)',
       BOX_SIZE_SET_BY_SPLIT: 'Admin {{adminId}} set the size to {{size}} with the split (was {{wasSize}})',
+      BOX_SIZE_CONFIRMED_BY_SPLIT:
+        'Admin {{adminId}} confirmed the size $t(server.enum.boxSize.{{size}}) ({{units}} units) with the split',
       BOX_OVER_CAPACITY_CONFIRMED:
         '{{admin}} confirmed giving this order ({{deliveryUnits}} units) to a rider already holding {{heldUnits}} of {{boxUnits}} units, {{totalUnits}} in all',
       BOX_OVER_CAPACITY_CONFIRMED_UNNAMED:
