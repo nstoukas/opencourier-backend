@@ -280,4 +280,35 @@ describe('Delivery Timeline (spec 0042 AC-11, decisions 75.7, 75.27, 75.32)', ()
     expect(timeline[1]!.type).toBe(EnumDeliveryEventType.FOOD_READY)
     expect(timeline[1]!.at).toEqual(new Date('2026-11-20T10:20:00Z'))
   })
+
+  // Spec 0055 (AC-12): an admin-finished DROPPED_OFF appears on the rider's timeline with who DISPATCH.
+  test('shows an admin-finished DROPPED_OFF inside the rider hold with who DISPATCH and at = deliveredAt (Spec 0055, AC-12)', () => {
+    const acceptAt = '2026-12-01T18:00:00Z'
+    const pickupAt = '2026-12-01T18:10:00Z'
+    const deliveredAt = '2026-12-01T18:20:00Z'
+    const adminRecordedAt = '2026-12-01T18:45:00Z'
+
+    const events: TimelineEvent[] = [
+      makeEvent(EnumDeliveryEventType.ACCEPTED, EnumEventActor.COURIER, thisCourierId, acceptAt, acceptAt),
+      makeEvent(EnumDeliveryEventType.PICKED_UP, EnumEventActor.COURIER, thisCourierId, pickupAt, pickupAt),
+      // processDeliveryEvent stores DROPPED_OFF with courierId null and actor ADMIN
+      makeEvent(EnumDeliveryEventType.DROPPED_OFF, EnumEventActor.ADMIN, null, deliveredAt, adminRecordedAt),
+    ]
+
+    const holds: TimelineHold[] = [
+      {
+        acceptCreatedAt: new Date(acceptAt).getTime(),
+        endCreatedAt: new Date(adminRecordedAt).getTime(),
+      },
+    ]
+
+    const timeline = buildTimeline(thisCourierId, events, holds)
+
+    expect(timeline).toHaveLength(3)
+    const dropOffLine = timeline.find((line) => line.type === EnumDeliveryEventType.DROPPED_OFF)!
+    expect(dropOffLine).toBeDefined()
+    expect(dropOffLine.who).toBe(EnumTimelineWho.DISPATCH)
+    expect(dropOffLine.anotherRider).toBe(false)
+    expect(dropOffLine.at).toEqual(new Date(deliveredAt))
+  })
 })

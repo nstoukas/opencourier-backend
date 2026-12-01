@@ -1,5 +1,5 @@
 import { EnumDeliveryStatus, EnumDeliveryEventType } from '@prisma/types'
-import { STATE_MACHINE, DELIVERY_ONGOING_STATUSES } from './stateMachine'
+import { STATE_MACHINE, DELIVERY_ONGOING_STATUSES, DELIVERY_PICKED_UP_STATUSES } from './stateMachine'
 
 describe('stateMachine', () => {
   // Test Plan Case 1: Equivalence between DELIVERY_ONGOING_STATUSES and REASSIGNED transition in STATE_MACHINE
@@ -126,5 +126,120 @@ describe('stateMachine', () => {
         expect(transition).toBeUndefined()
       }
     }
+  })
+
+  // Spec 0055 (AC-1, AC-6): DROPPED_OFF is legal from PICKED_UP, ON_THE_WAY and COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+  // and STATE_MACHINE equals the previous table plus that single PICKED_UP -> DROPPED_OFF line.
+  test('allows DROPPED_OFF from DELIVERY_PICKED_UP_STATUSES (including PICKED_UP) and from nowhere else (Spec 0055, AC-1, AC-6)', () => {
+    expect([...DELIVERY_PICKED_UP_STATUSES].sort()).toEqual(
+      [
+        EnumDeliveryStatus.PICKED_UP,
+        EnumDeliveryStatus.ON_THE_WAY,
+        EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+      ].sort()
+    )
+
+    for (const status of Object.values(EnumDeliveryStatus)) {
+      const transition = STATE_MACHINE[status]?.on?.[EnumDeliveryEventType.DROPPED_OFF]
+      if (DELIVERY_PICKED_UP_STATUSES.includes(status)) {
+        expect(transition).toBe(EnumDeliveryStatus.DROPPED_OFF)
+      } else {
+        expect(transition).toBeUndefined()
+      }
+    }
+  })
+
+  test('STATE_MACHINE equals the previous table plus exactly PICKED_UP -> DROPPED_OFF (Spec 0055, AC-6)', () => {
+    // Full snapshot of STATE_MACHINE so any unintended added or removed line anywhere in the table fails this test.
+    expect(STATE_MACHINE).toEqual({
+      [EnumDeliveryStatus.CREATED]: {
+        on: {
+          [EnumDeliveryEventType.CREATED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.CANCELED]: EnumDeliveryStatus.CANCELED,
+          [EnumDeliveryEventType.FAILED]: EnumDeliveryStatus.FAILED,
+        },
+      },
+      [EnumDeliveryStatus.ASSIGNING_COURIER]: {
+        on: {
+          [EnumDeliveryEventType.DISPATCHED]: EnumDeliveryStatus.DISPATCHED,
+          [EnumDeliveryEventType.ACCEPTED]: EnumDeliveryStatus.ACCEPTED,
+          [EnumDeliveryEventType.REJECTED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.OFFERED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.OFFER_EXPIRED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.NO_COURIER_AVAILABLE]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.CANCELED]: EnumDeliveryStatus.CANCELED,
+          [EnumDeliveryEventType.FAILED]: EnumDeliveryStatus.FAILED,
+        },
+      },
+      [EnumDeliveryStatus.ACCEPTED]: {
+        on: {
+          [EnumDeliveryEventType.DISPATCHED]: EnumDeliveryStatus.DISPATCHED,
+          [EnumDeliveryEventType.PICKED_UP]: EnumDeliveryStatus.PICKED_UP,
+          [EnumDeliveryEventType.CANCELED]: EnumDeliveryStatus.CANCELED,
+          [EnumDeliveryEventType.FAILED]: EnumDeliveryStatus.FAILED,
+          [EnumDeliveryEventType.REASSIGNED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.RETURNED_TO_WAITING]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.HANDED_BACK]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.REMOVAL_APPROVED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+        },
+      },
+      [EnumDeliveryStatus.DISPATCHED]: {
+        on: {
+          [EnumDeliveryEventType.PICKED_UP]: EnumDeliveryStatus.PICKED_UP,
+          [EnumDeliveryEventType.CANCELED]: EnumDeliveryStatus.CANCELED,
+          [EnumDeliveryEventType.FAILED]: EnumDeliveryStatus.FAILED,
+          [EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION]: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
+          [EnumDeliveryEventType.REASSIGNED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.RETURNED_TO_WAITING]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.HANDED_BACK]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.REMOVAL_APPROVED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+        },
+      },
+      [EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION]: {
+        on: {
+          [EnumDeliveryEventType.WAIT_UNDISPATCHED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.REMOVAL_APPROVED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.PICKED_UP]: EnumDeliveryStatus.PICKED_UP,
+          [EnumDeliveryEventType.CANCELED]: EnumDeliveryStatus.CANCELED,
+          [EnumDeliveryEventType.FAILED]: EnumDeliveryStatus.FAILED,
+          [EnumDeliveryEventType.REASSIGNED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.RETURNED_TO_WAITING]: EnumDeliveryStatus.ASSIGNING_COURIER,
+        },
+      },
+      [EnumDeliveryStatus.PICKED_UP]: {
+        on: {
+          [EnumDeliveryEventType.ON_THE_WAY]: EnumDeliveryStatus.ON_THE_WAY,
+          [EnumDeliveryEventType.DROPPED_OFF]: EnumDeliveryStatus.DROPPED_OFF,
+          [EnumDeliveryEventType.CANCELED]: EnumDeliveryStatus.CANCELED,
+          [EnumDeliveryEventType.FAILED]: EnumDeliveryStatus.FAILED,
+          [EnumDeliveryEventType.ARRIVED_AT_DROPOFF_LOCATION]: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+          [EnumDeliveryEventType.REASSIGNED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+        },
+      },
+      [EnumDeliveryStatus.ON_THE_WAY]: {
+        on: {
+          [EnumDeliveryEventType.DROPPED_OFF]: EnumDeliveryStatus.DROPPED_OFF,
+          [EnumDeliveryEventType.CANCELED]: EnumDeliveryStatus.CANCELED,
+          [EnumDeliveryEventType.FAILED]: EnumDeliveryStatus.FAILED,
+          [EnumDeliveryEventType.ARRIVED_AT_DROPOFF_LOCATION]: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+          [EnumDeliveryEventType.REASSIGNED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+        },
+      },
+      [EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION]: {
+        on: {
+          [EnumDeliveryEventType.DROPPED_OFF]: EnumDeliveryStatus.DROPPED_OFF,
+          [EnumDeliveryEventType.CANCELED]: EnumDeliveryStatus.CANCELED,
+          [EnumDeliveryEventType.FAILED]: EnumDeliveryStatus.FAILED,
+          [EnumDeliveryEventType.REASSIGNED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+        },
+      },
+      [EnumDeliveryStatus.DROPPED_OFF]: { on: {} },
+      [EnumDeliveryStatus.CANCELED]: {
+        on: {
+          [EnumDeliveryEventType.FAILED]: EnumDeliveryStatus.FAILED,
+        },
+      },
+      [EnumDeliveryStatus.FAILED]: { on: {} },
+    })
   })
 })

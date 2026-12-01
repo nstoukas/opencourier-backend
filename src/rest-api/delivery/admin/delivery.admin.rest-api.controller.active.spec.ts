@@ -98,6 +98,7 @@ describe('DeliveryAdminRestApiController', () => {
       getMany: jest.fn(),
       update: jest.fn(),
       submitDeliveryEvent: jest.fn(),
+      finishForRider: jest.fn(),
       reassignDelivery: jest.fn(),
       getOfferViews: jest.fn(),
     } as unknown as jest.Mocked<DeliveryDomainService>
@@ -571,6 +572,73 @@ describe('DeliveryAdminRestApiController', () => {
 
       expect(mockDeliveryDomainService.getWaitCharges).toHaveBeenCalledWith(mockDeliveryId)
       expect(dto.waitCharges).toEqual(mockWaitCharges)
+    })
+  })
+
+  describe('finishForRider (Spec 0055, AC-1, AC-5, AC-8)', () => {
+    const mockAdmin = {
+      id: 'admin-user-1',
+      firstName: 'Nikos',
+      lastName: 'Dispatch',
+      email: 'nikos@coop.gr',
+    } as any
+
+    test('finishForRider handler carries @Roles(ADMIN)', () => {
+      const roles = Reflect.getMetadata(ROLES_KEY, controller.finishForRider)
+      expect(roles).toEqual([EnumUserRole.ADMIN])
+    })
+
+    test('finishForRider is routed at POST ":id/finish-for-rider"', () => {
+      const path = Reflect.getMetadata(PATH_METADATA, controller.finishForRider)
+      const method = Reflect.getMetadata(METHOD_METADATA, controller.finishForRider)
+      expect(path).toBe(':id/finish-for-rider')
+      expect(method).toBe(RequestMethod.POST)
+    })
+
+    test('converts deliveredAt ISO string to a Date, forwards reason, setRiderOffline and admin, and wraps the result in DeliveryAdminDto', async () => {
+      const finishedDelivery = {
+        id: mockDeliveryId,
+        status: EnumDeliveryStatus.DROPPED_OFF,
+        courierId: 'courier-1',
+        dropoffReadyAt: new Date('2026-12-01T18:30:00.000Z'),
+      }
+      mockDeliveryDomainService.finishForRider.mockResolvedValue(finishedDelivery as any)
+
+      const dto = await controller.finishForRider(
+        mockDeliveryId,
+        {
+          reason: 'Phone died after drop off',
+          deliveredAt: '2026-12-01T20:30:00+02:00',
+          setRiderOffline: true,
+        },
+        mockAdmin
+      )
+
+      expect(mockDeliveryDomainService.finishForRider).toHaveBeenCalledTimes(1)
+      const [calledId, calledInput, calledAdmin] = mockDeliveryDomainService.finishForRider.mock.calls[0]!
+      expect(calledId).toBe(mockDeliveryId)
+      expect(calledInput.reason).toBe('Phone died after drop off')
+      expect(calledInput.deliveredAt).toBeInstanceOf(Date)
+      expect(calledInput.deliveredAt.toISOString()).toBe('2026-12-01T18:30:00.000Z')
+      expect(calledInput.setRiderOffline).toBe(true)
+      expect(calledAdmin).toBe(mockAdmin)
+      expect(dto.id).toBe(mockDeliveryId)
+      expect(dto.status).toBe(EnumDeliveryStatus.DROPPED_OFF)
+    })
+
+    test('propagates errors from finishForRider without swallowing them', async () => {
+      mockDeliveryDomainService.finishForRider.mockRejectedValueOnce(new NotFoundException('Delivery not found'))
+
+      await expect(
+        controller.finishForRider(
+          'del-missing',
+          {
+            reason: 'Phone died',
+            deliveredAt: '2026-12-01T18:30:00Z',
+          },
+          mockAdmin
+        )
+      ).rejects.toThrow(NotFoundException)
     })
   })
 })

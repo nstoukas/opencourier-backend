@@ -1061,6 +1061,19 @@ describe('DeliveryDomainService', () => {
       ).rejects.toThrow(new BadRequestException('Use POST /api/admin/v1/deliveries/:id/reassign to reassign a delivery'))
     })
 
+    // Spec 0055 (AC-6): DROPPED_OFF is refused on the generic submitDeliveryEvent route.
+    test('throws BadRequestException naming finish-for-rider when submitDeliveryEvent is called with DROPPED_OFF', async () => {
+      await expect(
+        service.submitDeliveryEvent({
+          deliveryId: 'del-1',
+          eventType: EnumDeliveryEventType.DROPPED_OFF,
+        })
+      ).rejects.toThrow(
+        new BadRequestException('Use POST /api/admin/v1/deliveries/:id/finish-for-rider to finish a delivery')
+      )
+      expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+    })
+
     // Spec 0056 (AC-2, AC-4): REJECTED is a rider's own answer to an offer, never an admin action.
     describe('Spec 0056 (AC-2, AC-4): REJECTED is refused on the admin route', () => {
       test('refuses REJECTED with BadRequestException(ADMIN_REJECTED_REFUSED_MESSAGE) when an offer is out and does not call processDeliveryEvent', async () => {

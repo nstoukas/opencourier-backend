@@ -9,7 +9,11 @@ import { TaskBusService } from '../taskBus/taskBus.service'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { OsrmRoutingService } from 'src/services/osrm/osrm-routing.service'
 import { IOsrmRouteInput } from 'src/services/osrm/interfaces/IOsrmRouteInput'
-import { NotificationEventType, JobEditedMessage } from 'src/shared-types/notification'
+import {
+  NotificationEventType,
+  JobEditedMessage,
+  JobFinishedByDispatchMessage,
+} from 'src/shared-types/notification'
 import { OFFER_CARD_PAYLOAD_KEYS } from 'src/domains/delivery/offer-card-payload'
 import { PUSH_DEFAULT_TTL_SECONDS, OFFER_INSIST_AFTER_SECONDS, CHAT_PUSH_TTL_SECONDS } from '../../constants'
 
@@ -1424,6 +1428,93 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
 
       expect(() => service.complaintNeedsReply('courier-1', 'comp-101')).not.toThrow()
       expect(mockCourierDeviceRepository.findTokensForCourier).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('jobFinishedByDispatch / sendJobFinishedByDispatch (Spec 0055, AC-10)', () => {
+    const finishedMessage: JobFinishedByDispatchMessage = {
+      deliveryId: 'del-push-0055-xyz',
+      shortId: 'del-push',
+      finishedAt: '2026-12-01T18:20:00.000Z',
+      setOffline: true,
+    }
+
+    test.each([
+      [true, 'true'],
+      [false, 'false'],
+    ])(
+      'sends JOB_FINISHED_BY_DISPATCH data push with setOffline=%s serialized as %j and default TTL',
+      async (setOffline, expectedFlag) => {
+        await service.sendJobFinishedByDispatch('courier-1', { ...finishedMessage, setOffline })
+
+        expect(mockCourierDeviceRepository.findTokensForCourier).toHaveBeenCalledWith('courier-1')
+        expect(mockPushNotificationService.sendData).toHaveBeenCalledWith(
+          ['token-device-a', 'token-device-b'],
+          {
+            type: NotificationEventType.JOB_FINISHED_BY_DISPATCH,
+            deliveryId: 'del-push-0055-xyz',
+            shortId: 'del-push',
+            finishedAt: '2026-12-01T18:20:00.000Z',
+            setOffline: expectedFlag,
+          },
+          PUSH_DEFAULT_TTL_SECONDS
+        )
+
+        const payload = mockPushNotificationService.sendData.mock.calls[0]![1]
+        expect(Object.keys(payload).sort()).toEqual(['deliveryId', 'finishedAt', 'setOffline', 'shortId', 'type'])
+        for (const val of Object.values(payload)) {
+          expect(typeof val).toBe('string')
+        }
+      }
+    )
+
+    test('push disabled: returns without reading tokens or sending (both entry points)', async () => {
+      mockPushNotificationService.isEnabled.mockReturnValue(false)
+
+      service.jobFinishedByDispatch('courier-1', finishedMessage)
+      await service.sendJobFinishedByDispatch('courier-1', finishedMessage)
+
+      expect(mockCourierDeviceRepository.findTokensForCourier).not.toHaveBeenCalled()
+      expect(mockPushNotificationService.sendData).not.toHaveBeenCalled()
+    })
+
+    test('no registered tokens: returns without sending', async () => {
+      mockCourierDeviceRepository.findTokensForCourier.mockResolvedValueOnce([])
+
+      await service.sendJobFinishedByDispatch('courier-1', finishedMessage)
+
+      expect(mockPushNotificationService.sendData).not.toHaveBeenCalled()
+    })
+
+    test('jobFinishedByDispatch fires and swallows rejections without throwing', async () => {
+      mockCourierDeviceRepository.findTokensForCourier.mockRejectedValueOnce(new Error('Device repo failed'))
+      jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined)
+
+      expect(() => service.jobFinishedByDispatch('courier-1', finishedMessage)).not.toThrow()
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(mockCourierDeviceRepository.findTokensForCourier).toHaveBeenCalledWith('courier-1')
+    })
+
+    test('sendJobFinishedByDispatch catches failure, logs deliveryId, and never throws', async () => {
+      mockPushNotificationService.sendData.mockRejectedValueOnce(new Error('FCM timeout'))
+      const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined)
+
+      await expect(service.sendJobFinishedByDispatch('courier-1', finishedMessage)).resolves.toBeUndefined()
+
+      const logged = errorSpy.mock.calls.map((c) => String(c[0])).join('\n')
+      expect(logged).toContain('del-push-0055-xyz')
+      expect(logged).toContain('FCM timeout')
+    })
+
+    test('dead tokens returned by sendData are pruned', async () => {
+      mockPushNotificationService.sendData.mockResolvedValueOnce({
+        deadTokens: ['token-device-b'],
+        failureCodes: [],
+      })
+
+      await service.sendJobFinishedByDispatch('courier-1', finishedMessage)
+
+      expect(mockCourierDeviceRepository.deleteByTokens).toHaveBeenCalledWith(['token-device-b'])
     })
   })
 })

@@ -20,6 +20,11 @@ import {
   CantUpdateDeliveryStatusError,
   DeliveryNotFoundException,
   ErrorCode,
+  FINISH_ALREADY_MOVED_MESSAGE,
+  FINISH_NO_RIDER_MESSAGE,
+  FINISH_NOT_AFTER_PICKUP_MESSAGE,
+  FINISH_TIME_OUT_OF_RANGE_MESSAGE,
+  FinishAlreadyMovedException,
   NotFoundException,
   OFFER_HAS_ENDED_MESSAGE,
 } from '../errors'
@@ -64,6 +69,31 @@ class TestFilterController {
   @Get('admin-rejected-refused')
   throwAdminRejectedRefused() {
     throw new BadRequestException(ADMIN_REJECTED_REFUSED_MESSAGE)
+  }
+
+  @Get('finish-not-after-pickup')
+  throwFinishNotAfterPickup() {
+    throw new ConflictException(FINISH_NOT_AFTER_PICKUP_MESSAGE)
+  }
+
+  @Get('finish-no-rider')
+  throwFinishNoRider() {
+    throw new ConflictException(FINISH_NO_RIDER_MESSAGE)
+  }
+
+  @Get('finish-time-out-of-range')
+  throwFinishTimeOutOfRange() {
+    throw new BadRequestException(FINISH_TIME_OUT_OF_RANGE_MESSAGE)
+  }
+
+  @Get('finish-already-moved-offline-true')
+  throwFinishAlreadyMovedOfflineTrue() {
+    throw new FinishAlreadyMovedException(true)
+  }
+
+  @Get('finish-already-moved-offline-false')
+  throwFinishAlreadyMovedOfflineFalse() {
+    throw new FinishAlreadyMovedException(false)
   }
 }
 
@@ -315,6 +345,55 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         })
       })
 
+      it('answers FINISH_NOT_AFTER_PICKUP, FINISH_NO_RIDER and FINISH_TIME_OUT_OF_RANGE codes (Spec 0055, AC-5, AC-6)', () => {
+        filter.catch(new ConflictException(FINISH_NOT_AFTER_PICKUP_MESSAGE), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          statusCode: 409,
+          error: 'Conflict',
+          message: FINISH_NOT_AFTER_PICKUP_MESSAGE,
+          code: 'FINISH_NOT_AFTER_PICKUP',
+        })
+
+        filter.catch(new ConflictException(FINISH_NO_RIDER_MESSAGE), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          statusCode: 409,
+          error: 'Conflict',
+          message: FINISH_NO_RIDER_MESSAGE,
+          code: 'FINISH_NO_RIDER',
+        })
+
+        filter.catch(new BadRequestException(FINISH_TIME_OUT_OF_RANGE_MESSAGE), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(400)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: FINISH_TIME_OUT_OF_RANGE_MESSAGE,
+          code: 'FINISH_TIME_OUT_OF_RANGE',
+        })
+      })
+
+      it('answers HTTP 409 FINISH_ALREADY_MOVED and preserves riderSetOffline in body (Spec 0055, AC-7)', () => {
+        filter.catch(new FinishAlreadyMovedException(true), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          statusCode: 409,
+          code: 'FINISH_ALREADY_MOVED',
+          message: FINISH_ALREADY_MOVED_MESSAGE,
+          riderSetOffline: true,
+        })
+
+        filter.catch(new FinishAlreadyMovedException(false), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          statusCode: 409,
+          code: 'FINISH_ALREADY_MOVED',
+          message: FINISH_ALREADY_MOVED_MESSAGE,
+          riderSetOffline: false,
+        })
+      })
+
       it('preserves code and params when Nest HttpException was thrown with refusalBody', () => {
         const body = refusalBody(HttpStatus.CONFLICT, {
           code: 'LEAVE_TOO_SOON',
@@ -442,6 +521,53 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         error: 'Bad Request',
         message: ADMIN_REJECTED_REFUSED_MESSAGE,
         code: 'ADMIN_REJECTED_REFUSED',
+      })
+    })
+
+    it('answers HTTP 409/400 with FINISH_* codes and keeps riderSetOffline through global filter (Spec 0055, AC-5, AC-6, AC-7)', async () => {
+      const notAfterPickup = await request(app.getHttpServer()).get('/test-errors/finish-not-after-pickup')
+      expect(notAfterPickup.status).toBe(409)
+      expect(notAfterPickup.body).toEqual({
+        statusCode: 409,
+        error: 'Conflict',
+        message: FINISH_NOT_AFTER_PICKUP_MESSAGE,
+        code: 'FINISH_NOT_AFTER_PICKUP',
+      })
+
+      const noRider = await request(app.getHttpServer()).get('/test-errors/finish-no-rider')
+      expect(noRider.status).toBe(409)
+      expect(noRider.body).toEqual({
+        statusCode: 409,
+        error: 'Conflict',
+        message: FINISH_NO_RIDER_MESSAGE,
+        code: 'FINISH_NO_RIDER',
+      })
+
+      const timeOutOfRange = await request(app.getHttpServer()).get('/test-errors/finish-time-out-of-range')
+      expect(timeOutOfRange.status).toBe(400)
+      expect(timeOutOfRange.body).toEqual({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: FINISH_TIME_OUT_OF_RANGE_MESSAGE,
+        code: 'FINISH_TIME_OUT_OF_RANGE',
+      })
+
+      const movedTrue = await request(app.getHttpServer()).get('/test-errors/finish-already-moved-offline-true')
+      expect(movedTrue.status).toBe(409)
+      expect(movedTrue.body).toEqual({
+        statusCode: 409,
+        code: 'FINISH_ALREADY_MOVED',
+        message: FINISH_ALREADY_MOVED_MESSAGE,
+        riderSetOffline: true,
+      })
+
+      const movedFalse = await request(app.getHttpServer()).get('/test-errors/finish-already-moved-offline-false')
+      expect(movedFalse.status).toBe(409)
+      expect(movedFalse.body).toEqual({
+        statusCode: 409,
+        code: 'FINISH_ALREADY_MOVED',
+        message: FINISH_ALREADY_MOVED_MESSAGE,
+        riderSetOffline: false,
       })
     })
   })

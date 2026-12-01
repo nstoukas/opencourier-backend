@@ -12,7 +12,13 @@ import {
   EnumReviewOutcome,
   EnumReviewTopic,
 } from '@prisma/types'
-import { ADMIN_REJECTED_REFUSED_MESSAGE } from 'src/errors'
+import {
+  ADMIN_REJECTED_REFUSED_MESSAGE,
+  FINISH_ALREADY_MOVED_MESSAGE,
+  FINISH_NO_RIDER_MESSAGE,
+  FINISH_NOT_AFTER_PICKUP_MESSAGE,
+  FINISH_TIME_OUT_OF_RANGE_MESSAGE,
+} from 'src/errors'
 import { el } from './el'
 import { en } from './en'
 import { codeForSentence, ERROR_SENTENCE_CODES } from './error-sentences'
@@ -331,5 +337,42 @@ describe('Server translations (spec 0054, AC-8)', () => {
     // Greek copy in el.ts must exist and be non-empty.
     expect(typeof el.server.error.ADMIN_REJECTED_REFUSED).toBe('string')
     expect(el.server.error.ADMIN_REJECTED_REFUSED.trim().length).toBeGreaterThan(0)
+  })
+
+  // Spec 0055 (row 182, AC-2, AC-5, AC-6, AC-7): event templates and FINISH_* error sentences
+  test('DROPPED_OFF_BY_ADMIN and ADMIN_FINISH_TOO_LATE render in English and Greek with exact spec wording (Spec 0055, AC-2, AC-7)', () => {
+    expect(EVENT_MESSAGE_CODES.DROPPED_OFF_BY_ADMIN).toEqual(['admin', 'note'])
+    expect(EVENT_MESSAGE_CODES.ADMIN_FINISH_TOO_LATE).toEqual(['admin'])
+
+    expect(renderEventMessage('en', 'DROPPED_OFF_BY_ADMIN', { admin: 'Nikos', note: 'Phone died' })).toBe(
+      'Nikos marked it delivered for the rider: Phone died'
+    )
+    expect(renderEventMessage('el', 'DROPPED_OFF_BY_ADMIN', { admin: 'Nikos', note: 'Phone died' })).toBe(
+      'Nikos το σημείωσε παραδομένο για τον διανομέα: Phone died'
+    )
+
+    expect(renderEventMessage('en', 'ADMIN_FINISH_TOO_LATE', { admin: 'Nikos' })).toBe(
+      "Nikos's finish arrived after the delivery changed."
+    )
+    expect(renderEventMessage('el', 'ADMIN_FINISH_TOO_LATE', { admin: 'Nikos' })).toBe(
+      'Η ολοκλήρωση από Nikos έφτασε αφού η παραγγελία είχε αλλάξει.'
+    )
+  })
+
+  test('FINISH_* error sentences map to their codes and exist in en and el (Spec 0055, AC-5, AC-6, AC-7)', () => {
+    const cases = [
+      [FINISH_NOT_AFTER_PICKUP_MESSAGE, 'FINISH_NOT_AFTER_PICKUP'],
+      [FINISH_NO_RIDER_MESSAGE, 'FINISH_NO_RIDER'],
+      [FINISH_TIME_OUT_OF_RANGE_MESSAGE, 'FINISH_TIME_OUT_OF_RANGE'],
+      [FINISH_ALREADY_MOVED_MESSAGE, 'FINISH_ALREADY_MOVED'],
+    ] as const
+
+    for (const [sentence, code] of cases) {
+      expect(ERROR_SENTENCE_CODES).toContainEqual([sentence, code])
+      expect(codeForSentence(sentence)).toBe(code)
+      expect(en.server.error[code]).toBe(sentence)
+      expect(typeof el.server.error[code]).toBe('string')
+      expect(el.server.error[code].trim().length).toBeGreaterThan(0)
+    }
   })
 })

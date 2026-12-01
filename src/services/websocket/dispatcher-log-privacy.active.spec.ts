@@ -223,6 +223,23 @@ describe('Websocket dispatchers log no contact details (row 95)', () => {
       expect(logs).toContain('msg-chat-1')
       expect(logs).toContain('th-chat-1')
     })
+
+    test('sendJobFinishedByDispatch emits JOB_FINISHED_BY_DISPATCH on courier channel and logs delivery id only (Spec 0055, AC-10)', async () => {
+      const msg = {
+        deliveryId: 'del-fin-0055-1234',
+        shortId: 'del-fin-',
+        finishedAt: '2026-12-01T18:20:00.000Z',
+        setOffline: true,
+      }
+
+      await dispatcher.sendJobFinishedByDispatch(USER_ID, msg)
+
+      expect(riderSocket.emit).toHaveBeenCalledTimes(1)
+      expect(riderSocket.emit).toHaveBeenCalledWith(NotificationEventType.JOB_FINISHED_BY_DISPATCH, msg)
+      const logs = allLogs()
+      expect(logs).toContain('del-fin-0055-1234')
+      expect(logs).not.toContain('2026-12-01T18:20:00.000Z')
+    })
   })
 
   describe('AblyDispatcher', () => {
@@ -295,6 +312,24 @@ describe('Websocket dispatchers log no contact details (row 95)', () => {
       const logs = allLogs()
       expect(logs).not.toContain(SECRET_BODY)
       expect(logs).toContain('msg-ably-1')
+    })
+
+    test('sendJobFinishedByDispatch publishes JOB_FINISHED_BY_DISPATCH on courier channel and logs delivery id only (Spec 0055, AC-10)', async () => {
+      const msg = {
+        deliveryId: 'del-fin-0055-ably',
+        shortId: 'del-fin-',
+        finishedAt: '2026-12-01T18:20:00.000Z',
+        setOffline: false,
+      }
+
+      await dispatcher.sendJobFinishedByDispatch(USER_ID, msg)
+
+      expect(getChannel).toHaveBeenCalledWith(CHANNEL)
+      expect(publish).toHaveBeenCalledTimes(1)
+      expect(publish).toHaveBeenCalledWith(NotificationEventType.JOB_FINISHED_BY_DISPATCH, msg)
+      const logs = allLogs()
+      expect(logs).toContain('del-fin-0055-ably')
+      expect(logs).not.toContain('2026-12-01T18:20:00.000Z')
     })
   })
 })

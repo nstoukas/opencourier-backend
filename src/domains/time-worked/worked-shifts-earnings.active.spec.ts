@@ -14,6 +14,7 @@ import {
   pairJobs,
   pickupWaitSecondsOf,
 } from './worked-shifts'
+import { summarisePeriod } from './period-figures'
 
 describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisions 75.23, 75.31, 75.33)', () => {
   const courierId = 'courier-test-1'
@@ -1001,6 +1002,176 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
       const noShiftJob = result.jobsInNoShift[0]!
       const comp4 = noShiftJob.compensations.find((c) => c.id === 'comp-noshift')!
       expect(comp4.addedLater).toBe(false)
+    })
+  })
+
+  describe('Spec 0055 (AC-3): pay parity between admin-finished and rider-finished deliveries', () => {
+    test('buildWorkedShifts and summarisePeriod give identical pay (totalCompensation + tips on accept day), droppedOff true and job duration for an admin finish from PICKED_UP as for a rider finish', () => {
+      // Both deliveries are accepted at 21:45 UTC on 2026-12-01 (23:45 Athens time, 2026-12-01)
+      // and delivered at 22:15 UTC (00:15 Athens time, 2026-12-02) to verify money stays on the accept day.
+      // Admin recorded the finish 2 hours later (createdAt = 00:15 UTC), with deliveredAt (occurredAt) = 22:15 UTC.
+      const acceptAt = makeDate('2026-12-01T21:45:00.000Z')
+      const pickupAt = makeDate('2026-12-01T21:55:00.000Z')
+      const deliveredAt = makeDate('2026-12-01T22:15:00.000Z')
+      const adminRecordedAt = makeDate('2026-12-02T00:15:00.000Z')
+
+      const sharedStatusChanges = [
+        {
+          id: 'sc-1',
+          fromStatus: EnumCourierStatus.OFFLINE,
+          toStatus: EnumCourierStatus.ONLINE,
+          cause: EnumCourierStatusChangeCause.RIDER,
+          adminUserId: null,
+          createdAt: makeDate('2026-12-01T21:30:00.000Z'),
+        },
+        {
+          id: 'sc-2',
+          fromStatus: EnumCourierStatus.ONLINE,
+          toStatus: EnumCourierStatus.OFFLINE,
+          cause: EnumCourierStatusChangeCause.ADMIN,
+          adminUserId: 'admin-1',
+          createdAt: makeDate('2026-12-01T22:30:00.000Z'),
+        },
+      ]
+
+      const makeInput = (
+        deliveryId: string,
+        dropOffEvent: { oldStatus: EnumDeliveryStatus; occurredAt: Date; createdAt: Date },
+        extraEvents: Array<{
+          id: string
+          deliveryId: string
+          type: EnumDeliveryEventType
+          oldStatus: EnumDeliveryStatus
+          courierId: string | null
+          occurredAt: Date
+          createdAt: Date
+        }> = []
+      ): WorkedShiftsInput => ({
+        courierId,
+        windowStart: makeDate('2026-12-01T20:00:00.000Z'),
+        windowEnd: makeDate('2026-12-02T02:00:00.000Z'),
+        rangeStart: makeDate('2026-11-30T22:00:00.000Z'),
+        rangeEnd: makeDate('2026-12-02T22:00:00.000Z'),
+        statusAtWindowStart: EnumCourierStatus.OFFLINE,
+        statusChanges: sharedStatusChanges,
+        events: [
+          {
+            id: 'ev-accept',
+            deliveryId,
+            type: EnumDeliveryEventType.ACCEPTED,
+            oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+            courierId,
+            occurredAt: acceptAt,
+            createdAt: acceptAt,
+          },
+          {
+            id: 'ev-pickup',
+            deliveryId,
+            type: EnumDeliveryEventType.PICKED_UP,
+            oldStatus: EnumDeliveryStatus.DISPATCHED,
+            courierId,
+            occurredAt: pickupAt,
+            createdAt: pickupAt,
+          },
+          ...extraEvents,
+          {
+            id: 'ev-dropoff',
+            deliveryId,
+            type: EnumDeliveryEventType.DROPPED_OFF,
+            oldStatus: dropOffEvent.oldStatus,
+            courierId: null,
+            occurredAt: dropOffEvent.occurredAt,
+            createdAt: dropOffEvent.createdAt,
+          },
+        ],
+        deliveries: [
+          {
+            id: deliveryId,
+            status: EnumDeliveryStatus.DROPPED_OFF,
+            courierId,
+            totalCompensation: 650,
+            tips: 150,
+            pickupName: 'Volos Grill',
+            paidKm: 2.4,
+          },
+        ],
+        // No CourierCompensation row is written for an admin finish (AC-3).
+        compensations: [],
+        deliveriesWithAnyJob: new Set([deliveryId]),
+        now: makeDate('2026-12-02T02:00:00.000Z'),
+        recordedFrom: makeDate('2026-01-01T00:00:00.000Z'),
+        shiftBreakMinutes: 30,
+        currencyCode,
+        timezone,
+      })
+
+      // Rider path: arrived at drop off, then swiped delivered at deliveredAt
+      const riderResult = buildWorkedShifts(
+        makeInput(
+          'del-rider-finish',
+          {
+            oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+            occurredAt: deliveredAt,
+            createdAt: deliveredAt,
+          },
+          [
+            {
+              id: 'ev-arrived-dropoff',
+              deliveryId: 'del-rider-finish',
+              type: EnumDeliveryEventType.ARRIVED_AT_DROPOFF_LOCATION,
+              oldStatus: EnumDeliveryStatus.PICKED_UP,
+              courierId: null,
+              occurredAt: makeDate('2026-12-01T22:13:00.000Z'),
+              createdAt: makeDate('2026-12-01T22:13:00.000Z'),
+            },
+          ]
+        )
+      )
+
+      // Admin path: straight from PICKED_UP to DROPPED_OFF, recorded 2 hours later with occurredAt = deliveredAt
+      const adminResult = buildWorkedShifts(
+        makeInput('del-admin-finish', {
+          oldStatus: EnumDeliveryStatus.PICKED_UP,
+          occurredAt: deliveredAt,
+          createdAt: adminRecordedAt,
+        })
+      )
+
+      const riderJobs = [...riderResult.shifts.flatMap((s) => s.jobs), ...riderResult.jobsInNoShift]
+      const adminJobs = [...adminResult.shifts.flatMap((s) => s.jobs), ...adminResult.jobsInNoShift]
+      expect(riderJobs).toHaveLength(1)
+      expect(adminJobs).toHaveLength(1)
+
+      // Both jobs are marked droppedOff with the exact same money (650 + 150 = 800) and end time (deliveredAt, not adminRecordedAt)
+      expect(adminJobs[0]!.droppedOff).toBe(true)
+      expect(adminJobs[0]!.droppedOff).toBe(riderJobs[0]!.droppedOff)
+      expect(adminJobs[0]!.deliveryMoneyCents).toBe(800)
+      expect(adminJobs[0]!.deliveryMoneyCents).toBe(riderJobs[0]!.deliveryMoneyCents)
+      expect(adminJobs[0]!.endedAt).toEqual(deliveredAt)
+      expect(adminJobs[0]!.endedAt).toEqual(riderJobs[0]!.endedAt)
+      expect(adminJobs[0]!.compensations).toEqual([])
+
+      // Money counts on the accept day in Athens time (2026-12-01), while job time splits across Athens midnight
+      // (15 min on Dec 1 + 15 min on Dec 2 = 30 min total, not stretched to 00:15 UTC when admin recorded it)
+      const riderAcceptDay = riderResult.days.find((d) => d.date === '2026-12-01')!
+      const adminAcceptDay = adminResult.days.find((d) => d.date === '2026-12-01')!
+      const riderNextDay = riderResult.days.find((d) => d.date === '2026-12-02')!
+      const adminNextDay = adminResult.days.find((d) => d.date === '2026-12-02')!
+      expect(adminAcceptDay.moneyCents).toBe(800)
+      expect(adminAcceptDay.moneyCents).toBe(riderAcceptDay.moneyCents)
+      expect(adminNextDay.moneyCents).toBe(0)
+      expect(adminAcceptDay.jobSeconds).toBe(900)
+      expect(adminAcceptDay.jobSeconds).toBe(riderAcceptDay.jobSeconds)
+      expect(adminNextDay.jobSeconds).toBe(900)
+      expect(adminNextDay.jobSeconds).toBe(riderNextDay.jobSeconds)
+
+      // summarisePeriod gives the exact same summary figures (1800s total job time, 800c money, 1 drop off)
+      const riderSummary = summarisePeriod(riderJobs, riderResult.days)
+      const adminSummary = summarisePeriod(adminJobs, adminResult.days)
+      expect(adminSummary).toEqual(riderSummary)
+      expect(adminSummary.moneyCents).toBe(800)
+      expect(adminSummary.jobSeconds).toBe(1800)
+      expect(adminSummary.dropOffCount).toBe(1)
     })
   })
 })
