@@ -63,6 +63,9 @@ export const STATE_MACHINE: Record<
   [EnumDeliveryStatus.PICKED_UP]: {
     on: {
       [EnumDeliveryEventType.ON_THE_WAY]: EnumDeliveryStatus.ON_THE_WAY,
+      // Spec 0055: an admin finishes a picked up delivery for a rider whose phone died (the finish-for-rider route
+      // only; the rider's app always records an arrival first). A core change, in memory.md's ledger.
+      [EnumDeliveryEventType.DROPPED_OFF]: EnumDeliveryStatus.DROPPED_OFF,
       [EnumDeliveryEventType.CANCELED]: EnumDeliveryStatus.CANCELED,
       [EnumDeliveryEventType.FAILED]: EnumDeliveryStatus.FAILED,
       [EnumDeliveryEventType.ARRIVED_AT_DROPOFF_LOCATION]: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,

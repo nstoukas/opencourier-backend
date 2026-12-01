@@ -6,7 +6,7 @@ import { DeliveryCourierDto } from 'src/rest-api/delivery/courier/dtos/delivery.
 import {
   EnumDeliveryStatus,
   NotificationEventType,
-  JobEditedMessage, JobReadyUpdatedMessage, OfferEndedMessage, RemovalRequestDecidedMessage, SplitRequestDecidedMessage,
+  JobEditedMessage, JobFinishedByDispatchMessage, JobReadyUpdatedMessage, OfferEndedMessage, RemovalRequestDecidedMessage, SplitRequestDecidedMessage,
   ChatMessageToCourier, ChatReadByDispatchMessage,
   courierNotificationChannel,
 } from 'src/shared-types/index'
@@ -69,6 +69,16 @@ export class AblyDispatcher extends WebsocketDispatcher {
   async sendJobEdited(userId: string, message: JobEditedMessage) {
     this.logger.log(`emitting ${NotificationEventType.JOB_EDITED} for delivery ${message.deliveryId}`)
     await this.publishMessage(courierNotificationChannel(userId), NotificationEventType.JOB_EDITED, message)
+  }
+
+  // Spec 0055. Logged by delivery id only.
+  async sendJobFinishedByDispatch(userId: string, message: JobFinishedByDispatchMessage) {
+    this.logger.log(`emitting ${NotificationEventType.JOB_FINISHED_BY_DISPATCH} for delivery ${message.deliveryId}`)
+    await this.publishMessage(
+      courierNotificationChannel(userId),
+      NotificationEventType.JOB_FINISHED_BY_DISPATCH,
+      message
+    )
   }
 
   // Spec 0047: logged by delivery id only; the admin's sentence is never logged.

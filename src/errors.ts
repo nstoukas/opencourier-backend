@@ -382,6 +382,21 @@ export class SavedCustomerPhoneClashException extends common.ConflictException {
 // anything is recorded; an admin moves an offer with the hand offer instead.
 export const ADMIN_REJECTED_REFUSED_MESSAGE = "Declining is the rider's answer to an offer. To move it, hand it to another rider."
 
+// Spec 0055: the refusals of an admin's finish for the rider (POST admin/v1/deliveries/:id/finish-for-rider).
+export const FINISH_NOT_AFTER_PICKUP_MESSAGE = 'Only a picked up delivery can be marked delivered for the rider.'
+export const FINISH_NO_RIDER_MESSAGE = 'This delivery has no rider to finish it for.'
+export const FINISH_TIME_OUT_OF_RANGE_MESSAGE =
+  "The delivery time must be after the rider's last step and not in the future."
+export const FINISH_ALREADY_MOVED_MESSAGE = 'This delivery has already moved on.'
+
+// Spec 0055 (AC-7): the finish lost its race (the rider's own drop off, a cancel or another admin landed first).
+// `riderSetOffline` says the rider was already set Offline by this request, so the admin page can say so.
+export class FinishAlreadyMovedException extends common.ConflictException {
+  constructor(riderSetOffline: boolean) {
+    super({ code: 'FINISH_ALREADY_MOVED', message: FINISH_ALREADY_MOVED_MESSAGE, statusCode: 409, riderSetOffline })
+  }
+}
+
 // Spec 0043 (AC-3): a restaurant's size change after a rider was offered or took the order.
 export const BOX_SIZE_LOCKED_MESSAGE = 'The size cannot change any more: a rider has already been offered this order.'
 

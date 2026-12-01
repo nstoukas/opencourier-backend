@@ -21,6 +21,8 @@ export enum NotificationEventType {
   JOB_READY_UPDATED = 'JOB_READY_UPDATED',
   // Row 164: the restaurant changed the notes or the times of a job this rider holds.
   JOB_EDITED = 'JOB_EDITED',
+  // Spec 0055: dispatch marked a job this rider held delivered for them (their phone had died).
+  JOB_FINISHED_BY_DISPATCH = 'JOB_FINISHED_BY_DISPATCH',
   // A rider's removal request was answered (spec 0035): the app refetches and shows the outcome.
   REMOVAL_REQUEST_DECIDED = 'REMOVAL_REQUEST_DECIDED',
   // Spec 0047: dispatch confirmed or refused this rider's split request.
@@ -67,6 +69,17 @@ export interface JobEditedMessage {
   changed: JobEditedField[]
   // When the server sent it (ISO time). The same edit arrives twice (live and by push); the phone shows it once.
   editedAt: string
+}
+
+// Spec 0055 (AC-10): what the rider is told when dispatch finished their job for them. Ids and times only: no reason,
+// no customer detail, no money. `shortId` is the first 8 characters of the id, as the job screens show it.
+export interface JobFinishedByDispatchMessage {
+  deliveryId: string
+  shortId: string
+  // When dispatch says it was delivered (ISO time). The live copy and the push are shown once.
+  finishedAt: string
+  // Whether dispatch also set the rider Offline, so the notice can say so.
+  setOffline: boolean
 }
 
 // Spec 0023 (AC-6): what a rider holding a job is told when its readiness changes. Ids, the

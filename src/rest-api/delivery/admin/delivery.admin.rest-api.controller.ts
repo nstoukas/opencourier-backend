@@ -21,6 +21,7 @@ import { CurrentUser } from 'src/decorators/currentUser.decorator'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
 import { DeliveryIssueDomainService } from 'src/domains/delivery-issue/delivery-issue.domain.service'
 import { DeliverySubmitEventAdminInput } from './queries/delivery-submit-event.admin.input'
+import { DeliveryFinishForRiderAdminInput } from './queries/delivery-finish-for-rider.admin.input'
 import { DeliveryReassignAdminInput } from './queries/delivery-reassign.admin.input'
 
 @swagger.ApiBearerAuth()
@@ -197,6 +198,30 @@ export class DeliveryAdminRestApiController {
     @CurrentUser() admin: UserEntity
   ): Promise<DeliveryAdminDto> {
     const result = await this.deliveryDomainService.submitDeliveryEvent(data, undefined, admin)
+    return new DeliveryAdminDto(result)
+  }
+
+  // Spec 0055: an admin marks a picked up delivery delivered for a rider whose phone died.
+  @common.Post(':id/finish-for-rider')
+  @swagger.ApiBody({ type: DeliveryFinishForRiderAdminInput })
+  @swagger.ApiOkResponse({ type: DeliveryAdminDto })
+  @swagger.ApiBadRequestResponse({ type: errors.BadRequestException })
+  @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiConflictResponse({
+    description: 'FINISH_NOT_AFTER_PICKUP, FINISH_NO_RIDER or FINISH_ALREADY_MOVED (with riderSetOffline)',
+  })
+  @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
+  @Roles(EnumUserRole.ADMIN)
+  async finishForRider(
+    @common.Param('id') id: string,
+    @common.Body() data: DeliveryFinishForRiderAdminInput,
+    @CurrentUser() admin: UserEntity
+  ): Promise<DeliveryAdminDto> {
+    const result = await this.deliveryDomainService.finishForRider(
+      id,
+      { reason: data.reason, deliveredAt: new Date(data.deliveredAt), setRiderOffline: data.setRiderOffline },
+      admin
+    )
     return new DeliveryAdminDto(result)
   }
 

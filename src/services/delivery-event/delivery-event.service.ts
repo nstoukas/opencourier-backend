@@ -29,6 +29,7 @@ import { SplitRequestRepository } from 'src/persistence/repositories/split-reque
 import type {
   JobEditedField,
   JobEditedMessage,
+  JobFinishedByDispatchMessage,
   JobReadyUpdatedMessage,
   RemovalRequestDecidedMessage,
   SplitRequestDecidedMessage,
@@ -218,6 +219,14 @@ type OfferStepResult = 'OFFERED' | 'NO_COURIER' | 'NOT_WAITING' | 'STOPPED' | 'N
 // `note`: what the OFFERED record says about the timing, as parts of its message (spec 0054).
 type OfferTiming = { dueInMs: number; note: EventPart[] }
 
+// Spec 0055 (AC-7): the failed row of an admin's finish for the rider that arrived after the delivery moved on, worded
+// with the admin's name (from the finish's own message values), or null for any other event.
+function adminFinishTooLateText(deliveryEvent: DeliveryEvent): EventText | null {
+  if (deliveryEvent.actor !== EnumEventActor.ADMIN || deliveryEvent.messageCode !== 'DROPPED_OFF_BY_ADMIN') return null
+  const params = (deliveryEvent.messageParams ?? {}) as Record<string, unknown>
+  return eventText('ADMIN_FINISH_TOO_LATE', { admin: typeof params.admin === 'string' ? params.admin : '' })
+}
+
 @Injectable()
 export class DeliveryEventService {
   private readonly logger = new Logger(DeliveryEventService.name)
@@ -345,7 +354,10 @@ export class DeliveryEventService {
           await this.saveDeliveryEvent(deliveryEvent, {
             transitionSuccessful: false,
             oldStatus: currentStatus,
-            text: eventText('TAP_TOO_LATE', { fromStatus: currentStatus, eventType: deliveryEvent.type }),
+            // Spec 0055 (AC-7): an admin's finish for the rider is worded as the admin's, never as the rider's step.
+            text:
+              adminFinishTooLateText(deliveryEvent) ??
+              eventText('TAP_TOO_LATE', { fromStatus: currentStatus, eventType: deliveryEvent.type }),
           })
         }
         return
@@ -634,7 +646,10 @@ export class DeliveryEventService {
         // The error's own sentence, a developer's English kept untranslated as a note. Row 143: never a Prisma
         // error's message, which can repeat the call's data (a name, a phone) into the audit record riders and
         // admins read; that one is noted by its name and code only (errorNoteForRecord).
-        text: eventText('TRANSITION_FAILED', { note: errorNoteForRecord(error) }),
+        // Spec 0055 (AC-7): an admin's finish that lost its race at the write is worded as the admin's.
+        text:
+          (error instanceof CantUpdateDeliveryStatusError ? adminFinishTooLateText(deliveryEvent) : null) ??
+          eventText('TRANSITION_FAILED', { note: errorNoteForRecord(error) }),
       })
     }
   }
@@ -3455,6 +3470,67 @@ export class DeliveryEventService {
       )
     }
     this.offerPushService.jobReadyUpdated(delivery.courierId, message)
+  }
+
+  // Spec 0055 (AC-5): when the delivery's newest successful job step happened, the earliest time an admin may say it
+  // was delivered (the floor a rider's queued taps use too).
+  async latestJobStepOccurredAt(deliveryId: string): Promise<Date | null> {
+    return this.deliveryEventRepository.findLatestJobStepOccurredAt(deliveryId)
+  }
+
+  // Spec 0055 (Value sourcing, "whether the finish landed"): processDeliveryEvent answers nothing, so an admin's
+  // finish counts as landed only when the delivery reads DROPPED_OFF and its newest successful DROPPED_OFF is this
+  // one: actor ADMIN, code DROPPED_OFF_BY_ADMIN, the same time and the same admin and reason.
+  async adminFinishLanded(
+    deliveryId: string,
+    deliveredAt: Date,
+    params: { admin: string; note: string }
+  ): Promise<boolean> {
+    const delivery = await this.deliveryRepository.findById(deliveryId)
+    if (delivery?.status !== EnumDeliveryStatus.DROPPED_OFF) return false
+    const events = await this.deliveryEventRepository.findManyByDeliveryId(deliveryId)
+    const dropOffs = events
+      .filter((event) => event.type === EnumDeliveryEventType.DROPPED_OFF && event.transitionSuccessful)
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+    const newest = dropOffs[0]
+    if (!newest) return false
+    // `messageParams` is stored as JSON, so read it as a plain record of values.
+    const stored = (newest.messageParams ?? {}) as Record<string, unknown>
+    return (
+      newest.actor === EnumEventActor.ADMIN &&
+      newest.messageCode === 'DROPPED_OFF_BY_ADMIN' &&
+      newest.occurredAt.getTime() === deliveredAt.getTime() &&
+      stored.admin === params.admin &&
+      stored.note === params.note
+    )
+  }
+
+  // Spec 0055 (AC-10): tells the rider who held the job that dispatch marked it delivered for them, over the live
+  // connection and by push. Never throws: the finish already happened. The DELIVERY_STATUS_UPDATED the drop off sent
+  // is what refetches the rider's jobs; this one only words the notice.
+  async notifyJobFinishedByDispatch(
+    deliveryId: string,
+    courierId: string,
+    finishedAt: Date,
+    setOffline: boolean
+  ): Promise<void> {
+    const message: JobFinishedByDispatchMessage = {
+      deliveryId,
+      shortId: deliveryId.slice(0, 8),
+      finishedAt: finishedAt.toISOString(),
+      setOffline,
+    }
+    try {
+      const courier = await this.courierRepository.findById(courierId)
+      if (courier?.userId) {
+        await this.websocketDispatcher.sendJobFinishedByDispatch(courier.userId, message)
+      }
+    } catch (error) {
+      this.logger.error(
+        `Could not tell the rider of delivery ${deliveryId} that dispatch finished it: ${errorSummaryForLog(error)}`
+      )
+    }
+    this.offerPushService.jobFinishedByDispatch(courierId, message)
   }
 
   // Row 164: tells the rider holding this job that its restaurant changed the notes or the times, over the live

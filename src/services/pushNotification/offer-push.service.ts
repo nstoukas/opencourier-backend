@@ -6,6 +6,7 @@ import { CourierDeviceRepository } from 'src/persistence/repositories/courier-de
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import {
   JobEditedMessage,
+  JobFinishedByDispatchMessage,
   JobReadyUpdatedMessage,
   NotificationEventType,
   OfferEndedMessage,
@@ -152,6 +153,34 @@ export class OfferPushService {
       await this.handleSendResult(message.deliveryId, NotificationEventType.JOB_EDITED, result)
     } catch (error) {
       this.logger.error(`Job edited push for delivery ${message.deliveryId} failed: ${errorSummaryForLog(error)}`)
+    }
+  }
+
+  // Spec 0055 (AC-10): dispatch marked this rider's job delivered for them. The live message's fields as strings
+  // (`setOffline` as "true" or "false"), so a locked phone can word its notice. Fire and forget, never throws.
+  jobFinishedByDispatch(courierId: string, message: JobFinishedByDispatchMessage): void {
+    if (!this.pushNotificationService.isEnabled()) return
+    void this.sendJobFinishedByDispatch(courierId, message).catch((error) =>
+      this.logger.error(`Job finished push for delivery ${message.deliveryId} failed: ${errorSummaryForLog(error)}`)
+    )
+  }
+
+  async sendJobFinishedByDispatch(courierId: string, message: JobFinishedByDispatchMessage): Promise<void> {
+    if (!this.pushNotificationService.isEnabled()) return
+    try {
+      const tokens = await this.courierDeviceRepository.findTokensForCourier(courierId)
+      if (tokens.length === 0) return
+      const data: Record<string, string> = {
+        type: NotificationEventType.JOB_FINISHED_BY_DISPATCH,
+        deliveryId: message.deliveryId,
+        shortId: message.shortId,
+        finishedAt: message.finishedAt,
+        setOffline: message.setOffline ? 'true' : 'false',
+      }
+      const result = await this.pushNotificationService.sendData(tokens, data, PUSH_DEFAULT_TTL_SECONDS)
+      await this.handleSendResult(message.deliveryId, NotificationEventType.JOB_FINISHED_BY_DISPATCH, result)
+    } catch (error) {
+      this.logger.error(`Job finished push for delivery ${message.deliveryId} failed: ${errorSummaryForLog(error)}`)
     }
   }
 

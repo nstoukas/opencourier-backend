@@ -64,6 +64,8 @@ export const en = {
       TAP_TOO_LATE:
         "No transition from {{fromStatus}} via {{eventType}}; the rider's step arrived after the delivery changed",
       TRANSITION_FAILED: '{{note}}',
+      DROPPED_OFF_BY_ADMIN: '{{admin}} marked it delivered for the rider: {{note}}',
+      ADMIN_FINISH_TOO_LATE: "{{admin}}'s finish arrived after the delivery changed.",
 
       HANDED_BACK: 'Handed back within the free window',
       HAND_BACK_REFUSED: 'Hand back refused: the order changed first',
@@ -246,6 +248,10 @@ export const en = {
       USUAL_PREP_MINUTES: 'The usual prep time is a whole number of minutes from 0 to 90.',
       STACK_CHANGED:
         'One order of this pair changed before your answer arrived, so nothing was accepted. Check your offers again.',
+      FINISH_NOT_AFTER_PICKUP: 'Only a picked up delivery can be marked delivered for the rider.',
+      FINISH_NO_RIDER: 'This delivery has no rider to finish it for.',
+      FINISH_TIME_OUT_OF_RANGE: "The delivery time must be after the rider's last step and not in the future.",
+      FINISH_ALREADY_MOVED: 'This delivery has already moved on.',
       ADMIN_REJECTED_REFUSED: "Declining is the rider's answer to an offer. To move it, hand it to another rider.",
       THIRD_DELIVERY_REFUSED:
         'This rider already holds two orders. A third is never allowed; move one of theirs first.',

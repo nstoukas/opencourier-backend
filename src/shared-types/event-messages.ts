@@ -73,6 +73,10 @@ export const EVENT_MESSAGE_CODES = {
   MARKED_DELIVERED: ['deliveryId', 'courierId'],
   TAP_TOO_LATE: ['fromStatus', 'eventType'],
   TRANSITION_FAILED: ['note'],
+  // Spec 0055: an admin marked it delivered for the rider; `note` is the admin's reason, never translated.
+  DROPPED_OFF_BY_ADMIN: ['admin', 'note'],
+  // Spec 0055 (AC-7): the admin's finish arrived after the delivery had already moved on.
+  ADMIN_FINISH_TOO_LATE: ['admin'],
 
   // Hand back, waiting, leaving (spec 0020, spec 0033)
   HANDED_BACK: [],

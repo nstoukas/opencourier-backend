@@ -34,8 +34,11 @@ import {
   EnumEventActor,
   EnumCourierCompensationReason,
   EnumCancelledBy,
+  EnumCourierStatus,
+  EnumCourierStatusChangeCause,
   Prisma,
 } from '@prisma/types'
+import { DELIVERY_PICKED_UP_STATUSES } from 'src/shared-types/stateMachine'
 import { IDeliveryUpdate } from './interfaces/IDeliveryUpdate'
 import { DeliveryOfferView } from './types/delivery-offer-view.type'
 import { DeliveryEntity } from './entities/delivery.entity'
@@ -48,6 +51,10 @@ import {
   BOX_SIZE_LOCKED_MESSAGE,
   BoxOverCapacityException,
   CantUpdateDeliveryStatusError,
+  FINISH_NO_RIDER_MESSAGE,
+  FINISH_NOT_AFTER_PICKUP_MESSAGE,
+  FINISH_TIME_OUT_OF_RANGE_MESSAGE,
+  FinishAlreadyMovedException,
   DeliveryCantBeAcceptedException,
   OfferHasEndedException,
 } from 'src/errors'
@@ -1201,6 +1208,80 @@ export class DeliveryDomainService {
   }
 
   // `admin`: who submitted it, named on a box over capacity record (spec 0043, AC-6).
+  // Spec 0055: an admin marks a picked up delivery delivered for a rider whose phone died, so the rider is paid
+  // through the ordinary drop off, exactly as if they had swiped it themselves. Every check runs before anything is
+  // written; the rider is set Offline (if asked) before the drop off, so the matching run a drop off starts does not
+  // offer them the next delivery.
+  async finishForRider(
+    deliveryId: string,
+    input: { reason: string; deliveredAt: Date; setRiderOffline?: boolean },
+    admin: AdminRef
+  ) {
+    const delivery = await this.deliveryRepository.findByIdOrThrow(deliveryId)
+    // AC-6: only after pickup, and only with a rider to pay.
+    if (!DELIVERY_PICKED_UP_STATUSES.includes(delivery.status)) {
+      throw new ConflictException(FINISH_NOT_AFTER_PICKUP_MESSAGE)
+    }
+    const courierId = delivery.courierId
+    if (!courierId) {
+      throw new ConflictException(FINISH_NO_RIDER_MESSAGE)
+    }
+    // AC-5: not before the rider's last recorded step, and not more than a minute ahead of the server's clock.
+    const floor = (await this.deliveryEventService.latestJobStepOccurredAt(deliveryId)) ?? delivery.createdAt
+    const latest = Date.now() + 60_000
+    if (input.deliveredAt.getTime() < floor.getTime() || input.deliveredAt.getTime() > latest) {
+      throw new BadRequestException(FINISH_TIME_OUT_OF_RANGE_MESSAGE)
+    }
+
+    // AC-8: the admin's existing Offline path (as courier-account.service.ts does), which ends any open offer to them.
+    let riderSetOffline = false
+    if (input.setRiderOffline) {
+      await this.courierRepository.changeStatus(
+        courierId,
+        EnumCourierStatus.OFFLINE,
+        EnumCourierStatusChangeCause.ADMIN,
+        admin.id
+      )
+      riderSetOffline = true
+      await this.deliveryEventService.handleCourierStatusChanged(courierId, EnumCourierStatus.OFFLINE)
+    }
+
+    // AC-2: one ordinary drop off, the admin's, at the time the rider says they delivered it. The reason is the
+    // admin's own words (`note`, never translated).
+    const params = { admin: adminLabel(admin), note: input.reason }
+    const droppedOffEvent: DeliveryDroppedOffEvent = {
+      deliveryId,
+      type: EnumDeliveryEventType.DROPPED_OFF,
+      actor: EnumEventActor.ADMIN,
+      source: EnumDeliveryEventSource.OPENCOURIER,
+      occurredAt: input.deliveredAt,
+      ...eventText('DROPPED_OFF_BY_ADMIN', params),
+      deliveredData: {},
+    }
+    await this.deliveryEventService.processDeliveryEvent(droppedOffEvent)
+
+    // AC-7: processDeliveryEvent answers nothing, so read back whether this finish is the one that landed.
+    if (!(await this.deliveryEventService.adminFinishLanded(deliveryId, input.deliveredAt, params))) {
+      throw new FinishAlreadyMovedException(riderSetOffline)
+    }
+    if (riderSetOffline) {
+      // AC-8: the rider holds nothing now, so their stored position goes (value 5, spec 0038).
+      try {
+        await this.courierRepository.clearLocationIfOfflineAndFree(courierId)
+      } catch (error) {
+        this.logger.error(`Could not erase the position of courier ${courierId}: ${errorSummaryForLog(error)}`)
+      }
+    }
+    // AC-10: the rider's phone is told; never fails the route.
+    await this.deliveryEventService.notifyJobFinishedByDispatch(
+      deliveryId,
+      courierId,
+      input.deliveredAt,
+      riderSetOffline
+    )
+    return this.getByIdOrThrow(deliveryId)
+  }
+
   async submitDeliveryEvent(event: ISubmitDeliveryEvent, message?: string, admin?: AdminRef) {
     const actor = EnumEventActor.ADMIN
     // Spec 0054 (cross check 5): an admin's own words go on the record untranslated, as a note.
@@ -1306,17 +1387,9 @@ export class DeliveryDomainService {
         }
         await this.deliveryEventService.processDeliveryEvent(canceledEvent)
         break
+      // Spec 0055 (AC-6): an admin finishes a delivery only through its own route, with a reason and a time.
       case EnumDeliveryEventType.DROPPED_OFF:
-        const droppedOffEvent: DeliveryDroppedOffEvent = {
-          deliveryId: event.deliveryId,
-          type: EnumDeliveryEventType.DROPPED_OFF,
-          actor,
-          source: EnumDeliveryEventSource.OPENCOURIER,
-          ...adminNote,
-          deliveredData: {},
-        }
-        await this.deliveryEventService.processDeliveryEvent(droppedOffEvent)
-        break
+        throw new BadRequestException('Use POST /api/admin/v1/deliveries/:id/finish-for-rider to finish a delivery')
       case EnumDeliveryEventType.FAILED:
         const failedEvent: DeliveryFailedEvent = {
           deliveryId: event.deliveryId,
