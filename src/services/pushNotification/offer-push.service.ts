@@ -49,6 +49,9 @@ const offerInsistJobId = (deliveryId: string, offeredAt: Date) => `offer-insist-
 // - Nothing is stored about a push being sent, delivered, opened or answered (AC-13, value 5). The
 //   only writes are deleting tokens FCM reports dead, and the one insist timer below.
 // - With push off (no service account, AC-11) both return before reading anything.
+// Spec 0055 (decision 182.5): how long the push that dispatch finished a job waits for a phone that is off.
+export const JOB_FINISHED_PUSH_TTL_SECONDS = 24 * 60 * 60
+
 @Injectable()
 export class OfferPushService {
   private readonly logger = new Logger(OfferPushService.name)
@@ -177,7 +180,8 @@ export class OfferPushService {
         finishedAt: message.finishedAt,
         setOffline: message.setOffline ? 'true' : 'false',
       }
-      const result = await this.pushNotificationService.sendData(tokens, data, PUSH_DEFAULT_TTL_SECONDS)
+      // Decision 182.5: kept for a day, since the rider's phone is usually off when dispatch finishes the job.
+      const result = await this.pushNotificationService.sendData(tokens, data, JOB_FINISHED_PUSH_TTL_SECONDS)
       await this.handleSendResult(message.deliveryId, NotificationEventType.JOB_FINISHED_BY_DISPATCH, result)
     } catch (error) {
       this.logger.error(`Job finished push for delivery ${message.deliveryId} failed: ${errorSummaryForLog(error)}`)

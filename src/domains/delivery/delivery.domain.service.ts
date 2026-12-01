@@ -1229,7 +1229,9 @@ export class DeliveryDomainService {
     // AC-5: not before the rider's last recorded step, and not more than a minute ahead of the server's clock.
     const floor = (await this.deliveryEventService.latestJobStepOccurredAt(deliveryId)) ?? delivery.createdAt
     const latest = Date.now() + 60_000
-    if (input.deliveredAt.getTime() < floor.getTime() || input.deliveredAt.getTime() > latest) {
+    // Review fix (decision 182.6): a time that does not parse is refused too (NaN compares false both ways).
+    const at = input.deliveredAt.getTime()
+    if (Number.isNaN(at) || at < floor.getTime() || at > latest) {
       throw new BadRequestException(FINISH_TIME_OUT_OF_RANGE_MESSAGE)
     }
 
