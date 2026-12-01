@@ -34,7 +34,7 @@ export class DeliveryFinishForRiderAdminInput {
   // Review fix (decision 182.6): only the extended form (2026-12-01T18:30, seconds and fraction optional) with Z or
   // an offset, since some forms @IsISO8601 accepts (week dates, basic form) do not parse as a JavaScript date.
   @IsISO8601({ strict: true })
-  @Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/, {
+  @Matches(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})$/, {
     message: 'deliveredAt must look like 2026-12-01T18:30:00Z or 2026-12-01T20:30:00+02:00',
   })
   @RefuseIfNotSentAsString()
