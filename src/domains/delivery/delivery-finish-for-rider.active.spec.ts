@@ -199,6 +199,24 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
     })
 
     describe('AC-5: deliveredAt range checks (floor and 60 s clock grace)', () => {
+      test('refuses an unparseable deliveredAt (Invalid Date) with 400 FINISH_TIME_OUT_OF_RANGE before the Offline step (decision 182.6)', async () => {
+        // An Invalid Date has NaN getTime(), which compares false against both floor and latest without an explicit guard.
+        const invalidDate = new Date('nonsense')
+
+        const call = service.finishForRider(
+          deliveryId,
+          { reason: 'Phone died', deliveredAt: invalidDate, setRiderOffline: true },
+          admin
+        )
+
+        await expect(call).rejects.toThrow(BadRequestException)
+        await expect(call).rejects.toThrow(FINISH_TIME_OUT_OF_RANGE_MESSAGE)
+        expect(mockCourierRepository.changeStatus).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.handleCourierStatusChanged).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.notifyJobFinishedByDispatch).not.toHaveBeenCalled()
+      })
+
       test('refuses deliveredAt earlier than latestJobStepOccurredAt with 400 FINISH_TIME_OUT_OF_RANGE and writes nothing', async () => {
         const beforeFloor = new Date(latestStepAt.getTime() - 1)
 

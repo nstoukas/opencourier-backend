@@ -48,12 +48,22 @@ describe('DeliveryFinishForRiderAdminInput through ValidationPipe (Spec 0055, AC
       expect(result.reason).toHaveLength(500)
     })
 
+    test('accepts a reason with a real emoji surrogate pair', async () => {
+      const result = (await transform({
+        ...validBody,
+        reason: 'ok 😀',
+      })) as DeliveryFinishForRiderAdminInput
+
+      expect(result.reason).toBe('ok 😀')
+    })
+
     test.each([
       '2026-12-01T18:30:00Z',
       '2026-12-01T18:30:00.123Z',
       '2026-12-01T20:30:00+02:00',
       '2026-12-01T13:30:00-05:00',
       '2026-12-01T20:30:00+0200',
+      '2026-12-01T18:30Z',
     ])('accepts ISO 8601 deliveredAt with Z or timezone offset: %s', async (deliveredAt) => {
       const result = (await transform({
         ...validBody,
@@ -97,6 +107,15 @@ describe('DeliveryFinishForRiderAdminInput through ValidationPipe (Spec 0055, AC
         })
       ).rejects.toBeInstanceOf(BadRequestException)
     })
+
+    // Decision 182.6: Postgres JSON refuses NUL and lone surrogates (half an emoji); the DTO must reject them with 400.
+    test.each([
+      ['NUL character', 'phone died\u0000at door'],
+      ['lone high surrogate', 'half emoji \uD83D'],
+      ['lone low surrogate', 'half emoji \uDE00'],
+    ])('refuses reason holding %s with 400', async (_label, reason) => {
+      await expect(transform({ ...validBody, reason })).rejects.toBeInstanceOf(BadRequestException)
+    })
   })
 
   describe('AC-5: deliveredAt validation', () => {
@@ -111,6 +130,18 @@ describe('DeliveryFinishForRiderAdminInput through ValidationPipe (Spec 0055, AC
       '2026-02-30T12:00:00Z', // Feb 30 does not exist (strict ISO 8601)
       '2026-13-01T12:00:00Z',
     ])('refuses unparseable deliveredAt %j with 400', async (deliveredAt) => {
+      await expect(transform({ ...validBody, deliveredAt })).rejects.toBeInstanceOf(BadRequestException)
+    })
+
+    // Decision 182.6: class-validator @IsISO8601({ strict: true }) accepts these ISO forms,
+    // but JavaScript's new Date() cannot parse them (gives Invalid Date).
+    test.each([
+      '20261201T183000Z',
+      '2026-335T18:30:00Z',
+      '2026-W49-2T18:30:00Z',
+      '2026-12-01T18:30:00,5Z',
+      '2026-12-01T18Z',
+    ])('refuses non-extended or unparseable ISO 8601 deliveredAt %j with 400', async (deliveredAt) => {
       await expect(transform({ ...validBody, deliveredAt })).rejects.toBeInstanceOf(BadRequestException)
     })
 

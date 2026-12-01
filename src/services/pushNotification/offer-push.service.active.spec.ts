@@ -1,6 +1,10 @@
 import { Logger } from '@nestjs/common'
 import { EnumDeliveryStatus, EnumDistanceUnit } from '@prisma/types'
-import { OfferPushService, OFFER_PUSH_TRIP_BUDGET_MS } from './offer-push.service'
+import {
+  OfferPushService,
+  OFFER_PUSH_TRIP_BUDGET_MS,
+  JOB_FINISHED_PUSH_TTL_SECONDS,
+} from './offer-push.service'
 import { PushNotificationService, PushSendResult } from './pushNotification.service'
 import { CourierDeviceRepository } from 'src/persistence/repositories/courier-device.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
@@ -1431,7 +1435,7 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
     })
   })
 
-  describe('jobFinishedByDispatch / sendJobFinishedByDispatch (Spec 0055, AC-10)', () => {
+  describe('jobFinishedByDispatch / sendJobFinishedByDispatch (Spec 0055, AC-10, decision 182.5)', () => {
     const finishedMessage: JobFinishedByDispatchMessage = {
       deliveryId: 'del-push-0055-xyz',
       shortId: 'del-push',
@@ -1439,11 +1443,15 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
       setOffline: true,
     }
 
+    test('JOB_FINISHED_PUSH_TTL_SECONDS is 24 hours (86400 s)', () => {
+      expect(JOB_FINISHED_PUSH_TTL_SECONDS).toBe(24 * 60 * 60)
+    })
+
     test.each([
       [true, 'true'],
       [false, 'false'],
     ])(
-      'sends JOB_FINISHED_BY_DISPATCH data push with setOffline=%s serialized as %j and default TTL',
+      'sends JOB_FINISHED_BY_DISPATCH data push with setOffline=%s serialized as %j and 24-hour TTL (JOB_FINISHED_PUSH_TTL_SECONDS)',
       async (setOffline, expectedFlag) => {
         await service.sendJobFinishedByDispatch('courier-1', { ...finishedMessage, setOffline })
 
@@ -1457,7 +1465,7 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
             finishedAt: '2026-12-01T18:20:00.000Z',
             setOffline: expectedFlag,
           },
-          PUSH_DEFAULT_TTL_SECONDS
+          JOB_FINISHED_PUSH_TTL_SECONDS
         )
 
         const payload = mockPushNotificationService.sendData.mock.calls[0]![1]
@@ -1467,6 +1475,23 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
         }
       }
     )
+
+    test('other pushes (such as jobEdited) keep PUSH_DEFAULT_TTL_SECONDS so the 24-hour TTL does not leak', async () => {
+      // Decision 182.5: only JOB_FINISHED_BY_DISPATCH uses the 24-hour TTL; ordinary pushes stay at 300 s.
+      expect(JOB_FINISHED_PUSH_TTL_SECONDS).toBeGreaterThan(PUSH_DEFAULT_TTL_SECONDS)
+
+      await service.sendJobEdited('courier-1', {
+        deliveryId: 'del-push-164',
+        restaurantName: 'Nosh Tavern',
+        changed: ['NOTES'],
+        editedAt: '2026-12-01T18:20:00.000Z',
+      })
+
+      expect(mockPushNotificationService.sendData).toHaveBeenCalledTimes(1)
+      const [, , ttl] = mockPushNotificationService.sendData.mock.calls[0]!
+      expect(ttl).toBe(PUSH_DEFAULT_TTL_SECONDS)
+      expect(ttl).not.toBe(JOB_FINISHED_PUSH_TTL_SECONDS)
+    })
 
     test('push disabled: returns without reading tokens or sending (both entry points)', async () => {
       mockPushNotificationService.isEnabled.mockReturnValue(false)
