@@ -426,6 +426,8 @@ describe('Multi leg orders (spec 0046)', () => {
         updateIfMatches: jest.fn().mockResolvedValue(true),
         boxSizeChangeFor: jest.fn(),
         recordBoxSizeChanged: jest.fn(),
+        boxSizeConfirmFor: jest.fn().mockReturnValue(null),
+        recordBoxSizeConfirmed: jest.fn().mockResolvedValue(undefined),
       }
       service = new DeliveryPartnerRestApiService(
         { getByIdOrThrow: jest.fn() } as any,

@@ -302,6 +302,8 @@ describe('Multi leg orders: review fixes (spec 0046)', () => {
         updateIfMatches: jest.fn().mockResolvedValue(true),
         boxSizeChangeFor: jest.fn(),
         recordBoxSizeChanged: jest.fn(),
+        boxSizeConfirmFor: jest.fn().mockReturnValue(null),
+        recordBoxSizeConfirmed: jest.fn().mockResolvedValue(undefined),
       }
       locations = {
         getById: jest.fn().mockResolvedValue({ id: 'loc-1', latitude: 39.36, longitude: 22.94 }),

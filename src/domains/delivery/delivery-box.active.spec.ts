@@ -427,8 +427,92 @@ describe('Box Model: Delivery Domain & Partner/Admin Lifecycle (AC-1, AC-3, AC-6
       )
     })
 
-    test('processDeliveryEvent refuses each of the three box event types and records a failed row', async () => {
-      // Test real deliveryEventService refusing the three box event types
+    test('boxSizeConfirmFor returns where/data clearing only boxSizeAssumed for an assumed delivery (even when offered or held) and null otherwise', () => {
+      const assumedOffered = new DeliveryEntity({
+        id: 'del-confirm-1',
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        boxSize: BoxSize.MEDIUM,
+        boxUnits: 50,
+        boxSizeAssumed: true,
+        matchedCourierId: 'courier-offered',
+        courierId: null,
+      } as any)
+
+      // Exact match on an assumed delivery returns { where: { boxSize, boxSizeAssumed: true }, data: { boxSizeAssumed: false } }.
+      expect(service.boxSizeConfirmFor(assumedOffered, BoxSize.MEDIUM)).toEqual({
+        where: { boxSize: BoxSize.MEDIUM, boxSizeAssumed: true },
+        data: { boxSizeAssumed: false },
+      })
+
+      // Also works while a rider holds the order.
+      const assumedHeld = new DeliveryEntity({
+        ...assumedOffered,
+        status: EnumDeliveryStatus.ACCEPTED,
+        matchedCourierId: null,
+        courierId: 'courier-holding',
+      } as any)
+      expect(service.boxSizeConfirmFor(assumedHeld, BoxSize.MEDIUM)).toEqual({
+        where: { boxSize: BoxSize.MEDIUM, boxSizeAssumed: true },
+        data: { boxSizeAssumed: false },
+      })
+
+      // Different size, undefined, or null returns null.
+      expect(service.boxSizeConfirmFor(assumedOffered, BoxSize.LARGE)).toBeNull()
+      expect(service.boxSizeConfirmFor(assumedOffered, undefined)).toBeNull()
+      expect(service.boxSizeConfirmFor(assumedOffered, null)).toBeNull()
+
+      // Non-assumed delivery returns null even for the same size.
+      const nonAssumed = new DeliveryEntity({
+        ...assumedOffered,
+        boxSizeAssumed: false,
+      } as any)
+      expect(service.boxSizeConfirmFor(nonAssumed, BoxSize.MEDIUM)).toBeNull()
+    })
+
+    test('recordBoxSizeConfirmed records BOX_SIZE_CONFIRMED with stored size/units and logs instead of throwing on failure', async () => {
+      const assumedDelivery = new DeliveryEntity({
+        id: 'del-confirm-2',
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        boxSize: BoxSize.MEDIUM,
+        boxUnits: 50,
+        boxSizeAssumed: true,
+      } as any)
+
+      await service.recordBoxSizeConfirmed(assumedDelivery)
+
+      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledWith(
+        {
+          deliveryId: 'del-confirm-2',
+          type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
+          actor: EnumEventActor.PARTNER,
+          source: EnumDeliveryEventSource.PARTNER_APP,
+          message: 'Box size confirmed by the restaurant: Medium (50 units)',
+          messageCode: 'BOX_SIZE_CONFIRMED_BY_RESTAURANT',
+          messageParams: {
+            size: BoxSize.MEDIUM,
+            units: 50,
+          },
+        },
+        EnumDeliveryStatus.ASSIGNING_COURIER
+      )
+
+      // Failure is logged, never thrown.
+      const loggerErrorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
+      mockDeliveryEventService.recordBoxEvent.mockRejectedValueOnce(new Error('DB failure'))
+
+      await expect(service.recordBoxSizeConfirmed(assumedDelivery)).resolves.toBeUndefined()
+      expect(loggerErrorSpy).toHaveBeenCalledWith(
+        expect.stringContaining('Could not record BOX_SIZE_CONFIRMED for delivery del-confirm-2: Error: DB failure')
+      )
+
+      loggerErrorSpy.mockRestore()
+    })
+
+    test('processDeliveryEvent refuses each of the box event types (including BOX_SIZE_CONFIRMED) and records a failed row', async () => {
+      // Spec 0057 (AC-7): BOX_SIZE_CONFIRMED joins BOX_EVENT_TYPES and is refused on the event route.
+      expect(BOX_EVENT_TYPES).toContain(EnumDeliveryEventType.BOX_SIZE_CONFIRMED)
+
+      // Test real deliveryEventService refusing the box event types
       const realDeliveryEventService = new DeliveryEventService(
         {} as any,
         {} as any,
@@ -467,9 +551,9 @@ describe('Box Model: Delivery Domain & Partner/Admin Lifecycle (AC-1, AC-3, AC-6
         } as any)
       }
 
-      // 3 failed rows saved
+      // One failed row saved per box event type (4 types: assumed, changed, confirmed, over-capacity)
       const mockEventRepo = (realDeliveryEventService as any).deliveryEventRepository
-      expect(mockEventRepo.create).toHaveBeenCalledTimes(3)
+      expect(mockEventRepo.create).toHaveBeenCalledTimes(4)
       for (const call of mockEventRepo.create.mock.calls) {
         expect(call[0].transitionSuccessful).toBe(false)
         expect(call[0].message).toContain('is recorded by the box model only')

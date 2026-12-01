@@ -15,6 +15,7 @@ import {
 } from '@prisma/types'
 import { haversineDistanceInMetres } from 'src/core/utils/distance'
 import { DeliveryPartnerRestApiService } from './delivery.partner.rest-api.service'
+import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
 import { partnerHistoryCutoff } from './partner-history'
 import { DeliveryUpdatePartnerInput } from './queries/delivery-update.partner.input'
 import { PARTNER_EDIT_SENTENCES } from 'src/domains/delivery/partner-edit'
@@ -67,6 +68,10 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         }
       }),
       recordBoxSizeChanged: jest.fn().mockResolvedValue(undefined),
+      boxSizeConfirmFor: jest.fn((delivery: any, sentSize: BoxSize | null | undefined) =>
+        DeliveryDomainService.prototype.boxSizeConfirmFor(delivery, sentSize)
+      ),
+      recordBoxSizeConfirmed: jest.fn().mockResolvedValue(undefined),
     }
     mockPartnerDomainService = {}
     mockLocationDomainService = {
