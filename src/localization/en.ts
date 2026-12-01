@@ -252,6 +252,7 @@ export const en = {
       FINISH_NO_RIDER: 'This delivery has no rider to finish it for.',
       FINISH_TIME_OUT_OF_RANGE: "The delivery time must be after the rider's last step and not in the future.",
       FINISH_ALREADY_MOVED: 'This delivery has already moved on.',
+      FINISH_FAILED: 'The finish could not be saved. Check the delivery before trying again.',
       ADMIN_REJECTED_REFUSED: "Declining is the rider's answer to an offer. To move it, hand it to another rider.",
       THIRD_DELIVERY_REFUSED:
         'This rider already holds two orders. A third is never allowed; move one of theirs first.',

@@ -3472,6 +3472,19 @@ export class DeliveryEventService {
     this.offerPushService.jobReadyUpdated(delivery.courierId, message)
   }
 
+  // Spec 0055 (agy GA review): when an admin's finish did not land, whether its own write broke rather than lost a
+  // race. Broken: the status is still the one read before the finish (nothing moved it), or it reads DROPPED_OFF with
+  // no successful DROPPED_OFF event at all (the status landed and its event did not, so nobody would be paid).
+  // Anything else (a rider's own drop off, a cancel, another admin) is a lost race.
+  async adminFinishBroke(deliveryId: string, statusBefore: EnumDeliveryStatus): Promise<boolean> {
+    const delivery = await this.deliveryRepository.findById(deliveryId)
+    if (!delivery) return true
+    if (delivery.status === statusBefore) return true
+    if (delivery.status !== EnumDeliveryStatus.DROPPED_OFF) return false
+    const events = await this.deliveryEventRepository.findManyByDeliveryId(deliveryId)
+    return !events.some((event) => event.type === EnumDeliveryEventType.DROPPED_OFF && event.transitionSuccessful)
+  }
+
   // Spec 0055 (AC-5): when the delivery's newest successful job step happened, the earliest time an admin may say it
   // was delivered (the floor a rider's queued taps use too).
   async latestJobStepOccurredAt(deliveryId: string): Promise<Date | null> {

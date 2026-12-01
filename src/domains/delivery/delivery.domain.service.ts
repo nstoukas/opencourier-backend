@@ -23,7 +23,13 @@ import { OrderLeg, missingLegNumbers } from './legs'
 import { STACK_CHANGED_SENTENCE } from './stack'
 import { ADD_ON_NOT_AUTOMATIC_SENTENCE, isAddOnOffer } from './add-on'
 import { adminLabel } from 'src/domains/partner-billing/billing-month'
-import { ConflictException, BadRequestException, Injectable, Logger } from '@nestjs/common'
+import {
+  ConflictException,
+  BadRequestException,
+  Injectable,
+  InternalServerErrorException,
+  Logger,
+} from '@nestjs/common'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { DeliveryWhereArgs } from './types/delivery-where-args.type'
 import {
@@ -51,6 +57,7 @@ import {
   BOX_SIZE_LOCKED_MESSAGE,
   BoxOverCapacityException,
   CantUpdateDeliveryStatusError,
+  FINISH_FAILED_MESSAGE,
   FINISH_NO_RIDER_MESSAGE,
   FINISH_NOT_AFTER_PICKUP_MESSAGE,
   FINISH_TIME_OUT_OF_RANGE_MESSAGE,
@@ -1264,6 +1271,12 @@ export class DeliveryDomainService {
 
     // AC-7: processDeliveryEvent answers nothing, so read back whether this finish is the one that landed.
     if (!(await this.deliveryEventService.adminFinishLanded(deliveryId, input.deliveredAt, params))) {
+      // agy GA review: a write that broke is not "already moved on". It is logged by id and answers 500, so dispatch
+      // knows the rider may be unpaid and someone looks at it; only a lost race answers 409.
+      if (await this.deliveryEventService.adminFinishBroke(deliveryId, delivery.status)) {
+        this.logger.error(`An admin's finish for delivery ${deliveryId} did not land and nothing else moved it`)
+        throw new InternalServerErrorException(FINISH_FAILED_MESSAGE)
+      }
       throw new FinishAlreadyMovedException(riderSetOffline)
     }
     if (riderSetOffline) {

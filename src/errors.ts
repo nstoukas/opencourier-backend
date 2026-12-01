@@ -388,6 +388,8 @@ export const FINISH_NO_RIDER_MESSAGE = 'This delivery has no rider to finish it 
 export const FINISH_TIME_OUT_OF_RANGE_MESSAGE =
   "The delivery time must be after the rider's last step and not in the future."
 export const FINISH_ALREADY_MOVED_MESSAGE = 'This delivery has already moved on.'
+// agy GA review: the finish's own write broke (a database failure), so the rider may not be paid yet.
+export const FINISH_FAILED_MESSAGE = 'The finish could not be saved. Check the delivery before trying again.'
 
 // Spec 0055 (AC-7): the finish lost its race (the rider's own drop off, a cancel or another admin landed first).
 // `riderSetOffline` says the rider was already set Offline by this request, so the admin page can say so.

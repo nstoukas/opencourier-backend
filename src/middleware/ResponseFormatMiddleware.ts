@@ -33,6 +33,9 @@ export class ResponseFormatMiddleware implements NestMiddleware {
               // Spec 0054 (AC-6): the values of a coded refusal (a minute count, a time, a leg number), so the
               // app can say it in its reader's language. Without this line every `params` stopped here.
               ...(typeof data.params === 'object' && data.params !== null && { params: data.params }),
+              // Spec 0055 (AC-7): an admin's finish for the rider that lost its race says whether it had already set
+              // the rider Offline, so the admin page can say so. A yes or no, nothing personal.
+              ...(typeof data.riderSetOffline === 'boolean' && { riderSetOffline: data.riderSetOffline }),
             },
           ],
         }
