@@ -378,6 +378,10 @@ export class SavedCustomerPhoneClashException extends common.ConflictException {
   }
 }
 
+// Spec 0056 (AC-2): REJECTED is a rider's answer to an offer, never an admin's. The admin route refuses it before
+// anything is recorded; an admin moves an offer with the hand offer instead.
+export const ADMIN_REJECTED_REFUSED_MESSAGE = "Declining is the rider's answer to an offer. To move it, hand it to another rider."
+
 // Spec 0043 (AC-3): a restaurant's size change after a rider was offered or took the order.
 export const BOX_SIZE_LOCKED_MESSAGE = 'The size cannot change any more: a rider has already been offered this order.'
 

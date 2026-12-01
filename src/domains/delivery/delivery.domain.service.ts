@@ -44,6 +44,7 @@ import { EventEmitter2 } from '@nestjs/event-emitter'
 import { CacheService } from 'src/services/cache/cache.service'
 import { addCourierToRejectedList, removeCourierFromRejectedList } from 'src/services/cache/rejected-couriers'
 import {
+  ADMIN_REJECTED_REFUSED_MESSAGE,
   BOX_SIZE_LOCKED_MESSAGE,
   BoxOverCapacityException,
   CantUpdateDeliveryStatusError,
@@ -58,7 +59,6 @@ import {
   DeliveryDroppedOffEvent,
   DeliveryFailedEvent,
   DeliveryPickedUpEvent,
-  DeliveryRejectedEvent,
   DeliveryReassignedEvent,
   DELIVERY_ONGOING_STATUSES,
 } from 'src/shared-types/index'
@@ -1279,16 +1279,11 @@ export class DeliveryDomainService {
         }
         await this.deliveryEventService.processDeliveryEvent(dispatchedEvent)
         break
+      // Spec 0056 (AC-2): a decline is the rider's answer, so the admin route refuses it before anything is
+      // recorded (no failed row, no matching). Keep this case: without it REJECTED falls to the default branch, which answers
+      // 200 and does nothing, the silent success this spec removes. A rider's own decline is another path.
       case EnumDeliveryEventType.REJECTED:
-        const rejectedEvent: DeliveryRejectedEvent = {
-          deliveryId: event.deliveryId,
-          type: EnumDeliveryEventType.REJECTED,
-          actor,
-          source: EnumDeliveryEventSource.OPENCOURIER,
-          ...adminNote,
-        }
-        await this.deliveryEventService.processDeliveryEvent(rejectedEvent)
-        break
+        throw new BadRequestException(ADMIN_REJECTED_REFUSED_MESSAGE)
       case EnumDeliveryEventType.PICKED_UP:
         const pickedUpEvent: DeliveryPickedUpEvent = {
           deliveryId: event.deliveryId,

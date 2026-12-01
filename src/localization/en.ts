@@ -246,6 +246,7 @@ export const en = {
       USUAL_PREP_MINUTES: 'The usual prep time is a whole number of minutes from 0 to 90.',
       STACK_CHANGED:
         'One order of this pair changed before your answer arrived, so nothing was accepted. Check your offers again.',
+      ADMIN_REJECTED_REFUSED: "Declining is the rider's answer to an offer. To move it, hand it to another rider.",
       THIRD_DELIVERY_REFUSED:
         'This rider already holds two orders. A third is never allowed; move one of theirs first.',
       PERSONAL_DATA_WARNING:

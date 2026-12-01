@@ -184,6 +184,8 @@ export class DeliveryAdminRestApiController {
     type: DeliverySubmitEventAdminInput,
   })
   @swagger.ApiOkResponse({ type: DeliveryAdminDto })
+  // Spec 0056 (AC-2): among other refusals, REJECTED is refused with code ADMIN_REJECTED_REFUSED.
+  @swagger.ApiBadRequestResponse({ type: errors.BadRequestException })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiForbiddenResponse({
     type: errors.ForbiddenException,
