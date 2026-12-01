@@ -32,6 +32,8 @@ export const en = {
       OFFERED: 'Offered to courier {{courierId}}, {{deadline}}{{extras}}',
       ADMIN_OFFERED: 'Admin offered delivery to courier {{courierId}}',
       ADMIN_OFFERED_WITH_NOTE: 'Admin offered delivery to courier {{courierId}}: {{note}}',
+      OFFER_WITHDRAWN_BY_ADMIN: 'Admin {{admin}} withdrew the offer to courier {{courierId}}',
+      OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON: 'Admin {{admin}} withdrew the offer to courier {{courierId}}: {{note}}',
       NO_COURIER_AVAILABLE: 'No rider free; the delivery waits and is matched again when one is',
       OFFER_EXPIRED_AFTER: 'Offer expired after {{seconds}} s',
       OFFER_EXPIRED_AFTER_STACK: 'Offer expired after {{seconds}} s (one of two orders offered together)',
@@ -254,6 +256,7 @@ export const en = {
       FINISH_NO_RIDER: 'This delivery has no rider to finish it for.',
       FINISH_TIME_OUT_OF_RANGE: "The delivery time must be after the rider's last step and not in the future.",
       FINISH_ALREADY_MOVED: 'This delivery has already moved on.',
+      OFFER_NOT_OPEN: 'This offer has already ended or changed.',
       FINISH_FAILED: 'The finish could not be saved. Check the delivery before trying again.',
       ADMIN_REJECTED_REFUSED: "Declining is the rider's answer to an offer. To move it, hand it to another rider.",
       THIRD_DELIVERY_REFUSED:

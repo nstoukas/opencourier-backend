@@ -878,6 +878,8 @@ enum EnumDeliveryEventType {
   REASSIGNED
   OFFERED
   OFFER_EXPIRED
+  // Spec 0058: an admin ended an open offer as their own act (not a decline); matching runs again.
+  OFFER_WITHDRAWN
   NO_COURIER_AVAILABLE
   // A delivery accepted but not picked up, sent back to waiting when dispatch stops (spec 0014).
   RETURNED_TO_WAITING

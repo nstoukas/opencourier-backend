@@ -47,7 +47,8 @@ export enum NotificationEventType {
 // for heat or a storm (spec 0014); not the rider's miss, so no skip list entry.
 // ANSWERED (row 154): the rider accepted or declined it, on one of their phones; their other phones stop
 // ringing. Sent to every phone of the rider, the one that answered included (it has nothing left to drop).
-export type OfferEndedReason = 'EXPIRED' | 'OFFLINE' | 'MOVED' | 'STOPPED' | 'ANSWERED'
+// WITHDRAWN (spec 0058): an admin withdrew the offer; the card goes away quietly like the others.
+export type OfferEndedReason = 'EXPIRED' | 'OFFLINE' | 'MOVED' | 'STOPPED' | 'ANSWERED' | 'WITHDRAWN'
 
 export interface OfferEndedMessage {
   deliveryId: string

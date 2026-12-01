@@ -12,7 +12,7 @@ import { TwoOrderService, StackPlan, AddOnPlan } from 'src/services/two-order/tw
 import { addOnFigures, addOnJobIdOf, addOnPart } from 'src/domains/delivery/add-on'
 import { randomUUID } from 'crypto'
 import { OfferReasonInput, addOnOfferReason, adminOfferReason, stackOfferReason } from 'src/domains/matching/offer-reason'
-import { BoxOverCapacityException } from 'src/errors'
+import { BoxOverCapacityException, OFFER_NOT_OPEN_SENTENCE } from 'src/errors'
 import type {
   DeliveryFoodReadyEvent,
   DeliveryProductReportedEvent,
@@ -63,6 +63,7 @@ import {
   DeliveryNoCourierAvailableEvent,
   DeliveryOfferedEvent,
   DeliveryOfferExpiredEvent,
+  DeliveryOfferWithdrawnEvent,
   DeliveryReturnedToWaitingEvent,
   DeliveryHandedBackEvent,
   DeliveryCourierPaidForCancellationEvent,
@@ -168,6 +169,8 @@ const MATCHING_TRIGGERS: EnumDeliveryEventType[] = [
 const EVENTS_NOT_SENT_TO_PARTNERS: EnumDeliveryEventType[] = [
   EnumDeliveryEventType.OFFERED,
   EnumDeliveryEventType.OFFER_EXPIRED,
+  // Spec 0058 (AC-8): an admin's withdraw names a rider, as an expiry does.
+  EnumDeliveryEventType.OFFER_WITHDRAWN,
   EnumDeliveryEventType.NO_COURIER_AVAILABLE,
 ]
 
@@ -1069,6 +1072,94 @@ export class DeliveryEventService {
       )
     }
     return ended.length
+  }
+
+  // Spec 0058: an admin ends one delivery's open offer as their own act. Only the offer the admin saw (the rider and
+  // the offer time they sent) is ended, through the same conditional write as an expiry: the rider goes on this
+  // delivery's skip list (no decline is recorded, nothing is counted), a stack partner stays offered alone, the
+  // rider's phones are told quietly, OFFER_WITHDRAWN is saved directly as a success, and matching runs again.
+  async withdrawOfferAsAdmin(args: {
+    deliveryId: string
+    courierId: string
+    offeredAt: Date | null
+    admin: string
+    note: string | null
+  }): Promise<void> {
+    const { deliveryId, courierId, offeredAt, admin, note } = args
+    const delivery = await this.deliveryRepository.findById(deliveryId)
+    if (!delivery) throw new NotFoundException('Delivery not found')
+    // AC-6: an open offer, and the very one the admin saw. `getTime` compares the moments (two Dates never ===).
+    const sameOfferedAt =
+      offeredAt === null ? delivery.offeredAt === null : delivery.offeredAt?.getTime() === offeredAt.getTime()
+    if (
+      delivery.status !== EnumDeliveryStatus.ASSIGNING_COURIER ||
+      delivery.courierId !== null ||
+      delivery.matchedCourierId !== courierId ||
+      !sameOfferedAt
+    ) {
+      throw new ConflictException(OFFER_NOT_OPEN_SENTENCE)
+    }
+
+    // AC-6, AC-7: the write itself is the guarantee. An accept, an expiry or another withdraw landing first makes it
+    // change nothing, and that is the same 409. `null` here is a real "is null" condition.
+    const stillThisOffer: Prisma.DeliveryWhereInput = {
+      status: EnumDeliveryStatus.ASSIGNING_COURIER,
+      matchedCourierId: courierId,
+      offeredAt,
+      courierId: null,
+    }
+    if (!(await this.endOneOffer(deliveryId, courierId, 'WITHDRAWN', stillThisOffer))) {
+      throw new ConflictException(OFFER_NOT_OPEN_SENTENCE)
+    }
+
+    // AC-5: on a stack only this delivery's offer ended; the other order stays offered to the rider alone.
+    if (delivery.offerGroupId) await this.releaseStackPartners(delivery.offerGroupId, deliveryId)
+
+    // AC-4: the rider's phones drop the card and its alert, with no notice.
+    try {
+      const courier = await this.courierRepository.findById(courierId)
+      if (courier) {
+        await this.sendOfferEndedToRider(courier, {
+          deliveryId,
+          reason: 'WITHDRAWN',
+          offeredAt: offeredAt?.toISOString() ?? null,
+        })
+      }
+    } catch (error) {
+      const why = errorSummaryForLog(error)
+      this.logger.error(`Could not tell courier ${courierId} that the offer of ${deliveryId} was withdrawn: ${why}`)
+    }
+
+    // AC-1: saved directly as a success (never through processDeliveryEvent), so a matcher offering the order to
+    // someone else in between can never turn the admin's act into a failed row.
+    const withdrawnEvent: DeliveryOfferWithdrawnEvent = {
+      deliveryId,
+      type: EnumDeliveryEventType.OFFER_WITHDRAWN,
+      actor: EnumEventActor.ADMIN,
+      source: EnumDeliveryEventSource.OPENCOURIER,
+      courierId,
+      ...(note
+        ? eventText('OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON', { admin, courierId, note })
+        : eventText('OFFER_WITHDRAWN_BY_ADMIN', { admin, courierId })),
+    }
+    try {
+      await this.saveDeliveryEvent(withdrawnEvent, {
+        transitionSuccessful: true,
+        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+      })
+    } catch (error) {
+      this.logger.error(`Recording OFFER_WITHDRAWN for delivery ${deliveryId} failed: ${errorSummaryForLog(error)}`)
+    }
+
+    // AC-3: matching again at once (a delivery a matcher already offered meanwhile is not matched twice), then the
+    // backstop retry if nobody was offered it (also while a dispatch stop is on).
+    try {
+      await this.offerOrWait(deliveryId)
+    } catch (error) {
+      this.logger.error(`Matching after the withdraw of ${deliveryId} failed: ${errorSummaryForLog(error)}`)
+    }
+    await this.ensureBackstopIfStillWaiting(deliveryId)
   }
 
   // Spec 0048: which deliveries one offer to this rider covers (see endOffer). Never throws.
@@ -3830,6 +3921,8 @@ export class DeliveryEventService {
     const riderId =
       deliveryEvent.type === EnumDeliveryEventType.OFFERED ||
       deliveryEvent.type === EnumDeliveryEventType.OFFER_EXPIRED ||
+      // Spec 0058: the rider whose offer an admin withdrew.
+      deliveryEvent.type === EnumDeliveryEventType.OFFER_WITHDRAWN ||
       deliveryEvent.type === EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION ||
       deliveryEvent.type === EnumDeliveryEventType.FOOD_RETURNED ||
       deliveryEvent.type === EnumDeliveryEventType.FOOD_NOT_RETURNED ||

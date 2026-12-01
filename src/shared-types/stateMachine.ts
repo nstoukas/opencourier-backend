@@ -20,6 +20,9 @@ export const STATE_MACHINE: Record<
       // looking for a rider. Only OFFER_EXPIRED starts matching again (see DeliveryEventService).
       [EnumDeliveryEventType.OFFERED]: EnumDeliveryStatus.ASSIGNING_COURIER,
       [EnumDeliveryEventType.OFFER_EXPIRED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+      // Spec 0058: an admin withdrew the open offer. Saved by DeliveryEventService itself (never a matching trigger); a
+      // core change, in memory.md's ledger.
+      [EnumDeliveryEventType.OFFER_WITHDRAWN]: EnumDeliveryStatus.ASSIGNING_COURIER,
       [EnumDeliveryEventType.NO_COURIER_AVAILABLE]: EnumDeliveryStatus.ASSIGNING_COURIER,
       [EnumDeliveryEventType.CANCELED]: EnumDeliveryStatus.CANCELED,
       [EnumDeliveryEventType.FAILED]: EnumDeliveryStatus.FAILED,

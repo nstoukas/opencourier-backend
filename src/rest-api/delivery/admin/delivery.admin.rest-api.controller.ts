@@ -21,6 +21,7 @@ import { CurrentUser } from 'src/decorators/currentUser.decorator'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
 import { DeliveryIssueDomainService } from 'src/domains/delivery-issue/delivery-issue.domain.service'
 import { DeliverySubmitEventAdminInput } from './queries/delivery-submit-event.admin.input'
+import { DeliveryWithdrawOfferAdminInput } from './queries/delivery-withdraw-offer.admin.input'
 import { DeliveryFinishForRiderAdminInput } from './queries/delivery-finish-for-rider.admin.input'
 import { DeliveryReassignAdminInput } from './queries/delivery-reassign.admin.input'
 
@@ -198,6 +199,32 @@ export class DeliveryAdminRestApiController {
     @CurrentUser() admin: UserEntity
   ): Promise<DeliveryAdminDto> {
     const result = await this.deliveryDomainService.submitDeliveryEvent(data, undefined, admin)
+    return new DeliveryAdminDto(result)
+  }
+
+  // Spec 0058: an admin withdraws the open offer they saw, as their own act (not a decline); matching runs again.
+  @common.Post(':id/withdraw-offer')
+  @swagger.ApiBody({ type: DeliveryWithdrawOfferAdminInput })
+  @swagger.ApiOkResponse({ type: DeliveryAdminDto })
+  @swagger.ApiBadRequestResponse({ type: errors.BadRequestException })
+  @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiConflictResponse({ description: 'OFFER_NOT_OPEN: the offer named is not the open one' })
+  @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
+  @Roles(EnumUserRole.ADMIN)
+  async withdrawOffer(
+    @common.Param('id') id: string,
+    @common.Body() data: DeliveryWithdrawOfferAdminInput,
+    @CurrentUser() admin: UserEntity
+  ): Promise<DeliveryAdminDto> {
+    const result = await this.deliveryDomainService.withdrawOffer(
+      id,
+      {
+        courierId: data.courierId,
+        offeredAt: data.offeredAt === null ? null : new Date(data.offeredAt),
+        reason: data.reason,
+      },
+      admin
+    )
     return new DeliveryAdminDto(result)
   }
 

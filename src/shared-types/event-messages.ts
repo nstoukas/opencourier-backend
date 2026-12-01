@@ -47,6 +47,9 @@ export const EVENT_MESSAGE_CODES = {
   OFFERED: ['courierId', 'deadline', 'extras'],
   ADMIN_OFFERED: ['courierId'],
   ADMIN_OFFERED_WITH_NOTE: ['courierId', 'note'],
+  // Spec 0058: an admin withdrew the open offer; `note` is the admin's reason, never translated.
+  OFFER_WITHDRAWN_BY_ADMIN: ['admin', 'courierId'],
+  OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON: ['admin', 'courierId', 'note'],
   NO_COURIER_AVAILABLE: [],
   OFFER_EXPIRED_AFTER: ['seconds'],
   OFFER_EXPIRED_AFTER_STACK: ['seconds'],

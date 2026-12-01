@@ -382,6 +382,9 @@ export class SavedCustomerPhoneClashException extends common.ConflictException {
 // anything is recorded; an admin moves an offer with the hand offer instead.
 export const ADMIN_REJECTED_REFUSED_MESSAGE = "Declining is the rider's answer to an offer. To move it, hand it to another rider."
 
+// Spec 0058 (AC-6): the offer the admin asked to withdraw is not the open one (none is open, or it changed).
+export const OFFER_NOT_OPEN_SENTENCE = 'This offer has already ended or changed.'
+
 // Spec 0055: the refusals of an admin's finish for the rider (POST admin/v1/deliveries/:id/finish-for-rider).
 export const FINISH_NOT_AFTER_PICKUP_MESSAGE = 'Only a picked up delivery can be marked delivered for the rider.'
 export const FINISH_NO_RIDER_MESSAGE = 'This delivery has no rider to finish it for.'

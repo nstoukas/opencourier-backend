@@ -1246,6 +1246,25 @@ export class DeliveryDomainService {
   }
 
   // `admin`: who submitted it, named on a box over capacity record (spec 0043, AC-6).
+  // Spec 0058: an admin withdraws the open offer they saw on the delivery page (`courierId` and `offeredAt`, which may
+  // be null for an old untimed offer). DeliveryEventService ends it and records it; this names the admin and returns
+  // the delivery as it is now. An empty reason (after trimming) counts as none.
+  async withdrawOffer(
+    deliveryId: string,
+    input: { courierId: string; offeredAt: Date | null; reason?: string | null },
+    admin: AdminRef
+  ) {
+    const note = input.reason && input.reason.length > 0 ? input.reason : null
+    await this.deliveryEventService.withdrawOfferAsAdmin({
+      deliveryId,
+      courierId: input.courierId,
+      offeredAt: input.offeredAt,
+      admin: adminLabel(admin),
+      note,
+    })
+    return this.getByIdOrThrow(deliveryId)
+  }
+
   // Spec 0055: an admin marks a picked up delivery delivered for a rider whose phone died, so the rider is paid
   // through the ordinary drop off, exactly as if they had swiped it themselves. Every check runs before anything is
   // written; the rider is set Offline (if asked) before the drop off, so the matching run a drop off starts does not

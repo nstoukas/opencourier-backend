@@ -112,6 +112,11 @@ export interface DeliveryOfferExpiredEvent extends BaseDeliveryEvent {
   type: typeof EnumDeliveryEventType.OFFER_EXPIRED
   courierId: string
 }
+// Spec 0058: an admin withdrew the open offer to this rider. The rider is named (their job record shows it).
+export interface DeliveryOfferWithdrawnEvent extends BaseDeliveryEvent {
+  type: typeof EnumDeliveryEventType.OFFER_WITHDRAWN
+  courierId: string
+}
 // Matching found no free rider. Names no rider. Recorded once per waiting spell.
 export interface DeliveryNoCourierAvailableEvent extends BaseDeliveryEvent {
   type: typeof EnumDeliveryEventType.NO_COURIER_AVAILABLE
@@ -325,6 +330,7 @@ export type DeliveryEvent =
   | DeliveryHandedBackEvent
   | DeliveryOfferedEvent
   | DeliveryOfferExpiredEvent
+  | DeliveryOfferWithdrawnEvent
   | DeliveryNoCourierAvailableEvent
   | DeliveryCourierPaidForCancellationEvent
   | DeliveryFoodReturnedEvent
