@@ -1,12 +1,12 @@
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants'
-import { RequestMethod, NotFoundException } from '@nestjs/common'
+import { ConflictException, RequestMethod, NotFoundException } from '@nestjs/common'
 import { DeliveryAdminRestApiController } from './delivery.admin.rest-api.controller'
 import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
 import { DeliveryEventDomainService } from 'src/domains/delivery-event/delivery-event.domain.service'
 import { DeliveryIssueDomainService } from 'src/domains/delivery-issue/delivery-issue.domain.service'
 import { DeliveryIssueForAdmin } from 'src/persistence/repositories/delivery-issue.repository'
 import { DeliveryEventEntity } from 'src/domains/delivery-event/entities/delivery-event.entity'
-import { DeliveryNotFoundException } from 'src/errors'
+import { DeliveryNotFoundException, OFFER_NOT_OPEN_SENTENCE } from 'src/errors'
 import { ROLES_KEY } from 'src/decorators/roles.decorator'
 import {
   EnumDeliveryEventSource,
@@ -98,6 +98,7 @@ describe('DeliveryAdminRestApiController', () => {
       getMany: jest.fn(),
       update: jest.fn(),
       submitDeliveryEvent: jest.fn(),
+      withdrawOffer: jest.fn(),
       finishForRider: jest.fn(),
       reassignDelivery: jest.fn(),
       getOfferViews: jest.fn(),
@@ -636,6 +637,96 @@ describe('DeliveryAdminRestApiController', () => {
             reason: 'Phone died',
             deliveredAt: '2026-12-01T18:30:00Z',
           },
+          mockAdmin
+        )
+      ).rejects.toThrow(NotFoundException)
+    })
+  })
+
+  describe('withdrawOffer (Spec 0058, AC-1, AC-6)', () => {
+    const mockAdmin = {
+      id: 'admin-user-1',
+      email: 'nikos@coop.gr',
+      username: 'nikos',
+    } as any
+
+    test('withdrawOffer handler carries @Roles(ADMIN)', () => {
+      const roles = Reflect.getMetadata(ROLES_KEY, controller.withdrawOffer)
+      expect(roles).toEqual([EnumUserRole.ADMIN])
+    })
+
+    test('withdrawOffer is routed at POST ":id/withdraw-offer"', () => {
+      const path = Reflect.getMetadata(PATH_METADATA, controller.withdrawOffer)
+      const method = Reflect.getMetadata(METHOD_METADATA, controller.withdrawOffer)
+      expect(path).toBe(':id/withdraw-offer')
+      expect(method).toBe(RequestMethod.POST)
+    })
+
+    test('converts ISO offeredAt to a Date, forwards courierId, reason and admin, and wraps the result in DeliveryAdminDto', async () => {
+      const afterWithdraw = {
+        id: mockDeliveryId,
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        matchedCourierId: null,
+        offeredAt: null,
+      }
+      mockDeliveryDomainService.withdrawOffer.mockResolvedValue(afterWithdraw as any)
+
+      const dto = await controller.withdrawOffer(
+        mockDeliveryId,
+        {
+          courierId: 'courier-42',
+          offeredAt: '2026-12-01T20:30:00+02:00',
+          reason: 'Phone died',
+        },
+        mockAdmin
+      )
+
+      expect(mockDeliveryDomainService.withdrawOffer).toHaveBeenCalledTimes(1)
+      const [calledId, calledInput, calledAdmin] = mockDeliveryDomainService.withdrawOffer.mock.calls[0]!
+      expect(calledId).toBe(mockDeliveryId)
+      expect(calledInput.courierId).toBe('courier-42')
+      expect(calledInput.offeredAt).toBeInstanceOf(Date)
+      expect(calledInput.offeredAt?.toISOString()).toBe('2026-12-01T18:30:00.000Z')
+      expect(calledInput.reason).toBe('Phone died')
+      expect(calledAdmin).toBe(mockAdmin)
+      expect(dto.id).toBe(mockDeliveryId)
+      expect(dto.status).toBe(EnumDeliveryStatus.ASSIGNING_COURIER)
+    })
+
+    test('passes explicit null offeredAt through as null (never coerced to epoch Date)', async () => {
+      mockDeliveryDomainService.withdrawOffer.mockResolvedValue({
+        id: mockDeliveryId,
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+      } as any)
+
+      await controller.withdrawOffer(
+        mockDeliveryId,
+        {
+          courierId: 'courier-42',
+          offeredAt: null,
+        },
+        mockAdmin
+      )
+
+      const [, calledInput] = mockDeliveryDomainService.withdrawOffer.mock.calls[0]!
+      expect(calledInput.offeredAt).toBeNull()
+    })
+
+    test('propagates ConflictException(OFFER_NOT_OPEN_SENTENCE) and NotFoundException without swallowing them', async () => {
+      mockDeliveryDomainService.withdrawOffer.mockRejectedValueOnce(new ConflictException(OFFER_NOT_OPEN_SENTENCE))
+      await expect(
+        controller.withdrawOffer(
+          mockDeliveryId,
+          { courierId: 'courier-42', offeredAt: '2026-12-01T18:30:00Z' },
+          mockAdmin
+        )
+      ).rejects.toThrow(ConflictException)
+
+      mockDeliveryDomainService.withdrawOffer.mockRejectedValueOnce(new NotFoundException('Delivery not found'))
+      await expect(
+        controller.withdrawOffer(
+          'del-missing',
+          { courierId: 'courier-42', offeredAt: '2026-12-01T18:30:00Z' },
           mockAdmin
         )
       ).rejects.toThrow(NotFoundException)

@@ -29,6 +29,7 @@ import {
   FinishAlreadyMovedException,
   NotFoundException,
   OFFER_HAS_ENDED_MESSAGE,
+  OFFER_NOT_OPEN_SENTENCE,
 } from '../errors'
 import { Prisma } from '@prisma/types'
 import { refusalBody } from 'src/localization/coded-sentence'
@@ -101,6 +102,11 @@ class TestFilterController {
   @Get('finish-failed')
   throwFinishFailed() {
     throw new InternalServerErrorException(FINISH_FAILED_MESSAGE)
+  }
+
+  @Get('offer-not-open')
+  throwOfferNotOpen() {
+    throw new ConflictException(OFFER_NOT_OPEN_SENTENCE)
   }
 }
 
@@ -412,6 +418,17 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         })
       })
 
+      it('answers HTTP 409 with code OFFER_NOT_OPEN for ConflictException carrying OFFER_NOT_OPEN_SENTENCE (Spec 0058, AC-6)', () => {
+        filter.catch(new ConflictException(OFFER_NOT_OPEN_SENTENCE), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          statusCode: 409,
+          error: 'Conflict',
+          message: OFFER_NOT_OPEN_SENTENCE,
+          code: 'OFFER_NOT_OPEN',
+        })
+      })
+
       it('preserves code and params when Nest HttpException was thrown with refusalBody', () => {
         const body = refusalBody(HttpStatus.CONFLICT, {
           code: 'LEAVE_TOO_SOON',
@@ -595,6 +612,17 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         error: 'Internal Server Error',
         message: FINISH_FAILED_MESSAGE,
         code: 'FINISH_FAILED',
+      })
+    })
+
+    it('answers HTTP 409 with code OFFER_NOT_OPEN through global filter (Spec 0058, AC-6)', async () => {
+      const res = await request(app.getHttpServer()).get('/test-errors/offer-not-open')
+      expect(res.status).toBe(409)
+      expect(res.body).toEqual({
+        statusCode: 409,
+        error: 'Conflict',
+        message: OFFER_NOT_OPEN_SENTENCE,
+        code: 'OFFER_NOT_OPEN',
       })
     })
   })

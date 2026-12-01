@@ -149,7 +149,20 @@ describe('stateMachine', () => {
     }
   })
 
-  test('STATE_MACHINE equals the previous table plus exactly PICKED_UP -> DROPPED_OFF (Spec 0055, AC-6)', () => {
+  // Spec 0058 (AC-1, AC-10): OFFER_WITHDRAWN is legal only in ASSIGNING_COURIER -> ASSIGNING_COURIER.
+  test('allows OFFER_WITHDRAWN self-transition in ASSIGNING_COURIER and from nowhere else (Spec 0058)', () => {
+    expect(STATE_MACHINE[EnumDeliveryStatus.ASSIGNING_COURIER].on[EnumDeliveryEventType.OFFER_WITHDRAWN]).toBe(
+      EnumDeliveryStatus.ASSIGNING_COURIER
+    )
+
+    for (const status of Object.values(EnumDeliveryStatus)) {
+      if (status !== EnumDeliveryStatus.ASSIGNING_COURIER) {
+        expect(STATE_MACHINE[status].on[EnumDeliveryEventType.OFFER_WITHDRAWN]).toBeUndefined()
+      }
+    }
+  })
+
+  test('STATE_MACHINE equals the previous table plus exactly ASSIGNING_COURIER -> OFFER_WITHDRAWN -> ASSIGNING_COURIER (Spec 0058)', () => {
     // Full snapshot of STATE_MACHINE so any unintended added or removed line anywhere in the table fails this test.
     expect(STATE_MACHINE).toEqual({
       [EnumDeliveryStatus.CREATED]: {
@@ -166,6 +179,7 @@ describe('stateMachine', () => {
           [EnumDeliveryEventType.REJECTED]: EnumDeliveryStatus.ASSIGNING_COURIER,
           [EnumDeliveryEventType.OFFERED]: EnumDeliveryStatus.ASSIGNING_COURIER,
           [EnumDeliveryEventType.OFFER_EXPIRED]: EnumDeliveryStatus.ASSIGNING_COURIER,
+          [EnumDeliveryEventType.OFFER_WITHDRAWN]: EnumDeliveryStatus.ASSIGNING_COURIER,
           [EnumDeliveryEventType.NO_COURIER_AVAILABLE]: EnumDeliveryStatus.ASSIGNING_COURIER,
           [EnumDeliveryEventType.CANCELED]: EnumDeliveryStatus.CANCELED,
           [EnumDeliveryEventType.FAILED]: EnumDeliveryStatus.FAILED,

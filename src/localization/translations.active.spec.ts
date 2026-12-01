@@ -18,6 +18,7 @@ import {
   FINISH_NO_RIDER_MESSAGE,
   FINISH_NOT_AFTER_PICKUP_MESSAGE,
   FINISH_TIME_OUT_OF_RANGE_MESSAGE,
+  OFFER_NOT_OPEN_SENTENCE,
 } from 'src/errors'
 import { el } from './el'
 import { en } from './en'
@@ -374,5 +375,41 @@ describe('Server translations (spec 0054, AC-8)', () => {
       expect(typeof el.server.error[code]).toBe('string')
       expect(el.server.error[code].trim().length).toBeGreaterThan(0)
     }
+  })
+
+  // Spec 0058 (row 186, AC-1, AC-6, AC-10, decision 186.1): withdraw event messages and OFFER_NOT_OPEN sentence
+  test('OFFER_WITHDRAWN_BY_ADMIN and OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON render with exact spec wording in English and Greek (Spec 0058, decision 186.1)', () => {
+    expect(EVENT_MESSAGE_CODES.OFFER_WITHDRAWN_BY_ADMIN).toEqual(['admin', 'courierId'])
+    expect(EVENT_MESSAGE_CODES.OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON).toEqual(['admin', 'courierId', 'note'])
+
+    expect(renderEventMessage('en', 'OFFER_WITHDRAWN_BY_ADMIN', { admin: 'nikos@coop.gr', courierId: 'c-42' })).toBe(
+      'Admin nikos@coop.gr withdrew the offer to courier c-42'
+    )
+    expect(renderEventMessage('el', 'OFFER_WITHDRAWN_BY_ADMIN', { admin: 'nikos@coop.gr', courierId: 'c-42' })).toBe(
+      'Ο διαχειριστής nikos@coop.gr απέσυρε την πρόταση προς τον διανομέα c-42'
+    )
+
+    expect(
+      renderEventMessage('en', 'OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON', {
+        admin: 'nikos@coop.gr',
+        courierId: 'c-42',
+        note: 'Phone died',
+      })
+    ).toBe('Admin nikos@coop.gr withdrew the offer to courier c-42: Phone died')
+    expect(
+      renderEventMessage('el', 'OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON', {
+        admin: 'nikos@coop.gr',
+        courierId: 'c-42',
+        note: 'Phone died',
+      })
+    ).toBe('Ο διαχειριστής nikos@coop.gr απέσυρε την πρόταση προς τον διανομέα c-42: Phone died')
+  })
+
+  test('OFFER_NOT_OPEN sentence maps to OFFER_NOT_OPEN and matches spec wording in English and Greek (Spec 0058, AC-6, AC-10)', () => {
+    expect(OFFER_NOT_OPEN_SENTENCE).toBe('This offer has already ended or changed.')
+    expect(ERROR_SENTENCE_CODES).toContainEqual([OFFER_NOT_OPEN_SENTENCE, 'OFFER_NOT_OPEN'])
+    expect(codeForSentence(OFFER_NOT_OPEN_SENTENCE)).toBe('OFFER_NOT_OPEN')
+    expect(en.server.error.OFFER_NOT_OPEN).toBe('This offer has already ended or changed.')
+    expect(el.server.error.OFFER_NOT_OPEN).toBe('Αυτή η πρόταση έχει ήδη λήξει ή αλλάξει.')
   })
 })
