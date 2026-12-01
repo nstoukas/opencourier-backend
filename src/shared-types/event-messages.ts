@@ -35,6 +35,8 @@ export const EVENT_MESSAGE_CODES = {
   CREATED_BUSY: ['deliveryId', 'partnerId', 'readyAt', 'busyMinutes'],
   BOX_SIZE_ASSUMED: ['size', 'units'],
   BOX_SIZE_CHANGED_BY_RESTAURANT: ['fromSize', 'fromUnits', 'toSize', 'toUnits'],
+  // Spec 0057: the restaurant resent an assumed size, confirming it.
+  BOX_SIZE_CONFIRMED_BY_RESTAURANT: ['size', 'units'],
   BOX_SIZE_SET_BY_SPLIT: ['adminId', 'size', 'wasSize'],
   BOX_OVER_CAPACITY_CONFIRMED: ['admin', 'deliveryUnits', 'heldUnits', 'boxUnits', 'totalUnits'],
   BOX_OVER_CAPACITY_CONFIRMED_UNNAMED: ['deliveryUnits', 'heldUnits', 'boxUnits', 'totalUnits'],

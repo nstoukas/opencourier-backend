@@ -14,6 +14,7 @@ import {
 import type {
   DeliveryBoxSizeAssumedEvent,
   DeliveryBoxSizeChangedEvent,
+  DeliveryBoxSizeConfirmedEvent,
   DeliveryBoxOverCapacityConfirmedEvent,
   DeliveryFoodReadyEvent,
   DeliveryReadyDelayedEvent,
@@ -335,6 +336,36 @@ export class DeliveryDomainService {
       // `null` is a real condition in Prisma ("is null"); only `undefined` would drop it. boxSize is never null.
       where: { matchedCourierId: null, courierId: null, boxSize: delivery.boxSize },
       data: { boxSize: newSize, boxUnits, boxSizeAssumed: false },
+    }
+  }
+
+  // Spec 0057 (AC-1, AC-3, AC-4): a restaurant's edit that sends the size the order already has, while that size was
+  // assumed, confirms it: the flag is cleared in the edit's own conditional write, the units stay as they are, and a
+  // rider being offered or holding the order does not refuse it (nothing they see moves). Null when there is nothing to
+  // confirm. `where` also needs the flag still set, so two confirmations at once record one event: the second's write
+  // loses, its edit reads again and no longer confirms. Never `undefined` in `where` (Prisma would drop the condition).
+  boxSizeConfirmFor(
+    delivery: DeliveryEntity,
+    sentSize: BoxSize | null | undefined
+  ): { where: { boxSize: BoxSize; boxSizeAssumed: true }; data: { boxSizeAssumed: false } } | null {
+    if (sentSize == null || sentSize !== delivery.boxSize || !delivery.boxSizeAssumed) return null
+    return { where: { boxSize: delivery.boxSize, boxSizeAssumed: true }, data: { boxSizeAssumed: false } }
+  }
+
+  // Spec 0057 (AC-2): the confirmation on the record, written only after the edit's write has landed. Logged, never
+  // thrown, if it fails (review of 0057: the edit already landed, and a throw would skip the rider's edit notice).
+  async recordBoxSizeConfirmed(delivery: DeliveryEntity): Promise<void> {
+    const confirmedEvent: DeliveryBoxSizeConfirmedEvent = {
+      deliveryId: delivery.id,
+      type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
+      actor: EnumEventActor.PARTNER,
+      source: EnumDeliveryEventSource.PARTNER_APP,
+      ...eventText('BOX_SIZE_CONFIRMED_BY_RESTAURANT', { size: delivery.boxSize, units: delivery.boxUnits }),
+    }
+    try {
+      await this.deliveryEventService.recordBoxEvent(confirmedEvent, delivery.status)
+    } catch (error) {
+      this.logger.error(`Could not record BOX_SIZE_CONFIRMED for delivery ${delivery.id}: ${errorSummaryForLog(error)}`)
     }
   }
 

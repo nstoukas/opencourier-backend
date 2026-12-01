@@ -19,6 +19,8 @@ export const en = {
         "No box size was sent, so it counts as $t(server.enum.boxSize.{{size}}) ({{units}} units), the co-op's default",
       BOX_SIZE_CHANGED_BY_RESTAURANT:
         'Box size changed by the restaurant from $t(server.enum.boxSize.{{fromSize}}) ({{fromUnits}} units) to $t(server.enum.boxSize.{{toSize}}) ({{toUnits}} units)',
+      BOX_SIZE_CONFIRMED_BY_RESTAURANT:
+        'Box size confirmed by the restaurant: $t(server.enum.boxSize.{{size}}) ({{units}} units)',
       BOX_SIZE_SET_BY_SPLIT: 'Admin {{adminId}} set the size to {{size}} with the split (was {{wasSize}})',
       BOX_OVER_CAPACITY_CONFIRMED:
         '{{admin}} confirmed giving this order ({{deliveryUnits}} units) to a rider already holding {{heldUnits}} of {{boxUnits}} units, {{totalUnits}} in all',

@@ -917,6 +917,8 @@ enum EnumDeliveryEventType {
   // an admin confirmed putting a rider past a full box. No status change, never in STATE_MACHINE.
   BOX_SIZE_ASSUMED
   BOX_SIZE_CHANGED
+  // Spec 0057: a restaurant resent the size of an order whose size was assumed, which confirms it (no units change).
+  BOX_SIZE_CONFIRMED
   BOX_OVER_CAPACITY_CONFIRMED
   // Spec 0047: a rider flagged an order that does not fit one box, an admin confirmed or refused the
   // split, the request closed another way (the rider left, or the delivery ended), and the restaurant

@@ -214,6 +214,10 @@ export interface DeliveryBoxSizeAssumedEvent extends BaseDeliveryEvent {
 export interface DeliveryBoxSizeChangedEvent extends BaseDeliveryEvent {
   type: typeof EnumDeliveryEventType.BOX_SIZE_CHANGED
 }
+// Spec 0057: the restaurant resent the size of an order whose size was assumed, which confirms it. No units change.
+export interface DeliveryBoxSizeConfirmedEvent extends BaseDeliveryEvent {
+  type: typeof EnumDeliveryEventType.BOX_SIZE_CONFIRMED
+}
 export interface DeliveryBoxOverCapacityConfirmedEvent extends BaseDeliveryEvent {
   type: typeof EnumDeliveryEventType.BOX_OVER_CAPACITY_CONFIRMED
   courierId: string
@@ -272,6 +276,7 @@ export type DeliverySplitEvent =
 export type DeliveryBoxEvent =
   | DeliveryBoxSizeAssumedEvent
   | DeliveryBoxSizeChangedEvent
+  | DeliveryBoxSizeConfirmedEvent
   | DeliveryBoxOverCapacityConfirmedEvent
 
 export type DeliveryReviewEvent =

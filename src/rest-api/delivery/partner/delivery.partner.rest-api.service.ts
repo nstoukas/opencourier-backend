@@ -446,6 +446,8 @@ export class DeliveryPartnerRestApiService {
       input.boxSize != null && input.boxSize !== delivery.boxSize
         ? await this.deliveryDomainService.boxSizeChangeFor(delivery, input.boxSize)
         : null
+    // Spec 0057: the same size resent on an order whose size was assumed confirms it (only when there is no change).
+    const sizeConfirm = sizeChange ? null : this.deliveryDomainService.boxSizeConfirmFor(delivery, input.boxSize)
 
     // Row 102: a Location row is shared (`findOrCreate` reuses one for the same address and point),
     // so moving it in place would move every other delivery and quote on it too. A moved point gets a
@@ -497,9 +499,11 @@ export class DeliveryPartnerRestApiService {
         // order now; a reassignment in between makes this try lose and read again. `null` means "no rider" here.
         courierId: delivery.courierId,
         ...sizeChange?.where,
+        ...sizeConfirm?.where,
       },
       {
         ...sizeChange?.data,
+        ...sizeConfirm?.data,
         dropoffLocationId,
         // Spec 0053 (row 82 review): the newest move wins. A restaurant's move after a rider's clears the
         // rider's corrected point, so the notes and the route both follow the restaurant's new point.
@@ -548,6 +552,10 @@ export class DeliveryPartnerRestApiService {
     // Row 167 (value 1): the size is capacity the matcher reads, so its change is on the record, once it has landed.
     if (sizeChange) {
       await this.deliveryDomainService.recordBoxSizeChanged(delivery, sizeChange)
+    }
+    // Spec 0057 (AC-2): the confirmation on the record, once the write has landed.
+    if (sizeConfirm) {
+      await this.deliveryDomainService.recordBoxSizeConfirmed(delivery)
     }
 
     // Row 102 (agy review, value 1): the point feeds the matcher and the rider's route, so a move is

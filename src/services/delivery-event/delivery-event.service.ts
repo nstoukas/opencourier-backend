@@ -207,6 +207,8 @@ export const SPLIT_EVENT_TYPES: EnumDeliveryEventType[] = [
 export const BOX_EVENT_TYPES: EnumDeliveryEventType[] = [
   EnumDeliveryEventType.BOX_SIZE_ASSUMED,
   EnumDeliveryEventType.BOX_SIZE_CHANGED,
+  // Spec 0057 (AC-7): refused on the event route like the other box events.
+  EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
   EnumDeliveryEventType.BOX_OVER_CAPACITY_CONFIRMED,
 ]
 

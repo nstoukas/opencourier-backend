@@ -18,6 +18,8 @@ export const el: Translations = {
         'Δεν δόθηκε μέγεθος κουτιού, οπότε μετρά ως $t(server.enum.boxSize.{{size}}) ({{units}} μονάδες), η προεπιλογή του συνεταιρισμού',
       BOX_SIZE_CHANGED_BY_RESTAURANT:
         'Το κατάστημα άλλαξε το μέγεθος κουτιού από $t(server.enum.boxSize.{{fromSize}}) ({{fromUnits}} μονάδες) σε $t(server.enum.boxSize.{{toSize}}) ({{toUnits}} μονάδες)',
+      BOX_SIZE_CONFIRMED_BY_RESTAURANT:
+        'Το κατάστημα επιβεβαίωσε το μέγεθος κουτιού: $t(server.enum.boxSize.{{size}}) ({{units}} μονάδες)',
       BOX_SIZE_SET_BY_SPLIT:
         'Ο διαχειριστής {{adminId}} όρισε το μέγεθος σε $t(server.enum.boxSize.{{size}}) με τον διαχωρισμό (ήταν $t(server.enum.boxSize.{{wasSize}}))',
       BOX_OVER_CAPACITY_CONFIRMED:
