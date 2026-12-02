@@ -306,6 +306,9 @@ export class SplitRequestService {
           id: delivery.id,
           status: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
           courierId: request.courierId,
+          // Review of row 188: still the size this split read. A kept size leaves boxUnits as stored, so a size
+          // moved in between would leave one size with another's units; it answers "delivery changed" instead.
+          boxSize: delivery.boxSize,
         },
         data: {
           boxSize: keptSize,
