@@ -13,7 +13,12 @@ import {
   RemovalRequestDecidedMessage,
   SplitRequestDecidedMessage,
 } from 'src/shared-types/notification'
-import { OFFER_CARD_PAYLOAD_KEYS, buildOfferCardPayload } from 'src/domains/delivery/offer-card-payload'
+import {
+  OFFER_CARD_PAYLOAD_KEYS,
+  OFFER_ENDED_PUSH_KEYS,
+  OfferEndedPushKey,
+  buildOfferCardPayload,
+} from 'src/domains/delivery/offer-card-payload'
 import { OfferTrip, UNKNOWN_OFFER_TRIP, offerTripFor } from 'src/domains/delivery/offer-trip'
 import { AddOnOfferState, addOnJobIdOf, isAddOnOffer, isCarryingFood } from 'src/domains/delivery/add-on'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
@@ -385,13 +390,16 @@ export class OfferPushService {
       const tokens = await this.courierDeviceRepository.findTokensForCourier(courierId)
       if (tokens.length === 0) return
 
-      const data: Record<string, string> = {
-        type: NotificationEventType.OFFER_ENDED,
+      // A `Record` over the key union: TypeScript refuses this object if it misses a key of the list or adds one.
+      const values: Record<OfferEndedPushKey, string> = {
         deliveryId: message.deliveryId,
         reason: message.reason,
         // Row 155: push data is text only; '' when unknown, as for the other optional fields.
         offeredAt: message.offeredAt ?? '',
       }
+      // Row 190: built from the named list, as the offer push is from OFFER_CARD_PAYLOAD_KEYS.
+      const data: Record<string, string> = { type: NotificationEventType.OFFER_ENDED }
+      for (const key of OFFER_ENDED_PUSH_KEYS) data[key] = values[key]
       const result = await this.pushNotificationService.sendData(tokens, data, PUSH_DEFAULT_TTL_SECONDS)
       await this.handleSendResult(message.deliveryId, NotificationEventType.OFFER_ENDED, result)
     } catch (error) {
