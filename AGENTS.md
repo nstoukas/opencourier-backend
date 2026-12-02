@@ -231,8 +231,9 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   installed crashes loading it, so restart only the backend's own process tree.
 - The server's texts by code (spec 0054) live in `src/localization/en.ts` and `el.ts`, and each app keeps its own copy to
   word refusals and event messages in its reader's language: mobile (`src/localization`), adminweb (`src/i18n/resources`)
-  and request-web (`src/i18n/resources/serverEn.ts`, `serverEl.ts`). Nothing checks the copies against these files, so a new
-  code or a renamed param must be copied to all three; an app missing a code falls back to the English `message`, which the
+  and request-web (`src/i18n/resources/serverEn.ts`, `serverEl.ts`). Each app's parity test compares its copy with these files word for word
+  (row 163; it skips with a warning when the backend folder is absent), so a new code or a renamed param is copied to all
+  three in the same row or their suites fail; an app missing a code falls back to the English `message`, which the
   backend therefore always keeps word for word (binding value 1).
 
 - Errors in logs (rows 132, 139): never log an error by `${error}`, its `.stack` or the whole object. Use
@@ -254,9 +255,8 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   every call. A setting whose 0 means "off" skips the Redis write, since Redis refuses an expiry of 0 (`stackPairBlockMinutes`).
 - Event message templates (`src/localization/en.ts`, `el.ts`) and `src/shared-types/event-messages.ts` are copied word for word
   into adminweb and the courier app (request-web keeps the templates only): a new or reworded code is copied there in the
-  same row. adminweb's test compares only `ADD_ON_JOINED` with these files and the courier app's counts the codes, so a reworded
-  copy passes both: compare a new copy by hand (night run of 2026-11-24). request-web's copy has no check at all: it missed
-  rows 146 and 149's codes until row 160.
+  same row. Since row 163 all three apps' parity tests compare these templates word for word (before it, a reworded copy passed
+  and request-web missed rows 146 and 149's codes until row 160).
 
 - An event that moves a delivery out of an ongoing status (other than its drop off) may write `ADD_ON_LEFT` on the job it joined as an
   add on (row 149): the rule lives in `saveDeliveryEvent`, beside the removal request's close, so a new way off needs no extra code.
