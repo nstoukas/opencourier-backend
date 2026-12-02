@@ -280,6 +280,8 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   never an ADMIN login; the reset switches the API key off (`setPasswordAndRemoveApiKey`) and issues no session.
   When it switches a key off it notes the time in `User.apiKeyRemovedByResetAt`, shown on the admin restaurant page; every admin
   write that stores or removes a key clears it (row 162).
+- The `OFFER_ENDED` push is built from `OFFER_ENDED_PUSH_KEYS` (`offer-card-payload.ts`, row 190), which the courier app copies and
+  its parity test compares: a new key goes in the list and the app's copy, in the same row.
 - `OfferEndedMessage` carries `offeredAt` (null when unknown), and a rider's accept or decline sends `OFFER_ENDED` with `ANSWERED` to all
   their phones (rows 154, 155); a new place that ends an offer passes the offer's `offeredAt`.
 - An admin pickup edit makes a new Location row (row 150), never updates one: Locations are shared. Coordinates come back from the
