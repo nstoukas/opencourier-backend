@@ -13,8 +13,8 @@ return count`
 // ARGV[1] the member, ARGV[2] now and ARGV[3] the member's end, both in ms. It drops members already
 // past their end, adds this member with its end, then sets the key's own expiry to its last member's
 // end, so Redis deletes the set once nobody in it counts any more.
-// Spec 0060: each caller sends a member of its own (one per act), so there is no earlier end to keep and
-// nothing to answer: the caller already knows which member it wrote.
+// Spec 0060: each caller sends a member of its own (one per act), so there is no earlier end to keep. The
+// script's answer (1) means nothing and is ignored: the caller already knows which member it wrote.
 const ADD_WITH_OWN_EXPIRY = `
 local now = tonumber(ARGV[2])
 local ends = tonumber(ARGV[3])

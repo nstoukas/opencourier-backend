@@ -118,7 +118,12 @@ import { DeliveryCourierDto } from 'src/rest-api/delivery/courier/dtos/delivery.
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CacheService } from '../cache/cache.service'
-import { SkipListClaim, addCourierToRejectedList, takeBackSkipListEntry } from '../cache/rejected-couriers'
+import {
+  SkipListClaim,
+  addCourierToRejectedList,
+  courierIdFromSkipListMember,
+  takeBackSkipListEntry,
+} from '../cache/rejected-couriers'
 import { OfferPushService } from '../pushNotification/offer-push.service'
 import { occurredAtForTap, TAP_AGE_WORTH_A_LOOK_MS } from 'src/domains/delivery-event/utils/occurred-at.util'
 import { DispatchStopRepository } from 'src/persistence/repositories/dispatch-stop.repository'
@@ -1312,7 +1317,10 @@ export class DeliveryEventService {
     try {
       await takeBackSkipListEntry(this.cacheService, deliveryId, claim)
     } catch (error) {
-      this.logger.error(`Could not take an entry back off the skip list of ${deliveryId}: ${errorSummaryForLog(error)}`)
+      // Review of row 189: the line names the rider the entry was for, so a stuck entry can be found.
+      this.logger.error(
+        `Could not take courier ${courierIdFromSkipListMember(claim)} back off the skip list of ${deliveryId}: ${errorSummaryForLog(error)}`
+      )
     }
   }
 

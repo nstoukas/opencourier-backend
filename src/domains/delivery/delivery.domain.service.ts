@@ -52,7 +52,12 @@ import { DeliveryEntity } from './entities/delivery.entity'
 import { IDeliveryCreate } from './interfaces/IDeliveryCreate'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { CacheService } from 'src/services/cache/cache.service'
-import { SkipListClaim, addCourierToRejectedList, takeBackSkipListEntry } from 'src/services/cache/rejected-couriers'
+import {
+  SkipListClaim,
+  addCourierToRejectedList,
+  courierIdFromSkipListMember,
+  takeBackSkipListEntry,
+} from 'src/services/cache/rejected-couriers'
 import {
   ADMIN_REJECTED_REFUSED_MESSAGE,
   BOX_SIZE_LOCKED_MESSAGE,
@@ -939,7 +944,10 @@ export class DeliveryDomainService {
     try {
       await takeBackSkipListEntry(this.cacheService, deliveryId, claim)
     } catch (error) {
-      this.logger.error(`Could not take an entry back off the skip list of ${deliveryId}: ${errorSummaryForLog(error)}`)
+      // Review of row 189: the line names the rider the entry was for, so a stuck entry can be found.
+      this.logger.error(
+        `Could not take courier ${courierIdFromSkipListMember(claim)} back off the skip list of ${deliveryId}: ${errorSummaryForLog(error)}`
+      )
     }
   }
 

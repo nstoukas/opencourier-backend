@@ -618,7 +618,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
       await expect(domainService.rejectDelivery(deliveryId, courierId)).rejects.toThrow('Postgres connection lost')
 
       expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Could not take an entry back off the skip list of ${deliveryId}`)
+        expect.stringContaining(`Could not take courier ${courierId} back off the skip list of ${deliveryId}`)
       )
     })
 
@@ -632,7 +632,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
       await expect(domainService.rejectDelivery(deliveryId, courierId)).rejects.toThrow(OfferHasEndedException)
 
       expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Could not take an entry back off the skip list of ${deliveryId}`)
+        expect.stringContaining(`Could not take courier ${courierId} back off the skip list of ${deliveryId}`)
       )
     })
   })
@@ -785,7 +785,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
       expect(result).toBe(false)
       expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Could not take an entry back off the skip list of ${deliveryId}`)
+        expect.stringContaining(`Could not take courier ${courierId} back off the skip list of ${deliveryId}`)
       )
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -806,7 +806,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
       expect(result).toBe(false)
       expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Could not take an entry back off the skip list of ${deliveryId}`)
+        expect.stringContaining(`Could not take courier ${courierId} back off the skip list of ${deliveryId}`)
       )
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
