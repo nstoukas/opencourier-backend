@@ -80,7 +80,7 @@ describe('Pair block TTL follows stackPairBlockMinutes co-op setting (row 147, C
       getOrDefault: jest.fn().mockResolvedValue([]),
       save: jest.fn().mockResolvedValue(undefined),
       delete: jest.fn().mockResolvedValue(undefined),
-      addWithOwnExpiry: jest.fn().mockResolvedValue(true),
+      addWithOwnExpiry: jest.fn().mockResolvedValue(undefined),
       removeMember: jest.fn().mockResolvedValue(undefined),
       membersStillCounting: jest.fn().mockResolvedValue([]),
     }

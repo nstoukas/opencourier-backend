@@ -143,6 +143,7 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
   const offeredAt = new Date('2026-12-02T11:59:30.000Z')
   const offerExpiresAt = new Date('2026-12-02T11:59:50.000Z') // already past baseNowMs so expiry can run
 
+  let dateNowSpy: jest.SpyInstance
   let fakeCache: InMemorySkipListCache
   let deliveries: Map<string, StoredDelivery>
   let savedEvents: Array<Record<string, unknown>>
@@ -175,7 +176,7 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
   }
 
   beforeEach(() => {
-    jest.spyOn(Date, 'now').mockReturnValue(baseNowMs)
+    dateNowSpy = jest.spyOn(Date, 'now').mockReturnValue(baseNowMs)
 
     fakeCache = createInMemorySkipListCache()
     deliveries = new Map()
@@ -320,12 +321,15 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
     test('(a) withdraw racing decline where decline wins: rider stays skipped, only decline claim remains, REJECTED written and no OFFER_WITHDRAWN', async () => {
       // Interleave deterministically: pause withdraw right after it adds its skip entry,
       // let the rider's decline add its own entry and WIN updateIfMatches, then let withdraw lose and undo.
+      const winnerNowMs = baseNowMs + 1_000
       const baseAdd = fakeCache.addWithOwnExpiry.getMockImplementation()!
       let withdrawAdded = false
       fakeCache.addWithOwnExpiry.mockImplementation(async (key, member, nowMs, endsAtMs) => {
         await baseAdd(key, member, nowMs, endsAtMs)
         if (!withdrawAdded) {
           withdrawAdded = true
+          // Advance the clock so the winner's skip score is distinct from the loser's add time.
+          dateNowSpy.mockReturnValue(winnerNowMs)
           // Decline runs and wins the conditional write while withdraw is in flight
           await domainService.rejectDelivery(deliveryId, courierA)
         }
@@ -347,10 +351,12 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
       const declineClaim = fakeCache.addWithOwnExpiry.mock.calls[1]![1]
       expect(withdrawClaim).not.toBe(declineClaim)
 
-      // Rider is STILL skipped via the winning decline's entry
+      // Rider is STILL skipped via the winning decline's entry for the full offerSkipMinutes (20 min)
       expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, deliveryId)).toEqual([courierA])
       // Withdraw took back ONLY its own claim (catches a bug that removes bare courierId instead of the claim!)
       expect(fakeCache.rawMembersFor(skipKey)).toEqual([declineClaim])
+      expect(fakeCache.scoreFor(skipKey, declineClaim)).toBe(winnerNowMs + 20 * 60_000)
+      expect(fakeCache.scoreFor(skipKey, withdrawClaim)).toBeUndefined()
 
       // AC-6: Audit trail has REJECTED from the winner and NO OFFER_WITHDRAWN from the loser
       expect(savedEvents.filter((e) => e.type === EnumDeliveryEventType.REJECTED)).toHaveLength(1)
@@ -358,12 +364,14 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
     })
 
     test('(a-reverse) withdraw racing decline where withdraw wins: rider stays skipped, only withdraw claim remains, OFFER_WITHDRAWN written and no REJECTED', async () => {
+      const winnerNowMs = baseNowMs + 1_000
       const baseAdd = fakeCache.addWithOwnExpiry.getMockImplementation()!
       let declineAdded = false
       fakeCache.addWithOwnExpiry.mockImplementation(async (key, member, nowMs, endsAtMs) => {
         await baseAdd(key, member, nowMs, endsAtMs)
         if (!declineAdded) {
           declineAdded = true
+          dateNowSpy.mockReturnValue(winnerNowMs)
           // Withdraw runs and wins while decline is between skip-list add and conditional write
           await eventService.withdrawOfferAsAdmin({
             deliveryId,
@@ -381,9 +389,11 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
       const withdrawClaim = fakeCache.addWithOwnExpiry.mock.calls[1]![1]
       expect(declineClaim).not.toBe(withdrawClaim)
 
-      // Rider stays skipped via withdraw's claim, and decline's own claim is gone
+      // Rider stays skipped via withdraw's claim for the full offerSkipMinutes (20 min), and decline's own claim is gone
       expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, deliveryId)).toEqual([courierA])
       expect(fakeCache.rawMembersFor(skipKey)).toEqual([withdrawClaim])
+      expect(fakeCache.scoreFor(skipKey, withdrawClaim)).toBe(winnerNowMs + 20 * 60_000)
+      expect(fakeCache.scoreFor(skipKey, declineClaim)).toBeUndefined()
 
       // AC-6: OFFER_WITHDRAWN written, no REJECTED
       expect(savedEvents.filter((e) => e.type === EnumDeliveryEventType.OFFER_WITHDRAWN)).toHaveLength(1)
@@ -391,12 +401,14 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
     })
 
     test('(b) expiry racing decline where decline wins: rider stays skipped, only decline claim remains, REJECTED written and no OFFER_EXPIRED', async () => {
+      const winnerNowMs = baseNowMs + 1_000
       const baseAdd = fakeCache.addWithOwnExpiry.getMockImplementation()!
       let expiryAdded = false
       fakeCache.addWithOwnExpiry.mockImplementation(async (key, member, nowMs, endsAtMs) => {
         await baseAdd(key, member, nowMs, endsAtMs)
         if (!expiryAdded) {
           expiryAdded = true
+          dateNowSpy.mockReturnValue(winnerNowMs)
           // Decline lands and wins before expiry's updateIfMatches runs
           await domainService.rejectDelivery(deliveryId, courierA)
         }
@@ -413,13 +425,236 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
       const declineClaim = fakeCache.addWithOwnExpiry.mock.calls[1]![1]
       expect(expiryClaim).not.toBe(declineClaim)
 
-      // Rider is STILL skipped, and only the decline's entry remains
+      // Rider is STILL skipped for the full offerSkipMinutes (20 min), and only the decline's entry remains
       expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, deliveryId)).toEqual([courierA])
       expect(fakeCache.rawMembersFor(skipKey)).toEqual([declineClaim])
+      expect(fakeCache.scoreFor(skipKey, declineClaim)).toBe(winnerNowMs + 20 * 60_000)
+      expect(fakeCache.scoreFor(skipKey, expiryClaim)).toBeUndefined()
 
       // AC-6: REJECTED written, no OFFER_EXPIRED
       expect(savedEvents.filter((e) => e.type === EnumDeliveryEventType.REJECTED)).toHaveLength(1)
       expect(savedEvents.filter((e) => e.type === EnumDeliveryEventType.OFFER_EXPIRED)).toHaveLength(0)
+    })
+
+    test('(b-reverse) expiry racing decline where expiry wins: rider stays skipped, only expiry claim remains, OFFER_EXPIRED written and no REJECTED', async () => {
+      const winnerNowMs = baseNowMs + 1_000
+      const baseAdd = fakeCache.addWithOwnExpiry.getMockImplementation()!
+      let declineAdded = false
+      fakeCache.addWithOwnExpiry.mockImplementation(async (key, member, nowMs, endsAtMs) => {
+        await baseAdd(key, member, nowMs, endsAtMs)
+        if (!declineAdded) {
+          declineAdded = true
+          dateNowSpy.mockReturnValue(winnerNowMs)
+          // Expiry job runs and wins the conditional write while decline is in flight
+          await eventService.handleOfferExpiryJob({
+            deliveryId,
+            courierId: courierA,
+            offeredAt: offeredAt.toISOString(),
+          })
+        }
+      })
+
+      await expect(domainService.rejectDelivery(deliveryId, courierA)).rejects.toThrow(OfferHasEndedException)
+
+      expect(fakeCache.addWithOwnExpiry).toHaveBeenCalledTimes(2)
+      const declineClaim = fakeCache.addWithOwnExpiry.mock.calls[0]![1]
+      const expiryClaim = fakeCache.addWithOwnExpiry.mock.calls[1]![1]
+      expect(declineClaim).not.toBe(expiryClaim)
+
+      // Rider is STILL skipped for the full offerSkipMinutes (20 min), and only the expiry's entry remains
+      expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, deliveryId)).toEqual([courierA])
+      expect(fakeCache.rawMembersFor(skipKey)).toEqual([expiryClaim])
+      expect(fakeCache.scoreFor(skipKey, expiryClaim)).toBe(winnerNowMs + 20 * 60_000)
+      expect(fakeCache.scoreFor(skipKey, declineClaim)).toBeUndefined()
+
+      // AC-6: OFFER_EXPIRED written, no REJECTED
+      expect(savedEvents.filter((e) => e.type === EnumDeliveryEventType.OFFER_EXPIRED)).toHaveLength(1)
+      expect(savedEvents.filter((e) => e.type === EnumDeliveryEventType.REJECTED)).toHaveLength(0)
+    })
+  })
+
+  // =========================================================================
+  // AC-2 & AC-4: declineStack per-member skip list take-back on lost or thrown writes
+  // =========================================================================
+  describe('AC-2 & AC-4: declineStack takes back only failed/lost member claims and keeps succeeded members', () => {
+    const stackGroupId = 'grp-stack-0060'
+    const member1Id = 'del-stack-1'
+    const member2Id = 'del-stack-2'
+    const skipKey1 = CacheHelpers.getDeliveryRejectedCouriersKey(member1Id)
+    const skipKey2 = CacheHelpers.getDeliveryRejectedCouriersKey(member2Id)
+
+    function seedOpenStack(): [DeliveryEntity, DeliveryEntity] {
+      const makeMember = (id: string, stopSequence: number): StoredDelivery => ({
+        id,
+        partnerId: 'partner-1',
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        courierId: null,
+        matchedCourierId: courierA,
+        offeredAt,
+        offerExpiresAt,
+        offerGroupId: stackGroupId,
+        stopSequence,
+        acceptedAt: null,
+        handBackUntil: null,
+        arrivedAtPickupAt: null,
+        undispatchedAt: null,
+        totalCompensation: 500,
+        currencyCode: 'EUR',
+      })
+      const row1 = makeMember(member1Id, 1)
+      const row2 = makeMember(member2Id, 2)
+      deliveries.set(member1Id, row1)
+      deliveries.set(member2Id, row2)
+      const entity1 = new DeliveryEntity(row1 as any)
+      const entity2 = new DeliveryEntity(row2 as any)
+      deliveryRepository.findOpenGroupMembers.mockResolvedValue([entity1, entity2])
+      return [entity1, entity2]
+    }
+
+    test('(a & c) when one member conditional write returns false (racing withdraw won it), takes back only that member claim, keeps the other act entry, and keeps the succeeded member entry', async () => {
+      const [member1] = seedOpenStack()
+      const winnerNowMs = baseNowMs + 1_000
+
+      // Interleave on member2's skip-list add: an admin withdraws member2 before declineStack's
+      // updateIfMatches runs on member2, so member2's write returns false while member1's succeeded.
+      const baseAdd = fakeCache.addWithOwnExpiry.getMockImplementation()!
+      let member2DeclineAdded = false
+      fakeCache.addWithOwnExpiry.mockImplementation(async (key, member, nowMs, endsAtMs) => {
+        await baseAdd(key, member, nowMs, endsAtMs)
+        if (key === skipKey2 && !member2DeclineAdded) {
+          member2DeclineAdded = true
+          dateNowSpy.mockReturnValue(winnerNowMs)
+          await eventService.withdrawOfferAsAdmin({
+            deliveryId: member2Id,
+            courierId: courierA,
+            offeredAt,
+            admin: 'nikos@coop.gr',
+            note: 'Withdrawn during stack decline',
+          })
+        }
+      })
+
+      await eventService.declineStack(member1, courierA)
+
+      // Three adds total: member1 (decline), member2 (decline), member2 (withdraw)
+      expect(fakeCache.addWithOwnExpiry).toHaveBeenCalledTimes(3)
+      const member1Claim = fakeCache.addWithOwnExpiry.mock.calls[0]![1]
+      const member2DeclineClaim = fakeCache.addWithOwnExpiry.mock.calls[1]![1]
+      const member2WithdrawClaim = fakeCache.addWithOwnExpiry.mock.calls[2]![1]
+      expect(member2DeclineClaim).not.toBe(member2WithdrawClaim)
+
+      // (a) Lost member2: ONLY declineStack's own claim was taken back; withdraw's entry stays for full 20 min
+      expect(fakeCache.removeMember).toHaveBeenCalledTimes(1)
+      expect(fakeCache.removeMember).toHaveBeenCalledWith(skipKey2, member2DeclineClaim)
+      expect(fakeCache.rawMembersFor(skipKey2)).toEqual([member2WithdrawClaim])
+      expect(fakeCache.scoreFor(skipKey2, member2WithdrawClaim)).toBe(winnerNowMs + 20 * 60_000)
+      expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, member2Id)).toEqual([courierA])
+
+      // (c) Succeeded member1: keeps its own skip entry for full 20 min
+      expect(fakeCache.rawMembersFor(skipKey1)).toEqual([member1Claim])
+      expect(fakeCache.scoreFor(skipKey1, member1Claim)).toBe(baseNowMs + 20 * 60_000)
+      expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, member1Id)).toEqual([courierA])
+
+      // Audit events: REJECTED for member1 only, OFFER_WITHDRAWN for member2 only
+      expect(
+        savedEvents.filter((e) => e.deliveryId === member1Id && e.type === EnumDeliveryEventType.REJECTED)
+      ).toHaveLength(1)
+      expect(
+        savedEvents.filter((e) => e.deliveryId === member2Id && e.type === EnumDeliveryEventType.REJECTED)
+      ).toHaveLength(0)
+      expect(
+        savedEvents.filter((e) => e.deliveryId === member2Id && e.type === EnumDeliveryEventType.OFFER_WITHDRAWN)
+      ).toHaveLength(1)
+    })
+
+    test('(a & c) when the declined delivery itself loses its conditional write (no other skip entry), takes back its claim, keeps the partner entry, and throws OfferHasEndedException', async () => {
+      const [member1] = seedOpenStack()
+
+      // Simulate member1 already accepted/ended elsewhere (no skip entry written for it) before updateIfMatches
+      const baseUpdate = deliveryRepository.updateIfMatches.getMockImplementation()!
+      deliveryRepository.updateIfMatches.mockImplementation(
+        async (id: string, where: Record<string, unknown>, data: Record<string, unknown>) => {
+          if (id === member1Id) return false
+          return baseUpdate(id, where, data)
+        }
+      )
+
+      await expect(eventService.declineStack(member1, courierA)).rejects.toThrow(OfferHasEndedException)
+
+      const member1Claim = fakeCache.addWithOwnExpiry.mock.calls[0]![1]
+      const member2Claim = fakeCache.addWithOwnExpiry.mock.calls[1]![1]
+
+      // member1 lost its write -> its own claim is taken back, leaving skipKey1 empty
+      expect(fakeCache.removeMember).toHaveBeenCalledTimes(1)
+      expect(fakeCache.removeMember).toHaveBeenCalledWith(skipKey1, member1Claim)
+      expect(fakeCache.rawMembersFor(skipKey1)).toEqual([])
+      expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, member1Id)).toEqual([])
+
+      // member2 succeeded -> keeps its entry and emits REJECTED
+      expect(fakeCache.rawMembersFor(skipKey2)).toEqual([member2Claim])
+      expect(fakeCache.scoreFor(skipKey2, member2Claim)).toBe(baseNowMs + 20 * 60_000)
+      expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, member2Id)).toEqual([courierA])
+      expect(
+        savedEvents.filter((e) => e.deliveryId === member2Id && e.type === EnumDeliveryEventType.REJECTED)
+      ).toHaveLength(1)
+    })
+
+    test('(b & c) when a member conditional write throws, takes back only that member claim (keeping prior entries and succeeded member entries) and rethrows the error', async () => {
+      const [member1] = seedOpenStack()
+
+      // Earlier act already wrote a skip entry for courierA on member2
+      const priorMember2Claim = await addCourierToRejectedList(
+        fakeCache as unknown as CacheService,
+        member2Id,
+        courierA,
+        1200
+      )
+      fakeCache.addWithOwnExpiry.mockClear()
+
+      const dbErr = new Error('DB deadlock during declineStack')
+      const baseUpdate = deliveryRepository.updateIfMatches.getMockImplementation()!
+      deliveryRepository.updateIfMatches.mockImplementation(
+        async (id: string, where: Record<string, unknown>, data: Record<string, unknown>) => {
+          if (id === member2Id) throw dbErr
+          return baseUpdate(id, where, data)
+        }
+      )
+
+      // Error is NOT swallowed silently: declineStack rethrows the exact DB error
+      await expect(eventService.declineStack(member1, courierA)).rejects.toBe(dbErr)
+
+      expect(fakeCache.addWithOwnExpiry).toHaveBeenCalledTimes(2)
+      const member1Claim = fakeCache.addWithOwnExpiry.mock.calls[0]![1]
+      const member2DeclineClaim = fakeCache.addWithOwnExpiry.mock.calls[1]![1]
+      expect(member2DeclineClaim).not.toBe(priorMember2Claim)
+
+      // (b) Thrown member2: only its own claim is taken back; prior entry stays intact
+      expect(fakeCache.removeMember).toHaveBeenCalledTimes(1)
+      expect(fakeCache.removeMember).toHaveBeenCalledWith(skipKey2, member2DeclineClaim)
+      expect(fakeCache.rawMembersFor(skipKey2)).toEqual([priorMember2Claim])
+      expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, member2Id)).toEqual([courierA])
+
+      // (c) Succeeded member1: keeps its skip entry
+      expect(fakeCache.rawMembersFor(skipKey1)).toEqual([member1Claim])
+      expect(fakeCache.scoreFor(skipKey1, member1Claim)).toBe(baseNowMs + 20 * 60_000)
+      expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, member1Id)).toEqual([courierA])
+    })
+
+    test('(b) when the first member conditional write throws with no prior entry, takes back its claim (leaving rider unskipped) and rethrows the error', async () => {
+      const [member1] = seedOpenStack()
+      const dbErr = new Error('DB connection lost during declineStack')
+      deliveryRepository.updateIfMatches.mockRejectedValueOnce(dbErr)
+
+      await expect(eventService.declineStack(member1, courierA)).rejects.toBe(dbErr)
+
+      expect(fakeCache.addWithOwnExpiry).toHaveBeenCalledTimes(1)
+      const member1Claim = fakeCache.addWithOwnExpiry.mock.calls[0]![1]
+      expect(fakeCache.removeMember).toHaveBeenCalledTimes(1)
+      expect(fakeCache.removeMember).toHaveBeenCalledWith(skipKey1, member1Claim)
+      expect(fakeCache.rawMembersFor(skipKey1)).toEqual([])
+      expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, member1Id)).toEqual([])
+      // Loop stopped on throw before reaching member2
+      expect(fakeCache.rawMembersFor(skipKey2)).toEqual([])
     })
   })
 
