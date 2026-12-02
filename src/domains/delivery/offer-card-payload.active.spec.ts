@@ -1,6 +1,8 @@
 import { EnumDistanceUnit } from '@prisma/types'
 import {
   OFFER_CARD_PAYLOAD_KEYS,
+  OFFER_ENDED_PUSH_KEYS,
+  OfferEndedPushKey,
   buildOfferCardPayload,
   dropoffAreaOf,
   OfferCardSource,
@@ -393,6 +395,32 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
       const payload = buildOfferCardPayload(source, defaultOptions)
       expect(payload.offeredAt).toBe('')
       expect(payload.offerExpiresAt).toBe('')
+    })
+  })
+
+  describe('OFFER_ENDED_PUSH_KEYS - Row 190', () => {
+    test('OFFER_ENDED_PUSH_KEYS is exactly ["deliveryId", "reason", "offeredAt"] in that exact order', () => {
+      // Exact order and membership: the courier app compares its copy against this list,
+      // and sendOfferEnded copies values in this order right after `type`.
+      expect([...OFFER_ENDED_PUSH_KEYS]).toEqual(['deliveryId', 'reason', 'offeredAt'])
+      expect(OFFER_ENDED_PUSH_KEYS).toHaveLength(3)
+    })
+
+    test('OFFER_ENDED_PUSH_KEYS does not include "type" and has no duplicate entries', () => {
+      // `type` is written by OfferPushService before looping through OFFER_ENDED_PUSH_KEYS,
+      // matching how OFFER_CARD_PAYLOAD_KEYS works for NEW_DELIVERY_OFFER.
+      expect(OFFER_ENDED_PUSH_KEYS).not.toContain('type')
+      expect(new Set(OFFER_ENDED_PUSH_KEYS).size).toBe(OFFER_ENDED_PUSH_KEYS.length)
+    })
+
+    test('OfferEndedPushKey type covers every key in OFFER_ENDED_PUSH_KEYS', () => {
+      // A Record<OfferEndedPushKey, string> fails to compile if a key is renamed, added, or removed.
+      const record: Record<OfferEndedPushKey, string> = {
+        deliveryId: 'del-1',
+        reason: 'EXPIRED',
+        offeredAt: '2026-12-03T00:00:00.000Z',
+      }
+      expect(Object.keys(record)).toEqual([...OFFER_ENDED_PUSH_KEYS])
     })
   })
 })

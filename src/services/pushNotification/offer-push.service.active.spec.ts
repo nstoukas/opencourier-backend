@@ -15,10 +15,11 @@ import { OsrmRoutingService } from 'src/services/osrm/osrm-routing.service'
 import { IOsrmRouteInput } from 'src/services/osrm/interfaces/IOsrmRouteInput'
 import {
   NotificationEventType,
+  OfferEndedReason,
   JobEditedMessage,
   JobFinishedByDispatchMessage,
 } from 'src/shared-types/notification'
-import { OFFER_CARD_PAYLOAD_KEYS } from 'src/domains/delivery/offer-card-payload'
+import { OFFER_CARD_PAYLOAD_KEYS, OFFER_ENDED_PUSH_KEYS } from 'src/domains/delivery/offer-card-payload'
 import { PUSH_DEFAULT_TTL_SECONDS, OFFER_INSIST_AFTER_SECONDS, CHAT_PUSH_TTL_SECONDS } from '../../constants'
 
 describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Insistent Re-send', () => {
@@ -639,6 +640,126 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
       })
 
       expect(mockCourierDeviceRepository.deleteByTokens).toHaveBeenCalledWith(['token-device-b'])
+    })
+
+    test('row 190: every key of sendOfferEnded data except type matches OFFER_ENDED_PUSH_KEYS in order', async () => {
+      await service.sendOfferEnded('courier-1', {
+        deliveryId: 'del-push-190',
+        reason: 'WITHDRAWN',
+        offeredAt: '2026-12-03T00:10:00.000Z',
+      })
+
+      expect(mockPushNotificationService.sendData).toHaveBeenCalledTimes(1)
+      const [, data] = mockPushNotificationService.sendData.mock.calls[0]!
+
+      const keys = Object.keys(data)
+      expect(keys[0]).toBe('type')
+      const payloadKeys = keys.slice(1)
+
+      // Every key sent (except type) must be in OFFER_ENDED_PUSH_KEYS, and every key of the list must be sent.
+      for (const key of payloadKeys) {
+        expect(OFFER_ENDED_PUSH_KEYS).toContain(key)
+      }
+      for (const key of OFFER_ENDED_PUSH_KEYS) {
+        expect(payloadKeys).toContain(key)
+      }
+      // Exact key order: `type` first, followed by OFFER_ENDED_PUSH_KEYS in list order.
+      expect(keys).toEqual(['type', ...OFFER_ENDED_PUSH_KEYS])
+      // Every FCM data value must be a string.
+      for (const value of Object.values(data)) {
+        expect(typeof value).toBe('string')
+      }
+    })
+
+    test('row 190: when offeredAt is null, data still has every key from OFFER_ENDED_PUSH_KEYS with offeredAt as ""', async () => {
+      await service.sendOfferEnded('courier-1', {
+        deliveryId: 'del-push-190-null',
+        reason: 'ANSWERED',
+        offeredAt: null,
+      })
+
+      expect(mockPushNotificationService.sendData).toHaveBeenCalledTimes(1)
+      const [, data] = mockPushNotificationService.sendData.mock.calls[0]!
+
+      expect(data).toEqual({
+        type: 'OFFER_ENDED',
+        deliveryId: 'del-push-190-null',
+        reason: 'ANSWERED',
+        offeredAt: '',
+      })
+      expect(Object.keys(data)).toEqual(['type', ...OFFER_ENDED_PUSH_KEYS])
+      expect(typeof data.offeredAt).toBe('string')
+    })
+
+    test.each<OfferEndedReason>(['EXPIRED', 'OFFLINE', 'MOVED', 'STOPPED', 'ANSWERED', 'WITHDRAWN'])(
+      'row 190: push payload shape is unchanged for reason %s',
+      async (reason) => {
+        await service.sendOfferEnded('courier-1', {
+          deliveryId: 'del-push-reason',
+          reason,
+          offeredAt: '2026-12-03T00:15:00.000Z',
+        })
+
+        expect(mockPushNotificationService.sendData).toHaveBeenCalledWith(
+          ['token-device-a', 'token-device-b'],
+          {
+            type: 'OFFER_ENDED',
+            deliveryId: 'del-push-reason',
+            reason,
+            offeredAt: '2026-12-03T00:15:00.000Z',
+          },
+          PUSH_DEFAULT_TTL_SECONDS
+        )
+        const [, data] = mockPushNotificationService.sendData.mock.calls[0]!
+        expect(Object.keys(data)).toEqual(['type', 'deliveryId', 'reason', 'offeredAt'])
+      }
+    )
+
+    test('row 190: extra unexpected fields on the message object are never copied into the push data', async () => {
+      // Simulate a caller passing an object with extra fields at runtime; only OFFER_ENDED_PUSH_KEYS may travel.
+      const messageWithExtra = {
+        deliveryId: 'del-push-extra',
+        reason: 'EXPIRED' as const,
+        offeredAt: '2026-12-03T00:20:00.000Z',
+        customerName: 'Secret Name',
+        extraField: 'should-not-appear',
+      }
+
+      await service.sendOfferEnded('courier-1', messageWithExtra)
+
+      const [, data] = mockPushNotificationService.sendData.mock.calls[0]!
+      expect(Object.keys(data)).toEqual(['type', ...OFFER_ENDED_PUSH_KEYS])
+      expect(data).not.toHaveProperty('customerName')
+      expect(data).not.toHaveProperty('extraField')
+    })
+
+    test('returns without sending when courier has no registered device tokens', async () => {
+      mockCourierDeviceRepository.findTokensForCourier.mockResolvedValueOnce([])
+
+      await service.sendOfferEnded('courier-no-phone', {
+        deliveryId: 'del-push-1',
+        reason: 'EXPIRED',
+        offeredAt: null,
+      })
+
+      expect(mockPushNotificationService.sendData).not.toHaveBeenCalled()
+    })
+
+    test('catches sendData failure, logs deliveryId, and never throws', async () => {
+      mockPushNotificationService.sendData.mockRejectedValueOnce(new Error('FCM unreachable'))
+      const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined)
+
+      await expect(
+        service.sendOfferEnded('courier-1', {
+          deliveryId: 'del-push-err-190',
+          reason: 'WITHDRAWN',
+          offeredAt: null,
+        })
+      ).resolves.toBeUndefined()
+
+      const logged = errorSpy.mock.calls.map((c) => String(c[0])).join('\n')
+      expect(logged).toContain('del-push-err-190')
+      expect(logged).toContain('FCM unreachable')
     })
   })
 
