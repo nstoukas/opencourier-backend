@@ -265,10 +265,8 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
       delete: jest.fn().mockResolvedValue(undefined),
       addWithOwnExpiry: jest.fn(async (key: string, member: string) => {
         const set = skipSet.get(key) ?? new Set<string>()
-        const existed = set.has(member)
         set.add(member)
         skipSet.set(key, set)
-        return !existed
       }),
       removeMember: jest.fn(async (key: string, member: string) => {
         skipSet.get(key)?.delete(member)
@@ -578,7 +576,12 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
 
       const expectedKey = CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId)
       expect(cacheService.addWithOwnExpiry).toHaveBeenCalledTimes(1)
-      expect(cacheService.addWithOwnExpiry).toHaveBeenCalledWith(expectedKey, courierA, nowMs, nowMs + 15 * 60 * 1000)
+      expect(cacheService.addWithOwnExpiry).toHaveBeenCalledWith(
+        expectedKey,
+        expect.stringMatching(new RegExp(`^${courierA}\\|`)),
+        nowMs,
+        nowMs + 15 * 60 * 1000
+      )
 
       // No REJECTED event and no stack pair block saved
       expect(savedEvents.some((e) => e.type === EnumDeliveryEventType.REJECTED)).toBe(false)
@@ -1024,10 +1027,12 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
       await expect(call).rejects.toThrow(ConflictException)
       await expect(call).rejects.toThrow(OFFER_NOT_OPEN_SENTENCE)
 
-      // Skip list entry added before the write is rolled back
+      // Skip list entry added before the write is rolled back using its exact claim
       const expectedKey = CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId)
-      expect(cacheService.removeMember).toHaveBeenCalledWith(expectedKey, courierA)
-      expect(skipSet.get(expectedKey)?.has(courierA)).toBe(false)
+      const claim = cacheService.addWithOwnExpiry.mock.calls[0][1]
+      expect(claim).toMatch(new RegExp(`^${courierA}\\|`))
+      expect(cacheService.removeMember).toHaveBeenCalledWith(expectedKey, claim)
+      expect(skipSet.get(expectedKey)?.size ?? 0).toBe(0)
 
       // No side effects after a lost clear
       expect(deliveryRepository.releaseOpenGroupPartners).not.toHaveBeenCalled()
@@ -1090,11 +1095,13 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
       expect(deliveries.get(deliveryId)!.status).toBe(EnumDeliveryStatus.ACCEPTED)
       expect(deliveries.get(deliveryId)!.courierId).toBe(courierA)
 
-      // Withdraw left no OFFER_WITHDRAWN event and rolled back its skip list entry
+      // Withdraw left no OFFER_WITHDRAWN event and rolled back its exact skip list claim
       expect(savedEvents.some((e) => e.type === EnumDeliveryEventType.OFFER_WITHDRAWN)).toBe(false)
+      const claim = cacheService.addWithOwnExpiry.mock.calls[0][1]
+      expect(claim).toMatch(new RegExp(`^${courierA}\\|`))
       expect(cacheService.removeMember).toHaveBeenCalledWith(
         CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId),
-        courierA
+        claim
       )
     })
 

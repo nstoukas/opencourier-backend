@@ -173,7 +173,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       getOrDefault: jest.fn().mockResolvedValue([]),
       save: jest.fn().mockResolvedValue(undefined),
       delete: jest.fn().mockResolvedValue(undefined),
-      addWithOwnExpiry: jest.fn().mockResolvedValue(true),
+      addWithOwnExpiry: jest.fn().mockResolvedValue(undefined),
       removeMember: jest.fn().mockResolvedValue(undefined),
       membersStillCounting: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<CacheService>
@@ -245,8 +245,13 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       expect(event?.courierId).toBe(courierId)
       expect(event?.message).toBe('Removal approved: Restaurant closed')
 
-      // Skip list updated first
-      expect(addSpy).toHaveBeenCalledWith(expect.stringContaining(deliveryId), courierId, expect.any(Number), expect.any(Number))
+      // Skip list updated first with a per-act claim
+      expect(addSpy).toHaveBeenCalledWith(
+        expect.stringContaining(deliveryId),
+        expect.stringMatching(new RegExp(`^${courierId}\\|`)),
+        expect.any(Number),
+        expect.any(Number)
+      )
 
       // updateIfMatches condition MUST include courierId and status
       expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
@@ -285,8 +290,10 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       const event = await service.removeRiderBeforePickup(delivery, courierId, 'Broken moped')
 
       expect(event).toBeNull()
-      // Skip list entry undone
-      expect(mockCacheService.removeMember).toHaveBeenCalledWith(expect.stringContaining(deliveryId), courierId)
+      // Skip list entry undone using the exact claim this call wrote
+      const claim = mockCacheService.addWithOwnExpiry.mock.calls[0]![1]
+      expect(claim).toMatch(new RegExp(`^${courierId}\\|`))
+      expect(mockCacheService.removeMember).toHaveBeenCalledWith(expect.stringContaining(deliveryId), claim)
       // No REMOVAL_APPROVED event saved
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.REMOVAL_APPROVED })

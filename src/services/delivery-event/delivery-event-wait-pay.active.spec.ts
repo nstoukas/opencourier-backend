@@ -202,7 +202,6 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       }),
       addWithOwnExpiry: jest.fn().mockImplementation(async () => {
         callOrder.push('cacheService.addWithOwnExpiry')
-        return true
       }),
       removeMember: jest.fn().mockImplementation(async () => {
         callOrder.push('cacheService.removeMember')
@@ -888,11 +887,13 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
 
       expect(result).toBe(false)
 
-      // Removed from skip list
+      // Removed from skip list using the exact claim this call wrote
       expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledTimes(1)
+      const claim = mockCacheService.addWithOwnExpiry.mock.calls[0]![1]
+      expect(claim).toMatch(new RegExp(`^${COURIER_ID}\\|`))
       expect(mockCacheService.removeMember).toHaveBeenCalledWith(
         expect.stringContaining(delivery.id),
-        COURIER_ID
+        claim
       )
 
       // Failed event saved with transitionSuccessful: false

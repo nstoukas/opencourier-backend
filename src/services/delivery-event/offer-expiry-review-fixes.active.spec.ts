@@ -136,7 +136,7 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
       getOrDefault: jest.fn().mockResolvedValue([]),
       save: jest.fn().mockResolvedValue(undefined),
       delete: jest.fn().mockResolvedValue(undefined),
-      addWithOwnExpiry: jest.fn().mockResolvedValue(true),
+      addWithOwnExpiry: jest.fn().mockResolvedValue(undefined),
       removeMember: jest.fn().mockResolvedValue(undefined),
       membersStillCounting: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<CacheService>
@@ -763,12 +763,7 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         offeredAt: offeredAt.toISOString(),
       })
       // Rider A is not put on skip list
-      expect(mockCacheService.addWithOwnExpiry).not.toHaveBeenCalledWith(
-        expect.stringContaining(deliveryId),
-        'courier-A',
-        expect.anything(),
-        expect.anything()
-      )
+      expect(mockCacheService.addWithOwnExpiry).not.toHaveBeenCalled()
       // No OFFER_EXPIRED event written
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.OFFER_EXPIRED })
@@ -877,9 +872,10 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
       } as any)
 
       const callOrder: string[] = []
-      mockCacheService.addWithOwnExpiry.mockImplementation(async () => {
+      let addedClaim = ''
+      mockCacheService.addWithOwnExpiry.mockImplementation(async (_key: string, member: string) => {
         callOrder.push('cache.addWithOwnExpiry')
-        return true
+        addedClaim = member
       })
       mockCacheService.removeMember.mockImplementation(async () => {
         callOrder.push('cache.removeMember')
@@ -895,12 +891,14 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         offeredAt: offeredAt.toISOString(),
       })
 
-      // Added before update, and undone after miss
+      // Added before update, and that exact claim undone after miss
       expect(callOrder).toEqual([
         'cache.addWithOwnExpiry',
         'updateIfMatches',
         'cache.removeMember',
       ])
+      expect(addedClaim).toMatch(new RegExp(`^${courierId}\\|`))
+      expect(mockCacheService.removeMember).toHaveBeenCalledWith(expect.stringContaining(deliveryId), addedClaim)
     })
 
     it('rejectDelivery: cache addWithOwnExpiry happens before updateIfMatches, and miss undoes only newly added entry', async () => {
@@ -914,9 +912,10 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         updateIfMatches: jest.fn(),
       }
       const callOrder: string[] = []
-      mockCacheService.addWithOwnExpiry.mockImplementation(async () => {
+      let addedClaim = ''
+      mockCacheService.addWithOwnExpiry.mockImplementation(async (_key: string, member: string) => {
         callOrder.push('cache.addWithOwnExpiry')
-        return true
+        addedClaim = member
       })
       mockCacheService.removeMember.mockImplementation(async () => {
         callOrder.push('cache.removeMember')
@@ -944,6 +943,8 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         'updateIfMatches',
         'cache.removeMember',
       ])
+      expect(addedClaim).toMatch(/^courier-1\|/)
+      expect(mockCacheService.removeMember).toHaveBeenCalledWith(expect.stringContaining('del-reject-order'), addedClaim)
     })
   })
 

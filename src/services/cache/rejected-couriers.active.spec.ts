@@ -1,15 +1,16 @@
 import { CacheService } from './cache.service'
 import { CacheHelpers } from './cache.helpers'
 import {
+  SkipListClaim,
   addCourierToRejectedList,
-  removeCourierFromRejectedList,
+  takeBackSkipListEntry,
+  courierIdFromSkipListMember,
   getRejectedCourierIds,
 } from './rejected-couriers'
 
-// Scope rows 144 & 148: Each rider on a delivery's skip list has their own end time in a Redis sorted set.
-// addCourierToRejectedList calls addWithOwnExpiry, removeCourierFromRejectedList calls removeMember,
-// and getRejectedCourierIds calls membersStillCounting.
-describe('rejected-couriers cache helpers (rows 144 & 148)', () => {
+// Scope rows 144, 148 & spec 0060 (row 189): Each act writes its own entry `<courierId>|<uuid>`
+// on a delivery's skip list sorted set, returns it as a claim, and takes back only that exact claim.
+describe('rejected-couriers cache helpers (rows 144, 148 & spec 0060)', () => {
   let mockCacheService: {
     addWithOwnExpiry: jest.Mock
     removeMember: jest.Mock
@@ -22,10 +23,14 @@ describe('rejected-couriers cache helpers (rows 144 & 148)', () => {
 
   beforeEach(() => {
     mockCacheService = {
-      addWithOwnExpiry: jest.fn().mockResolvedValue(true),
+      addWithOwnExpiry: jest.fn().mockResolvedValue(undefined),
       removeMember: jest.fn().mockResolvedValue(undefined),
       membersStillCounting: jest.fn().mockResolvedValue([]),
     }
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
   })
 
   describe('key format (row 148)', () => {
@@ -34,74 +39,94 @@ describe('rejected-couriers cache helpers (rows 144 & 148)', () => {
     })
   })
 
-  describe('addCourierToRejectedList', () => {
-    it('calls addWithOwnExpiry with key, courierId, nowMs, and endsAtMs = now + ttlSeconds * 1000', async () => {
+  describe('addCourierToRejectedList (AC-1)', () => {
+    it('writes a fresh `<courierId>|<uuid>` member with nowMs and endsAtMs = now + ttlSeconds * 1000, and returns that claim', async () => {
       const fixedNow = 1732460000000
       jest.spyOn(Date, 'now').mockReturnValue(fixedNow)
 
-      mockCacheService.addWithOwnExpiry.mockResolvedValueOnce(true)
-
-      const result = await addCourierToRejectedList(
+      const claim: SkipListClaim = await addCourierToRejectedList(
         mockCacheService as unknown as CacheService,
         deliveryId,
         courierId,
         300
       )
 
-      expect(result).toBe(true)
+      expect(claim).toMatch(new RegExp(`^${courierId}\\|[0-9a-f-]{36}$`, 'i'))
+      expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledTimes(1)
       expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
         key,
-        courierId,
+        claim,
         fixedNow,
         fixedNow + 300 * 1000
       )
-
-      jest.restoreAllMocks()
     })
 
-    it('returns false when addWithOwnExpiry returns false (courier already counted)', async () => {
-      const fixedNow = 1732460000000
-      jest.spyOn(Date, 'now').mockReturnValue(fixedNow)
-
-      mockCacheService.addWithOwnExpiry.mockResolvedValueOnce(false)
-
-      const result = await addCourierToRejectedList(
+    it('two calls for the same rider on the same delivery return two distinct claims', async () => {
+      const claimA = await addCourierToRejectedList(
+        mockCacheService as unknown as CacheService,
+        deliveryId,
+        courierId,
+        420
+      )
+      const claimB = await addCourierToRejectedList(
         mockCacheService as unknown as CacheService,
         deliveryId,
         courierId,
         420
       )
 
-      expect(result).toBe(false)
-      expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
-        key,
-        courierId,
-        fixedNow,
-        fixedNow + 420 * 1000
-      )
+      expect(claimA).not.toBe(claimB)
+      expect(courierIdFromSkipListMember(claimA)).toBe(courierId)
+      expect(courierIdFromSkipListMember(claimB)).toBe(courierId)
+    })
 
-      jest.restoreAllMocks()
+    it('propagates Redis failure so callers can log or roll back (AC-7)', async () => {
+      mockCacheService.addWithOwnExpiry.mockRejectedValueOnce(new Error('Redis down'))
+
+      await expect(
+        addCourierToRejectedList(mockCacheService as unknown as CacheService, deliveryId, courierId, 300)
+      ).rejects.toThrow('Redis down')
     })
   })
 
-  describe('removeCourierFromRejectedList', () => {
-    it('calls removeMember with key and courierId (no ttlSeconds needed)', async () => {
-      await removeCourierFromRejectedList(
+  describe('takeBackSkipListEntry (AC-2, AC-5)', () => {
+    it('calls removeMember with the delivery key and the exact claim', async () => {
+      const claim: SkipListClaim = `${courierId}|11111111-1111-4111-8111-111111111111`
+
+      await takeBackSkipListEntry(
         mockCacheService as unknown as CacheService,
         deliveryId,
-        courierId
+        claim
       )
 
       expect(mockCacheService.removeMember).toHaveBeenCalledTimes(1)
-      expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, courierId)
+      expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, claim)
     })
   })
 
-  describe('getRejectedCourierIds', () => {
-    it('calls membersStillCounting with key and Date.now(), returning unexpired courier IDs', async () => {
+  describe('courierIdFromSkipListMember (AC-3)', () => {
+    it('returns text before the last `|` for tagged members', () => {
+      expect(courierIdFromSkipListMember('courier-1|abc-123')).toBe('courier-1')
+      // Even if a rider id itself contained `|`, cutting at the last `|` preserves it.
+      expect(courierIdFromSkipListMember('coop|courier-1|abc-123')).toBe('coop|courier-1')
+    })
+
+    it('returns the member itself when there is no `|` (plain pre-deploy member)', () => {
+      expect(courierIdFromSkipListMember('courier-legacy')).toBe('courier-legacy')
+    })
+  })
+
+  describe('getRejectedCourierIds (AC-3)', () => {
+    it('strips tags at the last `|`, keeps plain legacy members, and returns each rider id once', async () => {
       const fixedNow = 1732460050000
       jest.spyOn(Date, 'now').mockReturnValue(fixedNow)
-      mockCacheService.membersStillCounting.mockResolvedValueOnce(['courier-1', 'courier-2'])
+      mockCacheService.membersStillCounting.mockResolvedValueOnce([
+        'courier-1|uuid-a',
+        'courier-1|uuid-b',
+        'courier-2',
+        'courier-2|uuid-c',
+        'courier-3|uuid-d',
+      ])
 
       const result = await getRejectedCourierIds(
         mockCacheService as unknown as CacheService,
@@ -109,9 +134,7 @@ describe('rejected-couriers cache helpers (rows 144 & 148)', () => {
       )
 
       expect(mockCacheService.membersStillCounting).toHaveBeenCalledWith(key, fixedNow)
-      expect(result).toEqual(['courier-1', 'courier-2'])
-
-      jest.restoreAllMocks()
+      expect(result).toEqual(['courier-1', 'courier-2', 'courier-3'])
     })
 
     it('returns empty array when membersStillCounting returns empty array', async () => {

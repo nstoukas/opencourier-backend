@@ -50,7 +50,7 @@ describe('DeliveryDomainService', () => {
       getOrDefault: jest.fn().mockResolvedValue([]),
       save: jest.fn().mockResolvedValue(undefined),
       delete: jest.fn().mockResolvedValue(undefined),
-      addWithOwnExpiry: jest.fn().mockResolvedValue(true),
+      addWithOwnExpiry: jest.fn().mockResolvedValue(undefined),
       removeMember: jest.fn().mockResolvedValue(undefined),
       membersStillCounting: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<CacheService>
@@ -314,11 +314,11 @@ describe('DeliveryDomainService', () => {
       expect(createCallArg.message).toEqual(awardMessage)
       expect(processEventCallArg.message).toEqual(`${createCallArg.message} (award comp-1)`)
 
-      // Assert dropped courier added to rejected list (Redis cache)
+      // Assert dropped courier added to rejected list (Redis cache) with a per-act claim
       expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledTimes(1)
       expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
         expect.stringContaining('del-happy'),
-        'courier-old',
+        expect.stringMatching(/^courier-old\|/),
         expect.any(Number),
         expect.any(Number)
       )
@@ -687,15 +687,17 @@ describe('DeliveryDomainService', () => {
 
       expect(mockCourierCompensationRepository.deleteById).toHaveBeenCalledWith('comp-1')
 
-      // removeCourierFromRejectedList removes 'courier-old'
+      // takeBackSkipListEntry removes only the claim this attempt wrote
+      const claim = mockCacheService.addWithOwnExpiry.mock.calls[0]![1]
+      expect(claim).toMatch(/^courier-old\|/)
       expect(mockCacheService.removeMember).toHaveBeenCalledWith(
         expect.stringContaining('del-undo'),
-        'courier-old'
+        claim
       )
     })
 
-    // Test Plan Item 5: Pre-existing entry is not stolen when reassignment fails
-    test('does not remove dropped courier from rejected list if courier was already in rejected list prior to reassignment', async () => {
+    // Test Plan Item 5 & Spec 0060 (AC-2, AC-4): Pre-existing entry is not stolen when reassignment fails
+    test('removes only this attempt claim when courier already had another skip entry prior to reassignment', async () => {
       jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
 
       const initialDelivery = {
@@ -718,8 +720,9 @@ describe('DeliveryDomainService', () => {
         .mockResolvedValueOnce(initialDelivery as any)
         .mockResolvedValueOnce(unchangedDelivery as any)
 
-      // Courier-old was already in rejected list (addWithOwnExpiry returned false)
-      mockCacheService.addWithOwnExpiry.mockResolvedValueOnce(false)
+      // Earlier act wrote its own entry for courier-old
+      const earlierClaim = await service.addCourierToRejectedList('del-pre-existing', 'courier-old')
+      mockCacheService.addWithOwnExpiry.mockClear()
 
       mockDeliveryEventService.hasSuccessfulReassignedWithMessage.mockResolvedValueOnce(false)
 
@@ -729,9 +732,16 @@ describe('DeliveryDomainService', () => {
 
       expect(mockCourierCompensationRepository.deleteById).toHaveBeenCalledWith('comp-1')
 
-      // addWithOwnExpiry called once, no removeMember call for rollback because it wasn't added by this call
+      // This reassignment wrote its own claim and took back only that claim, leaving earlierClaim untouched
       expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledTimes(1)
-      expect(mockCacheService.removeMember).not.toHaveBeenCalled()
+      const reassignClaim = mockCacheService.addWithOwnExpiry.mock.calls[0]![1]
+      expect(reassignClaim).toMatch(/^courier-old\|/)
+      expect(reassignClaim).not.toBe(earlierClaim)
+      expect(mockCacheService.removeMember).toHaveBeenCalledTimes(1)
+      expect(mockCacheService.removeMember).toHaveBeenCalledWith(
+        expect.stringContaining('del-pre-existing'),
+        reassignClaim
+      )
     })
 
     // Test Plan Item 6: Rejected-list write failure: failed add is not followed by removal attempt
@@ -821,7 +831,7 @@ describe('DeliveryDomainService', () => {
         .mockResolvedValueOnce(unchangedDelivery as any)
 
       // Add succeeds, removeMember rejects on rollback removal
-      mockCacheService.addWithOwnExpiry.mockResolvedValueOnce(true)
+      mockCacheService.addWithOwnExpiry.mockResolvedValueOnce(undefined)
       mockCacheService.removeMember.mockRejectedValueOnce(new Error('Redis down'))
 
       mockDeliveryEventService.hasSuccessfulReassignedWithMessage.mockResolvedValueOnce(false)
@@ -939,11 +949,13 @@ describe('DeliveryDomainService', () => {
         expect.any(String)
       )
 
-      // Test Plan Item 9: Rejected-list removal attempt ran despite award deletion failure
+      // Test Plan Item 9: Rejected-list removal attempt ran with this attempt's claim despite award deletion failure
       expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledTimes(1)
+      const doubleFaultClaim = mockCacheService.addWithOwnExpiry.mock.calls[0]![1]
+      expect(doubleFaultClaim).toMatch(/^courier-old\|/)
       expect(mockCacheService.removeMember).toHaveBeenCalledWith(
         expect.stringContaining('del-double-fault'),
-        'courier-old'
+        doubleFaultClaim
       )
     })
   })
@@ -981,7 +993,7 @@ describe('DeliveryDomainService', () => {
       )
       expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
         expect.stringContaining('del-reject'),
-        'courier-1',
+        expect.stringMatching(/^courier-1\|/),
         expect.any(Number),
         expect.any(Number)
       )
@@ -1012,15 +1024,17 @@ describe('DeliveryDomainService', () => {
       await expect(service.rejectDelivery('del-reject-stale', 'courier-1')).rejects.toThrow(
         'This offer has ended'
       )
-      // Rider was added before clear and removed when clear matched nothing (not left on list)
+      // Rider was added with a claim before clear and that exact claim was removed when clear matched nothing
+      const staleClaim = mockCacheService.addWithOwnExpiry.mock.calls[0]![1]
+      expect(staleClaim).toMatch(/^courier-1\|/)
       expect(mockCacheService.removeMember).toHaveBeenCalledWith(
         expect.stringContaining('del-reject-stale'),
-        'courier-1'
+        staleClaim
       )
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
 
-    test('rejectDelivery keeps pre-existing skip list entry when conditional clear misses', async () => {
+    test('rejectDelivery removes only its own claim when conditional clear misses, leaving pre-existing entries intact', async () => {
       const offeredAt = new Date()
       const delivery = {
         id: 'del-reject-stale-2',
@@ -1030,20 +1044,28 @@ describe('DeliveryDomainService', () => {
         courierId: null,
       }
       mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce(delivery as any)
-      // courier-1 already counted on the skip list before this call
-      mockCacheService.addWithOwnExpiry.mockResolvedValueOnce(false)
       mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(false)
+
+      // Earlier act already added an entry for courier-1
+      const earlierClaim = await service.addCourierToRejectedList('del-reject-stale-2', 'courier-1')
+      mockCacheService.addWithOwnExpiry.mockClear()
 
       await expect(service.rejectDelivery('del-reject-stale-2', 'courier-1')).rejects.toThrow(
         'This offer has ended'
       )
       expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
         expect.stringContaining('del-reject-stale-2'),
-        'courier-1',
+        expect.stringMatching(/^courier-1\|/),
         expect.any(Number),
         expect.any(Number)
       )
-      expect(mockCacheService.removeMember).not.toHaveBeenCalled()
+      const declineClaim = mockCacheService.addWithOwnExpiry.mock.calls[0]![1]
+      expect(declineClaim).not.toBe(earlierClaim)
+      expect(mockCacheService.removeMember).toHaveBeenCalledTimes(1)
+      expect(mockCacheService.removeMember).toHaveBeenCalledWith(
+        expect.stringContaining('del-reject-stale-2'),
+        declineClaim
+      )
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
   })

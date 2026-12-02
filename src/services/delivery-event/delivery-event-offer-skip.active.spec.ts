@@ -61,7 +61,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
       getOrDefault: jest.fn().mockResolvedValue([]),
       save: jest.fn().mockResolvedValue(undefined),
       delete: jest.fn().mockResolvedValue(undefined),
-      addWithOwnExpiry: jest.fn().mockResolvedValue(true),
+      addWithOwnExpiry: jest.fn().mockResolvedValue(undefined),
       removeMember: jest.fn().mockResolvedValue(undefined),
       membersStillCounting: jest.fn().mockResolvedValue([]),
     }
@@ -217,7 +217,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
@@ -232,7 +232,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
@@ -240,10 +240,11 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
         expect(ends - now).toBe(420 * 1000)
       })
 
-      it('undoes skip list entry by calling removeMember on key in undoSkipListEntry', async () => {
-        await (eventService as any).undoSkipListEntry(deliveryId, courierId)
+      it('undoes skip list entry by calling removeMember with the claim in undoSkipListEntry', async () => {
+        const claim = `${courierId}|test-nonce`
+        await (eventService as any).undoSkipListEntry(deliveryId, claim)
 
-        expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, courierId)
+        expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, claim)
       })
     })
 
@@ -274,7 +275,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           partnerKey,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
@@ -308,7 +309,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           partnerKey,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
@@ -318,7 +319,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
     })
 
     describe('handBack', () => {
-      it('adds to skip list with 300 s TTL when setting is 5 min, and undoes on update miss', async () => {
+      it('adds to skip list with 300 s TTL when setting is 5 min, and undoes its claim on update miss', async () => {
         mockConfigDomainService.instanceConfig.getOfferSkipMinutes.mockResolvedValue(5)
         mockDeliveryRepository.updateIfMatches.mockResolvedValue(false)
 
@@ -326,11 +327,12 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
-        expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, courierId)
+        const claim = mockCacheService.addWithOwnExpiry.mock.calls[0][1]
+        expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, claim)
       })
 
       it('adds with 420 s TTL when setting is 7 min', async () => {
@@ -341,7 +343,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
@@ -351,7 +353,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
     })
 
     describe('leaveWait', () => {
-      it('adds to skip list with 300 s TTL when setting is 5 min, and undoes on update miss', async () => {
+      it('adds to skip list with 300 s TTL when setting is 5 min, and undoes its claim on update miss', async () => {
         mockConfigDomainService.instanceConfig.getOfferSkipMinutes.mockResolvedValue(5)
         mockDeliveryRepository.updateIfMatches.mockResolvedValue(false)
 
@@ -360,11 +362,12 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
-        expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, courierId)
+        const claim = mockCacheService.addWithOwnExpiry.mock.calls[0][1]
+        expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, claim)
       })
 
       it('adds with 420 s TTL when setting is 7 min', async () => {
@@ -376,7 +379,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
@@ -394,7 +397,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
@@ -410,7 +413,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
@@ -436,15 +439,15 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
     })
 
     describe('addCourierToRejectedList wrapper', () => {
-      it('passes 300 s to cache helper when setting is 5 min (not fixed 1200)', async () => {
+      it('passes 300 s to cache helper when setting is 5 min (not fixed 1200) and returns the claim', async () => {
         mockConfigDomainService.instanceConfig.getOfferSkipMinutes.mockResolvedValue(5)
 
-        const added = await domainService.addCourierToRejectedList(deliveryId, courierId)
+        const claim = await domainService.addCourierToRejectedList(deliveryId, courierId)
 
-        expect(added).toBe(true)
+        expect(claim).toMatch(new RegExp(`^${courierId}\\|`))
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          claim,
           expect.any(Number),
           expect.any(Number)
         )
@@ -452,15 +455,15 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
         expect(ends - now).toBe(300 * 1000)
       })
 
-      it('passes 420 s to cache helper when setting is 7 min', async () => {
+      it('passes 420 s to cache helper when setting is 7 min and returns the claim', async () => {
         mockConfigDomainService.instanceConfig.getOfferSkipMinutes.mockResolvedValue(7)
 
-        const added = await domainService.addCourierToRejectedList(deliveryId, courierId)
+        const claim = await domainService.addCourierToRejectedList(deliveryId, courierId)
 
-        expect(added).toBe(true)
+        expect(claim).toMatch(new RegExp(`^${courierId}\\|`))
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          claim,
           expect.any(Number),
           expect.any(Number)
         )
@@ -469,16 +472,18 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
       })
     })
 
-    describe('removeCourierFromRejectedList wrapper', () => {
-      it('calls removeMember on cache helper', async () => {
-        await domainService.removeCourierFromRejectedList(deliveryId, courierId)
+    describe('undoOwnSkipListEntry wrapper (spec 0060 AC-5: removeCourierFromRejectedList is deleted)', () => {
+      it('has no removeCourierFromRejectedList method and undoes by claim through removeMember', async () => {
+        expect('removeCourierFromRejectedList' in domainService).toBe(false)
+        const claim = `${courierId}|test-nonce`
+        await (domainService as any).undoOwnSkipListEntry(deliveryId, claim)
 
-        expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, courierId)
+        expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, claim)
       })
     })
 
     describe('a rider decline/reject (rejectDelivery)', () => {
-      it('adds with 300 s when setting is 5 min, and undoes on update miss', async () => {
+      it('adds with 300 s when setting is 5 min, and undoes its claim on update miss', async () => {
         mockConfigDomainService.instanceConfig.getOfferSkipMinutes.mockResolvedValue(5)
         mockDeliveryRepository.updateIfMatches.mockResolvedValue(false)
 
@@ -486,11 +491,12 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
-        expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, courierId)
+        const claim = mockCacheService.addWithOwnExpiry.mock.calls[0][1]
+        expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, claim)
       })
 
       it('adds with 420 s when setting is 7 min (not fixed 1200)', async () => {
@@ -501,7 +507,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
@@ -533,7 +539,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
@@ -563,7 +569,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
@@ -571,7 +577,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
         expect(ends - now).toBe(420 * 1000)
       })
 
-      it('rolls back dropped rider from skip list when reassignment did not take effect', async () => {
+      it('rolls back dropped rider claim from skip list when reassignment did not take effect', async () => {
         mockConfigDomainService.instanceConfig.getOfferSkipMinutes.mockResolvedValue(5)
         mockDeliveryEventRepository.hasSuccessfulReassignedWithMessage.mockResolvedValue(false)
 
@@ -588,11 +594,12 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
         expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
           key,
-          courierId,
+          expect.stringMatching(new RegExp(`^${courierId}\\|`)),
           expect.any(Number),
           expect.any(Number)
         )
-        expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, courierId)
+        const claim = mockCacheService.addWithOwnExpiry.mock.calls[0][1]
+        expect(mockCacheService.removeMember).toHaveBeenCalledWith(key, claim)
       })
     })
   })
@@ -603,7 +610,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
   describe('Minor 1: DeliveryDomainService.rejectDelivery undo failures never replace original error', () => {
     it('throws the original database error and logs undo failure when updateIfMatches throws and undo fails (removeMember rejects)', async () => {
       mockConfigDomainService.instanceConfig.getOfferSkipMinutes.mockResolvedValue(20)
-      mockCacheService.addWithOwnExpiry.mockResolvedValueOnce(true)
+      mockCacheService.addWithOwnExpiry.mockResolvedValueOnce(undefined)
       mockCacheService.removeMember.mockRejectedValueOnce(new Error('Redis connection down on undo'))
       mockDeliveryRepository.updateIfMatches.mockRejectedValueOnce(new Error('Postgres connection lost'))
       const loggerSpy = jest.spyOn((domainService as any).logger, 'error').mockImplementation()
@@ -611,13 +618,13 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
       await expect(domainService.rejectDelivery(deliveryId, courierId)).rejects.toThrow('Postgres connection lost')
 
       expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Could not take courier ${courierId} back off the skip list of ${deliveryId}`)
+        expect.stringContaining(`Could not take an entry back off the skip list of ${deliveryId}`)
       )
     })
 
     it('throws OfferHasEndedException and logs undo failure when updateIfMatches returns false and undo fails (removeMember rejects)', async () => {
       mockConfigDomainService.instanceConfig.getOfferSkipMinutes.mockResolvedValue(20)
-      mockCacheService.addWithOwnExpiry.mockResolvedValueOnce(true)
+      mockCacheService.addWithOwnExpiry.mockResolvedValueOnce(undefined)
       mockCacheService.removeMember.mockRejectedValueOnce(new Error('Redis connection down on undo'))
       mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(false)
       const loggerSpy = jest.spyOn((domainService as any).logger, 'error').mockImplementation()
@@ -625,7 +632,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
       await expect(domainService.rejectDelivery(deliveryId, courierId)).rejects.toThrow(OfferHasEndedException)
 
       expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Could not take courier ${courierId} back off the skip list of ${deliveryId}`)
+        expect.stringContaining(`Could not take an entry back off the skip list of ${deliveryId}`)
       )
     })
   })
@@ -759,7 +766,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
       await expect(domainService.reassignDelivery(deliveryId, 'courier-new')).rejects.toThrow('Config DB down')
 
-      expect(rollbackSpy).toHaveBeenCalledWith('comp-1', 'REASSIGNMENT_DID_NOT_TAKE_EFFECT', expect.anything(), false)
+      expect(rollbackSpy).toHaveBeenCalledWith('comp-1', 'REASSIGNMENT_DID_NOT_TAKE_EFFECT', expect.anything(), null)
       expect(mockCourierCompensationRepository.deleteById).toHaveBeenCalledWith('comp-1')
     })
   })
@@ -778,7 +785,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
       expect(result).toBe(false)
       expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Could not take courier ${courierId} off the skip list of ${deliveryId}`)
+        expect.stringContaining(`Could not take an entry back off the skip list of ${deliveryId}`)
       )
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -799,7 +806,7 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
       expect(result).toBe(false)
       expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Could not take courier ${courierId} off the skip list of ${deliveryId}`)
+        expect.stringContaining(`Could not take an entry back off the skip list of ${deliveryId}`)
       )
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({

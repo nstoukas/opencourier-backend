@@ -39,7 +39,7 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
       getOrDefault: jest.fn().mockResolvedValue([]),
       save: jest.fn().mockResolvedValue(undefined),
       delete: jest.fn().mockResolvedValue(undefined),
-      addWithOwnExpiry: jest.fn().mockResolvedValue(true),
+      addWithOwnExpiry: jest.fn().mockResolvedValue(undefined),
       removeMember: jest.fn().mockResolvedValue(undefined),
       membersStillCounting: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<CacheService>
@@ -535,10 +535,10 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
         }
       )
 
-      // 2. Courier added to skip list (20 min TTL)
+      // 2. Courier added to skip list with a per-act claim (20 min TTL)
       expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
         expect.stringContaining(deliveryId),
-        courierId,
+        expect.stringMatching(new RegExp(`^${courierId}\\|`)),
         expect.any(Number),
         expect.any(Number)
       )
@@ -590,33 +590,43 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
       mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(false)
 
       await expect(service.rejectDelivery(deliveryId, courierId)).rejects.toThrow(OfferHasEndedException)
-      // Rider was added before clear and removed when clear matched nothing (not left on list)
+      // Rider was added with a claim before clear and that exact claim was removed when clear matched nothing
+      const claim = mockCacheService.addWithOwnExpiry.mock.calls[0]![1]
+      expect(claim).toMatch(new RegExp(`^${courierId}\\|`))
       expect(mockCacheService.removeMember).toHaveBeenCalledWith(
         expect.stringContaining(deliveryId),
-        courierId
+        claim
       )
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
 
-    it('when courier was already on the skip list and conditional clear misses, pre-existing entry is kept', async () => {
+    it('when courier already has another skip entry and conditional clear misses, only this decline claim is removed (pre-existing entry kept)', async () => {
       mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce({
         id: deliveryId,
         status: EnumDeliveryStatus.ASSIGNING_COURIER,
         matchedCourierId: courierId,
         offeredAt,
       } as any)
-      // courierId was already counting before this call
-      mockCacheService.addWithOwnExpiry.mockResolvedValueOnce(false)
       mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(false)
+
+      // Earlier act wrote its own entry for the same rider
+      const earlierClaim = await service.addCourierToRejectedList(deliveryId, courierId)
+      mockCacheService.addWithOwnExpiry.mockClear()
 
       await expect(service.rejectDelivery(deliveryId, courierId)).rejects.toThrow(OfferHasEndedException)
       expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
         expect.stringContaining(deliveryId),
-        courierId,
+        expect.stringMatching(new RegExp(`^${courierId}\\|`)),
         expect.any(Number),
         expect.any(Number)
       )
-      expect(mockCacheService.removeMember).not.toHaveBeenCalled()
+      const declineClaim = mockCacheService.addWithOwnExpiry.mock.calls[0]![1]
+      expect(declineClaim).not.toBe(earlierClaim)
+      expect(mockCacheService.removeMember).toHaveBeenCalledTimes(1)
+      expect(mockCacheService.removeMember).toHaveBeenCalledWith(
+        expect.stringContaining(deliveryId),
+        declineClaim
+      )
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
   })

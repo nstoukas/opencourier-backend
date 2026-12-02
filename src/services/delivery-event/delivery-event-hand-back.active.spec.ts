@@ -147,7 +147,7 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
       getOrDefault: jest.fn().mockResolvedValue([]),
       save: jest.fn().mockResolvedValue(undefined),
       delete: jest.fn().mockResolvedValue(undefined),
-      addWithOwnExpiry: jest.fn().mockResolvedValue(true),
+      addWithOwnExpiry: jest.fn().mockResolvedValue(undefined),
       removeMember: jest.fn().mockResolvedValue(undefined),
       membersStillCounting: jest.fn().mockResolvedValue([]),
     }
@@ -449,7 +449,6 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
       const callOrder: string[] = []
       mockCacheService.addWithOwnExpiry.mockImplementation(async () => {
         callOrder.push('cacheService.addWithOwnExpiry')
-        return true
       })
       mockDeliveryRepository.updateIfMatches.mockImplementation(async () => {
         callOrder.push('updateIfMatches')
@@ -578,10 +577,12 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
 
       expect(result).toBe(false)
 
-      // Skip list entry removed
+      // Skip list entry removed using the exact claim this call wrote
+      const claim = mockCacheService.addWithOwnExpiry.mock.calls[0][1]
+      expect(claim).toMatch(new RegExp(`^${courierId}\\|`))
       expect(mockCacheService.removeMember).toHaveBeenCalledWith(
         expect.stringContaining(deliveryId),
-        courierId
+        claim
       )
 
       // Failed HANDED_BACK event saved

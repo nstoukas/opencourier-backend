@@ -149,46 +149,39 @@ describe('CacheService (Spec 0039 row 17: increment, take, setIfAbsent for passw
     })
   })
 
-  describe('Row 148: Sorted set skip list operations', () => {
+  describe('Row 148 & Spec 0060: Sorted set skip list operations', () => {
     describe('addWithOwnExpiry', () => {
-      test('calls redisClient.eval with ADD_WITH_OWN_EXPIRY Lua script, 1 key, key, member, nowMs, and endsAtMs', async () => {
+      test('calls redisClient.eval with ADD_WITH_OWN_EXPIRY Lua script (no GT or ZSCORE), 1 key, key, member, nowMs, and endsAtMs, and returns void', async () => {
         mockRedisClient.eval.mockResolvedValue(1)
 
-        const result = await cacheService.addWithOwnExpiry('skip-key', 'rider-1', 1000, 5000)
+        const result = await cacheService.addWithOwnExpiry('skip-key', 'rider-1|nonce-1', 1000, 5000)
 
         expect(mockRedisClient.eval).toHaveBeenCalledTimes(1)
         const [script, numKeys, key, member, nowMs, endsAtMs] = mockRedisClient.eval.mock.calls[0]
         expect(numKeys).toBe(1)
         expect(key).toBe('skip-key')
-        expect(member).toBe('rider-1')
+        expect(member).toBe('rider-1|nonce-1')
         expect(nowMs).toBe(1000)
         expect(endsAtMs).toBe(5000)
 
-        // Script content verification: Lua idioms for sorted set with own expiry
+        // Script content verification: drops expired members, adds this act's own member, sets key expiry from last member
         expect(script).toContain("redis.call('ZREMRANGEBYSCORE', KEYS[1], '-inf', now)")
-        expect(script).toContain("redis.call('ZSCORE', KEYS[1], ARGV[1])")
-        expect(script).toContain("redis.call('ZADD', KEYS[1], 'GT', ends, ARGV[1])")
+        expect(script).toContain("redis.call('ZADD', KEYS[1], ends, ARGV[1])")
         expect(script).toContain("redis.call('ZRANGE', KEYS[1], -1, -1, 'WITHSCORES')")
         expect(script).toContain("redis.call('PEXPIRE', KEYS[1], math.max(1, tonumber(last[2]) - now))")
-        expect(script).toContain('if before == false then return 1 end')
+        // Spec 0060: no GT and no "was it already there" ZSCORE check
+        expect(script).not.toContain("ZSCORE")
+        expect(script).not.toContain("'GT'")
 
-        expect(result).toBe(true)
+        expect(result).toBeUndefined()
       })
 
-      test('returns true when eval returns 1 or "1" (member newly started counting)', async () => {
-        mockRedisClient.eval.mockResolvedValueOnce(1)
-        expect(await cacheService.addWithOwnExpiry('k', 'm', 100, 200)).toBe(true)
+      test('propagates Redis eval errors to caller', async () => {
+        mockRedisClient.eval.mockRejectedValueOnce(new Error('Redis connection refused'))
 
-        mockRedisClient.eval.mockResolvedValueOnce('1')
-        expect(await cacheService.addWithOwnExpiry('k', 'm', 100, 200)).toBe(true)
-      })
-
-      test('returns false when eval returns 0 or "0" (member was already counting)', async () => {
-        mockRedisClient.eval.mockResolvedValueOnce(0)
-        expect(await cacheService.addWithOwnExpiry('k', 'm', 100, 200)).toBe(false)
-
-        mockRedisClient.eval.mockResolvedValueOnce('0')
-        expect(await cacheService.addWithOwnExpiry('k', 'm', 100, 200)).toBe(false)
+        await expect(cacheService.addWithOwnExpiry('k', 'm|nonce', 100, 200)).rejects.toThrow(
+          'Redis connection refused'
+        )
       })
     })
 
