@@ -45,6 +45,14 @@ export const OFFER_CARD_PAYLOAD_KEYS = [
 // `(typeof X)[number]` is "any one element of the array X": the union 'deliveryId' | 'offeredAt' | ...
 export type OfferCardPayloadKey = (typeof OFFER_CARD_PAYLOAD_KEYS)[number]
 
+// Row 190: the keys of the push that tells a rider's phones an offer has ended (OFFER_ENDED), besides its
+// `type`. The sender builds the message from this list, and the courier app keeps a copy that its parity
+// test compares with this one, so a key renamed on one side fails a test instead of the phone quietly
+// ignoring the end (and the alert for an ended offer ringing on). Ids, a reason code and a time only.
+export const OFFER_ENDED_PUSH_KEYS = ['deliveryId', 'reason', 'offeredAt'] as const
+
+export type OfferEndedPushKey = (typeof OFFER_ENDED_PUSH_KEYS)[number]
+
 // Every value is a string because FCM data messages carry strings only. An empty string means
 // "not known" (no deadline, no distance yet).
 export type OfferCardPayload = Record<OfferCardPayloadKey, string>
