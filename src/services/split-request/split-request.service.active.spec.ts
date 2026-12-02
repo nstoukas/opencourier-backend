@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Logger } from '@nestjs/common'
 import {
   EnumCancelledBy,
+  EnumDeliveryEventSource,
   EnumDeliveryEventType,
   EnumDeliveryStatus,
   EnumEventActor,
@@ -10,7 +11,11 @@ import {
 } from '@prisma/types'
 import { SPLIT_SENTENCES } from 'src/domains/split/split'
 import { DeliveryNotFoundException, NotFoundException } from 'src/errors'
+import { el } from 'src/localization/el'
+import { en } from 'src/localization/en'
+import { renderEventMessage } from 'src/localization/translate'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
+import { EVENT_MESSAGE_CODES } from 'src/shared-types/event-messages'
 import { SplitRequestService } from './split-request.service'
 
 // Spec 0047 (row 11): the rider's flag and leave, the admin's refuse and confirm.
@@ -54,6 +59,8 @@ function makeFakePrisma(seed: Tables) {
   ] as string[]
   // Which writes happened through the transaction client, to prove nothing is written outside it.
   const log: string[] = []
+  // Every delivery.updateMany call (its filter and written fields), so tests can check conditional writes and order.
+  const deliveryUpdates: Array<{ inTx: boolean; where: Row; data: Row }> = []
 
   const client = (inTx: boolean) => {
     const note = (what: string) => log.push(`${inTx ? 'tx' : 'outside'}:${what}`)
@@ -88,6 +95,7 @@ function makeFakePrisma(seed: Tables) {
         findMany: async ({ where }: any) => tables.delivery.filter((row) => matches(row, where)).map((row) => ({ ...row })),
         updateMany: async ({ where, data }: any) => {
           note('delivery.updateMany')
+          deliveryUpdates.push({ inTx, where: { ...where }, data: { ...data } })
           const rows = tables.delivery.filter((row) => matches(row, where))
           rows.forEach((row) => Object.assign(row, data))
           return { count: rows.length }
@@ -162,7 +170,7 @@ function makeFakePrisma(seed: Tables) {
       }
     },
   }
-  return { prisma, failures, log, tables: () => tables }
+  return { prisma, failures, log, deliveryUpdates, tables: () => tables }
 }
 
 describe('SplitRequestService (spec 0047)', () => {
@@ -327,7 +335,7 @@ describe('SplitRequestService (spec 0047)', () => {
     const delivery = (id: string) => tables().delivery.find((row) => row.id === id)
     const newLegs = () => tables().delivery.filter((row) => row.id !== DELIVERY_ID && String(row.id).startsWith('new-leg-'))
     const request = (id = 'split-open-1') => tables().splitRequest.find((row) => row.id === id)
-    return { service, fake, order, settled, repository, deliveryRepository, deliveryEventService, instanceConfig, tables, delivery, newLegs, request }
+    return { service, fake, order, settled, repository, deliveryRepository, deliveryEventService, instanceConfig, tables, delivery, newLegs, request, deliveryUpdates: fake.deliveryUpdates }
   }
 
   beforeEach(() => {
@@ -1188,7 +1196,10 @@ describe('SplitRequestService (spec 0047)', () => {
       it('writes no BOX_SIZE_CHANGED when the kept leg keeps its size', async () => {
         const { service, deliveryEventService } = setup({ splitRequest: [openRequest({ proposedLegs: [large, small] })] })
         await service.confirm(ADMIN, 'split-open-1', undefined, now)
-        expect(deliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+        const changedEvents = deliveryEventService.recordBoxEvent.mock.calls
+          .map((call: any[]) => call[0])
+          .filter((event: any) => event.type === EnumDeliveryEventType.BOX_SIZE_CHANGED)
+        expect(changedEvents).toHaveLength(0)
       })
 
       it('tells the rider which leg and size they keep', async () => {
@@ -1553,6 +1564,347 @@ describe('SplitRequestService (spec 0047)', () => {
 
         expect(delivery(DELIVERY_ID)).toMatchObject({ legNumber: 2, legCount: 4 })
         expect(newLegs()[0]).toMatchObject({ legNumber: 4, legCount: 4 })
+      })
+    })
+
+    // -------------------------------------------------------------------------------------------
+    describe('spec 0059: a split that keeps an assumed size records the confirmation', () => {
+      it('AC-1, AC-2: assumed delivery keeping its size clears the flag and records one BOX_SIZE_CONFIRMED event after commit', async () => {
+        const { service, delivery, deliveryEventService, order } = setup({
+          splitRequest: [openRequest({ proposedLegs: [medium, small] })],
+          delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 60, boxSizeAssumed: true })],
+        })
+
+        await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+        expect(delivery(DELIVERY_ID)).toMatchObject({
+          boxSize: 'MEDIUM',
+          boxUnits: 60,
+          boxSizeAssumed: false,
+        })
+
+        expect(deliveryEventService.recordBoxEvent).toHaveBeenCalledTimes(1)
+        const [event, status] = deliveryEventService.recordBoxEvent.mock.calls[0] as any[]
+        expect(event).toMatchObject({
+          deliveryId: DELIVERY_ID,
+          type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
+          actor: EnumEventActor.ADMIN,
+          source: EnumDeliveryEventSource.OPENCOURIER,
+          messageCode: 'BOX_SIZE_CONFIRMED_BY_SPLIT',
+          messageParams: { adminId: ADMIN.id, size: 'MEDIUM', units: 60 },
+          message: 'Admin admin-user-9 confirmed the size Medium (60 units) with the split',
+        })
+        // Like both other size events, no courierId is attached.
+        expect(event.courierId).toBeUndefined()
+        expect('courierId' in event).toBe(false)
+        // No status change: the event carries the delivery's status as read.
+        expect(status).toBe(EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION)
+
+        // Recorded only after the transaction committed, right after SPLIT_CONFIRMED.
+        const commit = order.indexOf('transaction:commit')
+        const splitConfirmed = order.indexOf('event:SPLIT_CONFIRMED')
+        const sizeConfirmed = order.indexOf('event:BOX_SIZE_CONFIRMED')
+        expect(commit).toBeGreaterThan(-1)
+        expect(splitConfirmed).toBeGreaterThan(commit)
+        expect(sizeConfirmed).toBeGreaterThan(splitConfirmed)
+      })
+
+      it('AC-2: English and Greek BOX_SIZE_CONFIRMED_BY_SPLIT templates and rendered text match the spec word for word', () => {
+        expect(EVENT_MESSAGE_CODES.BOX_SIZE_CONFIRMED_BY_SPLIT).toEqual(['adminId', 'size', 'units'])
+        expect(en.server.event.BOX_SIZE_CONFIRMED_BY_SPLIT).toBe(
+          'Admin {{adminId}} confirmed the size $t(server.enum.boxSize.{{size}}) ({{units}} units) with the split'
+        )
+        expect(el.server.event.BOX_SIZE_CONFIRMED_BY_SPLIT).toBe(
+          'Ο διαχειριστής {{adminId}} επιβεβαίωσε το μέγεθος $t(server.enum.boxSize.{{size}}) ({{units}} μονάδες) με τον διαχωρισμό'
+        )
+        expect(
+          renderEventMessage('en', 'BOX_SIZE_CONFIRMED_BY_SPLIT', { adminId: ADMIN.id, size: 'MEDIUM', units: 60 })
+        ).toBe('Admin admin-user-9 confirmed the size Medium (60 units) with the split')
+        expect(
+          renderEventMessage('el', 'BOX_SIZE_CONFIRMED_BY_SPLIT', { adminId: ADMIN.id, size: 'MEDIUM', units: 60 })
+        ).toBe('Ο διαχειριστής admin-user-9 επιβεβαίωσε το μέγεθος Μεσαίο (60 μονάδες) με τον διαχωρισμό')
+      })
+
+      it('AC-1: a BOX_SIZE_CONFIRMED record that cannot be written does not skip the wait pay, new legs, or rider notice', async () => {
+        const error = jest.spyOn(Logger.prototype, 'error')
+        const { service, deliveryEventService, newLegs } = setup({
+          splitRequest: [openRequest({ proposedLegs: [medium, small] })],
+          delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 60, boxSizeAssumed: true })],
+        })
+        deliveryEventService.recordBoxEvent.mockRejectedValue(new Error('database is down'))
+
+        await expect(service.confirm(ADMIN, 'split-open-1', undefined, now)).resolves.toBeUndefined()
+
+        expect(deliveryEventService.settleSplitWait).toHaveBeenCalledWith('split-open-1')
+        expect(deliveryEventService.processDeliveryEvent).toHaveBeenCalledWith(
+          expect.objectContaining({ deliveryId: newLegs()[0]?.id, type: EnumDeliveryEventType.CREATED })
+        )
+        expect(deliveryEventService.notifySplitDecided).toHaveBeenCalledTimes(1)
+        expect(error).toHaveBeenCalled()
+      })
+
+      it('runs the conditional flag write inside the transaction, after siblings and before the kept leg write', async () => {
+        const { service, deliveryUpdates } = setup({
+          splitRequest: [openRequest({ proposedLegs: [medium, small] })],
+          delivery: [
+            baseDelivery({ boxSize: 'MEDIUM', boxUnits: 60, boxSizeAssumed: true, legNumber: 1, legCount: 2, orderReference: 'ORDER-REF' }),
+            baseDelivery({
+              id: 'sibling-2',
+              courierId: 'rider-2',
+              status: EnumDeliveryStatus.ON_THE_WAY,
+              legNumber: 2,
+              legCount: 2,
+              orderReference: 'ORDER-REF',
+              deliveryQuoteId: 'quote-2',
+            }),
+          ],
+        })
+
+        await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+        expect(deliveryUpdates).toHaveLength(3)
+        expect(deliveryUpdates.every((call) => call.inTx)).toBe(true)
+        // 1. Siblings' legCount update.
+        expect(deliveryUpdates[0]?.data).toEqual({ legCount: 3 })
+        // 2. Conditional flag clear on the kept delivery.
+        expect(deliveryUpdates[1]).toMatchObject({
+          where: { id: DELIVERY_ID, boxSize: 'MEDIUM', boxSizeAssumed: true },
+          data: { boxSizeAssumed: false },
+        })
+        // 3. Kept leg update, with no boxUnits field because the size was kept.
+        expect(deliveryUpdates[2]?.where).toMatchObject({
+          id: DELIVERY_ID,
+          status: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
+          courierId: COURIER_ID,
+        })
+        expect('boxUnits' in (deliveryUpdates[2]?.data ?? {})).toBe(false)
+      })
+
+      it('AC-3: assumed MEDIUM kept as LARGE writes one BOX_SIZE_CHANGED, never BOX_SIZE_CONFIRMED, and skips the conditional flag write', async () => {
+        const { service, delivery, deliveryEventService, deliveryUpdates } = setup({
+          splitRequest: [openRequest({ proposedLegs: [large, small] })],
+          delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 60, boxSizeAssumed: true })],
+        })
+
+        await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+        expect(delivery(DELIVERY_ID)).toMatchObject({ boxSize: 'LARGE', boxUnits: 100, boxSizeAssumed: false })
+        expect(deliveryEventService.recordBoxEvent).toHaveBeenCalledTimes(1)
+        const [event] = deliveryEventService.recordBoxEvent.mock.calls[0] as any[]
+        expect(event.type).toBe(EnumDeliveryEventType.BOX_SIZE_CHANGED)
+        expect(deliveryUpdates.filter((call) => call.where.boxSizeAssumed === true)).toHaveLength(0)
+      })
+
+      it('AC-3: non-assumed MEDIUM kept as LARGE writes one BOX_SIZE_CHANGED and never BOX_SIZE_CONFIRMED', async () => {
+        const { service, delivery, deliveryEventService, deliveryUpdates } = setup({
+          splitRequest: [openRequest({ proposedLegs: [large, small] })],
+          delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 60, boxSizeAssumed: false })],
+        })
+
+        await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+        expect(delivery(DELIVERY_ID)).toMatchObject({ boxSize: 'LARGE', boxUnits: 100, boxSizeAssumed: false })
+        expect(deliveryEventService.recordBoxEvent).toHaveBeenCalledTimes(1)
+        const [event] = deliveryEventService.recordBoxEvent.mock.calls[0] as any[]
+        expect(event.type).toBe(EnumDeliveryEventType.BOX_SIZE_CHANGED)
+        expect(deliveryUpdates.filter((call) => call.where.boxSizeAssumed === true)).toHaveLength(0)
+      })
+
+      it('AC-4: not-assumed delivery keeping its size records no size event, leaves the flag false, and does not issue the conditional flag write', async () => {
+        const { service, delivery, deliveryEventService, deliveryUpdates } = setup({
+          splitRequest: [openRequest({ proposedLegs: [large, small] })],
+          delivery: [baseDelivery({ boxSize: 'LARGE', boxUnits: 100, boxSizeAssumed: false })],
+        })
+
+        await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+        expect(delivery(DELIVERY_ID)).toMatchObject({ boxSize: 'LARGE', boxUnits: 100, boxSizeAssumed: false })
+        expect(deliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+        expect(deliveryUpdates.filter((call) => call.where.boxSizeAssumed === true)).toHaveLength(0)
+        // Only the kept leg write ran (no siblings, no conditional flag write).
+        expect(deliveryUpdates).toHaveLength(1)
+      })
+
+      it('AC-5 (race): if a restaurant confirms the size just before the transaction writes, the split still lands with no BOX_SIZE_CONFIRMED', async () => {
+        const ctx = setup({
+          splitRequest: [openRequest({ proposedLegs: [medium, small] })],
+          delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 60, boxSizeAssumed: true })],
+        })
+        // Simulate a restaurant's edit committing after confirm read boxSizeAssumed: true and before the tx runs.
+        const original = ctx.fake.prisma.$transaction
+        ctx.fake.prisma.$transaction = async (work: any) => {
+          Object.assign(ctx.delivery(DELIVERY_ID) as Row, { boxSizeAssumed: false })
+          return original(work)
+        }
+
+        await ctx.service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+        // The split itself still landed cleanly.
+        expect(ctx.newLegs()).toHaveLength(1)
+        expect(ctx.request()?.status).toBe(EnumSplitRequestStatus.CONFIRMED)
+        expect(ctx.delivery(DELIVERY_ID)).toMatchObject({
+          legNumber: 1,
+          legCount: 2,
+          boxSize: 'MEDIUM',
+          boxUnits: 60,
+          boxSizeAssumed: false,
+        })
+        const splitEventTypes = ctx.deliveryEventService.recordSplitEvent.mock.calls.map((call: any[]) => call[0].type)
+        expect(splitEventTypes).toContain(EnumDeliveryEventType.SPLIT_CONFIRMED)
+        // Because the conditional flag update matched 0 rows, the split records no BOX_SIZE_CONFIRMED.
+        expect(ctx.deliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+      })
+
+      describe('AC-6: refusals roll back the flag and record no BOX_SIZE_CONFIRMED', () => {
+        it.each([
+          ['delivery moved off pickup', { status: EnumDeliveryStatus.PICKED_UP }],
+          ['another rider holds the delivery', { courierId: 'another-rider' }],
+        ])('kept write misses (%s): flag stays true and no BOX_SIZE_CONFIRMED is recorded', async (_name, change) => {
+          const ctx = setup({
+            splitRequest: [openRequest({ proposedLegs: [medium, small] })],
+            delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 60, boxSizeAssumed: true })],
+          })
+          // Flip the row just before the transaction runs so the conditional flag write executes and then rolls back.
+          const original = ctx.fake.prisma.$transaction
+          ctx.fake.prisma.$transaction = async (work: any) => {
+            Object.assign(ctx.delivery(DELIVERY_ID) as Row, change)
+            return original(work)
+          }
+
+          await expect(ctx.service.confirm(ADMIN, 'split-open-1', undefined, now)).rejects.toBeInstanceOf(ConflictException)
+
+          expect(ctx.delivery(DELIVERY_ID)?.boxSizeAssumed).toBe(true)
+          expect(ctx.deliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+        })
+
+        it('kept size overfills the box: flag stays true and no BOX_SIZE_CONFIRMED is recorded', async () => {
+          const ctx = setup({
+            splitRequest: [openRequest({ proposedLegs: [medium, small] })],
+            delivery: [
+              baseDelivery({ boxSize: 'SMALL', boxUnits: 30, boxSizeAssumed: true }),
+              baseDelivery({
+                id: 'other-order',
+                deliveryQuoteId: 'quote-other',
+                boxSize: 'MEDIUM',
+                boxUnits: 60,
+                status: EnumDeliveryStatus.PICKED_UP,
+              }),
+            ],
+          })
+
+          await expect(ctx.service.confirm(ADMIN, 'split-open-1', undefined, now)).rejects.toBeInstanceOf(ConflictException)
+
+          expect(ctx.delivery(DELIVERY_ID)?.boxSizeAssumed).toBe(true)
+          expect(ctx.deliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+        })
+
+        it("a new leg's create throws: transaction rolls back, flag stays true, no BOX_SIZE_CONFIRMED", async () => {
+          const ctx = setup({
+            splitRequest: [openRequest({ proposedLegs: [medium, small] })],
+            delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 60, boxSizeAssumed: true })],
+          })
+          ctx.fake.failures.deliveryCreate = true
+
+          await expect(ctx.service.confirm(ADMIN, 'split-open-1', undefined, now)).rejects.toThrow(
+            'The database refused the new leg'
+          )
+
+          expect(ctx.delivery(DELIVERY_ID)?.boxSizeAssumed).toBe(true)
+          expect(ctx.deliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+        })
+
+        it('request is not open or order already has too many legs: flag stays true and no BOX_SIZE_CONFIRMED', async () => {
+          const notOpen = setup({
+            splitRequest: [openRequest({ status: EnumSplitRequestStatus.REFUSED, openFor: null, proposedLegs: [medium, small] })],
+            delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 60, boxSizeAssumed: true })],
+          })
+          await expect(notOpen.service.confirm(ADMIN, 'split-open-1', undefined, now)).rejects.toBeInstanceOf(ConflictException)
+          expect(notOpen.delivery(DELIVERY_ID)?.boxSizeAssumed).toBe(true)
+          expect(notOpen.deliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+
+          const tooMany = setup({
+            splitRequest: [openRequest({ proposedLegs: [medium, small, small] })],
+            delivery: [
+              baseDelivery({ boxSize: 'MEDIUM', boxUnits: 60, boxSizeAssumed: true, legNumber: 1, legCount: 3, orderReference: 'ORDER-REF' }),
+              baseDelivery({ id: 'sibling-2', courierId: 'rider-2', legNumber: 2, legCount: 3, orderReference: 'ORDER-REF', deliveryQuoteId: 'quote-2' }),
+              baseDelivery({ id: 'sibling-3', courierId: 'rider-3', legNumber: 3, legCount: 3, orderReference: 'ORDER-REF', deliveryQuoteId: 'quote-3' }),
+            ],
+          })
+          await expect(tooMany.service.confirm(ADMIN, 'split-open-1', undefined, now)).rejects.toBeInstanceOf(ConflictException)
+          expect(tooMany.delivery(DELIVERY_ID)?.boxSizeAssumed).toBe(true)
+          expect(tooMany.deliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+        })
+      })
+
+      describe('AC-9: kept size leaves stored boxUnits untouched; changed size uses current settings', () => {
+        it('assumed delivery keeping its size keeps stored boxUnits and reports stored units in BOX_SIZE_CONFIRMED', async () => {
+          // Stored with 50 units before the co-op changed Medium to 75 and Small to 35.
+          const { service, delivery, newLegs, deliveryEventService, instanceConfig } = setup({
+            splitRequest: [openRequest({ proposedLegs: [medium, small] })],
+            delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 50, boxSizeAssumed: true })],
+          })
+          instanceConfig.getBoxUnitsMedium.mockResolvedValue(75)
+          instanceConfig.getBoxUnitsSmall.mockResolvedValue(35)
+
+          await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+          expect(delivery(DELIVERY_ID)).toMatchObject({ boxSize: 'MEDIUM', boxUnits: 50, boxSizeAssumed: false })
+          expect(newLegs()[0]).toMatchObject({ boxSize: 'SMALL', boxUnits: 35 })
+          expect(deliveryEventService.recordBoxEvent).toHaveBeenCalledTimes(1)
+          const [event] = deliveryEventService.recordBoxEvent.mock.calls[0] as any[]
+          expect(event).toMatchObject({
+            type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
+            messageCode: 'BOX_SIZE_CONFIRMED_BY_SPLIT',
+            messageParams: { adminId: ADMIN.id, size: 'MEDIUM', units: 50 },
+            message: 'Admin admin-user-9 confirmed the size Medium (50 units) with the split',
+          })
+        })
+
+        it('not-assumed delivery keeping its size also leaves stored boxUnits untouched', async () => {
+          const { service, delivery, deliveryEventService, instanceConfig } = setup({
+            splitRequest: [openRequest({ proposedLegs: [large, small] })],
+            delivery: [baseDelivery({ boxSize: 'LARGE', boxUnits: 90, boxSizeAssumed: false })],
+          })
+          instanceConfig.getBoxUnitsLarge.mockResolvedValue(100)
+
+          await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+          expect(delivery(DELIVERY_ID)).toMatchObject({ boxSize: 'LARGE', boxUnits: 90, boxSizeAssumed: false })
+          expect(deliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+        })
+
+        it("a split that changes the kept size writes the new size's units from today's settings", async () => {
+          const { service, delivery, deliveryEventService, instanceConfig } = setup({
+            splitRequest: [openRequest({ proposedLegs: [large, small] })],
+            delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 50, boxSizeAssumed: true })],
+          })
+          instanceConfig.getBoxUnitsLarge.mockResolvedValue(95)
+
+          await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+          expect(delivery(DELIVERY_ID)).toMatchObject({ boxSize: 'LARGE', boxUnits: 95, boxSizeAssumed: false })
+          expect(deliveryEventService.recordBoxEvent).toHaveBeenCalledTimes(1)
+          const [event] = deliveryEventService.recordBoxEvent.mock.calls[0] as any[]
+          expect(event.type).toBe(EnumDeliveryEventType.BOX_SIZE_CHANGED)
+        })
+      })
+
+      it.each([
+        ['assumed, size kept', true, medium, [EnumDeliveryEventType.BOX_SIZE_CONFIRMED]],
+        ['assumed, size changed', true, large, [EnumDeliveryEventType.BOX_SIZE_CHANGED]],
+        ['not assumed, size kept', false, medium, []],
+        ['not assumed, size changed', false, large, [EnumDeliveryEventType.BOX_SIZE_CHANGED]],
+      ])('invariant (%s): records at most one of BOX_SIZE_CHANGED and BOX_SIZE_CONFIRMED', async (_label, assumed, keptLeg, expectedTypes) => {
+        const { service, deliveryEventService } = setup({
+          splitRequest: [openRequest({ proposedLegs: [keptLeg, small] })],
+          delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 60, boxSizeAssumed: assumed })],
+        })
+
+        await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+        const types = deliveryEventService.recordBoxEvent.mock.calls.map((call: any[]) => call[0].type)
+        expect(types.length).toBeLessThanOrEqual(1)
+        expect(types).toEqual(expectedTypes)
       })
     })
   })
