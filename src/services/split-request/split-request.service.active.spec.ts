@@ -1887,6 +1887,85 @@ describe('SplitRequestService (spec 0047)', () => {
           const [event] = deliveryEventService.recordBoxEvent.mock.calls[0] as any[]
           expect(event.type).toBe(EnumDeliveryEventType.BOX_SIZE_CHANGED)
         })
+
+        it('AC-6, AC-9 (race): stored size moves before the transaction while split keeps read size -> 409 deliveryChanged and full rollback', async () => {
+          const ctx = setup({
+            splitRequest: [openRequest({ proposedLegs: [medium, small] })],
+            delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 50, boxSizeAssumed: true })],
+          })
+          // Simulate the stored delivery flipping from MEDIUM/50 to LARGE/100 after confirm read it and before the tx runs.
+          const original = ctx.fake.prisma.$transaction
+          ctx.fake.prisma.$transaction = async (work: any) => {
+            Object.assign(ctx.delivery(DELIVERY_ID) as Row, { boxSize: 'LARGE', boxUnits: 100 })
+            return original(work)
+          }
+
+          const attempt = ctx.service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+          await expect(attempt).rejects.toBeInstanceOf(ConflictException)
+          await expect(attempt).rejects.toThrow(SPLIT_SENTENCES.deliveryChanged)
+          // The moved size, its units, and the assumed flag stay untouched; no leg fields are written.
+          expect(ctx.delivery(DELIVERY_ID)).toMatchObject({
+            boxSize: 'LARGE',
+            boxUnits: 100,
+            boxSizeAssumed: true,
+            legNumber: null,
+            legCount: null,
+            orderReference: null,
+          })
+          expect(ctx.request()).toMatchObject({
+            status: EnumSplitRequestStatus.OPEN,
+            finalLegs: null,
+            answeredByUserId: null,
+          })
+          expect(ctx.newLegs()).toHaveLength(0)
+          expect(ctx.tables().partnerCharge).toHaveLength(0)
+          expect(ctx.tables().deliveryQuote).toHaveLength(1)
+          expect(ctx.deliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+          expect(ctx.deliveryEventService.recordSplitEvent).not.toHaveBeenCalled()
+          expect(ctx.deliveryEventService.settleSplitWait).not.toHaveBeenCalled()
+          expect(ctx.deliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+          expect(ctx.deliveryEventService.notifySplitDecided).not.toHaveBeenCalled()
+        })
+
+        it('AC-6, AC-9 (race): stored size moves before the transaction while split changes kept size -> 409 deliveryChanged and nothing written', async () => {
+          const ctx = setup({
+            splitRequest: [openRequest({ proposedLegs: [small, small] })],
+            delivery: [baseDelivery({ boxSize: 'MEDIUM', boxUnits: 50, boxSizeAssumed: true })],
+          })
+          // Simulate the stored delivery flipping from MEDIUM/50 to LARGE/100 after confirm read it and before the tx runs.
+          const original = ctx.fake.prisma.$transaction
+          ctx.fake.prisma.$transaction = async (work: any) => {
+            Object.assign(ctx.delivery(DELIVERY_ID) as Row, { boxSize: 'LARGE', boxUnits: 100 })
+            return original(work)
+          }
+
+          const attempt = ctx.service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+          await expect(attempt).rejects.toBeInstanceOf(ConflictException)
+          await expect(attempt).rejects.toThrow(SPLIT_SENTENCES.deliveryChanged)
+          expect(ctx.delivery(DELIVERY_ID)).toMatchObject({
+            boxSize: 'LARGE',
+            boxUnits: 100,
+            boxSizeAssumed: true,
+            legNumber: null,
+            legCount: null,
+            orderReference: null,
+          })
+          expect(ctx.request()).toMatchObject({
+            status: EnumSplitRequestStatus.OPEN,
+            finalLegs: null,
+            answeredByUserId: null,
+          })
+          expect(ctx.newLegs()).toHaveLength(0)
+          expect(ctx.tables().partnerCharge).toHaveLength(0)
+          expect(ctx.tables().deliveryQuote).toHaveLength(1)
+          expect(ctx.deliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+          expect(ctx.deliveryEventService.recordSplitEvent).not.toHaveBeenCalled()
+          expect(ctx.deliveryEventService.settleSplitWait).not.toHaveBeenCalled()
+          expect(ctx.deliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+          expect(ctx.deliveryEventService.notifySplitDecided).not.toHaveBeenCalled()
+        })
       })
 
       it.each([
