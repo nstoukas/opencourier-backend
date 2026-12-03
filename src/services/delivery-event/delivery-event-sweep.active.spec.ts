@@ -34,6 +34,7 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
   let deliveryEventService: DeliveryEventService
 
   let mockDeliveryRepo: any
+  const fakeTx = {} as any
   let mockDeliveryEventRepo: any
   let mockCourierRepo: any
   let mockCacheService: any
@@ -74,6 +75,7 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
       findTakenGroupMembers: jest.fn(),
       takeOfferGroup: jest.fn(),
       updateIfMatches: jest.fn(),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
       claimOfferWithinBox: jest.fn(),
       claimStackWithinBox: jest.fn(),
       findTakenNotAccepted: jest.fn().mockResolvedValue([]),
@@ -84,6 +86,7 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
 
     mockDeliveryEventRepo = {
       create: jest.fn().mockResolvedValue({ id: 'evt-1' }),
+      existsById: jest.fn().mockResolvedValue(false),
       findLatestOfTypes: jest.fn(),
     }
 
@@ -274,22 +277,26 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
           offerExpiresAt: null,
           offerGroupId: null,
           stopSequence: Prisma.DbNull,
-        })
+        }),
+        fakeTx
       )
-      // Decision 172.4: OFFER_EXPIRED by SYSTEM with ACCEPT_GIVEN_BACK and reason STOPPED
-      expect(processSpy).toHaveBeenCalledWith(
+      // Decision 172.4 & spec 0064 AC-1: OFFER_EXPIRED by SYSTEM with ACCEPT_GIVEN_BACK and reason STOPPED via writeWithEvent
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-single-stopped',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           actor: EnumEventActor.SYSTEM,
-          source: EnumDeliveryEventSource.OPENCOURIER,
+          eventSource: EnumDeliveryEventSource.OPENCOURIER,
           courierId,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'STOPPED' },
-        })
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          transitionSuccessful: true,
+        }),
+        fakeTx
       )
-      // No ACCEPTED event emitted
-      expect(processSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: EnumDeliveryEventType.ACCEPTED }))
       expect(rearmSpy).toHaveBeenCalledWith('del-single-stopped')
       expect(settleSpy).not.toHaveBeenCalled()
       expect(mockDeliveryRepo.settleStopSequence).not.toHaveBeenCalled()
@@ -326,20 +333,25 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
           offerExpiresAt: null,
           offerGroupId: null,
           stopSequence: Prisma.DbNull,
-        })
+        }),
+        fakeTx
       )
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-single-giving-up',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           actor: EnumEventActor.SYSTEM,
-          source: EnumDeliveryEventSource.OPENCOURIER,
+          eventSource: EnumDeliveryEventSource.OPENCOURIER,
           courierId,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'FAILING' },
-        })
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          transitionSuccessful: true,
+        }),
+        fakeTx
       )
-      expect(processSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: EnumDeliveryEventType.ACCEPTED }))
       expect(rearmSpy).toHaveBeenCalledWith('del-single-giving-up')
       expect(settleSpy).not.toHaveBeenCalled()
       expect(mockDeliveryRepo.settleStopSequence).not.toHaveBeenCalled()
@@ -377,20 +389,25 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
           offerExpiresAt: null,
           offerGroupId: null,
           stopSequence: Prisma.DbNull,
-        })
+        }),
+        fakeTx
       )
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-single-sos',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           actor: EnumEventActor.SYSTEM,
-          source: EnumDeliveryEventSource.OPENCOURIER,
+          eventSource: EnumDeliveryEventSource.OPENCOURIER,
           courierId,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'SOS' },
-        })
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          transitionSuccessful: true,
+        }),
+        fakeTx
       )
-      expect(processSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: EnumDeliveryEventType.ACCEPTED }))
       expect(rearmSpy).toHaveBeenCalledWith('del-single-sos')
       expect(settleSpy).not.toHaveBeenCalled()
       rearmSpy.mockRestore()
@@ -426,20 +443,25 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
           offerExpiresAt: null,
           offerGroupId: null,
           stopSequence: Prisma.DbNull,
-        })
+        }),
+        fakeTx
       )
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-single-deactivated',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           actor: EnumEventActor.SYSTEM,
-          source: EnumDeliveryEventSource.OPENCOURIER,
+          eventSource: EnumDeliveryEventSource.OPENCOURIER,
           courierId,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'DEACTIVATED' },
-        })
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          transitionSuccessful: true,
+        }),
+        fakeTx
       )
-      expect(processSpy).not.toHaveBeenCalledWith(expect.objectContaining({ type: EnumDeliveryEventType.ACCEPTED }))
       expect(rearmSpy).toHaveBeenCalledWith('del-single-deactivated')
       expect(settleSpy).not.toHaveBeenCalled()
       rearmSpy.mockRestore()
@@ -466,13 +488,15 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
       await deliveryEventService.completeTakenAccepts(new Date())
 
       // Dispatch stop must win over SOS
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-stopped-vs-sos',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'STOPPED' },
-        })
+        }),
+        fakeTx
       )
       rearmSpy.mockRestore()
     })
@@ -498,13 +522,15 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
       await deliveryEventService.completeTakenAccepts(new Date())
 
       // Active SOS must win over FAILING (reread of row 172: age is the last check)
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-failing-vs-sos',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'SOS' },
-        })
+        }),
+        fakeTx
       )
       rearmSpy.mockRestore()
     })
@@ -531,13 +557,15 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
       await deliveryEventService.completeTakenAccepts(new Date())
 
       // DEACTIVATED must win over FAILING
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-failing-vs-deact',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'DEACTIVATED' },
-        })
+        }),
+        fakeTx
       )
       rearmSpy.mockRestore()
     })
@@ -564,13 +592,15 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
       await deliveryEventService.completeTakenAccepts(new Date())
 
       // An old take with no other reason gives FAILING
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-old-take-no-other-reason',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'FAILING' },
-        })
+        }),
+        fakeTx
       )
       rearmSpy.mockRestore()
     })
@@ -596,13 +626,15 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
       await deliveryEventService.completeTakenAccepts(new Date())
 
       // SOS must win over DEACTIVATED
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-sos-vs-deact',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'SOS' },
-        })
+        }),
+        fakeTx
       )
       rearmSpy.mockRestore()
     })
@@ -773,9 +805,11 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
           offerExpiresAt: null,
           offerGroupId: null,
           stopSequence: Prisma.DbNull,
-        })
+        }),
+        fakeTx
       )
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-addon-giveback',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
@@ -783,7 +817,11 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
           courierId,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'SOS' },
-        })
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          transitionSuccessful: true,
+        }),
+        fakeTx
       )
       expect(rearmSpy).toHaveBeenCalledWith('del-addon-giveback')
       // No settleStackStops because offerGroupId is null
@@ -810,13 +848,15 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
 
       expect(settleSpy).not.toHaveBeenCalled()
       expect(mockDeliveryRepo.settleStopSequence).not.toHaveBeenCalled()
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-no-group',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'FAILING' },
-        })
+        }),
+        fakeTx
       )
       settleSpy.mockRestore()
     })
@@ -896,7 +936,7 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
       expect(processSpy).toHaveBeenCalledTimes(2)
     })
 
-    it('catches processDeliveryEvent error on row 1 during give-back, logs it, and continues to row 2', async () => {
+    it('catches writeWithEvent error on row 1 during give-back, logs it, and continues to row 2', async () => {
       const del1 = makeDelivery('del-giveback-error', {
         status: EnumDeliveryStatus.ASSIGNING_COURIER,
         courierId,
@@ -913,6 +953,8 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
       // Del1 triggers give back via dispatch stop
       mockDispatchStopRepo.findOn.mockResolvedValueOnce({ id: 'stop-active' }).mockResolvedValueOnce(null)
       mockDeliveryRepo.updateIfMatches.mockResolvedValueOnce(true)
+      // Give-back event insert throws inside writeWithEvent (and existsById is false, so not committed)
+      mockDeliveryEventRepo.create.mockRejectedValueOnce(new Error('Give back event failed on del1'))
 
       // Del2 fresh and after succeed
       mockDeliveryRepo.findById
@@ -921,22 +963,20 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
 
       const processSpy = jest
         .spyOn(deliveryEventService, 'processDeliveryEvent')
-        .mockRejectedValueOnce(new Error('Give back event failed on del1'))
         .mockResolvedValueOnce(undefined)
 
       const completed = await deliveryEventService.completeTakenAccepts(new Date())
 
       expect(completed).toBe(1)
-      expect(processSpy).toHaveBeenCalledTimes(2)
-      expect(processSpy).toHaveBeenNthCalledWith(
-        1,
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-giveback-error',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
-        })
+        }),
+        fakeTx
       )
-      expect(processSpy).toHaveBeenNthCalledWith(
-        2,
+      expect(processSpy).toHaveBeenCalledTimes(1)
+      expect(processSpy).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-success-row2',
           type: EnumDeliveryEventType.ACCEPTED,
@@ -946,10 +986,10 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
   })
 
   // =========================================================================
-  // Fable minor 2: Real processDeliveryEvent pipeline for give back
+  // Fable minor 2: Real give-back pipeline (updated to writeWithEvent + followUpGivenBack in spec 0064)
   // =========================================================================
-  describe('Fable minor 2: Real processDeliveryEvent pipeline for give back', () => {
-    it('runs the REAL processDeliveryEvent on give back: after conditional write cleared courierId and matchedCourierId, saved event is OFFER_EXPIRED, not failed, actor SYSTEM with ACCEPT_GIVEN_BACK, status stays ASSIGNING_COURIER, and matching runs again', async () => {
+  describe('Fable minor 2: Real writeWithEvent + followUpGivenBack pipeline for give back', () => {
+    it('runs the REAL give-back pipeline: after conditional write cleared courierId and matchedCourierId, saved event is OFFER_EXPIRED, not failed, actor SYSTEM with ACCEPT_GIVEN_BACK, status stays ASSIGNING_COURIER, and matching runs again', async () => {
       const elevenMinutesAgo = new Date(Date.now() - 11 * 60 * 1000)
       const deliveryState = {
         id: 'del-giveback-real-pipeline',
@@ -982,7 +1022,6 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
         return false
       })
 
-      // When processDeliveryEvent reads the delivery fresh via findByIdOrThrow and findById
       mockDeliveryRepo.findByIdOrThrow.mockImplementation(async (id: string) => {
         if (id === deliveryState.id) {
           return new DeliveryEntity(deliveryState as any)
@@ -996,10 +1035,11 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
         return null
       })
 
-      // Real processDeliveryEvent runs: no jest.spyOn on processDeliveryEvent
+      const processSpy = jest.spyOn(deliveryEventService, 'processDeliveryEvent')
       const completed = await deliveryEventService.completeTakenAccepts(new Date())
 
       expect(completed).toBe(0)
+      expect(processSpy).not.toHaveBeenCalled()
 
       // 1. After the conditional write cleared courierId and matchedCourierId, status stays ASSIGNING_COURIER
       expect(deliveryState.courierId).toBeNull()
@@ -1007,7 +1047,7 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
       expect(deliveryState.status).toBe(EnumDeliveryStatus.ASSIGNING_COURIER)
 
       // 2. The saved event row is OFFER_EXPIRED, not failed (transitionSuccessful: true),
-      // actor SYSTEM, with the rider's courierId and messageCode ACCEPT_GIVEN_BACK
+      // actor SYSTEM, with the rider's courierId and messageCode ACCEPT_GIVEN_BACK, saved inside the transaction
       expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           type: EnumDeliveryEventType.OFFER_EXPIRED,
@@ -1019,7 +1059,8 @@ describe('DeliveryEventService - minute sweep of taken unaccepted orders (spec 0
           messageParams: { courierId, reason: 'FAILING' },
           oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
           newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
-        })
+        }),
+        fakeTx
       )
 
       // 3. Matching is asked to run again

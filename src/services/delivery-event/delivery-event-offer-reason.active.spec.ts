@@ -27,6 +27,7 @@ describe('Offer Reasons across matchers and admin offers (Spec 0044: AC-6)', () 
       findByDeliveryId: jest.fn().mockResolvedValue([]),
     } as any
 
+    const fakeTx = {} as any
     mockDeliveryRepository = {
       findByIdOrThrow: jest.fn().mockResolvedValue({
         id: deliveryId,
@@ -48,6 +49,7 @@ describe('Offer Reasons across matchers and admin offers (Spec 0044: AC-6)', () 
         deliveryUnits: 50,
       }),
       updateIfMatches: jest.fn().mockResolvedValue({ count: 1 }),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
     }
 
     mockDeliveryEventRepository = {
@@ -59,6 +61,7 @@ describe('Offer Reasons across matchers and admin offers (Spec 0044: AC-6)', () 
           actor: data.actor ?? EnumEventActor.SYSTEM,
         })
       ),
+      existsById: jest.fn().mockResolvedValue(false),
     }
 
     mockDeliveryMatchingService = {

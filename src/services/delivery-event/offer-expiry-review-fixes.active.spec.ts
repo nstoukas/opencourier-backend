@@ -850,11 +850,22 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         type: EnumDeliveryEventType.REASSIGNED,
         actor: EnumEventActor.ADMIN,
         courierId: 'courier-new',
+        droppedCourierId: 'courier-original',
         source: EnumDeliveryEventSource.OPENCOURIER,
       })
 
       // Calculation must happen BEFORE updateIfMatches
       expect(callOrder).toEqual(['calculateAmounts', 'updateIfMatches'])
+      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
+        deliveryId,
+        { status: EnumDeliveryStatus.DISPATCHED, courierId: 'courier-original' },
+        expect.objectContaining({
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          courierId: null,
+          matchedCourierId: 'courier-new',
+        }),
+        fakeTx
+      )
 
       // Failure must record failed transition and offer nobody
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(

@@ -406,8 +406,8 @@ describe('DeliveryDomainService', () => {
       expect(result).toEqual(movedOnDelivery)
     })
 
-    test('Spec 0035 AC-23 / decision 24.40: award stands and REASSIGNMENT_OUTCOME_UNKNOWN is logged when hasSuccessfulReassignedWithMessage is false but dropped rider is off reloaded delivery', async () => {
-      const loggerSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
+    test('Spec 0064 AC-8 (replaces decision 24.40 branch): when hasSuccessfulReassignedWithMessage is false, even if dropped rider is off reloaded delivery, award and skip claim are taken back and CantUpdateDeliveryStatusError is thrown', async () => {
+      jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
 
       const initialDelivery = {
         id: 'del-looks-reassigned',
@@ -416,7 +416,7 @@ describe('DeliveryDomainService', () => {
         totalCompensation: 500,
         currencyCode: 'EUR',
       }
-      // Reloaded delivery shows courierId is null (rider is off the delivery)
+      // Reloaded delivery shows courierId is null (e.g. another act such as hand-back took the rider off first)
       const reassignedLookingDelivery = {
         id: 'del-looks-reassigned',
         status: EnumDeliveryStatus.ASSIGNING_COURIER,
@@ -432,15 +432,100 @@ describe('DeliveryDomainService', () => {
 
       mockDeliveryEventService.hasSuccessfulReassignedWithMessage.mockResolvedValueOnce(false)
 
-      const result = await service.reassignDelivery('del-looks-reassigned', 'courier-new')
+      await expect(service.reassignDelivery('del-looks-reassigned', 'courier-new')).rejects.toThrow(
+        CantUpdateDeliveryStatusError
+      )
 
-      // Award stands because rider is off delivery: deleteById was NOT called
+      // Spec 0064 AC-8: since move and REASSIGNED row commit together, no row means nothing moved;
+      // award and skip-list claim must be taken back.
+      expect(mockCourierCompensationRepository.deleteById).toHaveBeenCalledWith('comp-1')
+      const addedClaim = mockCacheService.addWithOwnExpiry.mock.calls[0]?.[1]
+      expect(addedClaim).toBeDefined()
+      expect(mockCacheService.removeMember).toHaveBeenCalledWith(expect.stringContaining('del-looks-reassigned'), addedClaim)
+      expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+    })
+
+    test('Spec 0064 AC-8: when hasSuccessfulReassignedWithMessage is false and rider is off delivery even with confirmOverCapacity, takes back award and skip claim, throws CantUpdateDeliveryStatusError, and records no BOX_OVER_CAPACITY_CONFIRMED', async () => {
+      jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
+
+      const initialDelivery = {
+        id: 'del-ac8-handed-back',
+        status: EnumDeliveryStatus.ACCEPTED,
+        courierId: 'courier-old',
+        boxUnits: 50,
+        totalCompensation: 500,
+        currencyCode: 'EUR',
+      }
+      // Rider handed the job back before REASSIGNED ran: reloaded delivery has courierId null (or another rider).
+      const handedBackDelivery = {
+        id: 'del-ac8-handed-back',
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        courierId: null,
+        matchedCourierId: null,
+        boxUnits: 50,
+        totalCompensation: 500,
+        currencyCode: 'EUR',
+      }
+
+      mockCourierRepository.heldBoxUnits.mockResolvedValueOnce(70) // 70 + 50 > 100 triggers over-capacity confirm
+      mockDeliveryRepository.findByIdOrThrow
+        .mockResolvedValueOnce(initialDelivery as any)
+        .mockResolvedValueOnce(handedBackDelivery as any)
+      mockDeliveryEventService.hasSuccessfulReassignedWithMessage.mockResolvedValueOnce(false)
+
+      await expect(
+        service.reassignDelivery('del-ac8-handed-back', 'courier-new', undefined, undefined, {
+          confirmOverCapacity: true,
+          admin: { id: 'admin-1', email: 'admin@coop.test', username: 'admin1' },
+        })
+      ).rejects.toThrow(CantUpdateDeliveryStatusError)
+
+      expect(mockCourierCompensationRepository.deleteById).toHaveBeenCalledWith('comp-1')
+      const addedClaim = mockCacheService.addWithOwnExpiry.mock.calls[0]?.[1]
+      expect(addedClaim).toMatch(/^courier-old\|/)
+      expect(mockCacheService.removeMember).toHaveBeenCalledWith(
+        expect.stringContaining('del-ac8-handed-back'),
+        addedClaim
+      )
+      expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+    })
+
+    test('Spec 0064 AC-8: when hasSuccessfulReassignedWithMessage throws, award still stands, skip claim is kept, REASSIGNMENT_OUTCOME_UNKNOWN is logged, and error is rethrown', async () => {
+      const loggerSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
+
+      const initialDelivery = {
+        id: 'del-ac8-lookup-throws',
+        status: EnumDeliveryStatus.PICKED_UP,
+        courierId: 'courier-old',
+        totalCompensation: 500,
+        currencyCode: 'EUR',
+      }
+      const reloadedDelivery = {
+        id: 'del-ac8-lookup-throws',
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        courierId: null,
+        matchedCourierId: 'courier-new',
+        totalCompensation: 500,
+        currencyCode: 'EUR',
+      }
+
+      mockDeliveryRepository.findByIdOrThrow
+        .mockResolvedValueOnce(initialDelivery as any)
+        .mockResolvedValueOnce(reloadedDelivery as any)
+      mockDeliveryEventService.hasSuccessfulReassignedWithMessage.mockRejectedValueOnce(
+        new Error('DB connection lost checking trail')
+      )
+
+      await expect(service.reassignDelivery('del-ac8-lookup-throws', 'courier-new')).rejects.toThrow(
+        'DB connection lost checking trail'
+      )
+
+      // Cannot tell whether the move landed: protect rider pay (binding value 4) and log loudly.
       expect(mockCourierCompensationRepository.deleteById).not.toHaveBeenCalled()
-      expect(result).toEqual(reassignedLookingDelivery)
-
-      // REASSIGNMENT_OUTCOME_UNKNOWN is logged
+      expect(mockCacheService.removeMember).not.toHaveBeenCalled()
       expect(loggerSpy).toHaveBeenCalledWith(
-        expect.stringContaining('REASSIGNMENT_OUTCOME_UNKNOWN')
+        expect.stringContaining('REASSIGNMENT_OUTCOME_UNKNOWN'),
+        expect.anything()
       )
     })
 

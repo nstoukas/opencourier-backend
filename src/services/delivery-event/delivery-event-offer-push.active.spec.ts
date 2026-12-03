@@ -249,7 +249,16 @@ describe('DeliveryEventService - Spec 0003 AC-2, AC-6 Socket Before Push & Send 
         courierId: 'courier-old',
         matchedCourierId: null,
       } as DeliveryEntity
-      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(currentDelivery)
+      const reassignedDelivery = {
+        ...sampleDelivery,
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        courierId: null,
+        matchedCourierId: 'courier-rider-1',
+      } as DeliveryEntity
+      // First read sees ACCEPTED; post-commit re-read in followUpReassigned sees ASSIGNING_COURIER offered to the new rider.
+      mockDeliveryRepository.findByIdOrThrow
+        .mockResolvedValueOnce(currentDelivery)
+        .mockResolvedValueOnce(reassignedDelivery)
 
       await service.processDeliveryEvent({
         deliveryId: 'del-offer-1',
@@ -257,6 +266,7 @@ describe('DeliveryEventService - Spec 0003 AC-2, AC-6 Socket Before Push & Send 
         actor: EnumEventActor.ADMIN,
         source: EnumDeliveryEventSource.OPENCOURIER,
         courierId: 'courier-rider-1',
+        droppedCourierId: 'courier-old',
       })
 
       expect(mockWebsocketDispatcher.sendOfferToCourier).toHaveBeenCalled()

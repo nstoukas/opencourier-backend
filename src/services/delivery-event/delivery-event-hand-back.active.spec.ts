@@ -392,6 +392,7 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
         type: EnumDeliveryEventType.REASSIGNED,
         actor: EnumEventActor.ADMIN,
         courierId: 'courier-new-1',
+        droppedCourierId: courierId,
         source: EnumDeliveryEventSource.OPENCOURIER,
       })
 
@@ -399,12 +400,14 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
         deliveryId,
         { status: EnumDeliveryStatus.ACCEPTED, courierId },
         expect.objectContaining({
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
           courierId: null,
           matchedCourierId: 'courier-new-1',
           acceptedAt: null,
           arrivedAtPickupAt: null,
           handBackUntil: null,
-        })
+        }),
+        fakeTx
       )
     })
 

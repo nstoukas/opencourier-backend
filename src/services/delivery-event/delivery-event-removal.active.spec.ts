@@ -1271,16 +1271,18 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
         actor: EnumEventActor.ADMIN,
         source: EnumDeliveryEventSource.OPENCOURIER,
         courierId: 'new-courier',
+        droppedCourierId: courierId,
       })
 
-      // The status write in updateDeliveryAndSendNotifications carries waitPayOwedAt
+      // Spec 0064 AC-4: single write via writeWithEvent carries status and waitPayOwedAt together
       expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
         deliveryId,
-        { status: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION },
+        { status: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION, courierId },
         expect.objectContaining({
           status: EnumDeliveryStatus.ASSIGNING_COURIER,
           waitPayOwedAt: expect.any(Date),
-        })
+        }),
+        fakeTx
       )
     })
 
@@ -1305,12 +1307,16 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
         actor: EnumEventActor.ADMIN,
         source: EnumDeliveryEventSource.OPENCOURIER,
         courierId: 'new-courier',
+        droppedCourierId: courierId,
       })
 
-      // The status write does not carry waitPayOwedAt
+      // The single write does not carry waitPayOwedAt
       const statusCall = mockDeliveryRepository.updateIfMatches.mock.calls.find(
         (call) =>
-          call[1]?.status === EnumDeliveryStatus.DISPATCHED && call[2]?.status === EnumDeliveryStatus.ASSIGNING_COURIER
+          call[1]?.status === EnumDeliveryStatus.DISPATCHED &&
+          call[1]?.courierId === courierId &&
+          call[2]?.status === EnumDeliveryStatus.ASSIGNING_COURIER &&
+          call[3] === fakeTx
       )
       expect(statusCall).toBeDefined()
       expect(statusCall![2].waitPayOwedAt).toBeUndefined()
@@ -1460,7 +1466,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       )
     })
 
-    test('a REASSIGNED event given to processDeliveryEvent with no droppedCourierId saves row courierId as current rider before the move (dropped rider), not new rider or undefined', async () => {
+    test('Spec 0064 AC-4: a REASSIGNED event with no droppedCourierId is refused before any write and saved as a failed row', async () => {
       const currentRider = 'dropped-rider-original'
       const newRider = 'new-courier-rider'
       const delivery = makeDelivery({
@@ -1488,20 +1494,19 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
 
       await service.processDeliveryEvent(reassignEvent)
 
+      // Refused before any write: no transaction and no updateIfMatches call
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+
+      // Saved as a failed REASSIGNED row
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
+          deliveryId,
           type: EnumDeliveryEventType.REASSIGNED,
-          courierId: currentRider,
+          transitionSuccessful: false,
+          oldStatus: EnumDeliveryStatus.DISPATCHED,
         })
       )
-
-      const reassignCall = mockDeliveryEventRepository.create.mock.calls.find(
-        (c) => c[0]?.type === EnumDeliveryEventType.REASSIGNED
-      )
-      expect(reassignCall).toBeDefined()
-      expect(reassignCall![0].courierId).toBe(currentRider)
-      expect(reassignCall![0].courierId).not.toBe(newRider)
-      expect(reassignCall![0].courierId).not.toBeUndefined()
     })
   })
 

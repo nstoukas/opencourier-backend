@@ -1615,11 +1615,11 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
   })
 
   // =========================================================================
-  // AC-10: completeTakenAccepts still sends OFFER_EXPIRED through processDeliveryEvent,
-  //        and processDeliveryEvent still treats REJECTED & OFFER_EXPIRED as matching triggers.
+  // AC-10: completeTakenAccepts moved onto writeWithEvent in spec 0064 (AC-1);
+  //        processDeliveryEvent still treats REJECTED & OFFER_EXPIRED as matching triggers.
   // =========================================================================
   describe('AC-10: processDeliveryEvent unchanged for remaining callers', () => {
-    test('completeTakenAccepts give-back still sends OFFER_EXPIRED through processDeliveryEvent', async () => {
+    test('completeTakenAccepts give-back now goes through writeWithEvent (spec 0064 AC-1)', async () => {
       const taken = makeDelivery(deliveryId, {
         status: EnumDeliveryStatus.ASSIGNING_COURIER,
         courierId,
@@ -1633,18 +1633,34 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
 
       await eventService.completeTakenAccepts(new Date('2026-12-03T12:00:00.000Z'))
 
-      expect(processSpy).toHaveBeenCalledTimes(1)
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(deliveryRepository.inTransaction).toHaveBeenCalledTimes(1)
+      expect(deliveryRepository.updateIfMatches).toHaveBeenCalledWith(
+        deliveryId,
+        { status: EnumDeliveryStatus.ASSIGNING_COURIER, courierId },
+        {
+          courierId: null,
+          matchedCourierId: null,
+          offeredAt: null,
+          offerExpiresAt: null,
+          offerGroupId: null,
+          stopSequence: Prisma.DbNull,
+        },
+        createdTxs[0]
+      )
+      expect(deliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           actor: EnumEventActor.SYSTEM,
           courierId,
           messageCode: 'ACCEPT_GIVEN_BACK',
-        })
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          transitionSuccessful: true,
+        }),
+        createdTxs[0]
       )
-      // Give-back did not go through writeWithEvent's transaction.
-      expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
     })
 
     test.each([EnumDeliveryEventType.REJECTED, EnumDeliveryEventType.OFFER_EXPIRED])(

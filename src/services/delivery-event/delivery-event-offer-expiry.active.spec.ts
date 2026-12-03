@@ -786,6 +786,7 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
 
     it('REASSIGNED event: sets offerExpiresAt null, saves OFFERED (actor ADMIN), and never schedules expiry job', async () => {
       const deliveryId = 'del-reassigned'
+      mockCourierRepository.findByIdOrThrow.mockResolvedValueOnce({ id: 'courier-new', userId: 'user-courier-new' } as any)
       mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
         id: deliveryId,
         status: EnumDeliveryStatus.DISPATCHED,
@@ -798,12 +799,13 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
         type: EnumDeliveryEventType.REASSIGNED,
         actor: EnumEventActor.ADMIN,
         courierId: 'courier-new',
+        droppedCourierId: 'courier-old',
         source: EnumDeliveryEventSource.OPENCOURIER,
       }
 
       await service.processDeliveryEvent(reassignedEvent)
 
-      // 1. Delivery update sets matchedCourierId and offerExpiresAt: null via conditional updateIfMatches
+      // 1. Single conditional write sets status, matchedCourierId and offerExpiresAt: null via writeWithEvent
       expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
         deliveryId,
         expect.objectContaining({
@@ -811,11 +813,13 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
           courierId: 'courier-old',
         }),
         expect.objectContaining({
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
           courierId: null,
           matchedCourierId: 'courier-new',
           offeredAt: expect.any(Date),
           offerExpiresAt: null,
-        })
+        }),
+        fakeTx
       )
 
       // 2. Saves OFFERED event with actor ADMIN

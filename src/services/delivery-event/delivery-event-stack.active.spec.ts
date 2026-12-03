@@ -560,19 +560,25 @@ describe('Stacked orders assignment & lifecycle (spec 0048, row 80)', () => {
           offerExpiresAt: null,
           offerGroupId: null,
           stopSequence: Prisma.DbNull,
-        })
+        }),
+        fakeTx
       )
-      // Decision 172.4: pair member given back records OFFER_EXPIRED by SYSTEM with ACCEPT_GIVEN_BACK
-      expect(processSpy).toHaveBeenCalledWith(
+      // Decision 172.4 & spec 0064 AC-1: pair member given back records OFFER_EXPIRED by SYSTEM via writeWithEvent (not processDeliveryEvent)
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-stopped',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           actor: EnumEventActor.SYSTEM,
-          source: EnumDeliveryEventSource.OPENCOURIER,
+          eventSource: EnumDeliveryEventSource.OPENCOURIER,
           courierId,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'STOPPED' },
-        })
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          transitionSuccessful: true,
+        }),
+        fakeTx
       )
       // agy review of row 80 (c04c08f): clears partner's 4-stop sequence so it does not stay with a stale pair route
       expect(mockDeliveryRepo.settleStopSequence).toHaveBeenCalledWith('grp-stack-123')
@@ -605,19 +611,25 @@ describe('Stacked orders assignment & lifecycle (spec 0048, row 80)', () => {
           offerExpiresAt: null,
           offerGroupId: null,
           stopSequence: Prisma.DbNull,
-        })
+        }),
+        fakeTx
       )
-      // Decision 172.4: pair member given back records OFFER_EXPIRED by SYSTEM with ACCEPT_GIVEN_BACK
-      expect(processSpy).toHaveBeenCalledWith(
+      // Decision 172.4 & spec 0064 AC-1: pair member given back records OFFER_EXPIRED by SYSTEM via writeWithEvent (not processDeliveryEvent)
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-deactivated',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           actor: EnumEventActor.SYSTEM,
-          source: EnumDeliveryEventSource.OPENCOURIER,
+          eventSource: EnumDeliveryEventSource.OPENCOURIER,
           courierId,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'DEACTIVATED' },
-        })
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          transitionSuccessful: true,
+        }),
+        fakeTx
       )
       // agy review of row 80 (c04c08f): clears partner's 4-stop sequence
       expect(mockDeliveryRepo.settleStopSequence).toHaveBeenCalledWith('grp-stack-123')
@@ -650,19 +662,25 @@ describe('Stacked orders assignment & lifecycle (spec 0048, row 80)', () => {
           offerExpiresAt: null,
           offerGroupId: null,
           stopSequence: Prisma.DbNull,
-        })
+        }),
+        fakeTx
       )
-      // Decision 172.4: pair member given back records OFFER_EXPIRED by SYSTEM with ACCEPT_GIVEN_BACK
-      expect(processSpy).toHaveBeenCalledWith(
+      // Decision 172.4 & spec 0064 AC-1: pair member given back records OFFER_EXPIRED by SYSTEM via writeWithEvent (not processDeliveryEvent)
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-giving-up',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           actor: EnumEventActor.SYSTEM,
-          source: EnumDeliveryEventSource.OPENCOURIER,
+          eventSource: EnumDeliveryEventSource.OPENCOURIER,
           courierId,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'FAILING' },
-        })
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          transitionSuccessful: true,
+        }),
+        fakeTx
       )
       // agy review of row 80 (c04c08f): clears partner's 4-stop sequence
       expect(mockDeliveryRepo.settleStopSequence).toHaveBeenCalledWith('grp-stack-123')
@@ -698,18 +716,24 @@ describe('Stacked orders assignment & lifecycle (spec 0048, row 80)', () => {
           offerExpiresAt: null,
           offerGroupId: null,
           stopSequence: Prisma.DbNull,
-        })
+        }),
+        fakeTx
       )
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-give-back-settle',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           actor: EnumEventActor.SYSTEM,
-          source: EnumDeliveryEventSource.OPENCOURIER,
+          eventSource: EnumDeliveryEventSource.OPENCOURIER,
           courierId,
           messageCode: 'ACCEPT_GIVEN_BACK',
           messageParams: { courierId, reason: 'FAILING' },
-        })
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          transitionSuccessful: true,
+        }),
+        fakeTx
       )
       expect(settleSpy).toHaveBeenCalledWith('grp-stack-settle-1', 'del-give-back-settle')
       expect(mockDeliveryRepo.settleStopSequence).toHaveBeenCalledWith('grp-stack-settle-1')
