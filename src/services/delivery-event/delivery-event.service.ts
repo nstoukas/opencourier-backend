@@ -110,6 +110,10 @@ import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { IDeliveryUpdate } from 'src/domains/delivery/interfaces/IDeliveryUpdate'
+// `cuid` 3 (already a dependency): the id format Prisma makes for DeliveryEvent rows. Deprecated on npm for cuid2, kept
+// because it is the format this column holds.
+import cuid from 'cuid'
+import { COMMIT_LOOKUP_GAP_MS, COMMIT_LOOKUP_TRIES, COMMIT_LOOKUP_WAIT_MS } from 'src/constants'
 import { IDeliveryEventCreateInput } from 'src/domains/delivery-event/interfaces/IDeliveryEventCreateInput'
 import { PartnerWebhookService } from '../partner-webhooks/partner-webhooks.service'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
@@ -4059,16 +4063,55 @@ export class DeliveryEventService {
     event: DeliveryEvent,
     outcome: EventOutcome
   ): Promise<boolean> {
-    // Built before the transaction, so nothing but the two statements runs while it holds the delivery's row.
-    const row = this.eventRow(event, outcome)
-    // `async (tx) => …`: Prisma hands this function its transaction; every query made through `tx` commits together.
-    const written = await this.deliveryRepository.inTransaction(async (tx) => {
-      const matched = await this.deliveryRepository.updateIfMatches(deliveryId, where, data, tx)
-      if (matched) await this.deliveryEventRepository.create(row, tx)
-      return matched
-    })
+    // Built before the transaction, so nothing but the two statements runs while it holds the delivery's row. Spec 0063:
+    // with its own id, chosen here (never in eventRow, which saveDeliveryEvent shares), so it can be looked up after an error.
+    const id = cuid()
+    const row = { ...this.eventRow(event, outcome), id }
+    let written: boolean
+    try {
+      // `async (tx) => …`: Prisma hands this function its transaction; every query made through `tx` commits together.
+      written = await this.deliveryRepository.inTransaction(async (tx) => {
+        const matched = await this.deliveryRepository.updateIfMatches(deliveryId, where, data, tx)
+        if (matched) await this.deliveryEventRepository.create(row, tx)
+        return matched
+      })
+    } catch (error) {
+      // Spec 0063 (AC-2, AC-3): the row exists only if the transaction committed (and the write matched). Found: the
+      // answer was lost after the commit, so the act goes on as after a success. Not found, or not answered: the error
+      // goes on, and the act's catch runs as before.
+      if (!(await this.eventRowCommitted(id))) throw error
+      this.logger.warn(
+        `The ${event.type} write on delivery ${deliveryId} committed though its answer was lost; the act goes on: ${errorSummaryForLog(error)}`
+      )
+      written = true
+    }
     if (written) await this.afterEventSaved(event, outcome)
     return written
+  }
+
+  // Spec 0063: whether the event row with this id is there, asked up to COMMIT_LOOKUP_TRIES times, each try limited to
+  // COMMIT_LOOKUP_WAIT_MS, because the database just failed to answer once. Only `true` counts; anything else (false,
+  // a failed or timed out try) is tried again, then read as "not committed". Never throws.
+  private async eventRowCommitted(id: string): Promise<boolean> {
+    for (let attempt = 1; attempt <= COMMIT_LOOKUP_TRIES; attempt++) {
+      if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, COMMIT_LOOKUP_GAP_MS))
+      let timer: NodeJS.Timeout | undefined
+      try {
+        // `Promise.race`: whichever settles first wins, so a lookup that hangs gives up after the time limit.
+        const found = await Promise.race([
+          this.deliveryEventRepository.existsById(id),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('the lookup timed out')), COMMIT_LOOKUP_WAIT_MS)
+          }),
+        ])
+        if (found === true) return true
+      } catch (error) {
+        this.logger.error(`Could not look up event ${id} (try ${attempt} of ${COMMIT_LOOKUP_TRIES}): ${errorSummaryForLog(error)}`)
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+    return false
   }
 
   // The three trailing values used to be positional parameters. Two of them were

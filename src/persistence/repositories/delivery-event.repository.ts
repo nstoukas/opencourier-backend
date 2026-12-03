@@ -25,6 +25,13 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
     return this.toDomain(result)
   }
 
+  // Spec 0063: whether the row with this id exists. One primary key read; writeWithEvent asks it after its transaction
+  // threw, to learn whether the transaction committed anyway.
+  async existsById(id: string): Promise<boolean> {
+    const row = await this.prisma.deliveryEvent.findUnique({ where: { id }, select: { id: true } })
+    return row !== null
+  }
+
   // Tie-break with id: createdAt has millisecond resolution, so id ensures deterministic order if multiple events land in the same millisecond.
   async findManyByDeliveryId(deliveryId: string): Promise<DeliveryEventEntity[]> {
     const rows = await this.prisma.deliveryEvent.findMany({

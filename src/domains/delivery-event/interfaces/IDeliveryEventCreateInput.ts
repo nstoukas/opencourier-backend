@@ -17,4 +17,7 @@ export interface IDeliveryEventCreateInput {
   courierId?: string | null
   // When the event happened (spec 0009); left out, the column's default (now) applies.
   occurredAt?: Date
+  // Spec 0063: an id chosen before the write (a cuid, the format Prisma makes), so the row can be looked up after an
+  // error. Only writeWithEvent sets it; left out, Prisma makes one as before.
+  id?: string
 }
