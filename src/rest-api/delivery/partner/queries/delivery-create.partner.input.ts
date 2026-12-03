@@ -28,8 +28,9 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     required: true,
     type: String,
   })
-  // Row 202: only JSON text; the global pipe would turn a number into text (a phone's + and leading 0 lost). Left
-  // out passes, and a field that takes null today still does (allowNull).
+  // Row 202: only JSON text; the global pipe would turn a number into text (a phone's + and leading 0 lost). The guard
+  // lets a left out value through (@IsString decides if it was required), and a field that takes null today still does
+  // (allowNull).
   @RefuseIfNotSentAsString()
   @IsString()
   pickupName: string

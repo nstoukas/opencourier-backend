@@ -16,9 +16,10 @@ export class DeliveryAddressInput implements DeliveryAddress {
     required: true,
     type: String,
   })
-  // Row 202: only JSON text; the global pipe would turn a number into text (a zip code's leading 0 lost). Left
-  // out passes, and a field that takes null today still does (allowNull).
-  @RefuseIfNotSentAsString()
+  // Row 202: only JSON text; the global pipe would turn a number into text (a zip code's leading 0 lost). The guard lets a
+  // left out value through (@IsString decides if it was required). The partner create builds this object without
+  // checking it (no @ValidateNested), so there the guard is the only check, and null passes as it did before.
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
   city: string
 
@@ -26,7 +27,7 @@ export class DeliveryAddressInput implements DeliveryAddress {
     required: true,
     type: String,
   })
-  @RefuseIfNotSentAsString()
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
   state: string
 
@@ -34,7 +35,7 @@ export class DeliveryAddressInput implements DeliveryAddress {
     required: true,
     type: String,
   })
-  @RefuseIfNotSentAsString()
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
   zipCode: string
 

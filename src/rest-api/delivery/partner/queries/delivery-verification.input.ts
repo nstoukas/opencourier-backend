@@ -48,8 +48,8 @@ export class DeliveryVerificationBarcodeInput implements Barcode {
     required: true,
     type: String,
   })
-  // Row 202: only JSON text; the global pipe would turn a number into text (a phone's + and leading 0 lost). Left
-  // out passes, and a field that takes null today still does (allowNull).
+  // Row 202 (also on the partner edit, which uses this input): only JSON text; the global pipe would turn a number into text. The guard lets a left out value through
+  // (@IsString decides if it was required), and a field that takes null today still does (allowNull).
   @RefuseIfNotSentAsString()
   @IsString()
   value: string
