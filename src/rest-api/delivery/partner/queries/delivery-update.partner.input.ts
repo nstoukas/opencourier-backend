@@ -16,6 +16,7 @@ import { DeliveryVerificationInput } from './delivery-verification.input'
 import { Type } from 'class-transformer'
 import { DeliveryUpdateDetails } from 'src/shared-types/index'
 import { RefuseIfNotSentAsNumber } from 'src/decorators/refuseIfNotSentAsNumber.decorator'
+import { RefuseIfNotSentAsString } from 'src/decorators/refuseIfNotSentAsString.decorator'
 import { pointLeftOut, TIP_CENTS_CEILING } from 'src/domains/delivery/partner-edit'
 
 export class DeliveryUpdatePartnerInput implements DeliveryUpdateDetails {
@@ -28,6 +29,9 @@ export class DeliveryUpdatePartnerInput implements DeliveryUpdateDetails {
   // `@ValidateIf` skips the checks below only for a left out field; a field that is sent, null included, is checked
   // as before (null was refused and still is). Unlike `@IsOptional()`, which would let null through to the write.
   @ValidateIf((input: DeliveryUpdatePartnerInput) => input.dropoffNotes !== undefined)
+  // Row 198: refuses anything not sent as JSON text (a number, a boolean, an object, and null as before): the global
+  // pipe would turn the number 5 into the text "5" before @IsString() looks. Left out still keeps the stored value.
+  @RefuseIfNotSentAsString()
   @IsString()
   dropoffNotes?: string
 
@@ -49,6 +53,8 @@ export class DeliveryUpdatePartnerInput implements DeliveryUpdateDetails {
   })
   // Row 178: left out keeps the stored value; a sent value (null included) is checked as before. See dropoffNotes.
   @ValidateIf((input: DeliveryUpdatePartnerInput) => input.orderReference !== undefined)
+  // Row 198: only JSON text, as dropoffNotes.
+  @RefuseIfNotSentAsString()
   @IsString()
   orderReference?: string
 
@@ -59,6 +65,8 @@ export class DeliveryUpdatePartnerInput implements DeliveryUpdateDetails {
   })
   // Row 178: left out keeps the stored value; a sent value (null included) is checked as before. See dropoffNotes.
   @ValidateIf((input: DeliveryUpdatePartnerInput) => input.pickupNotes !== undefined)
+  // Row 198: only JSON text, as dropoffNotes.
+  @RefuseIfNotSentAsString()
   @IsString()
   pickupNotes?: string
 
