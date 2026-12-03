@@ -626,4 +626,52 @@ describe('DeliveryRepository - mid-job add-ons (spec 0048 row 81, rulings & deci
       })
     })
   })
+
+  describe('isRiderOnDelivery (row 196)', () => {
+    const deliveryId = 'del-row196-1'
+    const courierId = 'courier-row196-1'
+
+    beforeEach(() => {
+      // Top-level prisma.delivery.count is used outside interactive transactions.
+      mockPrisma.delivery.count = jest.fn()
+    })
+
+    test('returns true when count is 1 and queries by delivery id with matchedCourierId or courierId', async () => {
+      mockPrisma.delivery.count.mockResolvedValueOnce(1)
+
+      const result = await repository.isRiderOnDelivery(deliveryId, courierId)
+
+      expect(result).toBe(true)
+      expect(mockPrisma.delivery.count).toHaveBeenCalledTimes(1)
+      expect(mockPrisma.delivery.count).toHaveBeenCalledWith({
+        where: {
+          id: deliveryId,
+          OR: [{ matchedCourierId: courierId }, { courierId }],
+        },
+      })
+    })
+
+    test('returns false when count is 0 (rider is no longer offered or holding the delivery)', async () => {
+      mockPrisma.delivery.count.mockResolvedValueOnce(0)
+
+      const result = await repository.isRiderOnDelivery(deliveryId, courierId)
+
+      expect(result).toBe(false)
+    })
+
+    test('returns false when count is neither 0 nor 1 (strict count === 1 check)', async () => {
+      mockPrisma.delivery.count.mockResolvedValueOnce(2)
+
+      const result = await repository.isRiderOnDelivery(deliveryId, courierId)
+
+      expect(result).toBe(false)
+    })
+
+    test('propagates database errors so callers can fall back to taking the skip entry back', async () => {
+      const dbErr = new Error('Connection terminated unexpectedly')
+      mockPrisma.delivery.count.mockRejectedValueOnce(dbErr)
+
+      await expect(repository.isRiderOnDelivery(deliveryId, courierId)).rejects.toBe(dbErr)
+    })
+  })
 })

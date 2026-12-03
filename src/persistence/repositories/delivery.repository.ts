@@ -96,6 +96,15 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     return result.count === 1
   }
 
+  // Row 196: whether this rider is still on the delivery, offered it (matchedCourierId) or holding it (courierId). Asked
+  // after an act's conditional write threw, to tell whether the act took the rider off. A count, so no row data is read.
+  async isRiderOnDelivery(deliveryId: string, courierId: string): Promise<boolean> {
+    const count = await this.prisma.delivery.count({
+      where: { id: deliveryId, OR: [{ matchedCourierId: courierId }, { courierId }] },
+    })
+    return count === 1
+  }
+
   // Spec 0043 (AC-5, cross check 2): an automatic offer's claim, kept within the rider's box. One
   // transaction: the rider's Courier row is locked first (as changeStatus does), so two claims for the
   // same rider run one after the other; then the units they hold are summed, and only if this
