@@ -103,6 +103,7 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
     mockDeliveryEventRepository = {
       create: jest.fn().mockResolvedValue({ id: 'evt-1' } as any),
       findLatestOfTypes: jest.fn().mockResolvedValue(null),
+      existsById: jest.fn().mockResolvedValue(false),
     } as unknown as jest.Mocked<DeliveryEventRepository>
     mockTaskScheduler = {
       scheduleTask: jest.fn().mockResolvedValue(undefined),

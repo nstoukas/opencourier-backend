@@ -250,6 +250,8 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
         savedEvents.push(row)
         return row
       }),
+      // Spec 0063: default false ("not committed") so rolled-back transaction tests rethrow cleanly.
+      existsById: jest.fn().mockResolvedValue(false),
       findLatestOfTypes: jest.fn().mockResolvedValue(null),
       findManyByDeliveryId: jest.fn(async () => [...savedEvents]),
     }

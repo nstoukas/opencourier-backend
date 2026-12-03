@@ -144,6 +144,8 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
 
     mockDeliveryEventRepository = {
       create: jest.fn().mockResolvedValue({ id: 'evt-1' }),
+      // Spec 0063: default false ("not committed") so thrown-write tests rethrow cleanly.
+      existsById: jest.fn().mockResolvedValue(false),
       findLatestOfTypes: jest.fn().mockResolvedValue(null),
       hasSuccessfulReassignedWithMessage: jest.fn().mockResolvedValue(true),
     }

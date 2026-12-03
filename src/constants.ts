@@ -389,3 +389,11 @@ export const DISPATCH_ATTENTION_ROW_LIMIT = 100
 // once, so a rider's answer returns in seconds instead of waiting on Redis for minutes. An operational
 // number, not a co-op setting (decision 141.1's rule), so it lives here.
 export const REDIS_REQUEST_WAIT_MS = 2000
+
+// Spec 0063: after an act's transaction threw, how hard writeWithEvent looks for the act's own event row to learn whether
+// it committed. A lost answer usually means a dropped connection, so each try has a time limit and a failed one is tried
+// again: at most 3 tries, 300 ms apart, 3 s each (about 10 s on a database that does not answer). Operational numbers,
+// like REDIS_REQUEST_WAIT_MS, not co-op settings.
+export const COMMIT_LOOKUP_TRIES = 3
+export const COMMIT_LOOKUP_GAP_MS = 300
+export const COMMIT_LOOKUP_WAIT_MS = 3000

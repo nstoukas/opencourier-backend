@@ -11,6 +11,7 @@ describe('DeliveryEventRepository', () => {
   let mockPrisma: {
     deliveryEvent: {
       create: jest.Mock
+      findUnique: jest.Mock
       findMany: jest.Mock
       findFirst: jest.Mock
       groupBy: jest.Mock
@@ -25,6 +26,7 @@ describe('DeliveryEventRepository', () => {
     mockPrisma = {
       deliveryEvent: {
         create: jest.fn(),
+        findUnique: jest.fn().mockResolvedValue(null),
         findMany: jest.fn().mockResolvedValue([]),
         findFirst: jest.fn().mockResolvedValue(null),
         groupBy: jest.fn().mockResolvedValue([]),
@@ -453,6 +455,55 @@ describe('DeliveryEventRepository', () => {
       const sentData = fakeTx.deliveryEvent.create.mock.calls[0]![0].data
       expect(sentData).not.toHaveProperty('messageParams')
       expect(mockPrisma.deliveryEvent.create).not.toHaveBeenCalled()
+    })
+
+    test('forwards an app-chosen id in create data when supplied (spec 0063, AC-1)', async () => {
+      const appChosenId = 'c123456789012345678901234'
+      const fakeTx = {
+        deliveryEvent: {
+          create: jest.fn().mockResolvedValueOnce({ ...rawCreatedRow, id: appChosenId }),
+        },
+      }
+
+      const saved = await repository.create(
+        { ...createInput, id: appChosenId },
+        fakeTx as unknown as Prisma.TransactionClient
+      )
+
+      expect(fakeTx.deliveryEvent.create).toHaveBeenCalledWith({
+        data: { ...createInput, id: appChosenId },
+      })
+      expect(saved.id).toBe(appChosenId)
+    })
+  })
+
+  describe('existsById (spec 0063, AC-2, AC-6)', () => {
+    test('queries findUnique by id selecting only id, and returns true when the row exists', async () => {
+      const eventId = 'c123456789012345678901234'
+      mockPrisma.deliveryEvent.findUnique.mockResolvedValueOnce({ id: eventId })
+
+      const exists = await repository.existsById(eventId)
+
+      expect(mockPrisma.deliveryEvent.findUnique).toHaveBeenCalledTimes(1)
+      expect(mockPrisma.deliveryEvent.findUnique).toHaveBeenCalledWith({
+        where: { id: eventId },
+        select: { id: true },
+      })
+      expect(exists).toBe(true)
+    })
+
+    test('returns false when findUnique finds no row', async () => {
+      const eventId = 'c999999999999999999999999'
+      mockPrisma.deliveryEvent.findUnique.mockResolvedValueOnce(null)
+
+      const exists = await repository.existsById(eventId)
+
+      expect(mockPrisma.deliveryEvent.findUnique).toHaveBeenCalledTimes(1)
+      expect(mockPrisma.deliveryEvent.findUnique).toHaveBeenCalledWith({
+        where: { id: eventId },
+        select: { id: true },
+      })
+      expect(exists).toBe(false)
     })
   })
 })
