@@ -21,7 +21,9 @@ export const en = {
         'Box size changed by the restaurant from $t(server.enum.boxSize.{{fromSize}}) ({{fromUnits}} units) to $t(server.enum.boxSize.{{toSize}}) ({{toUnits}} units)',
       BOX_SIZE_CONFIRMED_BY_RESTAURANT:
         'Box size confirmed by the restaurant: $t(server.enum.boxSize.{{size}}) ({{units}} units)',
-      BOX_SIZE_SET_BY_SPLIT: 'Admin {{adminId}} set the size to {{size}} with the split (was {{wasSize}})',
+      // Row 193: the size words, as the Greek line and every other box line show them, never the raw codes.
+      BOX_SIZE_SET_BY_SPLIT:
+        'Admin {{adminId}} set the size to $t(server.enum.boxSize.{{size}}) with the split (was $t(server.enum.boxSize.{{wasSize}}))',
       BOX_SIZE_CONFIRMED_BY_SPLIT:
         'Admin {{adminId}} confirmed the size $t(server.enum.boxSize.{{size}}) ({{units}} units) with the split',
       BOX_OVER_CAPACITY_CONFIRMED:
