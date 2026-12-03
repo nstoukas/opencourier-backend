@@ -4052,10 +4052,12 @@ export class DeliveryEventService {
   }
 
   // Spec 0062 (AC-1): for an act that ends with one conditional write (a decline, an offer's end, a hand back and the
-  // like): the write and its event row in one database transaction, so a change that takes a rider off never lands without its record (binding value 1), and the record never without the change. The row is
-  // written only when the write matched: a lost race writes nothing here (a failed row, where the act has one, is saved
-  // apart, as before). The row's after save work runs once the transaction has committed. Whatever the transaction throws
-  // goes on to the act, whose catch keeps or takes back its skip list entry (row 196). Returns whether the write matched.
+  // like): the write and its event row in one database transaction, so a change that takes a rider off never lands
+  // without its record (binding value 1), and the record never without the change. The row is written only when the write
+  // matched: a lost race writes nothing here (a failed row, where the act has one, is saved apart, as before). The row's
+  // after save work runs once the transaction has committed. Spec 0063: when the transaction throws, the row is looked up
+  // by its own id; found means it committed and the act goes on as after a success, otherwise the error goes on to the
+  // act, whose catch keeps or takes back its skip list entry (row 196). Returns whether the write matched.
   async writeWithEvent(
     deliveryId: string,
     where: Prisma.DeliveryWhereInput,
