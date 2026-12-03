@@ -83,6 +83,11 @@ export class RedisBreaker {
 // A command that gave up is not taken back: ioredis still sends it once Redis returns (spec 0061, Consequences).
 export function boundRedisCommands(client: Redis, name: string, now: () => number = Date.now): RedisBreaker {
   client.options.commandTimeout = REDIS_REQUEST_WAIT_MS
+  // Review of row 195 (minor 1): a Redis that hangs with the connection still open keeps the status `ready`, so the
+  // breaker would never open. With a socket timeout, a connection that sends nothing back for the bound after a command
+  // is dropped; its status leaves `ready` and the breaker opens. ioredis arms it only while a reply is awaited, so an
+  // idle connection is never dropped.
+  client.options.socketTimeout = REDIS_REQUEST_WAIT_MS
   const breaker = new RedisBreaker(client, name, now)
   // `bind` keeps `this` pointing at the client when the original method runs from inside the wrapper.
   const send = client.sendCommand.bind(client)
