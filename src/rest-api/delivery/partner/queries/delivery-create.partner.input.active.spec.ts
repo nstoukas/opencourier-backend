@@ -1,6 +1,11 @@
-import { BadRequestException, ValidationPipe } from '@nestjs/common'
+import { BadRequestException, INestApplication, ValidationPipe } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import request from 'supertest'
 import { DeliveryCreatePartnerInput } from './delivery-create.partner.input'
+import { DeliveryPartnerRestApiController } from '../delivery.partner.rest-api.controller'
 import { DeliveryPartnerRestApiService } from '../delivery.partner.rest-api.service'
+import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
+import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { EnumDeliverableAction } from '@prisma/types'
 import { ORDER_TOTAL_CENTS_CEILING, TIP_CENTS_CEILING } from 'src/domains/delivery/partner-edit'
@@ -297,6 +302,91 @@ describe('DeliveryCreatePartnerInput and partner create (Spec 0016 AC-2)', () =>
         )
       ).rejects.toThrow(BadRequestException)
     })
+
+    // Row 199: pickupNotes, dropoffNotes and orderReference must arrive as JSON text (@RefuseIfNotSentAsString).
+    // Without it, the global ValidationPipe turns a JSON number like 5 into "5" before @IsString() runs.
+    describe('Row 199: pickupNotes, dropoffNotes and orderReference must be sent as text', () => {
+      const TEXT_FIELDS = ['pickupNotes', 'dropoffNotes', 'orderReference'] as const
+
+      // Runs the body through the same global ValidationPipe settings main.ts uses.
+      const transform = (body: unknown) =>
+        pipe.transform(body, {
+          type: 'body',
+          metatype: DeliveryCreatePartnerInput,
+        }) as Promise<DeliveryCreatePartnerInput>
+
+      // Collects every error message from a 400 BadRequestException so we can assert it names the field.
+      const messagesOf = async (promise: Promise<unknown>): Promise<string[]> => {
+        try {
+          await promise
+        } catch (error) {
+          expect(error).toBeInstanceOf(BadRequestException)
+          const response = (error as BadRequestException).getResponse() as { message?: string | string[] } | string
+          const message = typeof response === 'string' ? response : response.message
+          return Array.isArray(message) ? message : [String(message)]
+        }
+        throw new Error('expected a 400, but the body was accepted')
+      }
+
+      it('accepts the base body as it is (so every refusal below comes from the tested field alone)', async () => {
+        await expect(transform(validBody)).resolves.toBeInstanceOf(DeliveryCreatePartnerInput)
+      })
+
+      describe('accepted text is unchanged', () => {
+        it.each(TEXT_FIELDS)('accepts plain text (including digits as text) for %s unchanged', async (field) => {
+          const result = await transform({ ...validBody, [field]: '5' })
+
+          expect(result).toBeInstanceOf(DeliveryCreatePartnerInput)
+          expect(result[field]).toBe('5')
+        })
+
+        it.each(TEXT_FIELDS)('accepts empty text "" for %s unchanged', async (field) => {
+          const result = await transform({ ...validBody, [field]: '' })
+
+          expect(result).toBeInstanceOf(DeliveryCreatePartnerInput)
+          expect(result[field]).toBe('')
+        })
+      })
+
+      describe('refused non-text values answer 400 naming the field', () => {
+        it.each(TEXT_FIELDS)('refuses a JSON number (5 and 0) for %s with 400 naming the field', async (field) => {
+          for (const badValue of [5, 0]) {
+            const messages = await messagesOf(transform({ ...validBody, [field]: badValue }))
+            expect(messages).toContain(`${field} must be sent as text`)
+          }
+        })
+
+        it.each(TEXT_FIELDS)(
+          'refuses a JSON boolean (true and false) for %s with 400 naming the field',
+          async (field) => {
+            for (const badValue of [true, false]) {
+              const messages = await messagesOf(transform({ ...validBody, [field]: badValue }))
+              expect(messages).toContain(`${field} must be sent as text`)
+            }
+          }
+        )
+
+        it.each(TEXT_FIELDS)('refuses a JSON object or array for %s with 400 naming the field', async (field) => {
+          for (const badValue of [{ note: 'ring twice' }, ['ring twice']]) {
+            const messages = await messagesOf(transform({ ...validBody, [field]: badValue }))
+            expect(messages).toContain(`${field} must be sent as text`)
+          }
+        })
+
+        it.each(TEXT_FIELDS)('refuses null for %s with 400 naming the field', async (field) => {
+          const messages = await messagesOf(transform({ ...validBody, [field]: null }))
+          expect(messages).toContain(`${field} must be sent as text`)
+        })
+
+        it.each(TEXT_FIELDS)('refuses omitted %s with 400 naming the field', async (field) => {
+          const body = { ...validBody }
+          delete (body as Record<string, unknown>)[field]
+
+          const messages = await messagesOf(transform(body))
+          expect(messages.some((message) => message.includes(field))).toBe(true)
+        })
+      })
+    })
   })
 
   describe('DeliveryPartnerRestApiService.create trimming and null storage', () => {
@@ -419,5 +509,97 @@ describe('DeliveryCreatePartnerInput and partner create (Spec 0016 AC-2)', () =>
         pipe.transform({ ...validBody, orderTotalValue: '' }, { type: 'body', metatype: DeliveryCreatePartnerInput })
       ).rejects.toBeInstanceOf(BadRequestException)
     })
+  })
+
+  // Row 199 route-level check: runs the real controller behind Nest's global ValidationPipe so we prove
+  // a refused body answers 400 naming the field and never calls the service (creates nothing).
+  describe('Row 199 route level: POST /api/partner/v1/deliveries', () => {
+    const TEXT_FIELDS = ['pickupNotes', 'dropoffNotes', 'orderReference'] as const
+
+    let app: INestApplication
+    let mockService: { create: jest.Mock }
+
+    beforeAll(async () => {
+      mockService = {
+        create: jest.fn(),
+      }
+
+      // Test.createTestingModule builds a tiny Nest app with only this controller and mocked services.
+      const moduleRef = await Test.createTestingModule({
+        controllers: [DeliveryPartnerRestApiController],
+        providers: [
+          { provide: DeliveryPartnerRestApiService, useValue: mockService },
+          { provide: DeliveryEventService, useValue: {} },
+          { provide: SplitRequestRepository, useValue: {} },
+        ],
+      }).compile()
+
+      app = moduleRef.createNestApplication()
+      // @CurrentUserPartner() reads req.currentPartner, which auth middleware sets in production.
+      app.use((req: any, _res: any, next: () => void) => {
+        req.currentPartner = { id: 'partner-1' }
+        next()
+      })
+      // Same global ValidationPipe options as src/main.ts.
+      app.useGlobalPipes(
+        new ValidationPipe({
+          transform: true,
+          transformOptions: { enableImplicitConversion: true },
+        })
+      )
+      await app.init()
+    })
+
+    beforeEach(() => {
+      mockService.create.mockReset()
+      mockService.create.mockResolvedValue({
+        id: 'del-199',
+        deliveryQuoteId: 'quote-1',
+        createdAt: new Date('2026-12-03T10:00:00.000Z'),
+      })
+    })
+
+    afterAll(async () => {
+      await app?.close()
+    })
+
+    it('accepts valid text for pickupNotes, dropoffNotes and orderReference and passes them unchanged to service.create', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/api/partner/v1/deliveries')
+        .send({
+          ...validBody,
+          pickupNotes: 'Side door 5',
+          dropoffNotes: 'Ring twice',
+          orderReference: '5001',
+        })
+        .expect(201)
+
+      expect(res.body.id).toBe('del-199')
+      expect(mockService.create).toHaveBeenCalledTimes(1)
+      const [partnerId, input] = mockService.create.mock.calls[0]
+      expect(partnerId).toBe('partner-1')
+      expect(input).toBeInstanceOf(DeliveryCreatePartnerInput)
+      expect(input.pickupNotes).toBe('Side door 5')
+      expect(input.dropoffNotes).toBe('Ring twice')
+      expect(input.orderReference).toBe('5001')
+    })
+
+    it.each(TEXT_FIELDS)(
+      'answers 400 naming %s and creates nothing (never calls service.create) when sent as a number, boolean, object, array or null',
+      async (field) => {
+        for (const badValue of [5, 0, true, false, { text: 'bad' }, ['bad'], null]) {
+          mockService.create.mockClear()
+
+          const res = await request(app.getHttpServer())
+            .post('/api/partner/v1/deliveries')
+            .send({ ...validBody, [field]: badValue })
+            .expect(400)
+
+          const message = Array.isArray(res.body.message) ? res.body.message.join(' ') : String(res.body.message)
+          expect(message).toContain(`${field} must be sent as text`)
+          expect(mockService.create).not.toHaveBeenCalled()
+        }
+      }
+    )
   })
 })

@@ -184,6 +184,71 @@ describe('TestDeliveryCreateAdminInput orderTotalValue validation (Row 197)', ()
     })
   })
 
+  // Row 199: pickupNotes and orderReference must arrive as JSON text (@RefuseIfNotSentAsString).
+  // Without it, the global ValidationPipe turns a JSON number like 5 into "5" before @IsString() runs.
+  describe('Row 199: pickupNotes and orderReference must be sent as text', () => {
+    const TEXT_FIELDS = ['pickupNotes', 'orderReference'] as const
+
+    it('accepts the base body as it is (so every refusal below comes from the tested field alone)', async () => {
+      await expect(transform(validBody)).resolves.toBeInstanceOf(TestDeliveryCreateAdminInput)
+    })
+
+    describe('accepted text is unchanged', () => {
+      it.each(TEXT_FIELDS)('accepts plain text (including digits as text) for %s unchanged', async (field) => {
+        const result = await transform({ ...validBody, [field]: '5' })
+
+        expect(result).toBeInstanceOf(TestDeliveryCreateAdminInput)
+        expect(result[field]).toBe('5')
+      })
+
+      it.each(TEXT_FIELDS)('accepts empty text "" for %s unchanged', async (field) => {
+        const result = await transform({ ...validBody, [field]: '' })
+
+        expect(result).toBeInstanceOf(TestDeliveryCreateAdminInput)
+        expect(result[field]).toBe('')
+      })
+    })
+
+    describe('refused non-text values answer 400 naming the field', () => {
+      it.each(TEXT_FIELDS)('refuses a JSON number (5 and 0) for %s with 400 naming the field', async (field) => {
+        for (const badValue of [5, 0]) {
+          const messages = await messagesOf(transform({ ...validBody, [field]: badValue }))
+          expect(messages).toContain(`${field} must be sent as text`)
+        }
+      })
+
+      it.each(TEXT_FIELDS)(
+        'refuses a JSON boolean (true and false) for %s with 400 naming the field',
+        async (field) => {
+          for (const badValue of [true, false]) {
+            const messages = await messagesOf(transform({ ...validBody, [field]: badValue }))
+            expect(messages).toContain(`${field} must be sent as text`)
+          }
+        }
+      )
+
+      it.each(TEXT_FIELDS)('refuses a JSON object or array for %s with 400 naming the field', async (field) => {
+        for (const badValue of [{ note: 'ring twice' }, ['ring twice']]) {
+          const messages = await messagesOf(transform({ ...validBody, [field]: badValue }))
+          expect(messages).toContain(`${field} must be sent as text`)
+        }
+      })
+
+      it.each(TEXT_FIELDS)('refuses null for %s with 400 naming the field', async (field) => {
+        const messages = await messagesOf(transform({ ...validBody, [field]: null }))
+        expect(messages).toContain(`${field} must be sent as text`)
+      })
+
+      it.each(TEXT_FIELDS)('refuses omitted %s with 400 naming the field', async (field) => {
+        const body = { ...validBody }
+        delete (body as Record<string, unknown>)[field]
+
+        const messages = await messagesOf(transform(body))
+        expect(messages.some((message) => message.includes(field))).toBe(true)
+      })
+    })
+  })
+
   // Route-level check: runs the real controller behind Nest's global ValidationPipe so we prove
   // a refused total answers 400 and never calls the service.
   describe('route level: POST /api/admin/v1/testing/create-test-delivery', () => {
@@ -251,6 +316,43 @@ describe('TestDeliveryCreateAdminInput orderTotalValue validation (Row 197)', ()
         const message = Array.isArray(res.body.message) ? res.body.message.join(' ') : String(res.body.message)
         expect(message).toMatch(/orderTotalValue/)
         expect(mockService.createTestQuoteAndDelivery).not.toHaveBeenCalled()
+      }
+    )
+
+    // Row 199 route-level checks: text reaches the service unchanged, non-text answers 400 naming the field and creates nothing.
+    it('accepts valid text for pickupNotes and orderReference over HTTP and passes them unchanged to createTestQuoteAndDelivery', async () => {
+      const res = await request(app.getHttpServer())
+        .post('/api/admin/v1/testing/create-test-delivery')
+        .send({
+          ...validBody,
+          pickupNotes: 'Side door 5',
+          orderReference: '5001',
+        })
+        .expect(201)
+
+      expect(res.body.id).toBe('del-test-1')
+      expect(mockService.createTestQuoteAndDelivery).toHaveBeenCalledTimes(1)
+      const input = mockService.createTestQuoteAndDelivery.mock.calls[0][0] as TestDeliveryCreateAdminInput
+      expect(input).toBeInstanceOf(TestDeliveryCreateAdminInput)
+      expect(input.pickupNotes).toBe('Side door 5')
+      expect(input.orderReference).toBe('5001')
+    })
+
+    it.each(['pickupNotes', 'orderReference'] as const)(
+      'answers 400 naming %s and creates nothing (never calls createTestQuoteAndDelivery) when sent as a number, boolean, object, array or null',
+      async (field) => {
+        for (const badValue of [5, 0, true, false, { text: 'bad' }, ['bad'], null]) {
+          mockService.createTestQuoteAndDelivery.mockClear()
+
+          const res = await request(app.getHttpServer())
+            .post('/api/admin/v1/testing/create-test-delivery')
+            .send({ ...validBody, [field]: badValue })
+            .expect(400)
+
+          const message = Array.isArray(res.body.message) ? res.body.message.join(' ') : String(res.body.message)
+          expect(message).toContain(`${field} must be sent as text`)
+          expect(mockService.createTestQuoteAndDelivery).not.toHaveBeenCalled()
+        }
       }
     )
   })
