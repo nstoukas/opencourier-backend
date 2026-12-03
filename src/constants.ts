@@ -383,3 +383,9 @@ export const DISPATCH_MAP_POSITION_MAX_AGE_MINUTES = 5
 
 // The most rows the board's Needs attention list sends, to protect the response (spec 0034).
 export const DISPATCH_ATTENTION_ROW_LIMIT = 100
+
+// Spec 0061: the longest any one Redis command may wait, on the cache client and on the queue's own
+// connection. With Redis down a command gives up after this, and a breaker then fails the next ones at
+// once, so a rider's answer returns in seconds instead of waiting on Redis for minutes. An operational
+// number, not a co-op setting (decision 141.1's rule), so it lives here.
+export const REDIS_REQUEST_WAIT_MS = 2000

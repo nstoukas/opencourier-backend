@@ -4,6 +4,7 @@ import { ConfigModule, ConfigService } from '@nestjs/config'
 import { EventEmitterModule } from '@nestjs/event-emitter'
 import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler'
 import { CancellationSweepModule } from './services/cancellation/cancellation-sweep.module'
+import { WaitingOrderSweepModule } from './services/waiting-order-sweep/waiting-order-sweep.module'
 
 // General
 import { REDIS_URL } from './constants'
@@ -92,7 +93,14 @@ const REST_API_MODULES: ModuleMetadata['imports'] = [
 ]
 
 // CancellationSweepModule: the minute job that completes a cancelled job's pay (spec 0015).
-const INFRASTRUCTURE_MODULES: ModuleMetadata['imports'] = [EventBusModule, TaskBusModule, StorageModule, CancellationSweepModule]
+const INFRASTRUCTURE_MODULES: ModuleMetadata['imports'] = [
+  EventBusModule,
+  TaskBusModule,
+  StorageModule,
+  CancellationSweepModule,
+  // Spec 0061: offers again an order whose timer was lost (a Redis outage), each minute.
+  WaitingOrderSweepModule,
+]
 
 const INTEGRATION_MODULES: ModuleMetadata['imports'] = [
   BullMQModule,

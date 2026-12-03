@@ -1,7 +1,10 @@
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { InjectQueue } from '@nestjs/bullmq'
-import { Job, JobsOptions, Queue } from 'bullmq'
+import { Job, JobsOptions, JobType, Queue } from 'bullmq'
+import { Redis } from 'ioredis'
 import { MESSAGE_BUS_QUEUE } from '../../constants'
+import { boundRedisCommands } from '../../services/redis/redis-command-bound'
+import { errorSummaryForLog } from '../../utils/errorForLog'
 import dayjs from 'dayjs'
 
 // Row 141: how every job on this queue is retried when its handler throws. Three tries in all, the
@@ -16,11 +19,34 @@ export const JOB_RETRY_OPTIONS = {
   removeOnFail: { age: 7 * 24 * 60 * 60, count: 20_000 },
 } as const
 
+// Spec 0061 (AC-4): the lists a job waits or runs in. A job in any of them will still run (or is running).
+export const PENDING_JOB_LISTS: JobType[] = ['delayed', 'waiting', 'active', 'prioritized']
+
+// `implements OnModuleInit`: Nest calls onModuleInit once, after every provider is built.
 @Injectable()
-export class BullMQService {
+export class BullMQService implements OnModuleInit {
   private readonly logger = new Logger(BullMQService.name)
 
   constructor(@InjectQueue(MESSAGE_BUS_QUEUE) private queue: Queue) {}
+
+  // Spec 0061 (AC-2): bounds the commands of the connection this queue adds and removes jobs through, the
+  // one a request waits on. The worker that runs the jobs has a connection of its own (built by
+  // @nestjs/bullmq from the same options), which keeps BullMQ's settings: its blocking reads wait longer
+  // than the bound on purpose. That is why the bound goes on this client and not in the queue's options,
+  // which @nestjs/bullmq also hands to the worker.
+  // `queue.client` answers once the connection is first ready, so this is not awaited: with Redis down at
+  // startup, the app still starts, and the bound is put on as soon as the queue connects.
+  onModuleInit(): void {
+    this.queue.client
+      .then((client) => {
+        // BullMQ's type allows a Redis cluster too; this app only ever builds a plain Redis connection.
+        if (client instanceof Redis) boundRedisCommands(client, 'queue')
+        else this.logger.warn('The queue connection is not a plain Redis client; its commands are not bounded')
+      })
+      .catch((error: unknown) => {
+        this.logger.error(`Could not bound the queue's Redis commands: ${errorSummaryForLog(error)}`)
+      })
+  }
 
   // `jobId` names the job so it can be found and removed later (spec 0002). BullMQ ignores an add
   // whose jobId already exists, and refuses ids containing ':', so callers build ids with '-'.
@@ -68,6 +94,14 @@ export class BullMQService {
     // BullMQ's type says Job, but its source can return undefined there (job.js, fromId).
     const pending: Array<Job | undefined> = await this.queue.getJobs(['delayed', 'waiting'])
     return pending.some((job) => job && job.name === name && Boolean(job.repeatJobKey) && !sameRetryOptions(job.opts))
+  }
+
+  // Spec 0061 (AC-4): the ids of every job that is delayed, waiting, running or prioritized, read in one
+  // call. Throws when the queue cannot be read; the caller then treats every job as possibly pending.
+  async findPendingJobIds(): Promise<string[]> {
+    // A job removed while the list is read comes back undefined (row 141 review), whatever the type says.
+    const jobs: Array<Job | undefined> = await this.queue.getJobs(PENDING_JOB_LISTS)
+    return jobs.flatMap((job) => (job && typeof job.id === 'string' ? [job.id] : []))
   }
 
   async getAllJobs() {
