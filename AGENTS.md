@@ -130,7 +130,9 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   once it commits. The row's id is chosen first (`cuid()`), so after a throw it is looked up (`existsById`, bounded by
   `COMMIT_LOOKUP_*`, spec 0063): found means it committed and the act goes on as after a success. The decline, stack
   decline, offer end and withdraw save their row this way, not through `processDeliveryEvent`; their follow ups match only
-  a delivery still `ASSIGNING_COURIER`. A new act of that shape uses `writeWithEvent`.
+  a delivery still `ASSIGNING_COURIER`. So do the sweep's give back and an admin's REASSIGNED (spec 0064): REASSIGNED is one
+  write on the event's `droppedCourierId` (the rider `reassignDelivery` awarded), its follow ups guarded after the commit
+  (`followUpReassigned`), and no successful row always takes the award back. A new act of that shape uses `writeWithEvent`.
 - A caller of the offer step treats `DeliveryOfferAlreadyMatchedException` (offered or taken meanwhile) as nothing to
   report: no error line, no retry (`offerOrWait`, `matchWaitingDeliveries`, `handleNoCourierRetryJob`; rows 200, 203). The
   admin's offer now (`offerWaitingDeliveryNow`) still answers its 400.
@@ -147,8 +149,8 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   admin DTO; no log line or error may name a coordinate (value 5), and nothing in the SOS module touches a delivery or pay.
 - An accept takes the offer (writes `courierId`) before its checks and `ACCEPTED`. The minute sweep's `completeTakenAccepts`
   (row 172) finishes or gives back any take left behind, a pair's or a single's: it completes with `ACCEPTED` by SYSTEM, or
-  gives back for a dispatch stop, an SOS, a deactivation or age, recording `OFFER_EXPIRED` with `ACCEPT_GIVEN_BACK`
-  (decision 172.4). A new step between the take and `ACCEPTED` needs the same reason in `whyNotCompleteTake`.
+  gives back for a dispatch stop, an SOS, a deactivation or age, writing `OFFER_EXPIRED` with `ACCEPT_GIVEN_BACK` with the
+  clear through `writeWithEvent` (decision 172.4, spec 0064). A new step between the take and `ACCEPTED` needs the same reason in `whyNotCompleteTake`.
 
 - Restaurant delay pay (spec 0033) lives in `src/domains/delivery/wait-pay.ts`: `waitPaidFrom` and `waitLeaveFrom` are the whole rule, called by every path that pays, blocks or displays, so never restate it. `promisedReadyAt` is the first promise and is never moved. A write that takes a rider off a delivery must null `arrivedAtPickupAt` too. `waitPayOwedAt` is the marker that pay is owed: it is set in the status write and cleared only once the rider's row, the event and the charge exist, and the `cancellation-award-sweep` retries it for 24 h. `PartnerCharge` has no unique on `deliveryId`: use `cancellationOf` or `waitOf`. A rider's own taps are trusted (decision 23.19): no checks aimed at riders.
 
