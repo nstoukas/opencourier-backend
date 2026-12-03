@@ -29,6 +29,9 @@ export class BullMQService implements OnModuleInit {
 
   // Spec 0061: true once the queue's own client carries the bound and the breaker (after its first `ready`).
   private queueBounded = false
+  // Before that: a call already gave up, so the queue is known to be unreachable and later calls fail at once (the
+  // breaker's rule for this one case; found live, where a decline's remove then add waited 2 s each).
+  private gaveUpBeforeReady = false
 
   constructor(@InjectQueue(MESSAGE_BUS_QUEUE) private queue: Queue) {}
 
@@ -60,12 +63,16 @@ export class BullMQService implements OnModuleInit {
   // back, and its result is ignored (a late timer finds nothing to do, as spec 0061's Consequences say).
   private async withinBound<T>(call: () => Promise<T>): Promise<T> {
     if (this.queueBounded) return call()
+    if (this.gaveUpBeforeReady) throw new Error(REDIS_COMMAND_TIMED_OUT)
     const pending = call()
     // The race below reads its outcome; this only keeps a late failure from being an unhandled rejection.
     pending.catch(() => undefined)
     let timer: NodeJS.Timeout | undefined
     const gaveUp = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => reject(new Error(REDIS_COMMAND_TIMED_OUT)), REDIS_REQUEST_WAIT_MS)
+      timer = setTimeout(() => {
+        this.gaveUpBeforeReady = true
+        reject(new Error(REDIS_COMMAND_TIMED_OUT))
+      }, REDIS_REQUEST_WAIT_MS)
     })
     try {
       // `Promise.race` settles with whichever settles first: the call, or the limit.
