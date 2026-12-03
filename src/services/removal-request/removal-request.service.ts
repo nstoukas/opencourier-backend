@@ -225,10 +225,12 @@ export class RemovalRequestService {
 
     const { amount, policy } = await this.amountAtApprove(delivery, pickedUp)
 
+    // Kept on the claim too, so a removal whose write threw can look for its own record from that moment (spec 0062).
+    const decidedAt = new Date()
     const claimed = await this.removalRequestRepository.updateIfOpen(request.id, {
       status: EnumRemovalRequestStatus.APPROVED,
       openFor: null,
-      decidedAt: new Date(),
+      decidedAt,
       decidedByUserId: adminUserId,
       payAmount: amount,
       payPolicy: policy,
@@ -242,6 +244,7 @@ export class RemovalRequestService {
       ...request,
       status: EnumRemovalRequestStatus.APPROVED,
       openFor: null,
+      decidedAt,
       payAmount: amount,
       payPolicy: policy,
       afterPickup: pickedUp,
@@ -259,12 +262,22 @@ export class RemovalRequestService {
     request: DeliveryRemovalRequest
   ): Promise<EnumDeliveryStatus> {
     const oldStatus = delivery.status
-    const event = await this.deliveryEventService.removeRiderBeforePickup(
-      delivery,
-      request.courierId,
-      request.label,
-      (request as { labelEl?: string | null }).labelEl ?? null
-    )
+    // `Awaited<ReturnType<…>>`: the type the method's promise gives, so this follows it if it changes.
+    let event: Awaited<ReturnType<DeliveryEventService['removeRiderBeforePickup']>>
+    try {
+      event = await this.deliveryEventService.removeRiderBeforePickup(
+        delivery,
+        request.courierId,
+        request.label,
+        (request as { labelEl?: string | null }).labelEl ?? null
+      )
+    } catch (error) {
+      // Spec 0062 (AC-5): the write threw. Its REMOVAL_APPROVED row commits with it, so the row says whether it landed:
+      // not there, the request opens again and the admin can approve again; there, it stays approved and the minute
+      // sweep settles its pay (sweepApprovedUnsettled), as after a crash.
+      await this.undoClaimUnlessOnTrail(request)
+      throw error
+    }
     if (!event) {
       await this.recordMissedApproval(request, oldStatus)
       await this.undoClaim(request)
@@ -419,6 +432,23 @@ export class RemovalRequestService {
       openFor: null,
       ...clearDecision,
     })
+  }
+
+  // Spec 0062 (AC-5): after a removal's write threw. Never throws: a failed read leaves the request approved, and the
+  // minute sweep decides it (settled if its record is on the trail, undone after two minutes if not).
+  private async undoClaimUnlessOnTrail(request: DeliveryRemovalRequest): Promise<void> {
+    try {
+      const onTrail =
+        request.decidedAt !== null &&
+        (await this.deliveryEventRepository.hasSuccessfulRemovalApprovedSince(request.deliveryId, request.decidedAt))
+      if (!onTrail) await this.undoClaim(request)
+    } catch (error) {
+      this.logger.error(
+        `Could not tell whether the removal of delivery ${request.deliveryId} landed; the minute sweep will: ${errorSummaryForLog(
+          error
+        )}`
+      )
+    }
   }
 
   // --- The minute sweep (AC-18) -------------------------------------------------------------

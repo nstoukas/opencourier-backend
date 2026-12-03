@@ -109,6 +109,8 @@ import { CourierRepository } from 'src/persistence/repositories/courier.reposito
 import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { IDeliveryUpdate } from 'src/domains/delivery/interfaces/IDeliveryUpdate'
+import { IDeliveryEventCreateInput } from 'src/domains/delivery-event/interfaces/IDeliveryEventCreateInput'
 import { PartnerWebhookService } from '../partner-webhooks/partner-webhooks.service'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { CourierMatch, DeliveryMatchingService } from '../delivery-matching/delivery-matching.service'
@@ -224,6 +226,15 @@ export const BOX_EVENT_TYPES: EnumDeliveryEventType[] = [
 // What one try at offering a delivery came to. NOT_WAITING: someone else offered or took it first.
 // STOPPED: dispatch is stopped (spec 0014); no offer is made and nothing is recorded or retried.
 type OfferStepResult = 'OFFERED' | 'NO_COURIER' | 'NOT_WAITING' | 'STOPPED' | 'NOT_DUE'
+
+// How a DeliveryEvent row records its step (spec 0062 names it; saveDeliveryEvent always took this shape).
+export type EventOutcome = {
+  transitionSuccessful: boolean
+  oldStatus?: EnumDeliveryStatus // the status the Delivery was actually in
+  newStatus?: EnumDeliveryStatus // the status this event moved it to, or tried to
+  // Spec 0054: a text that replaces the event's own (a failed row says why it failed).
+  text?: EventText
+}
 
 // What the timing check of one offer came to (spec 0031): how long to hold it, and the words the
 // OFFERED event adds. `note` is empty when the offer is not a timed one.
@@ -1680,7 +1691,18 @@ export class DeliveryEventService {
     // Spec 0035 (AC-19): the rider who was waiting is paid to the end of this move.
     const endedAt = new Date()
     const waitPayOwed = await this.isWaitPayOwedAfterMove(delivery, endedAt)
-    const written = await this.deliveryRepository.updateIfMatches(
+    const event: DeliveryReturnedToWaitingEvent = {
+      deliveryId,
+      type: EnumDeliveryEventType.RETURNED_TO_WAITING,
+      actor,
+      source: EnumDeliveryEventSource.OPENCOURIER,
+      courierId,
+      occurredAt: endedAt,
+      ...text,
+    }
+    // Spec 0062: the write (with its wait pay stamp) and its RETURNED_TO_WAITING row commit together, or neither does, so
+    // the wait pay sweep always finds both. A throw goes on to the dispatch stop, which logs it and moves on.
+    const written = await this.writeWithEvent(
       deliveryId,
       { status: oldStatus, courierId },
       {
@@ -1693,30 +1715,14 @@ export class DeliveryEventService {
         handBackUntil: null,
         arrivedAtPickupAt: null,
         ...(waitPayOwed ? { waitPayOwedAt: new Date() } : {}),
-      }
+      },
+      event,
+      { transitionSuccessful: true, oldStatus, newStatus: EnumDeliveryStatus.ASSIGNING_COURIER }
     )
     if (!written) return { returned: false }
 
-    // From here the delivery is back to waiting. Each step is guarded, so a failed notification
+    // From here the delivery is back to waiting, its record saved. Each step is guarded, so a failed notification
     // cannot hide the return (the payment still follows).
-    const event: DeliveryReturnedToWaitingEvent = {
-      deliveryId,
-      type: EnumDeliveryEventType.RETURNED_TO_WAITING,
-      actor,
-      source: EnumDeliveryEventSource.OPENCOURIER,
-      courierId,
-      occurredAt: endedAt,
-      ...text,
-    }
-    try {
-      await this.saveDeliveryEvent(event, {
-        transitionSuccessful: true,
-        oldStatus,
-        newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
-      })
-    } catch (error) {
-      this.logger.error(`Could not record RETURNED_TO_WAITING for delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
-    }
     if (waitPayOwed) await this.settleWaitPay(deliveryId)
     try {
       const updated = await this.deliveryRepository.findByIdOrThrow(deliveryId)
@@ -1754,11 +1760,21 @@ export class DeliveryEventService {
       )
     }
 
-    // Spec 0060 (AC-4): when the write throws, the entry is taken back before the error goes on, unless the write landed
-    // all the same (row 196).
+    const event: DeliveryHandedBackEvent = {
+      deliveryId,
+      type: EnumDeliveryEventType.HANDED_BACK,
+      actor: EnumEventActor.COURIER,
+      source: EnumDeliveryEventSource.OPENCOURIER,
+      courierId,
+      // The window's length is a co-op setting, so the message names none (row 71 review).
+      ...eventText('HANDED_BACK', {}),
+    }
+
+    // Spec 0062: the write and its HANDED_BACK row commit together, or neither does. Spec 0060 (AC-4): when it throws, the
+    // entry is taken back before the error goes on, unless the write landed all the same (row 196).
     let written: boolean
     try {
-      written = await this.deliveryRepository.updateIfMatches(
+      written = await this.writeWithEvent(
         deliveryId,
         { status: oldStatus, courierId },
         {
@@ -1770,28 +1786,23 @@ export class DeliveryEventService {
           acceptedAt: null,
           handBackUntil: null,
           arrivedAtPickupAt: null,
-        }
+        },
+        event,
+        { transitionSuccessful: true, oldStatus, newStatus: EnumDeliveryStatus.ASSIGNING_COURIER }
       )
     } catch (error) {
       if (claim) await this.undoSkipListEntryAfterThrownWrite(deliveryId, claim, 'hand back')
       throw error
     }
 
-    const event: DeliveryHandedBackEvent = {
-      deliveryId,
-      type: EnumDeliveryEventType.HANDED_BACK,
-      actor: EnumEventActor.COURIER,
-      source: EnumDeliveryEventSource.OPENCOURIER,
-      courierId,
-      // The window's length is a co-op setting, so the message names none (row 71 review).
-      ...(written ? eventText('HANDED_BACK', {}) : eventText('HAND_BACK_REFUSED', {})),
-    }
-
     if (!written) {
       // agy review of row 144: the shared undo, which logs and never throws.
       if (claim) await this.undoSkipListEntry(deliveryId, claim)
       try {
-        await this.saveDeliveryEvent(event, { transitionSuccessful: false, oldStatus, newStatus: oldStatus })
+        await this.saveDeliveryEvent(
+          { ...event, ...eventText('HAND_BACK_REFUSED', {}) },
+          { transitionSuccessful: false, oldStatus, newStatus: oldStatus }
+        )
       } catch (error) {
         this.logger.error(
           `Could not record the refused HANDED_BACK for delivery ${deliveryId}: ${errorSummaryForLog(error)}`
@@ -1800,15 +1811,6 @@ export class DeliveryEventService {
       return false
     }
 
-    try {
-      await this.saveDeliveryEvent(event, {
-        transitionSuccessful: true,
-        oldStatus,
-        newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
-      })
-    } catch (error) {
-      this.logger.error(`Could not record HANDED_BACK for delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
-    }
     try {
       const updated = await this.deliveryRepository.findByIdOrThrow(deliveryId)
       if (updated.partnerId) {
@@ -1856,11 +1858,22 @@ export class DeliveryEventService {
       )
     }
 
-    // Spec 0060 (AC-4): when the write throws, the entry is taken back before the error goes on, unless the write landed
-    // all the same (row 196).
+    const event: DeliveryWaitUndispatchedEvent = {
+      deliveryId,
+      type: EnumDeliveryEventType.WAIT_UNDISPATCHED,
+      actor: EnumEventActor.COURIER,
+      source: EnumDeliveryEventSource.OPENCOURIER,
+      courierId,
+      occurredAt,
+      ...eventText('LEFT_AFTER_WAIT', {}),
+    }
+
+    // Spec 0062: the write (with its wait pay stamp) and its WAIT_UNDISPATCHED row commit together, or neither does, so the
+    // wait pay sweep always finds both. Spec 0060 (AC-4): when it throws, the entry is taken back before the error goes
+    // on, unless the write landed all the same (row 196).
     let written: boolean
     try {
-      written = await this.deliveryRepository.updateIfMatches(
+      written = await this.writeWithEvent(
         deliveryId,
         { status: oldStatus, courierId },
         {
@@ -1874,28 +1887,23 @@ export class DeliveryEventService {
           arrivedAtPickupAt: null,
           undispatchedAt: occurredAt,
           ...(waitPayOwed ? { waitPayOwedAt: new Date() } : {}),
-        }
+        },
+        event,
+        { transitionSuccessful: true, oldStatus, newStatus: EnumDeliveryStatus.ASSIGNING_COURIER }
       )
     } catch (error) {
       if (claim) await this.undoSkipListEntryAfterThrownWrite(deliveryId, claim, 'leave wait')
       throw error
     }
 
-    const event: DeliveryWaitUndispatchedEvent = {
-      deliveryId,
-      type: EnumDeliveryEventType.WAIT_UNDISPATCHED,
-      actor: EnumEventActor.COURIER,
-      source: EnumDeliveryEventSource.OPENCOURIER,
-      courierId,
-      occurredAt,
-      ...(written ? eventText('LEFT_AFTER_WAIT', {}) : eventText('LEAVE_REFUSED', {})),
-    }
-
     if (!written) {
       // agy review of row 144: the shared undo, which logs and never throws.
       if (claim) await this.undoSkipListEntry(deliveryId, claim)
       try {
-        await this.saveDeliveryEvent(event, { transitionSuccessful: false, oldStatus, newStatus: oldStatus })
+        await this.saveDeliveryEvent(
+          { ...event, ...eventText('LEAVE_REFUSED', {}) },
+          { transitionSuccessful: false, oldStatus, newStatus: oldStatus }
+        )
       } catch (error) {
         this.logger.error(
           `Could not record the refused WAIT_UNDISPATCHED for delivery ${deliveryId}: ${errorSummaryForLog(error)}`
@@ -1904,15 +1912,6 @@ export class DeliveryEventService {
       return false
     }
 
-    try {
-      await this.saveDeliveryEvent(event, {
-        transitionSuccessful: true,
-        oldStatus,
-        newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
-      })
-    } catch (error) {
-      this.logger.error(`Could not record WAIT_UNDISPATCHED for delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
-    }
     if (waitPayOwed) await this.settleWaitPay(deliveryId)
     try {
       const updated = await this.deliveryRepository.findByIdOrThrow(deliveryId)
@@ -3349,11 +3348,22 @@ export class DeliveryEventService {
       )
     }
 
-    // Spec 0060 (AC-4): when the write throws, the entry is taken back before the error goes on, unless the write landed
-    // all the same (row 196).
+    const event: DeliveryRemovalApprovedEvent = {
+      deliveryId,
+      type: EnumDeliveryEventType.REMOVAL_APPROVED,
+      actor: EnumEventActor.ADMIN,
+      source: EnumDeliveryEventSource.OPENCOURIER,
+      courierId,
+      occurredAt: endedAt,
+      ...eventText('REMOVAL_APPROVED', removalLabels({ label, labelEl })),
+    }
+
+    // Spec 0062: the write (with its wait pay stamp) and its REMOVAL_APPROVED row commit together, or neither does. Spec
+    // 0060 (AC-4): when it throws, the entry is taken back before the error goes on, unless the write landed all the same
+    // (row 196); the caller then reopens the request (spec 0062, AC-5).
     let written: boolean
     try {
-      written = await this.deliveryRepository.updateIfMatches(
+      written = await this.writeWithEvent(
         deliveryId,
         { status: oldStatus, courierId },
         {
@@ -3367,7 +3377,9 @@ export class DeliveryEventService {
           arrivedAtPickupAt: null,
           undispatchedAt: endedAt,
           ...(waitPayOwed ? { waitPayOwedAt: new Date() } : {}),
-        }
+        },
+        event,
+        { transitionSuccessful: true, oldStatus, newStatus: EnumDeliveryStatus.ASSIGNING_COURIER }
       )
     } catch (error) {
       if (claim) await this.undoSkipListEntryAfterThrownWrite(deliveryId, claim, 'removal')
@@ -3379,24 +3391,6 @@ export class DeliveryEventService {
       return null
     }
 
-    const event: DeliveryRemovalApprovedEvent = {
-      deliveryId,
-      type: EnumDeliveryEventType.REMOVAL_APPROVED,
-      actor: EnumEventActor.ADMIN,
-      source: EnumDeliveryEventSource.OPENCOURIER,
-      courierId,
-      occurredAt: endedAt,
-      ...eventText('REMOVAL_APPROVED', removalLabels({ label, labelEl })),
-    }
-    try {
-      await this.saveDeliveryEvent(event, {
-        transitionSuccessful: true,
-        oldStatus,
-        newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
-      })
-    } catch (error) {
-      this.logger.error(`Could not record REMOVAL_APPROVED for delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
-    }
     if (waitPayOwed) await this.settleWaitPay(deliveryId)
     return event
   }
@@ -3975,20 +3969,43 @@ export class DeliveryEventService {
     }
   }
 
+  // Spec 0062 (AC-1): an act's conditional write and its event row in one database transaction, so a change that takes a
+  // rider off never lands without its record (binding value 1), and the record never without the change. The row is
+  // written only when the write matched: a lost race writes nothing here (a failed row, where the act has one, is saved
+  // apart, as before). The row's after save work runs once the transaction has committed. Whatever the transaction throws
+  // goes on to the act, whose catch keeps or takes back its skip list entry (row 196). Returns whether the write matched.
+  async writeWithEvent(
+    deliveryId: string,
+    where: Prisma.DeliveryWhereInput,
+    data: IDeliveryUpdate,
+    event: DeliveryEvent,
+    outcome: EventOutcome
+  ): Promise<boolean> {
+    // Built before the transaction, so nothing but the two statements runs while it holds the delivery's row.
+    const row = this.eventRow(event, outcome)
+    // `async (tx) => …`: Prisma hands this function its transaction; every query made through `tx` commits together.
+    const written = await this.deliveryRepository.inTransaction(async (tx) => {
+      const matched = await this.deliveryRepository.updateIfMatches(deliveryId, where, data, tx)
+      if (matched) await this.deliveryEventRepository.create(row, tx)
+      return matched
+    })
+    if (written) await this.afterEventSaved(event, outcome)
+    return written
+  }
+
   // The three trailing values used to be positional parameters. Two of them were
   // EnumDeliveryStatus, so passing them in the wrong order still compiled — and the
   // failure path did exactly that, writing every failed row's statuses backwards.
   // An object parameter forces each value to be named at the call site.
-  private async saveDeliveryEvent(
-    deliveryEvent: DeliveryEvent,
-    outcome: {
-      transitionSuccessful: boolean
-      oldStatus?: EnumDeliveryStatus // the status the Delivery was actually in
-      newStatus?: EnumDeliveryStatus // the status this event moved it to, or tried to
-      // Spec 0054: a text that replaces the event's own (a failed row says why it failed).
-      text?: EventText
-    }
-  ) {
+  private async saveDeliveryEvent(deliveryEvent: DeliveryEvent, outcome: EventOutcome) {
+    // Spec 0062: the row and the work after it are two steps, so writeWithEvent can put the row in the act's transaction.
+    const saved = await this.deliveryEventRepository.create(this.eventRow(deliveryEvent, outcome))
+    await this.afterEventSaved(deliveryEvent, outcome)
+    return saved
+  }
+
+  // Spec 0062: the DeliveryEvent row as saveDeliveryEvent has always written it, built without saving it.
+  private eventRow(deliveryEvent: DeliveryEvent, outcome: EventOutcome): IDeliveryEventCreateInput {
     // Only OFFERED and OFFER_EXPIRED name a rider in the courierId column (spec 0002). Every
     // other event leaves it out (null), even when the event object carries a courierId.
     // Checking `type` narrows the union, so TypeScript knows courierId is a string on these two.
@@ -4041,7 +4058,7 @@ export class DeliveryEventService {
           ? deliveryEvent.droppedCourierId ?? undefined
           : undefined
 
-    const saved = await this.deliveryEventRepository.create({
+    return {
       ...(riderId !== undefined ? { courierId: riderId } : {}),
       // A step that waited for signal keeps its tap time, on the success row and the failed row
       // alike (spec 0009, AC-7). Left out, the column default (now) records the arrival.
@@ -4055,8 +4072,12 @@ export class DeliveryEventService {
       deliveryId: deliveryEvent.deliveryId,
       transitionSuccessful: outcome.transitionSuccessful,
       type: deliveryEvent.type,
-    })
+    }
+  }
 
+  // Spec 0062: what follows a saved row (the removal request's close, an add on leaving, the split's close, a stack's
+  // partners and stops, the rider's location). Each step is guarded, as before; run only after the row is committed.
+  private async afterEventSaved(deliveryEvent: DeliveryEvent, outcome: EventOutcome): Promise<void> {
     // Spec 0035 (AC-12): whatever took the rider off or ended the delivery closes an open removal
     // request. One rule, here, so a future path cannot forget it: `CLOSED` has no event of its own,
     // since the event that closed it is on the trail. Guarded, so a failure never breaks this event.
@@ -4182,7 +4203,6 @@ export class DeliveryEventService {
         )
       }
     }
-    return saved
   }
 
   async schedulePickupDeliveryFulfillAndCapture(deliveryId: string) {

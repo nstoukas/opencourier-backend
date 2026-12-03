@@ -83,17 +83,26 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
   // matches `where` at the moment of writing, and says whether it did. Two paths racing for the
   // same offer (an accept and the expiry job, say) can then never both win: the database runs
   // the check and the write as one step, so exactly one of them gets 1 back.
+  // `tx` (spec 0062): the transaction to write in, so an act's write and its event commit together. Left out, the write
+  // stands on its own, as before.
   async updateIfMatches(
     deliveryId: string,
     where: Prisma.DeliveryWhereInput,
-    data: IDeliveryUpdate
+    data: IDeliveryUpdate,
+    tx: Prisma.TransactionClient = this.prisma
   ): Promise<boolean> {
-    const result = await this.prisma.delivery.updateMany({
+    const result = await tx.delivery.updateMany({
       where: { ...where, id: deliveryId },
       data,
     })
 
     return result.count === 1
+  }
+
+  // Spec 0062: runs `work` in one database transaction: every write made through its `tx` lands, or none does. Prisma's
+  // default limits apply (a few seconds to start and to finish). Nothing slow belongs inside: no Redis, queue or socket.
+  async inTransaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    return this.prisma.$transaction(work)
   }
 
   // Row 196: whether this rider is still on the delivery, offered it (matchedCourierId) or holding it (courierId). Asked

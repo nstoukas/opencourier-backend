@@ -16,11 +16,12 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
     super(prisma)
   }
 
-  async create(data: IDeliveryEventCreateInput) {
+  // `tx` (spec 0062): the transaction to write in, so the row commits with the act's write. Left out, it stands alone.
+  async create(data: IDeliveryEventCreateInput, tx: Prisma.TransactionClient = this.prisma) {
     // Spec 0054 (AC-4): a Json column takes no plain null, so params are only sent when there are some.
     const { messageParams, ...rest } = data
     const row = { ...rest, ...(messageParams ? { messageParams: messageParams as Prisma.InputJsonValue } : {}) }
-    const result = await this.prisma.deliveryEvent.create({ data: row })
+    const result = await tx.deliveryEvent.create({ data: row })
     return this.toDomain(result)
   }
 
