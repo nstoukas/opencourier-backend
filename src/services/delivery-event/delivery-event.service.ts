@@ -64,6 +64,7 @@ import {
   DeliveryOfferedEvent,
   DeliveryOfferExpiredEvent,
   DeliveryOfferWithdrawnEvent,
+  DeliveryReassignedEvent,
   DeliveryReturnedToWaitingEvent,
   DeliveryHandedBackEvent,
   DeliveryCourierPaidForCancellationEvent,
@@ -1273,7 +1274,7 @@ export class DeliveryEventService {
   // guarded (or never throws), so none can make processDeliveryEvent save a failed REASSIGNED row beside the successful
   // one. Never throws.
   private async followUpReassigned(
-    event: DeliveryEvent,
+    event: DeliveryReassignedEvent,
     move: {
       newCourier: { id: string; userId: string }
       droppedCourierId: string
@@ -1317,7 +1318,7 @@ export class DeliveryEventService {
         null,
         null,
         [],
-        adminOfferReason(event.type === EnumDeliveryEventType.REASSIGNED ? event.adminUserId : null)
+        adminOfferReason(event.adminUserId)
       )
     } catch (error) {
       this.logger.error(
@@ -1336,8 +1337,13 @@ export class DeliveryEventService {
       }
       return
     }
-    // Cross check 4: a delivery cancelled or taken on since the commit gets no offer pushed for it.
-    if (delivery.status !== EnumDeliveryStatus.ASSIGNING_COURIER || delivery.matchedCourierId !== move.newCourier.id) {
+    // Cross check 4: a delivery cancelled or taken on since the commit gets no offer pushed for it. Review of row 205: nor
+    // one the new rider already took (an accept writes courierId before ACCEPTED), so their phone is not offered it twice.
+    if (
+      delivery.status !== EnumDeliveryStatus.ASSIGNING_COURIER ||
+      delivery.courierId !== null ||
+      delivery.matchedCourierId !== move.newCourier.id
+    ) {
       this.logger.log(`Delivery ${deliveryId} moved on before its reassignment's offer went out; not sent`)
       return
     }
