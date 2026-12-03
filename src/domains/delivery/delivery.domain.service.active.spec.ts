@@ -17,6 +17,7 @@ import { CourierRepository } from 'src/persistence/repositories/courier.reposito
 import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
 import { ConfigDomainService } from '../config/config.domain.service'
 import { ADMIN_REJECTED_REFUSED_MESSAGE, CantUpdateDeliveryStatusError } from 'src/errors'
+import { eventText } from 'src/domains/delivery-event/event-text'
 
 describe('DeliveryDomainService', () => {
   let service: DeliveryDomainService
@@ -528,6 +529,74 @@ describe('DeliveryDomainService', () => {
         expect.anything()
       )
     })
+
+    test.each([
+      {
+        label: 'without a note (REASSIGNED)',
+        note: undefined,
+        expectedText: eventText('REASSIGNED', {
+          droppedCourierId: 'courier-old',
+          newCourierId: 'courier-new',
+          policy: 'FULL_COMPENSATION',
+          amount: 500,
+          currency: 'EUR',
+          awardId: 'comp-1',
+        }),
+      },
+      {
+        label: 'with a note (REASSIGNED_WITH_NOTE)',
+        note: 'Rider broke down',
+        expectedText: eventText('REASSIGNED_WITH_NOTE', {
+          droppedCourierId: 'courier-old',
+          newCourierId: 'courier-new',
+          policy: 'FULL_COMPENSATION',
+          amount: 500,
+          currency: 'EUR',
+          note: 'Rider broke down',
+          awardId: 'comp-1',
+        }),
+      },
+    ])(
+      'Spec 0064 AC-8 (Fable minor 3): reassignDelivery $label passes exact eventText fields on REASSIGNED event and queries hasSuccessfulReassignedWithMessage with that exact message',
+      async ({ note, expectedText }) => {
+        const deliveryId = 'del-ac8-text-link'
+        const initialDelivery = {
+          id: deliveryId,
+          status: EnumDeliveryStatus.PICKED_UP,
+          courierId: 'courier-old',
+          totalCompensation: 500,
+          currencyCode: 'EUR',
+        }
+        const reloadedDelivery = {
+          id: deliveryId,
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          courierId: null,
+          matchedCourierId: 'courier-new',
+          totalCompensation: 500,
+          currencyCode: 'EUR',
+        }
+
+        mockDeliveryRepository.findByIdOrThrow
+          .mockResolvedValueOnce(initialDelivery as any)
+          .mockResolvedValueOnce(reloadedDelivery as any)
+        mockDeliveryEventService.hasSuccessfulReassignedWithMessage.mockResolvedValueOnce(true)
+
+        await service.reassignDelivery(deliveryId, 'courier-new', undefined, note)
+
+        // The event passed to processDeliveryEvent carries the exact eventText output (including awardId).
+        const emittedEvent = mockDeliveryEventService.processDeliveryEvent.mock.calls[0]![0] as any
+        expect(emittedEvent.type).toBe(EnumDeliveryEventType.REASSIGNED)
+        expect(emittedEvent.message).toBe(expectedText.message)
+        expect(emittedEvent.messageCode).toBe(expectedText.messageCode)
+        expect(emittedEvent.messageParams).toEqual(expectedText.messageParams)
+
+        // hasSuccessfulReassignedWithMessage queries for the exact same message string carried on the event.
+        expect(mockDeliveryEventService.hasSuccessfulReassignedWithMessage).toHaveBeenCalledWith(
+          deliveryId,
+          emittedEvent.message
+        )
+      }
+    )
 
     test('decision 24.40 / AC-23: successful row found decides regardless of reloaded delivery: award stands and no REASSIGNMENT_OUTCOME_UNKNOWN log even if reloaded delivery still shows dropped rider', async () => {
       const loggerSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})

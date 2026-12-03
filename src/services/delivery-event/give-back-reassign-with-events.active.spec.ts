@@ -587,6 +587,7 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       courierRepository.hasActiveSos.mockResolvedValueOnce(true)
       mockCommitThenThrow(new Error('Connection reset after commit'))
 
+      const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => {})
       const offerOrWaitSpy = jest.spyOn(service, 'offerOrWait').mockResolvedValueOnce(undefined)
       const backstopSpy = jest.spyOn(service as any, 'ensureBackstopIfStillWaiting').mockResolvedValueOnce(undefined)
 
@@ -595,6 +596,10 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       const createdRowId = deliveryEventRepository.create.mock.calls[0][0].id
       expect(createdRowId).toMatch(CUID_PATTERN)
       expect(deliveryEventRepository.existsById).toHaveBeenCalledWith(createdRowId)
+      // AC-2 / agy gap 4: the give-back warning still logs after a committed lost reply.
+      expect(warnSpy).toHaveBeenCalledWith(
+        `Accept of delivery ${deliveryId} by courier ${droppedRiderId} not completed (SOS); the order waits for a rider again`
+      )
       expect(removalRequestRepository.closeOpenForDelivery).toHaveBeenCalledWith(deliveryId)
       expect(deliveryRepository.settleStopSequence).toHaveBeenCalledWith(offerGroupId)
       expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
@@ -802,6 +807,74 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
         })
       )
     })
+
+    // Fable minor 3 / AC-8: pin that the REASSIGNED row written inside writeWithEvent's transaction
+    // carries the exact message, messageCode, and messageParams built with eventText (including awardId)
+    // just like reassignDelivery does, because hasSuccessfulReassignedWithMessage searches by exact message.
+    test.each([
+      {
+        label: 'REASSIGNED (no note)',
+        buildText: () =>
+          eventText('REASSIGNED', {
+            droppedCourierId: droppedRiderId,
+            newCourierId: newRiderId,
+            policy: 'FULL_COMPENSATION',
+            amount: 500,
+            currency: 'EUR',
+            awardId: 'comp-64-link',
+          }),
+      },
+      {
+        label: 'REASSIGNED_WITH_NOTE',
+        buildText: () =>
+          eventText('REASSIGNED_WITH_NOTE', {
+            droppedCourierId: droppedRiderId,
+            newCourierId: newRiderId,
+            policy: 'FULL_COMPENSATION',
+            amount: 500,
+            currency: 'EUR',
+            note: 'Flat tyre',
+            awardId: 'comp-64-note-link',
+          }),
+      },
+    ])(
+      'REASSIGNED row created inside the transaction carries exact message, messageCode, and messageParams for $label',
+      async ({ buildText }) => {
+        const before = makeDelivery(deliveryId, {
+          status: EnumDeliveryStatus.PICKED_UP,
+          courierId: droppedRiderId,
+          matchedCourierId: null,
+        })
+        const after = makeDelivery(deliveryId, {
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          courierId: null,
+          matchedCourierId: newRiderId,
+        })
+        deliveryRepository.findByIdOrThrow.mockResolvedValueOnce(before).mockResolvedValueOnce(after)
+
+        const reassignedText = buildText()
+
+        await service.processDeliveryEvent({
+          deliveryId,
+          type: EnumDeliveryEventType.REASSIGNED,
+          actor: EnumEventActor.ADMIN,
+          source: EnumDeliveryEventSource.OPENCOURIER,
+          courierId: newRiderId,
+          droppedCourierId: droppedRiderId,
+          adminUserId,
+          ...reassignedText,
+        })
+
+        // Inspect the exact object passed to deliveryEventRepository.create inside writeWithEvent's transaction.
+        const [createdRow, createdTx] = deliveryEventRepository.create.mock.calls[0]
+        expect(createdTx).toBe(createdTxs[0])
+        expect(createdRow.type).toBe(EnumDeliveryEventType.REASSIGNED)
+        expect(createdRow.transitionSuccessful).toBe(true)
+        expect(createdRow.message).toBe(reassignedText.message)
+        expect(createdRow.messageCode).toBe(reassignedText.messageCode)
+        expect(createdRow.messageParams).toEqual(reassignedText.messageParams)
+      }
+    )
   })
 
   // =========================================================================
@@ -951,6 +1024,25 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       expect(failedReassignRows).toHaveLength(0)
 
       // Later steps still ran.
+      // Fable minor 2 / agy gap 4: assert partner webhook and dropped rider status notice after earlier failures too.
+      if (failingStep !== 'notifyPartner') {
+        expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+          expect.objectContaining({
+            deliveryId,
+            status: EnumDeliveryStatus.ASSIGNING_COURIER,
+            oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
+            event: expect.objectContaining({ type: EnumDeliveryEventType.REASSIGNED, deliveryId }),
+          })
+        )
+      }
+      if (failingStep !== 'notifyCourier') {
+        expect(websocketDispatcher.dispatchDeliveryStatusUpdated).toHaveBeenCalledWith(
+          `user-${droppedRiderId}`,
+          EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
+          EnumDeliveryStatus.ASSIGNING_COURIER,
+          expect.objectContaining({ id: deliveryId })
+        )
+      }
       if (failingStep !== 'saveOfferedEvent') {
         expect(deliveryEventRepository.create).toHaveBeenCalledWith(
           expect.objectContaining({ deliveryId, type: EnumDeliveryEventType.OFFERED, courierId: newRiderId })
@@ -961,6 +1053,51 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       }
       // Push always runs (even when socket throws, via sendOfferToRider's finally; and even when saveOfferedEvent throws).
       expect(offerPushService.newOffer).toHaveBeenCalledWith(newRiderId, deliveryId)
+    })
+
+    // agy gap 4: when the delivery read again has no partnerId, skip notifyPartner while everything else still runs.
+    test('when the delivery read again has partnerId null: skips partner webhook, but dropped rider notice, OFFERED row, socket offer, and push all still go', async () => {
+      const before = makeDelivery(deliveryId, {
+        partnerId: null,
+        status: EnumDeliveryStatus.ACCEPTED,
+        courierId: droppedRiderId,
+        matchedCourierId: null,
+      })
+      const after = makeDelivery(deliveryId, {
+        partnerId: null,
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        courierId: null,
+        matchedCourierId: newRiderId,
+      })
+      deliveryRepository.findByIdOrThrow.mockResolvedValueOnce(before).mockResolvedValueOnce(after)
+
+      await service.processDeliveryEvent(reassignEvent())
+
+      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(websocketDispatcher.dispatchDeliveryStatusUpdated).toHaveBeenCalledWith(
+        `user-${droppedRiderId}`,
+        EnumDeliveryStatus.ACCEPTED,
+        EnumDeliveryStatus.ASSIGNING_COURIER,
+        expect.objectContaining({ id: deliveryId })
+      )
+      expect(deliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.OFFERED,
+          actor: EnumEventActor.ADMIN,
+          courierId: newRiderId,
+        })
+      )
+      expect(websocketDispatcher.sendOfferToCourier).toHaveBeenCalledWith(
+        `user-${newRiderId}`,
+        expect.objectContaining({ id: deliveryId })
+      )
+      expect(offerPushService.newOffer).toHaveBeenCalledWith(newRiderId, deliveryId)
+
+      const failedReassignRows = deliveryEventRepository.create.mock.calls.filter(
+        ([row]: [any]) => row.type === EnumDeliveryEventType.REASSIGNED && row.transitionSuccessful === false
+      )
+      expect(failedReassignRows).toHaveLength(0)
     })
 
     test('when the post-commit re-read fails: notices and socket offer are skipped, OFFERED row is still saved, and offerPushService.newOffer(newRiderId, deliveryId) is still called', async () => {
@@ -1001,6 +1138,44 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       expect(failedReassignRows).toHaveLength(0)
     })
 
+    // agy gap 2: the fallback offerPushService.newOffer call when re-read fails is guarded by its own try/catch.
+    test('when the post-commit re-read fails AND offerPushService.newOffer throws: followUpReassigned does not throw, no failed REASSIGNED row is saved, and the error is logged', async () => {
+      const before = makeDelivery(deliveryId, {
+        status: EnumDeliveryStatus.ACCEPTED,
+        courierId: droppedRiderId,
+        matchedCourierId: null,
+      })
+      deliveryRepository.findByIdOrThrow
+        .mockResolvedValueOnce(before)
+        .mockRejectedValueOnce(new Error('DB hiccup on post-commit reread'))
+      offerPushService.newOffer.mockImplementationOnce(() => {
+        throw new Error('Firebase push threw synchronously')
+      })
+
+      const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
+
+      await expect(service.processDeliveryEvent(reassignEvent())).resolves.toBeUndefined()
+
+      expect(offerPushService.newOffer).toHaveBeenCalledWith(newRiderId, deliveryId)
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`Could not push the offer of delivery ${deliveryId}`)
+      )
+      // OFFERED row was still saved before the push fallback ran.
+      expect(deliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.OFFERED,
+          actor: EnumEventActor.ADMIN,
+          courierId: newRiderId,
+        })
+      )
+      // An unguarded throw out of followUpReassigned would land in processDeliveryEvent's catch and save a failed row.
+      const failedReassignRows = deliveryEventRepository.create.mock.calls.filter(
+        ([row]: [any]) => row.type === EnumDeliveryEventType.REASSIGNED && row.transitionSuccessful === false
+      )
+      expect(failedReassignRows).toHaveLength(0)
+    })
+
     test.each([
       {
         label: 'delivery was CANCELED before re-read',
@@ -1009,6 +1184,11 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       {
         label: 'delivery matchedCourierId changed to another rider before re-read',
         rereadOverrides: { status: EnumDeliveryStatus.ASSIGNING_COURIER, courierId: null, matchedCourierId: 'courier-other' },
+      },
+      {
+        // Review of row 205 (commit 173cbbd): acceptDelivery sets courierId before ACCEPTED lands.
+        label: 'delivery is ASSIGNING_COURIER with matchedCourierId the new rider but courierId already set to the new rider (offer already taken)',
+        rereadOverrides: { status: EnumDeliveryStatus.ASSIGNING_COURIER, courierId: newRiderId, matchedCourierId: newRiderId },
       },
     ])('when $label: no socket offer and no push are sent, but partner notice, dropped rider notice, and OFFERED row still go', async ({
       rereadOverrides,
