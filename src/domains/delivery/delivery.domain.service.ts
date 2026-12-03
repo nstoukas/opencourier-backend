@@ -973,7 +973,7 @@ export class DeliveryDomainService {
     if (!riderOn) {
       // Error, not warn: the act's write landed but threw, so its event and follow up were not written.
       this.logger.error(
-        `The ${act} write on delivery ${deliveryId} threw but courier ${courierId} is off the delivery: it landed with no event; they stay on its skip list`
+        `The ${act} write on delivery ${deliveryId} threw but courier ${courierId} is off the delivery: it may have landed with no event (or another act took them off); they stay on its skip list`
       )
       return
     }
