@@ -77,6 +77,10 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   phone number's `+`. A setting that is normally unset until a representative saves it (`dispatchPhoneNumber`) reads its
   missing row quietly; `getConfigValueOrDefault` warns on every read. Riders read it at `GET config/contact`, never the
   public metadata.
+- Every text field of the partner create and edit, the admin test create and their nested inputs (address, order item,
+  verification) carries `@RefuseIfNotSentAsString()` too (rows 198, 199, 202), with `{ allowNull: true }` where the field
+  takes null; a new text field there needs it. The partner create builds its addresses without `@ValidateNested`, so on
+  that route the guard is the address's only check.
 - Every status write `processDeliveryEvent` makes is conditional on the status it read (`updateIfMatches`, decision 32.17):
   a step that lost a race is saved as a failed transition. Pass extra fields (`courierId`, tap times) through
   `updateDeliveryAndSendNotifications`' data argument, never as a plain `update` before it, or a loser still writes them.
@@ -121,6 +125,15 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   `offerOrWait`); `processDeliveryEvent` refuses that type. No pay, no charge. Every write that takes a rider off a
   delivery must also null `acceptedAt` and `handBackUntil`; while the window (and its grace) runs, the courier DTO
   withholds the customer's phone, floor and doorbell. An automatic accept is marked only in the ACCEPTED message (value 5).
+- An act that takes a rider off or ends an offer with one conditional write writes through
+  `DeliveryEventService.writeWithEvent` (spec 0062): the write and its event row in one transaction, the after save work
+  once it commits. The row's id is chosen first (`cuid()`), so after a throw it is looked up (`existsById`, bounded by
+  `COMMIT_LOOKUP_*`, spec 0063): found means it committed and the act goes on as after a success. The decline, stack
+  decline, offer end and withdraw save their row this way, not through `processDeliveryEvent`; their follow ups match only
+  a delivery still `ASSIGNING_COURIER`. A new act of that shape uses `writeWithEvent`.
+- A caller of the offer step treats `DeliveryOfferAlreadyMatchedException` (offered or taken meanwhile) as nothing to
+  report: no error line, no retry (`offerOrWait`, `matchWaitingDeliveries`, `handleNoCourierRetryJob`; rows 200, 203). The
+  admin's offer now (`offerWaitingDeliveryNow`) still answers its 400.
 
 - Arrival detection (spec 0021): the rider's app decides arrival; the server only marks it. `ArrivedCourierInput`'s
   optional `detected` ends the ARRIVED event's message with "(detected by the app)" or "(tapped by the rider)"
