@@ -1,9 +1,11 @@
 import { ApiProperty } from '@nestjs/swagger'
-import { IsDate, IsEnum, IsNumber, IsOptional, IsString, ValidateNested } from 'class-validator'
+import { IsDate, IsEnum, IsInt, IsNumber, IsOptional, IsString, Max, Min, ValidateNested } from 'class-validator'
 import { EnumDeliverableAction, EnumUndeliverableAction } from '@prisma/types'
 import { Type } from 'class-transformer'
 import { DeliveryAddressInput } from 'src/rest-api/delivery/partner/queries/delivery-address-input'
 import { DeliveryVerificationInput } from 'src/rest-api/delivery/partner/queries/delivery-verification.input'
+import { RefuseIfNotSentAsNumber } from 'src/decorators/refuseIfNotSentAsNumber.decorator'
+import { ORDER_TOTAL_CENTS_CEILING } from 'src/domains/delivery/partner-edit'
 
 export class TestDeliveryCreateAdminInput {
   @ApiProperty({
@@ -154,8 +156,18 @@ export class TestDeliveryCreateAdminInput {
   @ApiProperty({
     required: true,
     type: Number,
+    minimum: 0,
+    maximum: ORDER_TOTAL_CENTS_CEILING,
+    description: 'The order total in whole cents, sent as a JSON number (text, such as "1250", is refused).',
   })
-  @IsNumber()
+  // Row 197: the same four checks row 177 gave the partner routes. A JSON number only: without this the pipe reads
+  // "" and false as 0 and true as 1.
+  @RefuseIfNotSentAsNumber()
+  // Whole cents: the column is a whole number, so 12.5 would otherwise fail at the write with a 500.
+  @IsInt()
+  @Min(0)
+  // The column's limit, so a huge total answers 400, not a 500 at the write.
+  @Max(ORDER_TOTAL_CENTS_CEILING)
   orderTotalValue: number
 
   @ApiProperty({
