@@ -105,6 +105,8 @@ describe('Skip list TTL follows offerSkipMinutes co-op setting (row 144, Clause 
       }),
       update: jest.fn().mockImplementation((id, data) => Promise.resolve({ id, ...data })),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      // Row 196: re-read after a thrown write; default true ("still on delivery, write did not land").
+      isRiderOnDelivery: jest.fn().mockResolvedValue(true),
       claimOfferWithinBox: jest.fn().mockResolvedValue('CLAIMED'),
       claimForRiderWithinBox: jest.fn().mockResolvedValue({ outcome: 'CLAIMED', heldUnits: 0, deliveryUnits: 50 }),
       findOpenOffersForCourier: jest.fn().mockResolvedValue([]),
