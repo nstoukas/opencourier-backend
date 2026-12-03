@@ -96,11 +96,12 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     return result.count === 1
   }
 
-  // Row 196: whether the delivery still matches `where`, the condition a conditional write was made on. Asked after
-  // that write threw: still matching means the write did not land; not matching means it did (or another act changed
-  // the delivery first). Same `where` as updateIfMatches, so the answer is about exactly that write's condition.
-  async stillMatches(deliveryId: string, where: Prisma.DeliveryWhereInput): Promise<boolean> {
-    const count = await this.prisma.delivery.count({ where: { ...where, id: deliveryId } })
+  // Row 196: whether this rider is still on the delivery, offered it (matchedCourierId) or holding it (courierId). Asked
+  // after an act's conditional write threw, to tell whether the act took the rider off. A count, so no row data is read.
+  async isRiderOnDelivery(deliveryId: string, courierId: string): Promise<boolean> {
+    const count = await this.prisma.delivery.count({
+      where: { id: deliveryId, OR: [{ matchedCourierId: courierId }, { courierId }] },
+    })
     return count === 1
   }
 
