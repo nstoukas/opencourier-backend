@@ -9,6 +9,7 @@ import { DeliveryPartnerRestApiService } from '../delivery.partner.rest-api.serv
 import { DeliveryAddressInput } from './delivery-address-input'
 import { DeliveryCreatePartnerInput } from './delivery-create.partner.input'
 import { DeliveryOrderItemInput } from './delivery-order-item.input'
+import { DeliveryUpdatePartnerInput } from './delivery-update.partner.input'
 import {
   DeliveryPincodeInput,
   DeliveryVerificationBarcodeInput,
@@ -205,6 +206,32 @@ describe('Row 202: partner delivery create and nested text fields must be sent a
       expect(result).toBeInstanceOf(DeliveryCreatePartnerInput)
       expect(result[field]).toBeUndefined()
     })
+
+    // DeliveryCreatePartnerInput has no @ValidateNested() on pickupAddress or dropoffAddress, so
+    // @RefuseIfNotSentAsString({ allowNull: true }) is the only check there: null city, state and
+    // zipCode pass untouched (as before row 202), while a number is refused by the guard.
+    it.each(['pickupAddress', 'dropoffAddress'] as const)(
+      'passes null city, state and zipCode untouched inside %s while still refusing a number city',
+      async (slot) => {
+        const accepted = await transformPartner({
+          ...validPartnerBody,
+          [slot]: { ...validAddress, city: null, state: null, zipCode: null },
+        })
+
+        expect(accepted).toBeInstanceOf(DeliveryCreatePartnerInput)
+        expect(accepted[slot].city).toBeNull()
+        expect(accepted[slot].state).toBeNull()
+        expect(accepted[slot].zipCode).toBeNull()
+
+        const messages = await messagesOf(
+          transformPartner({
+            ...validPartnerBody,
+            [slot]: { ...validAddress, city: 38221 },
+          })
+        )
+        expect(messages).toContain('city must be sent as text')
+      }
+    )
   })
 
   // ---------------------------------------------------------------------------
@@ -248,11 +275,14 @@ describe('Row 202: partner delivery create and nested text fields must be sent a
       }
     )
 
+    // city, state and zipCode use @RefuseIfNotSentAsString({ allowNull: true }) so partner create
+    // (which has no @ValidateNested()) keeps accepting null; validated directly, @IsString() still
+    // refuses null with 400 naming the field.
     it.each(REQUIRED_ADDRESS_FIELDS)(
-      'refuses null for required address field %s with 400 naming the field',
+      'refuses null for required address field %s with 400 naming the field (via @IsString)',
       async (field) => {
         const messages = await messagesOf(transformAddress({ ...validAddress, [field]: null }))
-        expect(messages).toContain(`${field} must be sent as text`)
+        expect(messages).toContain(`${field} must be a string`)
       }
     )
 
@@ -441,15 +471,89 @@ describe('Row 202: partner delivery create and nested text fields must be sent a
   })
 
   // ---------------------------------------------------------------------------
-  // 5. Route-level check: POST /api/partner/v1/deliveries (refused creates nothing)
+  // 5. Partner edit (DeliveryUpdatePartnerInput) nested verification fields
   // ---------------------------------------------------------------------------
-  describe('Route level: POST /api/partner/v1/deliveries', () => {
+  // DeliveryUpdatePartnerInput reuses DeliveryVerificationInput for pickupVerification and
+  // dropoffVerification, so row 202's guards protect barcode value/type and pincode value on edits too.
+  describe('DeliveryUpdatePartnerInput nested verification fields (pickupVerification and dropoffVerification)', () => {
+    const UPDATE_VERIFICATION_SLOTS = ['pickupVerification', 'dropoffVerification'] as const
+
+    const transformPartnerUpdate = (body: unknown) =>
+      pipe.transform(body, {
+        type: 'body',
+        metatype: DeliveryUpdatePartnerInput,
+      }) as Promise<DeliveryUpdatePartnerInput>
+
+    it.each(UPDATE_VERIFICATION_SLOTS)(
+      'accepts plain text (including leading 0) for barcode value/type and pincode value in %s',
+      async (slot) => {
+        const result = await transformPartnerUpdate({
+          [slot]: {
+            ...validVerification,
+            barcodes: [{ value: '00123456', type: 'EAN13' }],
+            pincode: { enabled: true, value: '0429' },
+          },
+        })
+
+        expect(result).toBeInstanceOf(DeliveryUpdatePartnerInput)
+        expect(result[slot]?.barcodes[0]?.value).toBe('00123456')
+        expect(result[slot]?.barcodes[0]?.type).toBe('EAN13')
+        expect(result[slot]?.pincode?.value).toBe('0429')
+      }
+    )
+
+    it.each(UPDATE_VERIFICATION_SLOTS)(
+      'refuses barcode value and type sent as a number in %s with 400 naming the field',
+      async (slot) => {
+        const valueMessages = await messagesOf(
+          transformPartnerUpdate({
+            [slot]: {
+              ...validVerification,
+              barcodes: [{ value: 123456, type: 'EAN13' }],
+            },
+          })
+        )
+        expect(valueMessages).toContain('value must be sent as text')
+
+        const typeMessages = await messagesOf(
+          transformPartnerUpdate({
+            [slot]: {
+              ...validVerification,
+              barcodes: [{ value: '00123456', type: 13 }],
+            },
+          })
+        )
+        expect(typeMessages).toContain('type must be sent as text')
+      }
+    )
+
+    it.each(UPDATE_VERIFICATION_SLOTS)(
+      'refuses pincode value sent as a number in %s with 400 naming value',
+      async (slot) => {
+        const messages = await messagesOf(
+          transformPartnerUpdate({
+            [slot]: {
+              ...validVerification,
+              pincode: { enabled: true, value: 429 },
+            },
+          })
+        )
+        expect(messages).toContain('value must be sent as text')
+      }
+    )
+  })
+
+  // ---------------------------------------------------------------------------
+  // 6. Route-level check: POST /api/partner/v1/deliveries and /:deliveryId (refused writes nothing)
+  // ---------------------------------------------------------------------------
+  describe('Route level: POST /api/partner/v1/deliveries and POST /api/partner/v1/deliveries/:deliveryId', () => {
     let app: INestApplication
-    let mockService: { create: jest.Mock }
+    let mockService: { create: jest.Mock; update: jest.Mock }
 
     beforeAll(async () => {
       mockService = {
         create: jest.fn(),
+        update: jest.fn(),
       }
 
       // Test.createTestingModule builds a minimal Nest HTTP app with only this controller and mocked services.
@@ -481,6 +585,12 @@ describe('Row 202: partner delivery create and nested text fields must be sent a
     beforeEach(() => {
       mockService.create.mockReset()
       mockService.create.mockResolvedValue({
+        id: 'del-202',
+        deliveryQuoteId: 'quote-202',
+        createdAt: new Date('2026-12-03T12:00:00.000Z'),
+      })
+      mockService.update.mockReset()
+      mockService.update.mockResolvedValue({
         id: 'del-202',
         deliveryQuoteId: 'quote-202',
         createdAt: new Date('2026-12-03T12:00:00.000Z'),
@@ -658,9 +768,9 @@ describe('Row 202: partner delivery create and nested text fields must be sent a
     )
 
     // Pinned today's behaviour: because DeliveryCreatePartnerInput has no @ValidateNested() on pickupAddress or
-    // dropoffAddress, class-validator rules do not run there — request-web's list streetAddress and an omitted
-    // address field still pass partner create today.
-    it('still accepts request-web list streetAddress and omitted city inside partner create addresses (no @ValidateNested today)', async () => {
+    // dropoffAddress, class-validator rules do not run there — request-web's list streetAddress, an omitted
+    // address field, and null city/state/zipCode still pass partner create today.
+    it('still accepts request-web list streetAddress, omitted city, and null city/state/zipCode inside partner create addresses (no @ValidateNested today)', async () => {
       const { city: _omittedCity, ...addressWithoutCity } = validAddress
       await request(app.getHttpServer())
         .post('/api/partner/v1/deliveries')
@@ -672,6 +782,70 @@ describe('Row 202: partner delivery create and nested text fields must be sent a
         .expect(201)
 
       expect(mockService.create).toHaveBeenCalledTimes(1)
+      mockService.create.mockClear()
+
+      await request(app.getHttpServer())
+        .post('/api/partner/v1/deliveries')
+        .send({
+          ...validPartnerBody,
+          pickupAddress: { ...validAddress, city: null, state: null, zipCode: null },
+          dropoffAddress: { ...validAddress, city: null, state: null, zipCode: null },
+        })
+        .expect(201)
+
+      expect(mockService.create).toHaveBeenCalledTimes(1)
+      const input = mockService.create.mock.calls[0][1] as DeliveryCreatePartnerInput
+      expect(input.pickupAddress.city).toBeNull()
+      expect(input.pickupAddress.state).toBeNull()
+      expect(input.pickupAddress.zipCode).toBeNull()
+      expect(input.dropoffAddress.city).toBeNull()
+      expect(input.dropoffAddress.state).toBeNull()
+      expect(input.dropoffAddress.zipCode).toBeNull()
+    })
+
+    it('accepts valid text verification fields on partner edit and refuses numbers with 400 without calling service.update', async () => {
+      await request(app.getHttpServer())
+        .post('/api/partner/v1/deliveries/del-202')
+        .send({
+          pickupVerification: validVerification,
+          dropoffVerification: validVerification,
+        })
+        .expect(201)
+
+      expect(mockService.update).toHaveBeenCalledTimes(1)
+      const [, , editInput] = mockService.update.mock.calls[0]
+      expect(editInput).toBeInstanceOf(DeliveryUpdatePartnerInput)
+      expect(editInput.pickupVerification.barcodes[0].value).toBe('00123456')
+      expect(editInput.pickupVerification.barcodes[0].type).toBe('EAN13')
+      expect(editInput.dropoffVerification.pincode.value).toBe('0429')
+
+      const badCases: readonly [string, Record<string, unknown>][] = [
+        [
+          'value',
+          { pickupVerification: { ...validVerification, barcodes: [{ value: 123456, type: 'EAN13' }] } },
+        ],
+        [
+          'type',
+          { dropoffVerification: { ...validVerification, barcodes: [{ value: '00123456', type: 13 }] } },
+        ],
+        [
+          'value',
+          { dropoffVerification: { ...validVerification, pincode: { enabled: true, value: 429 } } },
+        ],
+      ]
+
+      for (const [expectedField, body] of badCases) {
+        mockService.update.mockClear()
+
+        const res = await request(app.getHttpServer())
+          .post('/api/partner/v1/deliveries/del-202')
+          .send(body)
+          .expect(400)
+
+        const message = Array.isArray(res.body.message) ? res.body.message.join(' ') : String(res.body.message)
+        expect(message).toContain(`${expectedField} must be sent as text`)
+        expect(mockService.update).not.toHaveBeenCalled()
+      }
     })
   })
 })

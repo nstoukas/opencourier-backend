@@ -218,15 +218,21 @@ describe('Row 202: TestDeliveryCreateAdminInput text fields must be sent as text
       REQUIRED_ADDRESS_FIELDS.map((field) => [slot, field] as const)
     )
 
-    it.each(SLOT_AND_REQUIRED)('refuses null for required %s.%s with 400 naming the field', async (slot, field) => {
-      const messages = await messagesOf(
-        transformAdmin({
-          ...validAdminBody,
-          [slot]: { ...validAddress, [field]: null },
-        })
-      )
-      expect(messages).toContain(`${field} must be sent as text`)
-    })
+    // DeliveryAddressInput uses @RefuseIfNotSentAsString({ allowNull: true }) so partner create
+    // (which has no @ValidateNested()) keeps accepting null; here @ValidateNested() runs @IsString(),
+    // which still refuses null with 400 naming the field.
+    it.each(SLOT_AND_REQUIRED)(
+      'refuses null for required %s.%s with 400 naming the field (via @IsString)',
+      async (slot, field) => {
+        const messages = await messagesOf(
+          transformAdmin({
+            ...validAdminBody,
+            [slot]: { ...validAddress, [field]: null },
+          })
+        )
+        expect(messages).toContain(`${slot}.${field} must be a string`)
+      }
+    )
 
     it.each(ADDRESS_SLOTS)('still accepts null and omitted for optional %s.houseNumber', async (slot) => {
       const withNull = await transformAdmin({
