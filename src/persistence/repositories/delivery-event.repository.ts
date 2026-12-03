@@ -125,6 +125,23 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
     return row ? this.toDomain(row) : null
   }
 
+  // Spec 0061 (AC-4): when each of these deliveries last had an event saved (`createdAt`, when it arrived, not
+  // `occurredAt`). One grouped query, done by the database (a Prisma `groupBy` is SQL GROUP BY, unlike its
+  // `distinct`), on the deliveryId index. A delivery with no event is not in the map.
+  async findNewestCreatedAtByDelivery(deliveryIds: string[]): Promise<Map<string, Date>> {
+    if (deliveryIds.length === 0) return new Map()
+    const rows = await this.prisma.deliveryEvent.groupBy({
+      by: ['deliveryId'],
+      where: { deliveryId: { in: deliveryIds } },
+      _max: { createdAt: true },
+    })
+    const newest = new Map<string, Date>()
+    for (const row of rows) {
+      if (row._max.createdAt) newest.set(row.deliveryId, row._max.createdAt)
+    }
+    return newest
+  }
+
   // Row 149: the newest ADD_ON_JOINED that named this delivery as the add on (written on the job, so the
   // add on's id is only in the event's values), or null when it never joined a job.
   async findLatestAddOnJoinOf(addOnId: string): Promise<DeliveryEventEntity | null> {

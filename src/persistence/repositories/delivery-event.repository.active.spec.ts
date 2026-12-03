@@ -12,6 +12,7 @@ describe('DeliveryEventRepository', () => {
     deliveryEvent: {
       findMany: jest.Mock
       findFirst: jest.Mock
+      groupBy: jest.Mock
     }
   }
 
@@ -24,6 +25,7 @@ describe('DeliveryEventRepository', () => {
       deliveryEvent: {
         findMany: jest.fn().mockResolvedValue([]),
         findFirst: jest.fn().mockResolvedValue(null),
+        groupBy: jest.fn().mockResolvedValue([]),
       },
     }
 
@@ -305,6 +307,39 @@ describe('DeliveryEventRepository', () => {
       expect(sql).toMatch(
         /CREATE INDEX "DeliveryEvent_newStatus_occurredAt_idx" ON "DeliveryEvent"\("newStatus", "occurredAt"\);/i
       )
+    })
+  })
+
+  describe('findNewestCreatedAtByDelivery (Spec 0061, AC-4)', () => {
+    test('returns an empty Map without querying the database when given no delivery ids', async () => {
+      const result = await repository.findNewestCreatedAtByDelivery([])
+
+      expect(result).toBeInstanceOf(Map)
+      expect(result.size).toBe(0)
+      expect(mockPrisma.deliveryEvent.groupBy).not.toHaveBeenCalled()
+    })
+
+    test('groups by deliveryId using _max.createdAt (not occurredAt) and maps each id to its newest createdAt', async () => {
+      const t1 = new Date('2026-12-03T11:55:00.000Z')
+      const t2 = new Date('2026-12-03T11:58:00.000Z')
+      mockPrisma.deliveryEvent.groupBy.mockResolvedValueOnce([
+        { deliveryId: 'del-1', _max: { createdAt: t1 } },
+        { deliveryId: 'del-2', _max: { createdAt: t2 } },
+        { deliveryId: 'del-3', _max: { createdAt: null } },
+      ])
+
+      const result = await repository.findNewestCreatedAtByDelivery(['del-1', 'del-2', 'del-3', 'del-no-events'])
+
+      // Pins createdAt (when the event arrived) rather than occurredAt (when a rider tapped).
+      expect(mockPrisma.deliveryEvent.groupBy).toHaveBeenCalledWith({
+        by: ['deliveryId'],
+        where: { deliveryId: { in: ['del-1', 'del-2', 'del-3', 'del-no-events'] } },
+        _max: { createdAt: true },
+      })
+      expect(result.get('del-1')).toEqual(t1)
+      expect(result.get('del-2')).toEqual(t2)
+      expect(result.has('del-3')).toBe(false)
+      expect(result.has('del-no-events')).toBe(false)
     })
   })
 })

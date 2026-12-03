@@ -518,4 +518,112 @@ describe('DeliveryRepository - mid-job add-ons (spec 0048 row 81, rulings & deci
       expect(result.map((r) => r.id)).not.toContain('del-claimed-exact-boundary')
     })
   })
+
+  describe('Spec 0061: waiting order sweep queries (findLateOffers, findWaitingForCourier)', () => {
+    describe('findLateOffers (AC-5, AC-8)', () => {
+      test('queries open offers with a deadline strictly before `before`, courierId null, oldest deadline first, capped by `take`', async () => {
+        const before = new Date('2026-12-03T12:00:00.000Z')
+        const offeredAt = new Date('2026-12-03T11:57:00.000Z')
+        mockPrisma.delivery.findMany = jest.fn().mockResolvedValueOnce([
+          { id: 'del-late-1', matchedCourierId: 'courier-1', offeredAt },
+        ])
+
+        const rows = await repository.findLateOffers(before, 50)
+
+        expect(mockPrisma.delivery.findMany).toHaveBeenCalledWith({
+          where: {
+            status: EnumDeliveryStatus.ASSIGNING_COURIER,
+            matchedCourierId: { not: null },
+            courierId: null,
+            offeredAt: { not: null },
+            offerExpiresAt: { lt: before },
+          },
+          select: { id: true, matchedCourierId: true, offeredAt: true },
+          orderBy: [{ offerExpiresAt: 'asc' }, { id: 'asc' }],
+          take: 50,
+        })
+        expect(rows).toEqual([{ id: 'del-late-1', matchedCourierId: 'courier-1', offeredAt }])
+      })
+
+      test('excludes hand offers (no deadline), taken offers (courierId set), and offers less than 60s late (59s late)', async () => {
+        const now = new Date('2026-12-03T12:01:00.000Z')
+        const before = new Date(now.getTime() - 60 * 1000) // 12:00:00.000Z
+        const mockDatabase = [
+          {
+            id: 'del-61s-late',
+            status: EnumDeliveryStatus.ASSIGNING_COURIER,
+            matchedCourierId: 'courier-1',
+            courierId: null,
+            offeredAt: new Date('2026-12-03T11:59:30.000Z'),
+            offerExpiresAt: new Date(now.getTime() - 61 * 1000), // 11:59:59.000Z (< before)
+          },
+          {
+            id: 'del-59s-late',
+            status: EnumDeliveryStatus.ASSIGNING_COURIER,
+            matchedCourierId: 'courier-2',
+            courierId: null,
+            offeredAt: new Date('2026-12-03T11:59:31.000Z'),
+            offerExpiresAt: new Date(now.getTime() - 59 * 1000), // 12:00:01.000Z (>= before)
+          },
+          {
+            id: 'del-hand-offer-no-deadline',
+            status: EnumDeliveryStatus.ASSIGNING_COURIER,
+            matchedCourierId: 'courier-3',
+            courierId: null,
+            offeredAt: new Date('2026-12-03T11:50:00.000Z'),
+            offerExpiresAt: null, // hand offer or expiry-off offer
+          },
+          {
+            id: 'del-taken-by-rider',
+            status: EnumDeliveryStatus.ASSIGNING_COURIER,
+            matchedCourierId: 'courier-4',
+            courierId: 'courier-4', // already taken
+            offeredAt: new Date('2026-12-03T11:50:00.000Z'),
+            offerExpiresAt: new Date(now.getTime() - 120 * 1000),
+          },
+        ]
+
+        // Simulate Prisma's exact WHERE clause evaluation (SQL `offerExpiresAt < before` is false for NULL).
+        mockPrisma.delivery.findMany = jest.fn().mockImplementation(({ where, take }: any) => {
+          return mockDatabase
+            .filter((row) => {
+              if (row.status !== where.status) return false
+              if (where.matchedCourierId?.not === null && row.matchedCourierId === null) return false
+              if (where.courierId === null && row.courierId !== null) return false
+              if (where.offeredAt?.not === null && row.offeredAt === null) return false
+              if (where.offerExpiresAt?.lt) {
+                if (row.offerExpiresAt === null) return false
+                if (row.offerExpiresAt.getTime() >= where.offerExpiresAt.lt.getTime()) return false
+              }
+              return true
+            })
+            .slice(0, take)
+        })
+
+        const result = await repository.findLateOffers(before, 50)
+
+        expect(result.map((r) => r.id)).toEqual(['del-61s-late'])
+      })
+    })
+
+    describe('findWaitingForCourier (AC-4)', () => {
+      test('queries deliveries in ASSIGNING_COURIER with neither matchedCourierId nor courierId, oldest createdAt first', async () => {
+        const createdAt = new Date('2026-12-03T11:00:00.000Z')
+        mockPrisma.delivery.findMany = jest.fn().mockResolvedValueOnce([{ id: 'del-wait-1', createdAt }])
+
+        const rows = await repository.findWaitingForCourier()
+
+        expect(mockPrisma.delivery.findMany).toHaveBeenCalledWith({
+          where: {
+            status: EnumDeliveryStatus.ASSIGNING_COURIER,
+            matchedCourierId: null,
+            courierId: null,
+          },
+          select: { id: true, createdAt: true },
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        })
+        expect(rows).toEqual([{ id: 'del-wait-1', createdAt }])
+      })
+    })
+  })
 })
