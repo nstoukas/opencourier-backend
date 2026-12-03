@@ -203,6 +203,7 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
         deliveries.set(id, next)
         return true
       }),
+      inTransaction: jest.fn(async (work: any) => work({})),
       // Row 196: re-read after a thrown conditional write checks whether the rider is still on the delivery.
       isRiderOnDelivery: jest.fn(async (id: string, courierId: string) => {
         const row = deliveries.get(id)
@@ -605,8 +606,12 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
       ).toHaveLength(1)
     })
 
-    test('(b & c) when a member conditional write throws, takes back only that member claim (keeping prior entries and succeeded member entries) and rethrows the error', async () => {
+    // Spec 0062 (AC-6): when the second member throws while the tapped member succeeded, declineStack takes back
+    // only the thrown member's claim, runs the succeeded member's follow-up, logs the failure, and resolves (error
+    // is rethrown only when the tapped delivery itself did not end).
+    test('(b & c) when the non-tapped second member write throws, takes back only its claim (keeping prior and succeeded entries), logs, and resolves (spec 0062 AC-6)', async () => {
       const [member1] = seedOpenStack()
+      const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
 
       // Earlier act already wrote a skip entry for courierA on member2
       const priorMember2Claim = await addCourierToRejectedList(
@@ -626,8 +631,8 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
         }
       )
 
-      // Error is NOT swallowed silently: declineStack rethrows the exact DB error
-      await expect(eventService.declineStack(member1, courierA)).rejects.toBe(dbErr)
+      // Tapped member1 succeeded, so declineStack resolves and logs member2's failure
+      await expect(eventService.declineStack(member1, courierA)).resolves.toBeUndefined()
 
       expect(fakeCache.addWithOwnExpiry).toHaveBeenCalledTimes(2)
       const member1Claim = fakeCache.addWithOwnExpiry.mock.calls[0]![1]
@@ -640,27 +645,43 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
       expect(fakeCache.rawMembersFor(skipKey2)).toEqual([priorMember2Claim])
       expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, member2Id)).toEqual([courierA])
 
-      // (c) Succeeded member1: keeps its skip entry
+      // (c) Succeeded member1: keeps its skip entry and got its REJECTED row
       expect(fakeCache.rawMembersFor(skipKey1)).toEqual([member1Claim])
       expect(fakeCache.scoreFor(skipKey1, member1Claim)).toBe(baseNowMs + 20 * 60_000)
       expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, member1Id)).toEqual([courierA])
+      expect(
+        savedEvents.filter((e) => e.deliveryId === member1Id && e.type === EnumDeliveryEventType.REJECTED)
+      ).toHaveLength(1)
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(`The stack decline could not end delivery ${member2Id}`))
     })
 
-    test('(b) when the first member conditional write throws with no prior entry, takes back its claim (leaving rider unskipped) and rethrows the error', async () => {
+    // Spec 0062 (AC-6): when the tapped first member's write throws, declineStack takes back its claim,
+    // still ends and follows up the second member, and then rethrows the tapped member's error.
+    test('(b) when the tapped first member conditional write throws, takes back its claim, still ends member2, and rethrows the tapped error (spec 0062 AC-6)', async () => {
       const [member1] = seedOpenStack()
       const dbErr = new Error('DB connection lost during declineStack')
-      deliveryRepository.updateIfMatches.mockRejectedValueOnce(dbErr)
+      const baseUpdate = deliveryRepository.updateIfMatches.getMockImplementation()!
+      deliveryRepository.updateIfMatches.mockImplementation(
+        async (id: string, where: Record<string, unknown>, data: Record<string, unknown>) => {
+          if (id === member1Id) throw dbErr
+          return baseUpdate(id, where, data)
+        }
+      )
 
       await expect(eventService.declineStack(member1, courierA)).rejects.toBe(dbErr)
 
-      expect(fakeCache.addWithOwnExpiry).toHaveBeenCalledTimes(1)
+      expect(fakeCache.addWithOwnExpiry).toHaveBeenCalledTimes(2)
       const member1Claim = fakeCache.addWithOwnExpiry.mock.calls[0]![1]
+      const member2Claim = fakeCache.addWithOwnExpiry.mock.calls[1]![1]
       expect(fakeCache.removeMember).toHaveBeenCalledTimes(1)
       expect(fakeCache.removeMember).toHaveBeenCalledWith(skipKey1, member1Claim)
       expect(fakeCache.rawMembersFor(skipKey1)).toEqual([])
       expect(await getRejectedCourierIds(fakeCache as unknown as CacheService, member1Id)).toEqual([])
-      // Loop stopped on throw before reaching member2
-      expect(fakeCache.rawMembersFor(skipKey2)).toEqual([])
+      // Member2 still ended, kept its skip entry, and saved its REJECTED row
+      expect(fakeCache.rawMembersFor(skipKey2)).toEqual([member2Claim])
+      expect(
+        savedEvents.filter((e) => e.deliveryId === member2Id && e.type === EnumDeliveryEventType.REJECTED)
+      ).toHaveLength(1)
     })
   })
 

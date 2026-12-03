@@ -37,6 +37,7 @@ describe('Mid job add on assignment, pay safety & lifecycle (spec 0048, row 81)'
   let deliveryDomainService: DeliveryDomainService
 
   let mockDeliveryRepo: any
+  const fakeTx = {} as any
   let mockDeliveryEventRepo: any
   let mockCourierRepo: any
   let mockCacheService: any
@@ -111,6 +112,7 @@ describe('Mid job add on assignment, pay safety & lifecycle (spec 0048, row 81)'
       findByIdOrThrow: jest.fn(),
       findByIdOrThrowWithLocations: jest.fn(),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => work(fakeTx)),
       claimAddOnWithinBox: jest.fn().mockResolvedValue('CLAIMED'),
       joinAcceptedAddOn: jest.fn().mockResolvedValue(EnumDeliveryStatus.ACCEPTED),
       releaseOpenGroupPartners: jest.fn().mockResolvedValue(undefined),
@@ -598,7 +600,7 @@ describe('Mid job add on assignment, pay safety & lifecycle (spec 0048, row 81)'
 
       await deliveryDomainService.rejectDelivery('del-add-on', courierId)
 
-      // 1. Clears offer fields and stopSequence on add-on delivery
+      // 1. Clears offer fields and stopSequence on add-on delivery inside the transaction
       expect(mockDeliveryRepo.updateIfMatches).toHaveBeenCalledWith(
         'del-add-on',
         {
@@ -612,7 +614,8 @@ describe('Mid job add on assignment, pay safety & lifecycle (spec 0048, row 81)'
           offeredAt: null,
           offerExpiresAt: null,
           stopSequence: Prisma.DbNull,
-        }
+        },
+        fakeTx
       )
 
       // 2. Courier added to skip list for del-add-on only (with per-act claim)
@@ -623,18 +626,26 @@ describe('Mid job add on assignment, pay safety & lifecycle (spec 0048, row 81)'
         expect.any(Number)
       )
 
-      // 3. Emits REJECTED event for del-add-on
-      expect(processSpy).toHaveBeenCalledWith(
+      // 3. Writes REJECTED event for del-add-on in the same transaction (not through processDeliveryEvent)
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           type: EnumDeliveryEventType.REJECTED,
           deliveryId: 'del-add-on',
-          courierId,
-        })
+          transitionSuccessful: true,
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        }),
+        fakeTx
       )
+      expect(processSpy).not.toHaveBeenCalled()
 
-      // 4. Job is NEVER touched: no processDeliveryEvent for job-held-1, no ADD_ON_JOINED on repository
-      const jobEvents = processSpy.mock.calls.filter((c) => (c[0] as any).deliveryId === 'job-held-1')
+      // 4. Job is NEVER touched: no event created for job-held-1, no ADD_ON_JOINED on repository
+      const jobEvents = mockDeliveryEventRepo.create.mock.calls.filter((c: any[]) => c[0]?.deliveryId === 'job-held-1')
       expect(jobEvents).toHaveLength(0)
+      expect(mockDeliveryEventRepo.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.ADD_ON_JOINED }),
+        expect.anything()
+      )
       expect(mockDeliveryEventRepo.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.ADD_ON_JOINED })
       )

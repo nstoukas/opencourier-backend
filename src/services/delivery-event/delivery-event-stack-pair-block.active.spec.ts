@@ -47,6 +47,7 @@ describe('Pair block TTL follows stackPairBlockMinutes co-op setting (row 147, C
     instanceConfig: { getStackPairBlockMinutes: jest.Mock; getOfferSkipMinutes: jest.Mock; [k: string]: any }
   }
   let mockDeliveryRepo: any
+  const fakeTx = {} as any
   let mockCourierRepo: any
   let mockDeliveryEventRepo: any
   let mockWebsocketDispatcher: any
@@ -102,6 +103,7 @@ describe('Pair block TTL follows stackPairBlockMinutes co-op setting (row 147, C
       findOpenGroupMembers: jest.fn().mockResolvedValue([]),
       update: jest.fn().mockImplementation((id, data) => Promise.resolve({ id, ...data })),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
     }
 
     mockCourierRepo = {
@@ -194,7 +196,7 @@ describe('Pair block TTL follows stackPairBlockMinutes co-op setting (row 147, C
       const del2 = makeDelivery(del2Id)
       mockDeliveryRepo.findOpenGroupMembers.mockResolvedValueOnce([del1, del2])
       mockDeliveryRepo.updateIfMatches.mockResolvedValue(true)
-      const processSpy = jest.spyOn(service, 'processDeliveryEvent').mockResolvedValue(undefined)
+      const followUpSpy = jest.spyOn(service, 'followUpDecline').mockResolvedValue(undefined)
       const loggerSpy = jest.spyOn((service as any).logger, 'error')
 
       await service.declineStack(del1, courierId)
@@ -204,14 +206,17 @@ describe('Pair block TTL follows stackPairBlockMinutes co-op setting (row 147, C
       expect(pairBlockCalls).toHaveLength(0)
       expect(loggerSpy).not.toHaveBeenCalled()
 
-      // Follow up events still happen
-      expect(processSpy).toHaveBeenCalledTimes(2)
-      expect(processSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ deliveryId: del1Id, type: EnumDeliveryEventType.REJECTED })
+      // REJECTED rows saved in transactions and follow-ups still happen
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledTimes(2)
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ deliveryId: del1Id, type: EnumDeliveryEventType.REJECTED }),
+        fakeTx
       )
-      expect(processSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ deliveryId: del2Id, type: EnumDeliveryEventType.REJECTED })
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ deliveryId: del2Id, type: EnumDeliveryEventType.REJECTED }),
+        fakeTx
       )
+      expect(followUpSpy).toHaveBeenCalledTimes(2)
     })
 
     it('logs error and decline still goes through when getStackPairBlockMinutes rejects', async () => {
@@ -222,7 +227,7 @@ describe('Pair block TTL follows stackPairBlockMinutes co-op setting (row 147, C
       const del2 = makeDelivery(del2Id)
       mockDeliveryRepo.findOpenGroupMembers.mockResolvedValueOnce([del1, del2])
       mockDeliveryRepo.updateIfMatches.mockResolvedValue(true)
-      const processSpy = jest.spyOn(service, 'processDeliveryEvent').mockResolvedValue(undefined)
+      const followUpSpy = jest.spyOn(service, 'followUpDecline').mockResolvedValue(undefined)
       const loggerSpy = jest.spyOn((service as any).logger, 'error').mockImplementation()
 
       await service.declineStack(del1, courierId)
@@ -231,7 +236,8 @@ describe('Pair block TTL follows stackPairBlockMinutes co-op setting (row 147, C
         expect.stringContaining(`Could not keep deliveries ${del1Id} and ${del2Id} from being stacked again:`)
       )
       expect(mockDeliveryRepo.updateIfMatches).toHaveBeenCalledTimes(2)
-      expect(processSpy).toHaveBeenCalledTimes(2)
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledTimes(2)
+      expect(followUpSpy).toHaveBeenCalledTimes(2)
     })
   })
 
@@ -288,7 +294,7 @@ describe('Pair block TTL follows stackPairBlockMinutes co-op setting (row 147, C
       mockDeliveryRepo.findById.mockResolvedValueOnce(del1)
       mockDeliveryRepo.findOpenGroupMembers.mockResolvedValueOnce([del1, del2])
       mockDeliveryRepo.updateIfMatches.mockResolvedValue(true)
-      const processSpy = jest.spyOn(service, 'processDeliveryEvent').mockResolvedValue(undefined)
+      const offerOrWaitSpy = jest.spyOn(service, 'offerOrWait').mockResolvedValue(undefined)
       const loggerSpy = jest.spyOn((service as any).logger, 'error')
 
       const count = await (service as any).endOffer({
@@ -304,13 +310,15 @@ describe('Pair block TTL follows stackPairBlockMinutes co-op setting (row 147, C
       expect(pairBlockCalls).toHaveLength(0)
       expect(loggerSpy).not.toHaveBeenCalled()
 
-      expect(processSpy).toHaveBeenCalledTimes(2)
-      expect(processSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ deliveryId: del1Id, type: EnumDeliveryEventType.OFFER_EXPIRED })
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ deliveryId: del1Id, type: EnumDeliveryEventType.OFFER_EXPIRED }),
+        fakeTx
       )
-      expect(processSpy).toHaveBeenCalledWith(
-        expect.objectContaining({ deliveryId: del2Id, type: EnumDeliveryEventType.OFFER_EXPIRED })
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
+        expect.objectContaining({ deliveryId: del2Id, type: EnumDeliveryEventType.OFFER_EXPIRED }),
+        fakeTx
       )
+      expect(offerOrWaitSpy).toHaveBeenCalledTimes(2)
     })
 
     it('logs error and expiry still goes through when getStackPairBlockMinutes rejects', async () => {
@@ -320,7 +328,7 @@ describe('Pair block TTL follows stackPairBlockMinutes co-op setting (row 147, C
       mockDeliveryRepo.findById.mockResolvedValueOnce(del1)
       mockDeliveryRepo.findOpenGroupMembers.mockResolvedValueOnce([del1, del2])
       mockDeliveryRepo.updateIfMatches.mockResolvedValue(true)
-      const processSpy = jest.spyOn(service, 'processDeliveryEvent').mockResolvedValue(undefined)
+      const offerOrWaitSpy = jest.spyOn(service, 'offerOrWait').mockResolvedValue(undefined)
       const loggerSpy = jest.spyOn((service as any).logger, 'error').mockImplementation()
 
       const count = await (service as any).endOffer({
@@ -335,7 +343,8 @@ describe('Pair block TTL follows stackPairBlockMinutes co-op setting (row 147, C
       expect(loggerSpy).toHaveBeenCalledWith(
         expect.stringContaining(`Could not keep deliveries ${del1Id} and ${del2Id} from being stacked again:`)
       )
-      expect(processSpy).toHaveBeenCalledTimes(2)
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledTimes(2)
+      expect(offerOrWaitSpy).toHaveBeenCalledTimes(2)
     })
   })
 

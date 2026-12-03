@@ -261,6 +261,7 @@ describe('Value 5 Guard (AC-12: Never count or score missed offers against couri
         }),
         update: jest.fn().mockResolvedValue({}),
         updateIfMatches: jest.fn().mockResolvedValue(true),
+        inTransaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => work({})),
       }
 
       const mockDeliveryEventRepository: any = {

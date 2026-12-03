@@ -42,6 +42,7 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
   let mockWebsocketDispatcher: jest.Mocked<WebsocketDispatcher>
   let mockCourierRepository: jest.Mocked<CourierRepository>
   let mockDeliveryRepository: jest.Mocked<DeliveryRepository>
+  const fakeTx = {} as any
   let mockDeliveryEventRepository: jest.Mocked<DeliveryEventRepository>
   let mockTaskScheduler: jest.Mocked<TaskBusScheduler>
   let mockTaskBusService: jest.Mocked<TaskBusService>
@@ -93,6 +94,8 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         courierId: null,
       } as any),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
+      isRiderOnDelivery: jest.fn().mockResolvedValue(true),
       claimOfferWithinBox: jest.fn().mockResolvedValue('CLAIMED'),
       claimForRiderWithinBox: jest.fn().mockResolvedValue({ outcome: 'CLAIMED', heldUnits: 0, deliveryUnits: 50 }),
       findIdsWaitingForCourierOldestFirst: jest.fn().mockResolvedValue([]),
@@ -251,13 +254,14 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         offeredAt: offeredAt.toISOString(),
       })
 
-      // OFFER_EXPIRED event still recorded
+      // OFFER_EXPIRED event still recorded in the transaction
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           courierId,
-        })
+        }),
+        fakeTx
       )
       // no-courier-retry still scheduled
       expect(mockBullMQService.addJob).toHaveBeenCalledWith('no-courier-retry', { deliveryId }, expect.anything())
@@ -299,12 +303,15 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
           deliveryId,
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           courierId,
-        })
+        }),
+        fakeTx
       )
       expect(mockBullMQService.addJob).toHaveBeenCalledWith('no-courier-retry', { deliveryId }, expect.anything())
     })
 
-    it('endOffer: throw from processDeliveryEvent still schedules no-courier-retry when delivery left waiting', async () => {
+    // Spec 0062 (AC-1, AC-4): OFFER_EXPIRED is saved inside the same transaction as the clear, so when
+    // the event insert throws, the expiry job rejects and runs no follow-up (no rider notice, no retry).
+    it('endOffer: throw from OFFER_EXPIRED insert rejects the job and schedules no follow-up (spec 0062 AC-4)', async () => {
       mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(true)
       mockCourierRepository.findById.mockResolvedValueOnce({ id: courierId, userId: 'u-1' } as any)
       mockDeliveryEventRepository.create.mockRejectedValueOnce(new Error('Event write failed'))
@@ -329,16 +336,21 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         .mockResolvedValueOnce(initialDelivery as any)
         .mockResolvedValue(waitingDelivery as any)
 
-      await service.handleOfferExpiryJob({
-        deliveryId,
-        courierId,
-        offeredAt: offeredAt.toISOString(),
-      })
+      await expect(
+        service.handleOfferExpiryJob({
+          deliveryId,
+          courierId,
+          offeredAt: offeredAt.toISOString(),
+        })
+      ).rejects.toThrow('Event write failed')
 
-      expect(mockBullMQService.addJob).toHaveBeenCalledWith('no-courier-retry', { deliveryId }, expect.anything())
+      expect(mockWebsocketDispatcher.sendOfferEnded).not.toHaveBeenCalled()
+      expect(mockBullMQService.addJob).not.toHaveBeenCalledWith('no-courier-retry', { deliveryId }, expect.anything())
     })
 
-    it('endOffer: when processDeliveryEvent itself rejects, endOffer resolves true and still schedules no-courier-retry', async () => {
+    // Spec 0062 (AC-3): followUpEndedOffer runs offerOrWait directly (never processDeliveryEvent); if
+    // offerOrWait rejects, endOffer still resolves 1 and arms the backstop retry.
+    it('endOffer: when offerOrWait rejects in follow-up, endOffer resolves 1 and still schedules no-courier-retry (spec 0062 AC-3)', async () => {
       mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(true)
       mockCourierRepository.findById.mockResolvedValueOnce({ id: courierId, userId: 'u-1' } as any)
       const waitingDelivery = {
@@ -350,12 +362,10 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
       }
       mockDeliveryRepository.findById.mockResolvedValue(waitingDelivery as any)
 
-      // processDeliveryEvent itself rejects on the OFFER_EXPIRED call (e.g. database down)
-      const processDeliveryEventSpy = jest
-        .spyOn(service, 'processDeliveryEvent')
-        .mockRejectedValueOnce(new Error('db down'))
+      const processDeliveryEventSpy = jest.spyOn(service, 'processDeliveryEvent')
+      const offerOrWaitSpy = jest.spyOn(service, 'offerOrWait').mockRejectedValueOnce(new Error('db down'))
 
-      // endOffer must resolve 1 (count of ended offers, does not throw) even when processDeliveryEvent rejects
+      // endOffer must resolve 1 (count of ended offers, does not throw) even when offerOrWait rejects
       await expect(
         (service as any).endOffer({
           deliveryId,
@@ -366,13 +376,16 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         })
       ).resolves.toBe(1)
 
-      expect(processDeliveryEventSpy).toHaveBeenCalledWith(
+      expect(processDeliveryEventSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           courierId,
-        })
+        }),
+        fakeTx
       )
+      expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
 
       // Backstop retry is still added when delivery is left waiting
       expect(mockBullMQService.addJob).toHaveBeenCalledWith('no-courier-retry', { deliveryId }, expect.anything())
@@ -920,7 +933,9 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
       mockCacheService.removeMember.mockImplementation(async () => {
         callOrder.push('cache.removeMember')
       })
-      mockDeliveryRepo.updateIfMatches.mockImplementation(async () => {
+      // Spec 0062: rejectDelivery delegates its conditional clear to deliveryEventService.writeWithEvent,
+      // which runs updateIfMatches on the event service's repository.
+      mockDeliveryRepository.updateIfMatches.mockImplementation(async () => {
         callOrder.push('updateIfMatches')
         return false // miss
       })

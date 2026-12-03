@@ -4,12 +4,13 @@ import { DeliveryEventRepository } from './delivery-event.repository'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { DeliveryEventEntity } from 'src/domains/delivery-event/entities/delivery-event.entity'
 import { TAP_FLOOR_EVENT_TYPES } from 'src/domains/delivery-event/utils/occurred-at.util'
-import { EnumDeliveryEventSource, EnumDeliveryEventType, EnumDeliveryStatus, EnumEventActor } from '@prisma/types'
+import { EnumDeliveryEventSource, EnumDeliveryEventType, EnumDeliveryStatus, EnumEventActor, Prisma } from '@prisma/types'
 
 describe('DeliveryEventRepository', () => {
   let repository: DeliveryEventRepository
   let mockPrisma: {
     deliveryEvent: {
+      create: jest.Mock
       findMany: jest.Mock
       findFirst: jest.Mock
       groupBy: jest.Mock
@@ -23,6 +24,7 @@ describe('DeliveryEventRepository', () => {
     // Construct hand-rolled fake PrismaService with mocked deliveryEvent methods
     mockPrisma = {
       deliveryEvent: {
+        create: jest.fn(),
         findMany: jest.fn().mockResolvedValue([]),
         findFirst: jest.fn().mockResolvedValue(null),
         groupBy: jest.fn().mockResolvedValue([]),
@@ -340,6 +342,76 @@ describe('DeliveryEventRepository', () => {
       expect(result.get('del-2')).toEqual(t2)
       expect(result.has('del-3')).toBe(false)
       expect(result.has('del-no-events')).toBe(false)
+    })
+  })
+
+  describe('create with optional tx (spec 0062, AC-1, AC-11)', () => {
+    const createInput = {
+      deliveryId: mockDeliveryId,
+      type: EnumDeliveryEventType.OFFER_EXPIRED,
+      actor: EnumEventActor.SYSTEM,
+      eventSource: EnumDeliveryEventSource.OPENCOURIER,
+      oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+      newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+      transitionSuccessful: true,
+      courierId: mockCourierId,
+      message: 'Offer expired after 60 s',
+      messageCode: 'OFFER_EXPIRED_AFTER',
+      messageParams: { seconds: 60 },
+    }
+
+    const rawCreatedRow = {
+      id: 'evt-tx-1',
+      ...createInput,
+      occurredAt: new Date('2026-12-03T12:00:00.000Z'),
+      createdAt: new Date('2026-12-03T12:00:00.000Z'),
+      updatedAt: new Date('2026-12-03T12:00:00.000Z'),
+    }
+
+    test('uses the given tx client and leaves this.prisma untouched', async () => {
+      const fakeTx = {
+        deliveryEvent: {
+          create: jest.fn().mockResolvedValueOnce(rawCreatedRow),
+        },
+      }
+
+      const saved = await repository.create(createInput, fakeTx as unknown as Prisma.TransactionClient)
+
+      expect(fakeTx.deliveryEvent.create).toHaveBeenCalledTimes(1)
+      expect(fakeTx.deliveryEvent.create).toHaveBeenCalledWith({ data: createInput })
+      // Must never touch the top-level client when a transaction client is given.
+      expect(mockPrisma.deliveryEvent.create).not.toHaveBeenCalled()
+      expect(saved).toBeInstanceOf(DeliveryEventEntity)
+      expect(saved.id).toBe('evt-tx-1')
+    })
+
+    test('falls back to this.prisma when tx is omitted', async () => {
+      mockPrisma.deliveryEvent.create.mockResolvedValueOnce(rawCreatedRow)
+
+      const saved = await repository.create(createInput)
+
+      expect(mockPrisma.deliveryEvent.create).toHaveBeenCalledTimes(1)
+      expect(mockPrisma.deliveryEvent.create).toHaveBeenCalledWith({ data: createInput })
+      expect(saved).toBeInstanceOf(DeliveryEventEntity)
+      expect(saved.id).toBe('evt-tx-1')
+    })
+
+    test('omits messageParams when undefined even when writing through tx', async () => {
+      const inputWithoutParams = {
+        ...createInput,
+        messageParams: undefined,
+      }
+      const fakeTx = {
+        deliveryEvent: {
+          create: jest.fn().mockResolvedValueOnce({ ...rawCreatedRow, messageParams: null }),
+        },
+      }
+
+      await repository.create(inputWithoutParams, fakeTx as unknown as Prisma.TransactionClient)
+
+      const sentData = fakeTx.deliveryEvent.create.mock.calls[0]![0].data
+      expect(sentData).not.toHaveProperty('messageParams')
+      expect(mockPrisma.deliveryEvent.create).not.toHaveBeenCalled()
     })
   })
 })

@@ -200,6 +200,7 @@ describe('Row 196: thrown conditional write keeps skip entry when write landed, 
         deliveries.set(id, next)
         return true
       }),
+      inTransaction: jest.fn(async (work: any) => work({})),
       isRiderOnDelivery: jest.fn(async (id: string, courierId: string) => {
         const row = deliveries.get(id)
         if (!row) return false
@@ -579,7 +580,10 @@ describe('Row 196: thrown conditional write keeps skip entry when write landed, 
       )
     }
 
-    test('landed (isRiderOnDelivery resolves false for throwing member): checks member id (not outer delivery id), keeps both entries for full offerSkipMinutes, logs act and courier, rethrows original error', async () => {
+    // Spec 0062 (AC-6): when the tapped member1 succeeded and member2 threw, declineStack resolves and logs
+    // member2's failure (and still checks isRiderOnDelivery with member2Id, not outer member1Id). When member2
+    // itself was tapped, it rethrows member2's original write error.
+    test('landed (isRiderOnDelivery resolves false for throwing member): checks member id (not outer delivery id), keeps both entries for full offerSkipMinutes, logs act and courier, and resolves when tapped member succeeded (spec 0062 AC-6)', async () => {
       const [member1] = seedOpenStack()
       const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
       const writeErr = new Error('Connection dropped after commit on stack member 2')
@@ -587,7 +591,7 @@ describe('Row 196: thrown conditional write keeps skip entry when write landed, 
       deliveryRepository.isRiderOnDelivery.mockResolvedValueOnce(false)
 
       // Call declineStack with member1, while member2's write throws — proves member.id is passed to isRiderOnDelivery.
-      await expect(eventService.declineStack(member1, courierA)).rejects.toBe(writeErr)
+      await expect(eventService.declineStack(member1, courierA)).resolves.toBeUndefined()
 
       expect(deliveryRepository.isRiderOnDelivery).toHaveBeenCalledTimes(1)
       expect(deliveryRepository.isRiderOnDelivery).toHaveBeenCalledWith(member2Id, courierA)
@@ -605,14 +609,14 @@ describe('Row 196: thrown conditional write keeps skip entry when write landed, 
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(member2Id))
     })
 
-    test('not landed (isRiderOnDelivery resolves true for throwing member): checks member id, takes back only throwing member claim, keeps succeeded member entry, rethrows original error', async () => {
+    test('not landed (isRiderOnDelivery resolves true for throwing member): checks member id, takes back only throwing member claim, keeps succeeded member entry, resolves when tapped member succeeded and rethrows when tapped member threw (spec 0062 AC-6)', async () => {
       const [member1] = seedOpenStack()
       const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
       const writeErr = new Error('DB deadlock on stack member 2')
       failOnlyMember2Write(writeErr)
       deliveryRepository.isRiderOnDelivery.mockResolvedValueOnce(true)
 
-      await expect(eventService.declineStack(member1, courierA)).rejects.toBe(writeErr)
+      await expect(eventService.declineStack(member1, courierA)).resolves.toBeUndefined()
 
       expect(deliveryRepository.isRiderOnDelivery).toHaveBeenCalledTimes(1)
       expect(deliveryRepository.isRiderOnDelivery).toHaveBeenCalledWith(member2Id, courierA)
@@ -623,18 +627,21 @@ describe('Row 196: thrown conditional write keeps skip entry when write landed, 
       expect(fakeCache.removeMember).toHaveBeenCalledWith(skipKey2, member2Claim)
       expect(fakeCache.rawMembersFor(skipKey2)).toEqual([])
       expect(fakeCache.rawMembersFor(skipKey1)).toEqual([member1Claim])
-      expect(errorSpy).not.toHaveBeenCalled()
+      // Row 196's "off the delivery" error is NOT logged because rider is still on; AC-6 logs the unended stack member.
+      expect(errorSpy).not.toHaveBeenCalledWith(expect.stringContaining('is off the delivery'))
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(`The stack decline could not end delivery ${member2Id}`))
     })
 
-    test('read rejects (isRiderOnDelivery rejects): takes back throwing member claim and rethrows original write error, not read error', async () => {
-      const [member1] = seedOpenStack()
+    test('read rejects (isRiderOnDelivery rejects): takes back throwing member claim and rethrows original write error when tapped member threw (spec 0062 AC-6)', async () => {
+      const [, member2] = seedOpenStack()
       const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
       const writeErr = new Error('Original write error on stack member 2')
       const readErr = new Error('Read failed after stack member 2 write error')
       failOnlyMember2Write(writeErr)
       deliveryRepository.isRiderOnDelivery.mockRejectedValueOnce(readErr)
 
-      await expect(eventService.declineStack(member1, courierA)).rejects.toBe(writeErr)
+      // Tapped member2 is the one that threw, so declineStack rethrows writeErr (not readErr).
+      await expect(eventService.declineStack(member2, courierA)).rejects.toBe(writeErr)
 
       expect(deliveryRepository.isRiderOnDelivery).toHaveBeenCalledTimes(1)
       expect(deliveryRepository.isRiderOnDelivery).toHaveBeenCalledWith(member2Id, courierA)

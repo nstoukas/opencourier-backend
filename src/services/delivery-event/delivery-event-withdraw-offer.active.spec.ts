@@ -73,6 +73,7 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
   let errorLogs: string[]
 
   let deliveryRepository: any
+  const fakeTx = {} as any
   let deliveryEventRepository: any
   let courierRepository: any
   let cacheService: any
@@ -165,6 +166,19 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
         }
         deliveries.set(id, next)
         return true
+      }),
+      inTransaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => {
+        const snapshot = new Map(deliveries)
+        try {
+          return await work(fakeTx)
+        } catch (error) {
+          deliveries = snapshot
+          throw error
+        }
+      }),
+      isRiderOnDelivery: jest.fn(async (id: string, cId: string) => {
+        const row = deliveries.get(id)
+        return Boolean(row && (row.matchedCourierId === cId || row.courierId === cId))
       }),
       claimOfferWithinBox: jest.fn(
         async (id: string, _courierId: string, where: Record<string, unknown>, data: Record<string, unknown>) => {
@@ -380,7 +394,7 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
         note: 'Phone died',
       })
 
-      // Conditional write checked the exact offer and cleared every offer field without changing status
+      // Conditional write checked the exact offer and cleared every offer field without changing status, in the tx
       expect(deliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
       expect(deliveryRepository.updateIfMatches).toHaveBeenCalledWith(
         deliveryId,
@@ -396,7 +410,8 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
           offerExpiresAt: null,
           offerGroupId: null,
           stopSequence: Prisma.DbNull,
-        }
+        },
+        fakeTx
       )
 
       const after = deliveries.get(deliveryId)!
@@ -625,9 +640,9 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
         return origUpdateIfMatches(...args)
       })
       const origCreate = deliveryEventRepository.create
-      deliveryEventRepository.create = jest.fn(async (data: Record<string, unknown>) => {
+      deliveryEventRepository.create = jest.fn(async (data: Record<string, unknown>, tx?: unknown) => {
         callOrder.push(`saveEvent:${data.type}`)
-        return origCreate(data)
+        return origCreate(data, tx)
       })
       deliveryMatchingService.findCourierForDelivery.mockImplementationOnce(async () => {
         callOrder.push('findCourierForDelivery')
@@ -787,8 +802,10 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
       expect(backstopCalls[0][1]).toEqual({ deliveryId })
     })
 
-    test('if saveDeliveryEvent throws, logs the error, still runs offerOrWait, arms the backstop, and resolves', async () => {
-      // First create() is OFFER_WITHDRAWN inside saveDeliveryEvent; reject it so saveDeliveryEvent throws.
+    // Spec 0062 (AC-4): OFFER_WITHDRAWN is saved inside the same transaction as the clear, so a failed event
+    // insert rejects the withdraw, runs no follow-up (no rider notice, no offerOrWait, no backstop), and takes
+    // back the skip entry when the rider is still on the delivery.
+    test('if the OFFER_WITHDRAWN event insert throws, the withdraw rejects, runs no follow-up, and takes back the skip entry (spec 0062 AC-4)', async () => {
       deliveryEventRepository.create.mockRejectedValueOnce(new Error('Event insert failed'))
       const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait')
 
@@ -800,14 +817,15 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
           admin: 'nikos@coop.gr',
           note: 'Phone died',
         })
-      ).resolves.toBeUndefined()
+      ).rejects.toThrow('Event insert failed')
 
-      expect(errorLogs.some((line) => line.includes(deliveryId))).toBe(true)
-      expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
-      expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
+      expect(offerOrWaitSpy).not.toHaveBeenCalled()
+      expect(websocketDispatcher.sendOfferEnded).not.toHaveBeenCalled()
+      expect(deliveryMatchingService.findCourierForDelivery).not.toHaveBeenCalled()
       const backstopCalls = bullMQService.addJob.mock.calls.filter((c: unknown[]) => c[0] === 'no-courier-retry')
-      expect(backstopCalls.length).toBeGreaterThanOrEqual(1)
-      expect(backstopCalls[0][1]).toEqual({ deliveryId })
+      expect(backstopCalls).toHaveLength(0)
+      const expectedKey = CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId)
+      expect(skipSet.get(expectedKey)?.size ?? 0).toBe(0)
     })
 
     test('if offerOrWait throws, logs the error, still arms the backstop, and resolves', async () => {
@@ -1008,7 +1026,8 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
           offeredAt: null,
           courierId: null,
         },
-        expect.objectContaining({ matchedCourierId: null, offeredAt: null })
+        expect.objectContaining({ matchedCourierId: null, offeredAt: null }),
+        fakeTx
       )
       expect(savedEvents.filter((e) => e.type === EnumDeliveryEventType.OFFER_WITHDRAWN)).toHaveLength(1)
     })

@@ -674,4 +674,65 @@ describe('DeliveryRepository - mid-job add-ons (spec 0048 row 81, rulings & deci
       await expect(repository.isRiderOnDelivery(deliveryId, courierId)).rejects.toBe(dbErr)
     })
   })
+
+  describe('updateIfMatches with tx & inTransaction (spec 0062, AC-1, AC-11)', () => {
+    const deliveryId = 'del-tx-0062'
+    const where = { status: EnumDeliveryStatus.ASSIGNING_COURIER, matchedCourierId: 'courier-1', courierId: null }
+    const data = { matchedCourierId: null, offeredAt: null, offerExpiresAt: null }
+
+    test('updateIfMatches uses the given tx client and leaves this.prisma untouched (returns true on count 1, false on count 0)', async () => {
+      fakeTx.delivery.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 })
+
+      const matched = await repository.updateIfMatches(deliveryId, where, data, fakeTx as unknown as Prisma.TransactionClient)
+      const missed = await repository.updateIfMatches(deliveryId, where, data, fakeTx as unknown as Prisma.TransactionClient)
+
+      expect(matched).toBe(true)
+      expect(missed).toBe(false)
+      expect(fakeTx.delivery.updateMany).toHaveBeenCalledTimes(2)
+      expect(fakeTx.delivery.updateMany).toHaveBeenNthCalledWith(1, {
+        where: { ...where, id: deliveryId },
+        data,
+      })
+      // Must never write through the top-level client when a transaction client is given.
+      expect(mockPrisma.delivery.updateMany).not.toHaveBeenCalled()
+    })
+
+    test('updateIfMatches falls back to this.prisma when tx is omitted', async () => {
+      mockPrisma.delivery.updateMany.mockResolvedValueOnce({ count: 1 })
+
+      const matched = await repository.updateIfMatches(deliveryId, where, data)
+
+      expect(matched).toBe(true)
+      expect(mockPrisma.delivery.updateMany).toHaveBeenCalledTimes(1)
+      expect(mockPrisma.delivery.updateMany).toHaveBeenCalledWith({
+        where: { ...where, id: deliveryId },
+        data,
+      })
+      expect(fakeTx.delivery.updateMany).not.toHaveBeenCalled()
+    })
+
+    test('inTransaction delegates to this.prisma.$transaction(work) with no options and returns work result', async () => {
+      const work = jest.fn(async (tx: Prisma.TransactionClient) => {
+        expect(tx).toBe(fakeTx)
+        return 'committed-result'
+      })
+
+      const result = await repository.inTransaction(work)
+
+      expect(result).toBe('committed-result')
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
+      expect(mockPrisma.$transaction).toHaveBeenCalledWith(work)
+      expect(work).toHaveBeenCalledWith(fakeTx)
+    })
+
+    test('inTransaction propagates errors thrown inside work', async () => {
+      const dbErr = new Error('Transaction aborted')
+      const work = jest.fn(async () => {
+        throw dbErr
+      })
+
+      await expect(repository.inTransaction(work)).rejects.toBe(dbErr)
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
+    })
+  })
 })

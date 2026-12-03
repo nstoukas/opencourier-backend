@@ -26,6 +26,7 @@ describe('DeliveryEventService - BullMQ Retries & Idempotence (Row 141)', () => 
   let mockWebsocketDispatcher: jest.Mocked<WebsocketDispatcher>
   let mockCourierRepository: jest.Mocked<CourierRepository>
   let mockDeliveryRepository: jest.Mocked<DeliveryRepository>
+  const fakeTx = {} as any
   let mockDeliveryEventRepository: jest.Mocked<DeliveryEventRepository>
   let mockTaskScheduler: jest.Mocked<TaskBusScheduler>
   let mockTaskBusService: jest.Mocked<TaskBusService>
@@ -56,6 +57,7 @@ describe('DeliveryEventService - BullMQ Retries & Idempotence (Row 141)', () => 
       findByIdOrThrow: jest.fn().mockImplementation(async (id: string) => mockDeliveryRepository.findById(id)),
       update: jest.fn(),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
       claimOfferWithinBox: jest.fn().mockResolvedValue('CLAIMED'),
       claimForRiderWithinBox: jest.fn().mockResolvedValue({ outcome: 'CLAIMED', heldUnits: 0, deliveryUnits: 50 }),
       findIdsWaitingForCourierOldestFirst: jest.fn().mockResolvedValue([]),
@@ -319,14 +321,15 @@ describe('DeliveryEventService - BullMQ Retries & Idempotence (Row 141)', () => 
       await expect(service.handleOfferExpiryJob(payload1)).resolves.toBeUndefined()
 
       // 1. del1 was followed up once:
-      // OFFER_EXPIRED event was created for del1Id
+      // OFFER_EXPIRED event was created for del1Id in the transaction
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: del1Id,
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           actor: EnumEventActor.SYSTEM,
           courierId,
-        })
+        }),
+        fakeTx
       )
       // Rider was told offer ended for del1Id
       expect(mockWebsocketDispatcher.sendOfferEnded).toHaveBeenCalledWith(
@@ -367,7 +370,8 @@ describe('DeliveryEventService - BullMQ Retries & Idempotence (Row 141)', () => 
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           actor: EnumEventActor.SYSTEM,
           courierId,
-        })
+        }),
+        fakeTx
       )
 
       // Exactly 1 OFFER_EXPIRED event for each delivery across both jobs
@@ -505,7 +509,8 @@ describe('DeliveryEventService - BullMQ Retries & Idempotence (Row 141)', () => 
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           actor: EnumEventActor.SYSTEM,
           courierId,
-        })
+        }),
+        fakeTx
       )
     })
   })

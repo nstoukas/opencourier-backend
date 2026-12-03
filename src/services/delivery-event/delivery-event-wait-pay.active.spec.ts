@@ -35,6 +35,7 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
   let mockWebsocketDispatcher: jest.Mocked<WebsocketDispatcher>
   let mockCourierRepository: jest.Mocked<CourierRepository>
   let mockDeliveryRepository: jest.Mocked<DeliveryRepository>
+  const fakeTx = {} as any
   let mockDeliveryEventRepository: jest.Mocked<DeliveryEventRepository>
   let mockTaskScheduler: jest.Mocked<TaskBusScheduler>
   let mockTaskBusService: jest.Mocked<TaskBusService>
@@ -115,6 +116,7 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
         callOrder.push('deliveryRepository.updateIfMatches')
         return true
       }),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
       claimOfferWithinBox: jest.fn().mockResolvedValue('CLAIMED'),
       findOpenOffersForCourier: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<DeliveryRepository>
@@ -746,7 +748,7 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       // 1. Skip list first
       expect(callOrder[0]).toBe('cacheService.addWithOwnExpiry')
 
-      // 2. ONE updateIfMatches with ASSIGNING_COURIER, clearing courierId, arrivedAtPickupAt, etc.
+      // 2. ONE updateIfMatches with ASSIGNING_COURIER, clearing courierId, arrivedAtPickupAt, etc. inside the transaction
       expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
         DELIVERY_ID,
         {
@@ -764,10 +766,11 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
           arrivedAtPickupAt: null,
           undispatchedAt: OCCURRED_AT,
           waitPayOwedAt: expect.any(Date),
-        }
+        },
+        fakeTx
       )
 
-      // 3. WAIT_UNDISPATCHED event saved with transitionSuccessful: true, naming courierId
+      // 3. WAIT_UNDISPATCHED event saved with transitionSuccessful: true, naming courierId, in the same tx
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: DELIVERY_ID,
@@ -776,7 +779,8 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
           actor: EnumEventActor.COURIER,
           eventSource: EnumDeliveryEventSource.OPENCOURIER,
           occurredAt: OCCURRED_AT,
-        })
+        }),
+        fakeTx
       )
 
       // 4. Partner and courier notified
@@ -838,7 +842,8 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
         },
         expect.not.objectContaining({
           waitPayOwedAt: expect.anything(),
-        })
+        }),
+        fakeTx
       )
       expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
@@ -869,7 +874,8 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
         },
         expect.not.objectContaining({
           waitPayOwedAt: expect.anything(),
-        })
+        }),
+        fakeTx
       )
       expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(

@@ -34,6 +34,7 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
   let mockWebsocketDispatcher: any
   let mockCourierRepository: any
   let mockDeliveryRepository: any
+  const fakeTx = {} as any
   let mockDeliveryEventRepository: any
   let mockTaskScheduler: any
   let mockTaskBusService: any
@@ -106,6 +107,7 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
         )
       ),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
       findIdsWaitingForCourierOldestFirst: jest.fn().mockResolvedValue([]),
     }
     mockDeliveryEventRepository = {
@@ -469,7 +471,7 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
       expect(callOrder[0]).toBe('cacheService.addWithOwnExpiry')
       expect(callOrder[1]).toBe('updateIfMatches')
 
-      // 2. ONE updateIfMatches conditioned on { status: oldStatus, courierId }
+      // 2. ONE updateIfMatches conditioned on { status: oldStatus, courierId } inside the transaction
       expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
         deliveryId,
         { status: EnumDeliveryStatus.ACCEPTED, courierId },
@@ -482,11 +484,12 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
           acceptedAt: null,
           arrivedAtPickupAt: null,
           handBackUntil: null,
-        }
+        },
+        fakeTx
       )
       expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
 
-      // 3. HANDED_BACK event saved with transitionSuccessful true, courierId, COURIER actor, oldStatus and ASSIGNING_COURIER
+      // 3. HANDED_BACK event saved with transitionSuccessful true, courierId, COURIER actor, oldStatus and ASSIGNING_COURIER in the same tx
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
@@ -497,7 +500,8 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
           oldStatus: EnumDeliveryStatus.ACCEPTED,
           newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
           message: 'Handed back within the free window',
-        })
+        }),
+        fakeTx
       )
 
       // 4. Partner and rider notified
@@ -537,7 +541,7 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
         expect.stringContaining(`Could not start matching after delivery ${deliveryId} was handed back`)
       )
 
-      // 3. The HANDED_BACK event was saved
+      // 3. The HANDED_BACK event was saved in the transaction
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
@@ -547,7 +551,8 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
           oldStatus: EnumDeliveryStatus.ACCEPTED,
           newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
           message: 'Handed back within the free window',
-        })
+        }),
+        fakeTx
       )
 
       errorSpy.mockRestore()

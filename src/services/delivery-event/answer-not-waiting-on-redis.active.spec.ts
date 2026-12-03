@@ -164,6 +164,7 @@ describe('Spec 0061: Rider decline and cache guards with hanging Redis (AC-1, AC
         deliveries.set(id, updated)
         return true
       }),
+      inTransaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => work({})),
       findOpenGroupMembers: jest.fn().mockResolvedValue([]),
       releaseOpenGroupPartners: jest.fn().mockResolvedValue(0),
       findIdsWaitingForCourierOldestFirst: jest.fn().mockResolvedValue([]),

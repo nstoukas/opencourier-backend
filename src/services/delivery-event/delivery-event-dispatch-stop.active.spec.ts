@@ -35,6 +35,7 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
   let mockWebsocketDispatcher: any
   let mockCourierRepository: any
   let mockDeliveryRepository: any
+  const fakeTx = {} as any
   let mockDeliveryEventRepository: any
   let mockTaskScheduler: any
   let mockTaskBusService: any
@@ -114,6 +115,7 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
         )
       ),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
       claimOfferWithinBox: jest.fn().mockResolvedValue('CLAIMED'),
       findAllOpenOffers: jest.fn().mockResolvedValue([]),
       findAllHeldBeforePickup: jest.fn().mockResolvedValue([]),
@@ -372,13 +374,17 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
       )
 
       expect(count).toBe(2)
-      // updateIfMatches was called for both deliveries clearing matchedCourierId, offeredAt, offerExpiresAt (2 calls),
-      // plus the OFFER_EXPIRED status step write for each (2 calls, decision 32.17).
+      // Spec 0062 (AC-3): updateIfMatches was called once per open offer to clear it (no second same-status
+      // write through processDeliveryEvent); OFFER_EXPIRED is saved with each clear in the same transaction.
       const clearOfferCalls = mockDeliveryRepository.updateIfMatches.mock.calls.filter(
         (call: any) => (call[2] as any)?.matchedCourierId === null
       )
       expect(clearOfferCalls).toHaveLength(2)
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(4)
+      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(2)
+      const expiredEventCalls = mockDeliveryEventRepository.create.mock.calls.filter(
+        (call: any) => call[0]?.type === EnumDeliveryEventType.OFFER_EXPIRED && call[1] === fakeTx
+      )
+      expect(expiredEventCalls).toHaveLength(2)
       // Critical check: cacheService.save was NEVER called to add either courier to the rejected/skip list!
       expect(mockCacheService.save).not.toHaveBeenCalled()
       // Web socket and push notified of offer ended
@@ -438,12 +444,13 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
           acceptedAt: null,
           arrivedAtPickupAt: null,
           handBackUntil: null,
-        }
+        },
+        fakeTx
       )
       // Must NOT update status unconditionally afterwards
       expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
 
-      // Saves RETURNED_TO_WAITING event with transitionSuccessful true, oldStatus and newStatus
+      // Saves RETURNED_TO_WAITING event with transitionSuccessful true, oldStatus and newStatus in the same tx
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-held-1',
@@ -454,7 +461,8 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
           transitionSuccessful: true,
           oldStatus: EnumDeliveryStatus.ACCEPTED,
           newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
-        })
+        }),
+        fakeTx
       )
 
       // Partner notified
@@ -512,7 +520,8 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
           acceptedAt: null,
           arrivedAtPickupAt: null,
           handBackUntil: null,
-        }
+        },
+        fakeTx
       )
 
       // Saves NO event when the write missed

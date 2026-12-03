@@ -43,6 +43,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
   let mockWebsocketDispatcher: jest.Mocked<WebsocketDispatcher>
   let mockCourierRepository: jest.Mocked<CourierRepository>
   let mockDeliveryRepository: jest.Mocked<DeliveryRepository>
+  const fakeTx = {} as any
   let mockDeliveryEventRepository: jest.Mocked<DeliveryEventRepository>
   let mockTaskScheduler: jest.Mocked<TaskBusScheduler>
   let mockTaskBusService: jest.Mocked<TaskBusService>
@@ -123,6 +124,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
         quote: { distanceFee: 400 },
       }),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
       findWaitPayToSettle: jest.fn().mockResolvedValue([]),
       findCancellationsToSettle: jest.fn().mockResolvedValue([]),
       findIdsWaitingForCourierOldestFirst: jest.fn().mockResolvedValue([]),
@@ -253,7 +255,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
         expect.any(Number)
       )
 
-      // updateIfMatches condition MUST include courierId and status
+      // updateIfMatches condition MUST include courierId and status, written in the transaction
       expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
         deliveryId,
         { status: EnumDeliveryStatus.DISPATCHED, courierId },
@@ -267,10 +269,11 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
           handBackUntil: null,
           arrivedAtPickupAt: null,
           undispatchedAt: expect.any(Date),
-        })
+        }),
+        fakeTx
       )
 
-      // REMOVAL_APPROVED saved directly via repository create with transitionSuccessful: true
+      // REMOVAL_APPROVED saved directly via repository create in the same transaction with transitionSuccessful: true
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
@@ -279,7 +282,8 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
           oldStatus: EnumDeliveryStatus.DISPATCHED,
           newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
           courierId,
-        })
+        }),
+        fakeTx
       )
     })
 
@@ -1198,7 +1202,8 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
         expect.objectContaining({
           status: EnumDeliveryStatus.ASSIGNING_COURIER,
           waitPayOwedAt: expect.any(Date),
-        })
+        }),
+        fakeTx
       )
     })
 
@@ -1332,7 +1337,8 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
         expect.objectContaining({
           status: EnumDeliveryStatus.ASSIGNING_COURIER,
           waitPayOwedAt: expect.any(Date),
-        })
+        }),
+        fakeTx
       )
 
       // From DISPATCHED
@@ -1372,7 +1378,8 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
         { status: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION, courierId },
         expect.objectContaining({
           waitPayOwedAt: expect.any(Date),
-        })
+        }),
+        fakeTx
       )
     })
   })

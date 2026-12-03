@@ -36,6 +36,7 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
   let mockWebsocketDispatcher: jest.Mocked<WebsocketDispatcher>
   let mockCourierRepository: jest.Mocked<CourierRepository>
   let mockDeliveryRepository: jest.Mocked<DeliveryRepository>
+  const fakeTx = {} as any
   let mockDeliveryEventRepository: jest.Mocked<DeliveryEventRepository>
   let mockTaskScheduler: jest.Mocked<TaskBusScheduler>
   let mockTaskBusService: jest.Mocked<TaskBusService>
@@ -78,6 +79,7 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
       findById: jest.fn(),
       update: jest.fn().mockImplementation((id, data) => Promise.resolve({ id, ...data })),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
       claimOfferWithinBox: jest.fn().mockResolvedValue('CLAIMED'),
       claimForRiderWithinBox: jest.fn().mockResolvedValue({ outcome: 'CLAIMED', heldUnits: 0, deliveryUnits: 50 }),
       findOpenOffersForCourier: jest.fn().mockResolvedValue([]),
@@ -564,7 +566,7 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
         offeredAt: offeredAt.toISOString(),
       })
 
-      // 1. Conditional update clears offer fields and verifies offerExpiresAt <= now
+      // 1. Conditional update clears offer fields and verifies offerExpiresAt <= now inside the transaction
       expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
         deliveryId,
         {
@@ -580,7 +582,8 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
           offerExpiresAt: null,
           offerGroupId: null,
           stopSequence: Prisma.DbNull,
-        }
+        },
+        fakeTx
       )
 
       // 2. Rider added to skip list with per-act claim (setting's 20 min TTL = 1200 s)
@@ -598,7 +601,7 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
         offeredAt: offeredAt.toISOString(),
       })
 
-      // 4. OFFER_EXPIRED event is recorded (SYSTEM actor, courierId, message)
+      // 4. OFFER_EXPIRED event is recorded in the same transaction (SYSTEM actor, courierId, message)
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
@@ -606,7 +609,8 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
           actor: EnumEventActor.SYSTEM,
           courierId,
           message: 'Offer expired after 20 s',
-        })
+        }),
+        fakeTx
       )
 
       // 5. Matching runs again for the next courier
@@ -867,12 +871,13 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
 
       await service.endOpenOffersForCourier(courierId)
 
-      // Each open offer gets 1 updateIfMatches to clear offer fields and 1 to record the OFFER_EXPIRED status step.
+      // Spec 0062 (AC-3): each open offer gets 1 updateIfMatches to clear offer fields (and saves OFFER_EXPIRED
+      // in the same transaction), with no second same-status write through processDeliveryEvent.
       const clearOfferCalls = mockDeliveryRepository.updateIfMatches.mock.calls.filter(
         (call) => (call[2] as any)?.matchedCourierId === null
       )
       expect(clearOfferCalls).toHaveLength(2)
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(4)
+      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(2)
 
       // Verify the where clause for reason OFFLINE does NOT require offerExpiresAt <= now
       expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
@@ -889,7 +894,8 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
           offerExpiresAt: null,
           offerGroupId: null,
           stopSequence: Prisma.DbNull,
-        }
+        },
+        fakeTx
       )
 
       // Both get OFFER_ENDED with reason 'OFFLINE'
@@ -904,7 +910,7 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
         offeredAt: openOffers[1]!.offeredAt.toISOString(),
       })
 
-      // Both record OFFER_EXPIRED with message "Rider went offline"
+      // Both record OFFER_EXPIRED with message "Rider went offline" in the same transaction
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-open-1',
@@ -912,7 +918,8 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
           actor: EnumEventActor.SYSTEM,
           courierId,
           message: 'Rider went offline',
-        })
+        }),
+        fakeTx
       )
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -921,7 +928,8 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
           actor: EnumEventActor.SYSTEM,
           courierId,
           message: 'Rider went offline',
-        })
+        }),
+        fakeTx
       )
     })
 

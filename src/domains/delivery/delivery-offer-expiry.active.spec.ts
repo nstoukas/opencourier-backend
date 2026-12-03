@@ -55,6 +55,8 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
       // Row 108 review: after the take the rider is read again; not deactivated in these tests.
       isCourierDeactivatedAfterTake: jest.fn().mockResolvedValue(false),
       rearmOfferExpiry: jest.fn().mockResolvedValue(undefined),
+      writeWithEvent: jest.fn().mockResolvedValue(true),
+      followUpDecline: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<DeliveryEventService>
 
     mockCourierRepository = {
@@ -508,18 +510,30 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
     it('successfully rejects delivery with conditional update clearing all three offer fields', async () => {
       mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce({
         id: deliveryId,
+        partnerId: 'partner-1',
         status: EnumDeliveryStatus.ASSIGNING_COURIER,
         matchedCourierId: courierId,
         offeredAt,
         offerExpiresAt: new Date(Date.now() + 10000),
         courierId: null,
       } as any)
-      mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(true)
+      mockDeliveryEventService.writeWithEvent.mockResolvedValueOnce(true)
 
       await service.rejectDelivery(deliveryId, courierId)
 
-      // 1. Conditional update clears matchedCourierId, offeredAt, and offerExpiresAt
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
+      const expectedEvent = {
+        deliveryId,
+        type: EnumDeliveryEventType.REJECTED,
+        actor: EnumEventActor.COURIER,
+        courierId,
+        source: EnumDeliveryEventSource.OPENCOURIER,
+        message: `Courier ${courierId} rejected delivery ${deliveryId}`,
+        messageCode: 'REJECTED',
+        messageParams: { courierId, deliveryId },
+      }
+
+      // 1. Conditional update clears matchedCourierId, offeredAt, and offerExpiresAt alongside REJECTED row
+      expect(mockDeliveryEventService.writeWithEvent).toHaveBeenCalledWith(
         deliveryId,
         {
           status: EnumDeliveryStatus.ASSIGNING_COURIER,
@@ -532,6 +546,12 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
           offeredAt: null,
           offerExpiresAt: null,
           stopSequence: Prisma.DbNull,
+        },
+        expectedEvent,
+        {
+          transitionSuccessful: true,
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
         }
       )
 
@@ -543,17 +563,9 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
         expect.any(Number)
       )
 
-      // 3. processDeliveryEvent called with REJECTED
-      expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledWith({
-        deliveryId,
-        type: EnumDeliveryEventType.REJECTED,
-        actor: EnumEventActor.COURIER,
-        courierId,
-        source: EnumDeliveryEventSource.OPENCOURIER,
-        message: `Courier ${courierId} rejected delivery ${deliveryId}`,
-        messageCode: 'REJECTED',
-        messageParams: { courierId, deliveryId },
-      })
+      // 3. followUpDecline called with REJECTED and partnerId (not processDeliveryEvent)
+      expect(mockDeliveryEventService.followUpDecline).toHaveBeenCalledWith(expectedEvent, 'partner-1')
+      expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
 
     it('throws 409 OfferHasEndedException when delivery is not ASSIGNING_COURIER', async () => {
@@ -564,7 +576,8 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
       } as any)
 
       await expect(service.rejectDelivery(deliveryId, courierId)).rejects.toThrow(OfferHasEndedException)
-      expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.writeWithEvent).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.followUpDecline).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
 
@@ -576,18 +589,19 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
       } as any)
 
       await expect(service.rejectDelivery(deliveryId, courierId)).rejects.toThrow(OfferHasEndedException)
-      expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.writeWithEvent).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.followUpDecline).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
 
-    it('throws 409 OfferHasEndedException when updateIfMatches returns false', async () => {
+    it('throws 409 OfferHasEndedException when writeWithEvent returns false', async () => {
       mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce({
         id: deliveryId,
         status: EnumDeliveryStatus.ASSIGNING_COURIER,
         matchedCourierId: courierId,
         offeredAt,
       } as any)
-      mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(false)
+      mockDeliveryEventService.writeWithEvent.mockResolvedValueOnce(false)
 
       await expect(service.rejectDelivery(deliveryId, courierId)).rejects.toThrow(OfferHasEndedException)
       // Rider was added with a claim before clear and that exact claim was removed when clear matched nothing
@@ -597,6 +611,7 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
         expect.stringContaining(deliveryId),
         claim
       )
+      expect(mockDeliveryEventService.followUpDecline).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
 
@@ -607,7 +622,7 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
         matchedCourierId: courierId,
         offeredAt,
       } as any)
-      mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(false)
+      mockDeliveryEventService.writeWithEvent.mockResolvedValueOnce(false)
 
       // Earlier act wrote its own entry for the same rider
       const earlierClaim = await service.addCourierToRejectedList(deliveryId, courierId)
@@ -627,6 +642,7 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
         expect.stringContaining(deliveryId),
         declineClaim
       )
+      expect(mockDeliveryEventService.followUpDecline).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
   })

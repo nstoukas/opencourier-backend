@@ -72,6 +72,8 @@ describe('DeliveryDomainService', () => {
       occurredAtForCourierTap: jest.fn(),
       hasSuccessfulReassignedWithMessage: jest.fn().mockResolvedValue(true),
       recordBoxEvent: jest.fn().mockResolvedValue(undefined),
+      writeWithEvent: jest.fn().mockResolvedValue(true),
+      followUpDecline: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<DeliveryEventService>
 
     mockCourierRepository = {
@@ -960,23 +962,34 @@ describe('DeliveryDomainService', () => {
     })
   })
 
-  // Test Plan Item 10: rejectDelivery uses updateIfMatches (spec 0002)
+  // Test Plan Item 10: rejectDelivery uses writeWithEvent (spec 0002, spec 0062)
   describe('rejectDelivery', () => {
-    test('adds courier to rejected list and processes REJECTED event on successful conditional update', async () => {
+    test('adds courier to rejected list, writes conditional clear with REJECTED event in one transaction, and runs followUpDecline', async () => {
       const offeredAt = new Date()
       const delivery = {
         id: 'del-reject',
+        partnerId: 'partner-1',
         status: EnumDeliveryStatus.ASSIGNING_COURIER,
         matchedCourierId: 'courier-1',
         offeredAt,
         courierId: null,
       }
       mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce(delivery as any)
-      mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(true)
+      mockDeliveryEventService.writeWithEvent.mockResolvedValueOnce(true)
 
       await service.rejectDelivery('del-reject', 'courier-1')
 
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
+      const expectedEvent = {
+        deliveryId: 'del-reject',
+        type: EnumDeliveryEventType.REJECTED,
+        actor: EnumEventActor.COURIER,
+        source: EnumDeliveryEventSource.OPENCOURIER,
+        courierId: 'courier-1',
+        message: 'Courier courier-1 rejected delivery del-reject',
+        messageCode: 'REJECTED',
+        messageParams: { courierId: 'courier-1', deliveryId: 'del-reject' },
+      }
+      expect(mockDeliveryEventService.writeWithEvent).toHaveBeenCalledWith(
         'del-reject',
         {
           status: EnumDeliveryStatus.ASSIGNING_COURIER,
@@ -989,6 +1002,12 @@ describe('DeliveryDomainService', () => {
           offeredAt: null,
           offerExpiresAt: null,
           stopSequence: Prisma.DbNull,
+        },
+        expectedEvent,
+        {
+          transitionSuccessful: true,
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
         }
       )
       expect(mockCacheService.addWithOwnExpiry).toHaveBeenCalledWith(
@@ -997,16 +1016,8 @@ describe('DeliveryDomainService', () => {
         expect.any(Number),
         expect.any(Number)
       )
-      expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledWith({
-        deliveryId: 'del-reject',
-        type: EnumDeliveryEventType.REJECTED,
-        actor: EnumEventActor.COURIER,
-        source: EnumDeliveryEventSource.OPENCOURIER,
-        courierId: 'courier-1',
-        message: 'Courier courier-1 rejected delivery del-reject',
-        messageCode: 'REJECTED',
-        messageParams: { courierId: 'courier-1', deliveryId: 'del-reject' },
-      })
+      expect(mockDeliveryEventService.followUpDecline).toHaveBeenCalledWith(expectedEvent, 'partner-1')
+      expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
 
     test('throws 409 OfferHasEndedException when conditional update returns false (count 0)', async () => {
@@ -1019,7 +1030,7 @@ describe('DeliveryDomainService', () => {
         courierId: null,
       }
       mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce(delivery as any)
-      mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(false)
+      mockDeliveryEventService.writeWithEvent.mockResolvedValueOnce(false)
 
       await expect(service.rejectDelivery('del-reject-stale', 'courier-1')).rejects.toThrow(
         'This offer has ended'
@@ -1031,6 +1042,7 @@ describe('DeliveryDomainService', () => {
         expect.stringContaining('del-reject-stale'),
         staleClaim
       )
+      expect(mockDeliveryEventService.followUpDecline).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
 
@@ -1044,7 +1056,7 @@ describe('DeliveryDomainService', () => {
         courierId: null,
       }
       mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce(delivery as any)
-      mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(false)
+      mockDeliveryEventService.writeWithEvent.mockResolvedValueOnce(false)
 
       // Earlier act already added an entry for courier-1
       const earlierClaim = await service.addCourierToRejectedList('del-reject-stale-2', 'courier-1')
@@ -1066,6 +1078,7 @@ describe('DeliveryDomainService', () => {
         expect.stringContaining('del-reject-stale-2'),
         declineClaim
       )
+      expect(mockDeliveryEventService.followUpDecline).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
   })

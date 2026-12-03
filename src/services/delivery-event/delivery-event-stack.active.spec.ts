@@ -37,6 +37,7 @@ describe('Stacked orders assignment & lifecycle (spec 0048, row 80)', () => {
   let deliveryDomainService: DeliveryDomainService
 
   let mockDeliveryRepo: any
+  const fakeTx = {} as any
   let mockDeliveryEventRepo: any
   let mockCourierRepo: any
   let mockCacheService: any
@@ -75,6 +76,7 @@ describe('Stacked orders assignment & lifecycle (spec 0048, row 80)', () => {
       findTakenGroupMembers: jest.fn(),
       takeOfferGroup: jest.fn(),
       updateIfMatches: jest.fn(),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
       claimOfferWithinBox: jest.fn(),
       claimStackWithinBox: jest.fn(),
       findTakenNotAccepted: jest.fn().mockResolvedValue([]),
@@ -761,46 +763,65 @@ describe('Stacked orders assignment & lifecycle (spec 0048, row 80)', () => {
   // AC-5: Group decline & expiry
   // =========================================================================
   describe('AC-5: group decline and expiry', () => {
-    it('declineStack: ends both deliveries, skip lists rider for each, emits REJECTED for both, and sets pair block', async () => {
+    it('declineStack: ends both deliveries, skip lists rider for each, saves REJECTED with each write, runs followUpDecline, and sets pair block', async () => {
       const del1 = makeDelivery('del-1')
       const del2 = makeDelivery('del-2')
       mockDeliveryRepo.findOpenGroupMembers.mockResolvedValueOnce([del1, del2])
       mockDeliveryRepo.updateIfMatches.mockResolvedValue(true)
       const processSpy = jest.spyOn(deliveryEventService, 'processDeliveryEvent').mockResolvedValue(undefined)
+      const followUpSpy = jest.spyOn(deliveryEventService, 'followUpDecline').mockResolvedValue(undefined)
 
       await deliveryEventService.declineStack(del1, courierId)
 
-      // Both deliveries cleared in conditional update with offerGroupId null and stopSequence DbNull
+      // Both deliveries cleared in conditional update with offerGroupId null and stopSequence DbNull inside their tx
       expect(mockDeliveryRepo.updateIfMatches).toHaveBeenCalledTimes(2)
       expect(mockDeliveryRepo.updateIfMatches).toHaveBeenCalledWith(
         'del-1',
         expect.objectContaining({ matchedCourierId: courierId }),
-        expect.objectContaining({ matchedCourierId: null, offerGroupId: null, stopSequence: Prisma.DbNull })
+        expect.objectContaining({ matchedCourierId: null, offerGroupId: null, stopSequence: Prisma.DbNull }),
+        fakeTx
       )
       expect(mockDeliveryRepo.updateIfMatches).toHaveBeenCalledWith(
         'del-2',
         expect.objectContaining({ matchedCourierId: courierId }),
-        expect.objectContaining({ matchedCourierId: null, offerGroupId: null, stopSequence: Prisma.DbNull })
+        expect.objectContaining({ matchedCourierId: null, offerGroupId: null, stopSequence: Prisma.DbNull }),
+        fakeTx
       )
 
       // 20-minute pair block set in Redis
       expect(mockCacheService.save).toHaveBeenCalledWith('stack-pair-block-del-1-del-2', true, 20 * 60)
 
-      // Both get REJECTED events mentioning the other order
-      expect(processSpy).toHaveBeenCalledTimes(2)
-      expect(processSpy).toHaveBeenCalledWith(
+      // Both get REJECTED events saved in their transactions (not via processDeliveryEvent) and followed up
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledTimes(2)
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-1',
           type: EnumDeliveryEventType.REJECTED,
-          courierId,
-        })
+          transitionSuccessful: true,
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        }),
+        fakeTx
       )
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-2',
           type: EnumDeliveryEventType.REJECTED,
-          courierId,
-        })
+          transitionSuccessful: true,
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        }),
+        fakeTx
+      )
+      expect(followUpSpy).toHaveBeenCalledTimes(2)
+      expect(followUpSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ deliveryId: 'del-1', type: EnumDeliveryEventType.REJECTED, courierId }),
+        partnerId
+      )
+      expect(followUpSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ deliveryId: 'del-2', type: EnumDeliveryEventType.REJECTED, courierId }),
+        partnerId
       )
     })
 
@@ -809,7 +830,7 @@ describe('Stacked orders assignment & lifecycle (spec 0048, row 80)', () => {
       await expect(deliveryEventService.declineStack(singleDel, courierId)).rejects.toBeInstanceOf(OfferHasEndedException)
     })
 
-    it('endOffer on expired stack: ends both deliveries, emits OFFER_EXPIRED for both, and sets pair block', async () => {
+    it('endOffer on expired stack: ends both deliveries, saves OFFER_EXPIRED with each write, and sets pair block', async () => {
       const del1 = makeDelivery('del-1')
       const del2 = makeDelivery('del-2')
       mockDeliveryRepo.findById.mockResolvedValueOnce(del1)
@@ -827,20 +848,28 @@ describe('Stacked orders assignment & lifecycle (spec 0048, row 80)', () => {
 
       expect(endedCount).toBe(2)
       expect(mockCacheService.save).toHaveBeenCalledWith('stack-pair-block-del-1-del-2', true, 20 * 60)
-      expect(processSpy).toHaveBeenCalledTimes(2)
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(processSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-1',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           courierId,
-        })
+          transitionSuccessful: true,
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        }),
+        fakeTx
       )
-      expect(processSpy).toHaveBeenCalledWith(
+      expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-2',
           type: EnumDeliveryEventType.OFFER_EXPIRED,
           courierId,
-        })
+          transitionSuccessful: true,
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        }),
+        fakeTx
       )
     })
   })
