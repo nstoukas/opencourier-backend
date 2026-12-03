@@ -153,8 +153,8 @@ describe('DeliveryEventRepository', () => {
       })
     })
 
-    describe('hasSuccessfulRemovalApprovedSince (AC-18)', () => {
-      test('queries findFirst with transitionSuccessful true and createdAt gte since', async () => {
+    describe('hasSuccessfulRemovalApprovedSince (AC-18, Spec 0062 AC-5)', () => {
+      test('queries findFirst with transitionSuccessful true and OR matching createdAt or occurredAt gte since', async () => {
         const since = new Date('2026-11-09T10:00:00.000Z')
         mockPrisma.deliveryEvent.findFirst.mockResolvedValue({ id: 'evt-approved-1' })
 
@@ -165,11 +165,52 @@ describe('DeliveryEventRepository', () => {
             deliveryId: 'del-1',
             type: EnumDeliveryEventType.REMOVAL_APPROVED,
             transitionSuccessful: true,
-            createdAt: { gte: since },
+            OR: [{ createdAt: { gte: since } }, { occurredAt: { gte: since } }],
           },
           select: { id: true },
         })
         expect(result).toBe(true)
+      })
+
+      test('counts a row whose createdAt is before since when occurredAt is after since (app-ahead-of-DB clock skew)', async () => {
+        const since = new Date('2026-12-03T10:00:00.500Z')
+        // Database clock was 50 ms behind app clock when the row committed, while occurredAt uses the app clock.
+        const storedRow = {
+          id: 'evt-approved-skew',
+          deliveryId: 'del-1',
+          type: EnumDeliveryEventType.REMOVAL_APPROVED,
+          transitionSuccessful: true,
+          createdAt: new Date('2026-12-03T10:00:00.450Z'),
+          occurredAt: new Date('2026-12-03T10:00:00.520Z'),
+        }
+
+        const matchesDateFilter = (value: Date, filter: { gte?: Date } | undefined) =>
+          filter?.gte ? value.getTime() >= filter.gte.getTime() : true
+
+        // Evaluate the Prisma `where` clause against storedRow so a query using only createdAt returns null.
+        const evaluateWhere = (where: Record<string, any>, row: typeof storedRow): boolean => {
+          if (where.deliveryId !== undefined && row.deliveryId !== where.deliveryId) return false
+          if (where.type !== undefined && row.type !== where.type) return false
+          if (where.transitionSuccessful !== undefined && row.transitionSuccessful !== where.transitionSuccessful) {
+            return false
+          }
+          if (where.createdAt !== undefined && !matchesDateFilter(row.createdAt, where.createdAt)) return false
+          if (where.occurredAt !== undefined && !matchesDateFilter(row.occurredAt, where.occurredAt)) return false
+          if (Array.isArray(where.OR)) {
+            return where.OR.some((branch: Record<string, any>) => evaluateWhere(branch, row))
+          }
+          return true
+        }
+
+        mockPrisma.deliveryEvent.findFirst.mockImplementation(async ({ where }: { where: Record<string, any> }) =>
+          evaluateWhere(where, storedRow) ? { id: storedRow.id } : null
+        )
+
+        expect(await repository.hasSuccessfulRemovalApprovedSince('del-1', since)).toBe(true)
+
+        // When both createdAt and occurredAt are older than since, the same query does not match.
+        const laterSince = new Date('2026-12-03T10:00:01.000Z')
+        expect(await repository.hasSuccessfulRemovalApprovedSince('del-1', laterSince)).toBe(false)
       })
 
       test('returns false when no matching row is found', async () => {

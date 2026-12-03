@@ -1384,23 +1384,17 @@ describe('RemovalRequestService - Approve & Sweep (Spec 0035 AC-8, AC-10, AC-13)
   })
 
   describe('Spec 0062 AC-5: approveBeforePickup when removeRiderBeforePickup throws', () => {
-    test('reopens the request (undoClaim) and rethrows when no REMOVAL_APPROVED row is on the trail since decidedAt', async () => {
+    test('reopens the request (OPEN, decision fields cleared) and rethrows when the rider still holds the delivery', async () => {
       const writeErr = new Error('Event insert failed inside removal transaction')
       mockDeliveryEventService.removeRiderBeforePickup.mockRejectedValueOnce(writeErr)
-      mockDeliveryEventRepository.hasSuccessfulRemovalApprovedSince.mockResolvedValueOnce(false)
+      // Delivery is still held by the same rider in an ongoing status, so the write did not take them off.
+      mockDeliveryRepository.findById.mockResolvedValueOnce(
+        makeDelivery({ status: EnumDeliveryStatus.ACCEPTED, courierId })
+      )
 
       await expect(service.approve(requestId, adminUserId, false)).rejects.toBe(writeErr)
 
-      // The decidedAt written when claiming the request is the exact cutoff passed to the trail check.
-      const claimedDecidedAt = mockRemovalRequestRepository.updateIfOpen.mock.calls[0]![1].decidedAt
-      expect(claimedDecidedAt).toBeInstanceOf(Date)
-      expect(mockDeliveryEventRepository.hasSuccessfulRemovalApprovedSince).toHaveBeenCalledTimes(1)
-      expect(mockDeliveryEventRepository.hasSuccessfulRemovalApprovedSince).toHaveBeenCalledWith(
-        deliveryId,
-        claimedDecidedAt
-      )
-
-      // Not on the trail -> write rolled back -> request reopened so the admin can approve again.
+      expect(mockDeliveryRepository.findById).toHaveBeenCalledWith(deliveryId)
       expect(mockRemovalRequestRepository.updateIfApproved).toHaveBeenCalledTimes(1)
       expect(mockRemovalRequestRepository.updateIfApproved).toHaveBeenCalledWith(requestId, {
         status: EnumRemovalRequestStatus.OPEN,
@@ -1416,39 +1410,112 @@ describe('RemovalRequestService - Approve & Sweep (Spec 0035 AC-8, AC-10, AC-13)
       expect(mockDeliveryEventService.notifyRemovalDecided).not.toHaveBeenCalled()
     })
 
-    test('leaves the request approved (no undoClaim) and rethrows when REMOVAL_APPROVED is already on the trail since decidedAt', async () => {
+    test('leaves the request APPROVED with its payAmount and rethrows when the rider is off (write landed), then sweepApprovedUnsettled settles it when REMOVAL_APPROVED is on the trail', async () => {
       const lostReplyErr = new Error('Connection dropped after commit')
       mockDeliveryEventService.removeRiderBeforePickup.mockRejectedValueOnce(lostReplyErr)
-      mockDeliveryEventRepository.hasSuccessfulRemovalApprovedSince.mockResolvedValueOnce(true)
+      // The transaction actually committed: the delivery is back to ASSIGNING_COURIER with no rider.
+      mockDeliveryRepository.findById.mockResolvedValueOnce(
+        makeDelivery({ status: EnumDeliveryStatus.ASSIGNING_COURIER, courierId: null })
+      )
 
       await expect(service.approve(requestId, adminUserId, false)).rejects.toBe(lostReplyErr)
 
-      const claimedDecidedAt = mockRemovalRequestRepository.updateIfOpen.mock.calls[0]![1].decidedAt
-      expect(mockDeliveryEventRepository.hasSuccessfulRemovalApprovedSince).toHaveBeenCalledWith(
-        deliveryId,
-        claimedDecidedAt
-      )
+      // Claim stored APPROVED and fixed payAmount (500) before the write threw.
+      const claimData = mockRemovalRequestRepository.updateIfOpen.mock.calls[0]![1]
+      expect(claimData).toMatchObject({
+        status: EnumRemovalRequestStatus.APPROVED,
+        payAmount: 500,
+        payPolicy: 'FULL_COMPENSATION',
+        afterPickup: false,
+      })
+      expect(claimData.decidedAt).toBeInstanceOf(Date)
 
-      // On the trail -> write committed -> stay approved so the minute sweep settles pay.
+      // Never reopened and never CLOSED (payAmount stays intact for the minute sweep).
       expect(mockRemovalRequestRepository.updateIfApproved).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.settleRemoval).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.finishRemovalBeforePickup).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.notifyRemovalDecided).not.toHaveBeenCalled()
+
+      // The next minute sweep finds REMOVAL_APPROVED on the trail and settles the rider's pay.
+      const approvedRequest = makeRequest({
+        status: EnumRemovalRequestStatus.APPROVED,
+        openFor: null,
+        decidedAt: claimData.decidedAt as Date,
+        decidedByUserId: adminUserId,
+        payAmount: claimData.payAmount as number,
+        payPolicy: claimData.payPolicy as string,
+        afterPickup: false,
+      })
+      mockDeliveryEventRepository.hasSuccessfulRemovalApprovedSince.mockResolvedValueOnce(true)
+
+      await service.sweepApprovedUnsettled(approvedRequest, new Date())
+
+      expect(mockDeliveryEventRepository.hasSuccessfulRemovalApprovedSince).toHaveBeenCalledWith(
+        deliveryId,
+        claimData.decidedAt
+      )
+      expect(mockDeliveryEventService.settleRemoval).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryEventService.settleRemoval).toHaveBeenCalledWith(requestId)
+      expect(mockRemovalRequestRepository.updateIfApproved).not.toHaveBeenCalled()
     })
 
-    test('leaves the request approved, logs an error, and rethrows the original write error when the trail read rejects', async () => {
+    test('leaves the request APPROVED with its payAmount (never CLOSED) and rethrows when another act took the rider off', async () => {
+      const writeErr = new Error('Primary DB write error')
+      mockDeliveryEventService.removeRiderBeforePickup.mockRejectedValueOnce(writeErr)
+      // Another act (e.g. cancellation) moved the delivery out of ongoing statuses before the read.
+      mockDeliveryRepository.findById.mockResolvedValueOnce(
+        makeDelivery({ status: EnumDeliveryStatus.CANCELED, courierId: null })
+      )
+
+      await expect(service.approve(requestId, adminUserId, false)).rejects.toBe(writeErr)
+
+      expect(mockRemovalRequestRepository.updateIfOpen).toHaveBeenCalledWith(
+        requestId,
+        expect.objectContaining({ status: EnumRemovalRequestStatus.APPROVED, payAmount: 500 })
+      )
+      expect(mockRemovalRequestRepository.updateIfApproved).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.settleRemoval).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.finishRemovalBeforePickup).not.toHaveBeenCalled()
+    })
+
+    test('leaves the request APPROVED, logs an error, and rethrows the original write error when findById rejects inside reopenClaimIfRiderStillHolds', async () => {
       const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {})
       const writeErr = new Error('Primary DB write error')
-      const readErr = new Error('DB still unreachable for trail check')
+      const readErr = new Error('DB still unreachable for delivery check')
       mockDeliveryEventService.removeRiderBeforePickup.mockRejectedValueOnce(writeErr)
-      mockDeliveryEventRepository.hasSuccessfulRemovalApprovedSince.mockRejectedValueOnce(readErr)
+      mockDeliveryRepository.findById.mockRejectedValueOnce(readErr)
 
-      // Original write error goes on to the caller, never replaced by the trail read error.
+      // Original write error goes on to the caller, never replaced by the delivery read error.
       await expect(service.approve(requestId, adminUserId, false)).rejects.toBe(writeErr)
 
       expect(mockRemovalRequestRepository.updateIfApproved).not.toHaveBeenCalled()
       expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Could not tell whether the removal of delivery ${deliveryId} landed`)
+        expect.stringContaining(
+          `Could not reopen the removal request of delivery ${deliveryId} after its write failed; the minute sweep will decide it`
+        )
+      )
+      expect(mockDeliveryEventService.settleRemoval).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.finishRemovalBeforePickup).not.toHaveBeenCalled()
+      errorSpy.mockRestore()
+    })
+
+    test('logs and swallows an error from updateIfApproved inside reopenClaimIfRiderStillHolds and rethrows the original write error', async () => {
+      const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {})
+      const writeErr = new Error('Original removal write failure')
+      const reopenErr = new Error('Unique constraint on openFor while reopening')
+      mockDeliveryEventService.removeRiderBeforePickup.mockRejectedValueOnce(writeErr)
+      mockDeliveryRepository.findById.mockResolvedValueOnce(
+        makeDelivery({ status: EnumDeliveryStatus.ACCEPTED, courierId })
+      )
+      mockRemovalRequestRepository.updateIfApproved.mockRejectedValueOnce(reopenErr)
+
+      await expect(service.approve(requestId, adminUserId, false)).rejects.toBe(writeErr)
+
+      expect(mockRemovalRequestRepository.updateIfApproved).toHaveBeenCalledTimes(1)
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `Could not reopen the removal request of delivery ${deliveryId} after its write failed; the minute sweep will decide it`
+        )
       )
       expect(mockDeliveryEventService.settleRemoval).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.finishRemovalBeforePickup).not.toHaveBeenCalled()

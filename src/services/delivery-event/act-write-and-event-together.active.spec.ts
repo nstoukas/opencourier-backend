@@ -493,18 +493,71 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       )
     })
 
-    test('AC-2/AC-3: even if notifyPartner throws, offerOrWait still runs and decline resolves with no failed row', async () => {
+    test('AC-2/AC-3: when partnerWebhookService rejects, offerOrWait still runs and decline resolves with no failed row', async () => {
       const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
-      jest.spyOn(eventService as any, 'notifyPartner').mockRejectedValueOnce(new Error('Webhook timeout'))
+      partnerWebhookService.sendDeliveryUpdatePartnerWebhook.mockRejectedValueOnce(new Error('Webhook timeout'))
       const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait').mockResolvedValueOnce(undefined)
 
       await expect(domainService.rejectDelivery(deliveryId, courierId)).resolves.toMatchObject({ id: deliveryId })
 
+      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
       expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
       expect(deliveryEventRepository.create).toHaveBeenCalledTimes(1)
       expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Could not tell the restaurant that delivery ${deliveryId} was declined`)
+        expect.stringContaining(`Error sending event notification for delivery ${deliveryId} to partner ${partnerId}`)
       )
+    })
+
+    test('AC-3: when delivery reads CANCELED at follow-up, skips notifyPartner, offerOrWait, NO_COURIER_AVAILABLE and no-courier-retry', async () => {
+      deliveryRepository.findById.mockResolvedValueOnce(makeDelivery(deliveryId, { status: EnumDeliveryStatus.CANCELED }))
+      const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait')
+
+      await expect(domainService.rejectDelivery(deliveryId, courierId)).resolves.toMatchObject({ id: deliveryId })
+
+      // Only the committed REJECTED row was written; no NO_COURIER_AVAILABLE row, no webhook, no matching, no retry job.
+      expect(deliveryEventRepository.create).toHaveBeenCalledTimes(1)
+      expect(deliveryEventRepository.create.mock.calls[0]![0]).toMatchObject({
+        deliveryId,
+        type: EnumDeliveryEventType.REJECTED,
+        transitionSuccessful: true,
+      })
+      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(offerOrWaitSpy).not.toHaveBeenCalled()
+      expect(deliveryMatchingService.findCourierForDelivery).not.toHaveBeenCalled()
+      expect(bullMQService.addJob).not.toHaveBeenCalled()
+    })
+
+    test('AC-3: when delivery still reads ASSIGNING_COURIER at follow-up, sends notifyPartner and runs matching (offerOrWait)', async () => {
+      deliveryRepository.findById.mockResolvedValueOnce(
+        makeDelivery(deliveryId, { status: EnumDeliveryStatus.ASSIGNING_COURIER, matchedCourierId: null })
+      )
+      const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait')
+
+      await expect(domainService.rejectDelivery(deliveryId, courierId)).resolves.toMatchObject({ id: deliveryId })
+
+      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
+      expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
+      expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
+      expect(bullMQService.addJob).toHaveBeenCalledWith(
+        'no-courier-retry',
+        expect.objectContaining({ deliveryId }),
+        expect.anything()
+      )
+    })
+
+    test('AC-3: when findById rejects at decline follow-up, logs the read error and still runs notifyPartner and offerOrWait', async () => {
+      const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
+      deliveryRepository.findById.mockRejectedValueOnce(new Error('DB connection blip during follow-up read'))
+      const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait')
+
+      await expect(domainService.rejectDelivery(deliveryId, courierId)).resolves.toMatchObject({ id: deliveryId })
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`Could not read delivery ${deliveryId} before matching it again`)
+      )
+      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
+      expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
+      expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
     })
 
     test('AC-8: lost race writes nothing in the transaction, saves no row, and throws OfferHasEndedException', async () => {
@@ -576,20 +629,27 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
         transitionSuccessful: true,
       })
 
-      // AC-3 ordering: tx1 commit -> tx2 commit -> blockStackPair -> order 1 notifyPartner -> order 1 offerOrWait -> order 2 notifyPartner -> order 2 offerOrWait.
+      // AC-3 ordering: tx1 commit -> order 1 afterEventSaved -> tx2 start -> tx2 commit -> order 2 afterEventSaved -> blockStackPair -> order 1 notifyPartner -> order 1 offerOrWait -> order 2 notifyPartner -> order 2 offerOrWait.
       const tx1Commit = order.indexOf('tx:1:commit')
+      const after1 = order.indexOf(`afterEventSaved:closeOpenForDelivery:${deliveryId}`)
+      const tx2Start = order.indexOf('tx:2:start')
       const tx2Commit = order.indexOf('tx:2:commit')
+      const after2 = order.indexOf(`afterEventSaved:closeOpenForDelivery:${secondDeliveryId}`)
       const blockIdx = order.findIndex((s) => s.startsWith('cacheSave:stack-pair-block-'))
       const p1 = order.indexOf(`notifyPartner:${deliveryId}:REJECTED`)
       const m1 = order.indexOf(`offerOrWait:${deliveryId}`)
       const p2 = order.indexOf(`notifyPartner:${secondDeliveryId}:REJECTED`)
       const m2 = order.indexOf(`offerOrWait:${secondDeliveryId}`)
-      expect(tx1Commit).toBeLessThan(tx2Commit)
-      expect(tx2Commit).toBeLessThan(blockIdx)
-      expect(blockIdx).toBeLessThan(p1)
-      expect(p1).toBeLessThan(m1)
-      expect(m1).toBeLessThan(p2)
-      expect(p2).toBeLessThan(m2)
+      expect(tx1Commit).toBeGreaterThan(-1)
+      expect(after1).toBeGreaterThan(tx1Commit)
+      expect(tx2Start).toBeGreaterThan(after1)
+      expect(tx2Commit).toBeGreaterThan(tx2Start)
+      expect(after2).toBeGreaterThan(tx2Commit)
+      expect(blockIdx).toBeGreaterThan(after2)
+      expect(p1).toBeGreaterThan(blockIdx)
+      expect(m1).toBeGreaterThan(p1)
+      expect(p2).toBeGreaterThan(m1)
+      expect(m2).toBeGreaterThan(p2)
     })
 
     test('AC-4: when event insert throws on a 1-member stack inside mocked tx (rollback verified live), rejects, runs no follow-up, takes back skip entry', async () => {
@@ -634,7 +694,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       )
     })
 
-    test('AC-6: when second order write throws and second order was tapped, first order follow-up still runs and second order error is rethrown', async () => {
+    test('AC-6: when second order event insert throws and second order was tapped, first order follow-up still runs, second skip entry is taken back, and second order error is rethrown', async () => {
       const [, del2] = seedStack()
       const secondErr = new Error('Event insert failed on tapped second order')
       deliveryEventRepository.create
@@ -651,6 +711,111 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       )
       expect(offerOrWaitSpy).toHaveBeenCalledTimes(1)
       expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
+      // Second order's event insert rolled back -> rider still on delivery -> second skip entry taken back, first kept.
+      expect(deliveryRepository.isRiderOnDelivery).toHaveBeenCalledWith(secondDeliveryId, courierId)
+      expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(secondDeliveryId))?.size ?? 0).toBe(0)
+      expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId))?.size ?? 0).toBe(1)
+    })
+
+    test('AC-6: when tapped delivery misses (write returns false) while the other throws, logs the other failure before throwing OfferHasEndedException', async () => {
+      const [del1] = seedStack()
+      const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
+      const secondErr = new Error('DB timeout on partner stack order')
+      deliveryRepository.updateIfMatches
+        .mockResolvedValueOnce(false)
+        .mockRejectedValueOnce(secondErr)
+      const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait')
+
+      await expect(eventService.declineStack(del1, courierId)).rejects.toThrow(OfferHasEndedException)
+
+      // Partner failure MUST be logged even though the tapped delivery missed and threw OfferHasEndedException.
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`The stack decline could not end delivery ${secondDeliveryId}; its own expiry ends it`)
+      )
+      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(offerOrWaitSpy).not.toHaveBeenCalled()
+      expect(cacheService.save).not.toHaveBeenCalled()
+      expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId))?.size ?? 0).toBe(0)
+      expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(secondDeliveryId))?.size ?? 0).toBe(0)
+    })
+
+    test('AC-6: when both stack orders throw, logs the non-tapped failure and rethrows the tapped error', async () => {
+      const [del1] = seedStack()
+      const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
+      const firstErr = new Error('DB timeout on tapped first order')
+      const secondErr = new Error('DB timeout on other second order')
+      deliveryRepository.updateIfMatches
+        .mockRejectedValueOnce(firstErr)
+        .mockRejectedValueOnce(secondErr)
+      const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait')
+
+      await expect(eventService.declineStack(del1, courierId)).rejects.toBe(firstErr)
+
+      // The other delivery's failure is logged; the tapped delivery's own error is rethrown instead of logged here.
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`The stack decline could not end delivery ${secondDeliveryId}; its own expiry ends it`)
+      )
+      expect(errorSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining(`The stack decline could not end delivery ${deliveryId}; its own expiry ends it`)
+      )
+      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(offerOrWaitSpy).not.toHaveBeenCalled()
+      expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId))?.size ?? 0).toBe(0)
+      expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(secondDeliveryId))?.size ?? 0).toBe(0)
+    })
+
+    test('AC-3: stack decline skips notifyPartner, offerOrWait, NO_COURIER_AVAILABLE and no-courier-retry for a member reading CANCELED at follow-up, while still matching an ASSIGNING_COURIER member', async () => {
+      const [del1] = seedStack()
+      deliveryRepository.findById.mockImplementation(async (id: string) =>
+        id === deliveryId
+          ? makeDelivery(deliveryId, { status: EnumDeliveryStatus.CANCELED })
+          : makeDelivery(secondDeliveryId, { status: EnumDeliveryStatus.ASSIGNING_COURIER, matchedCourierId: null })
+      )
+      const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait')
+
+      await eventService.declineStack(del1, courierId)
+
+      // CANCELED first member: no webhook, no offerOrWait, no NO_COURIER_AVAILABLE row, no retry job.
+      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
+      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+        expect.objectContaining({ deliveryId: secondDeliveryId })
+      )
+      expect(offerOrWaitSpy).toHaveBeenCalledTimes(1)
+      expect(offerOrWaitSpy).toHaveBeenCalledWith(secondDeliveryId)
+      expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledTimes(1)
+      expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(secondDeliveryId)
+
+      const noCourierRows = deliveryEventRepository.create.mock.calls
+        .map((c: any[]) => c[0])
+        .filter((r: any) => r.type === EnumDeliveryEventType.NO_COURIER_AVAILABLE)
+      expect(noCourierRows).toHaveLength(1)
+      expect(noCourierRows[0].deliveryId).toBe(secondDeliveryId)
+
+      expect(bullMQService.addJob).toHaveBeenCalledTimes(1)
+      expect(bullMQService.addJob).toHaveBeenCalledWith(
+        'no-courier-retry',
+        expect.objectContaining({ deliveryId: secondDeliveryId }),
+        expect.anything()
+      )
+    })
+
+    test('AC-3: stack decline when findById rejects at follow-up logs read error and still runs notifyPartner and offerOrWait', async () => {
+      const [del1] = seedStack()
+      const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
+      deliveryRepository.findById.mockRejectedValue(new Error('DB read failed at stack follow-up'))
+      const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait')
+
+      await eventService.declineStack(del1, courierId)
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`Could not read delivery ${deliveryId} before matching it again`)
+      )
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`Could not read delivery ${secondDeliveryId} before matching it again`)
+      )
+      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(2)
+      expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
+      expect(offerOrWaitSpy).toHaveBeenCalledWith(secondDeliveryId)
     })
 
     test('AC-6: when first order write throws and first order was tapped, does NOT abort early — second order still ends and gets follow-up before first error is rethrown', async () => {
@@ -782,15 +947,115 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
         messageCode: 'OFFER_EXPIRED_AFTER_STACK',
       })
 
+      // AC-3 ordering: tx1 commit -> order 1 afterEventSaved -> tx2 start -> tx2 commit -> order 2 afterEventSaved -> blockStackPair -> per-order follow-ups.
+      const tx1Commit = order.indexOf('tx:1:commit')
+      const after1 = order.indexOf(`afterEventSaved:closeOpenForDelivery:${deliveryId}`)
+      const tx2Start = order.indexOf('tx:2:start')
       const tx2Commit = order.indexOf('tx:2:commit')
+      const after2 = order.indexOf(`afterEventSaved:closeOpenForDelivery:${secondDeliveryId}`)
       const blockIdx = order.findIndex((s) => s.startsWith('cacheSave:stack-pair-block-'))
       const r1 = order.indexOf(`sendOfferEnded:${deliveryId}`)
       const m1 = order.indexOf(`offerOrWait:${deliveryId}`)
       const r2 = order.indexOf(`sendOfferEnded:${secondDeliveryId}`)
-      expect(tx2Commit).toBeLessThan(blockIdx)
-      expect(blockIdx).toBeLessThan(r1)
-      expect(r1).toBeLessThan(m1)
-      expect(m1).toBeLessThan(r2)
+      expect(tx1Commit).toBeGreaterThan(-1)
+      expect(after1).toBeGreaterThan(tx1Commit)
+      expect(tx2Start).toBeGreaterThan(after1)
+      expect(tx2Commit).toBeGreaterThan(tx2Start)
+      expect(after2).toBeGreaterThan(tx2Commit)
+      expect(blockIdx).toBeGreaterThan(after2)
+      expect(r1).toBeGreaterThan(blockIdx)
+      expect(m1).toBeGreaterThan(r1)
+      expect(r2).toBeGreaterThan(m1)
+    })
+
+    test('AC-3: offer expiry whose delivery reads CANCELED at follow-up still sends the rider offer-ended notice, then skips notifyPartner, offerOrWait, NO_COURIER_AVAILABLE and no-courier-retry', async () => {
+      // First two reads load the open offer (job check + stack check); third read is followUpEndedOffer's isStillLookingForRider.
+      deliveryRepository.findById
+        .mockResolvedValueOnce(makeDelivery(deliveryId))
+        .mockResolvedValueOnce(makeDelivery(deliveryId))
+        .mockResolvedValueOnce(makeDelivery(deliveryId, { status: EnumDeliveryStatus.CANCELED }))
+      const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait')
+
+      await eventService.handleOfferExpiryJob({
+        deliveryId,
+        courierId,
+        offeredAt: offeredAt.toISOString(),
+      })
+
+      // Rider's notice still went out first.
+      expect(websocketDispatcher.sendOfferEnded).toHaveBeenCalledTimes(1)
+      expect(offerPushService.offerEnded).toHaveBeenCalledTimes(1)
+
+      // Only the committed OFFER_EXPIRED row was saved; no restaurant notice, no matching, no NO_COURIER_AVAILABLE, no retry job.
+      expect(deliveryEventRepository.create).toHaveBeenCalledTimes(1)
+      expect(deliveryEventRepository.create.mock.calls[0]![0]).toMatchObject({
+        deliveryId,
+        type: EnumDeliveryEventType.OFFER_EXPIRED,
+        transitionSuccessful: true,
+      })
+      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(offerOrWaitSpy).not.toHaveBeenCalled()
+      expect(deliveryMatchingService.findCourierForDelivery).not.toHaveBeenCalled()
+      expect(bullMQService.addJob).not.toHaveBeenCalled()
+    })
+
+    test('AC-3: offer expiry whose delivery still reads ASSIGNING_COURIER at follow-up runs matching (offerOrWait) and backstop', async () => {
+      const waitingAfter = makeDelivery(deliveryId, {
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        matchedCourierId: null,
+        offeredAt: null,
+        offerExpiresAt: null,
+      })
+      deliveryRepository.findById
+        .mockResolvedValueOnce(makeDelivery(deliveryId))
+        .mockResolvedValue(waitingAfter)
+      const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait')
+
+      await eventService.handleOfferExpiryJob({
+        deliveryId,
+        courierId,
+        offeredAt: offeredAt.toISOString(),
+      })
+
+      expect(websocketDispatcher.sendOfferEnded).toHaveBeenCalledTimes(1)
+      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
+      expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
+      expect(bullMQService.addJob).toHaveBeenCalledWith(
+        'no-courier-retry',
+        expect.objectContaining({ deliveryId }),
+        expect.anything()
+      )
+    })
+
+    test('AC-3: offer expiry when findById rejects at follow-up logs read error, sends rider notice, and still runs offerOrWait', async () => {
+      const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
+      const waitingAfter = makeDelivery(deliveryId, {
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        matchedCourierId: null,
+        offeredAt: null,
+        offerExpiresAt: null,
+      })
+      // First two reads load the open offer (job check + stack check); third read is followUpEndedOffer's isStillLookingForRider.
+      deliveryRepository.findById
+        .mockResolvedValueOnce(makeDelivery(deliveryId))
+        .mockResolvedValueOnce(makeDelivery(deliveryId))
+        .mockRejectedValueOnce(new Error('DB read failed before matching'))
+        .mockResolvedValue(waitingAfter)
+      const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait')
+
+      await eventService.handleOfferExpiryJob({
+        deliveryId,
+        courierId,
+        offeredAt: offeredAt.toISOString(),
+      })
+
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`Could not read delivery ${deliveryId} before matching it again`)
+      )
+      expect(websocketDispatcher.sendOfferEnded).toHaveBeenCalledTimes(1)
+      expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
+      expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
     })
 
     test('AC-4: event insert throws inside mocked tx (rollback verified live): rejects, runs no follow-up, takes back skip entry', async () => {

@@ -609,7 +609,7 @@ describe('Row 196: thrown conditional write keeps skip entry when write landed, 
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(member2Id))
     })
 
-    test('not landed (isRiderOnDelivery resolves true for throwing member): checks member id, takes back only throwing member claim, keeps succeeded member entry, resolves when tapped member succeeded and rethrows when tapped member threw (spec 0062 AC-6)', async () => {
+    test('not landed (isRiderOnDelivery resolves true for throwing member) when tapped member succeeded: checks member id, takes back only throwing member claim, keeps succeeded member entry, and resolves (spec 0062 AC-6)', async () => {
       const [member1] = seedOpenStack()
       const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
       const writeErr = new Error('DB deadlock on stack member 2')
@@ -630,6 +630,31 @@ describe('Row 196: thrown conditional write keeps skip entry when write landed, 
       // Row 196's "off the delivery" error is NOT logged because rider is still on; AC-6 logs the unended stack member.
       expect(errorSpy).not.toHaveBeenCalledWith(expect.stringContaining('is off the delivery'))
       expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining(`The stack decline could not end delivery ${member2Id}`))
+    })
+
+    test('not landed (isRiderOnDelivery resolves true for throwing member) when tapped member threw: checks member id, takes back only throwing member claim, keeps succeeded member entry, and rethrows tapped member error (spec 0062 AC-6)', async () => {
+      const [, member2] = seedOpenStack()
+      const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
+      const writeErr = new Error('DB deadlock on tapped stack member 2')
+      failOnlyMember2Write(writeErr)
+      deliveryRepository.isRiderOnDelivery.mockResolvedValueOnce(true)
+
+      await expect(eventService.declineStack(member2, courierA)).rejects.toBe(writeErr)
+
+      expect(deliveryRepository.isRiderOnDelivery).toHaveBeenCalledTimes(1)
+      expect(deliveryRepository.isRiderOnDelivery).toHaveBeenCalledWith(member2Id, courierA)
+
+      const member1Claim = fakeCache.addWithOwnExpiry.mock.calls[0]![1]
+      const member2Claim = fakeCache.addWithOwnExpiry.mock.calls[1]![1]
+      expect(fakeCache.removeMember).toHaveBeenCalledTimes(1)
+      expect(fakeCache.removeMember).toHaveBeenCalledWith(skipKey2, member2Claim)
+      expect(fakeCache.rawMembersFor(skipKey2)).toEqual([])
+      expect(fakeCache.rawMembersFor(skipKey1)).toEqual([member1Claim])
+      expect(errorSpy).not.toHaveBeenCalledWith(expect.stringContaining('is off the delivery'))
+      // Tapped member's error is rethrown directly to the rider, not logged as a background stack failure.
+      expect(errorSpy).not.toHaveBeenCalledWith(
+        expect.stringContaining(`The stack decline could not end delivery ${member2Id}`)
+      )
     })
 
     test('read rejects (isRiderOnDelivery rejects): takes back throwing member claim and rethrows original write error when tapped member threw (spec 0062 AC-6)', async () => {
