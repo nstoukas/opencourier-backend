@@ -1160,27 +1160,11 @@ export class DeliveryDomainService {
       throw error
     }
 
-    // No row, but the rider is off the delivery: the move was written and its event row was lost. The
-    // rider really lost the order, so the award stands (binding value 4), for a human to check.
-    if (!tookEffect && reloadedDelivery.courierId !== droppedCourierId) {
-      this.logger.error(
-        formatReassignmentAwardFailure({ ...logContext, compensationId, stage: 'REASSIGNMENT_OUTCOME_UNKNOWN' })
-      )
-      if (overCapacityHeldUnits !== null) {
-        await this.recordBoxOverCapacityConfirmed(
-          deliveryId,
-          newCourierId,
-          overCapacityHeldUnits,
-          delivery.boxUnits,
-          box.admin
-        )
-      }
-      return reloadedDelivery
-    }
-
     if (!tookEffect) {
-      // The event was silently dropped (no legal transition) or the pipeline swallowed an
-      // error. The dropped courier still has the delivery, so the award must not stand.
+      // The event was silently dropped (no legal transition) or its write missed or failed. Since spec 0064 the move
+      // and its REASSIGNED row commit together, so no row means this reassignment moved nothing, even when the rider
+      // is off the delivery (they handed it back first, say): the award must not stand (cross check 1). Before it, a
+      // rider found off with no row kept the award, for a move whose row might have been lost.
       await this.rollbackReassignmentAward(
         compensationId,
         'REASSIGNMENT_DID_NOT_TAKE_EFFECT',

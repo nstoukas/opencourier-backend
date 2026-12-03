@@ -418,9 +418,13 @@ export class DeliveryEventService {
       if (deliveryEvent.type === EnumDeliveryEventType.REASSIGNED) {
         const newCourierId = deliveryEvent.courierId
         if (!newCourierId) throw new NotFoundException('Courier ID is required for reassignment')
-        const droppedCourierId = dbDelivery.courierId // capture BEFORE clearing
-        // Spec 0035 (AC-20): the saved row names the rider it was taken from.
-        deliveryEvent.droppedCourierId = droppedCourierId
+        // Spec 0064 (AC-4, cross check 2): the rider reassignDelivery read, awarded and skip listed, carried on the event.
+        // The write below takes the job from that rider only, so a holder that changed since is a clean miss, never a
+        // rider moved with no award. Spec 0035 (AC-20): the saved row names this rider.
+        const droppedCourierId = deliveryEvent.droppedCourierId
+        if (!droppedCourierId) throw new NotFoundException('The dropped courier ID is required for reassignment')
+        // Read before the write, as before: the offer's push needs the new rider, and a rider who is not there fails
+        // the reassignment here, with nothing moved.
         const newCourier = await this.courierRepository.findByIdOrThrow(newCourierId)
         // Spec 0035 (AC-19): the rider who was waiting is paid to the end of this move.
         const endedAt = new Date()
@@ -440,13 +444,18 @@ export class DeliveryEventService {
         // Written only if the delivery is still where it was read (same status, same rider), so a
         // status change the old rider sent meanwhile is not overwritten (row 61 review). A miss
         // throws, and the catch below records this REASSIGNED as a failed transition.
-        const moved = await this.deliveryRepository.updateIfMatches(
+        // Spec 0064 (AC-4): one write, the new status included, and the REASSIGNED row in the same transaction
+        // (writeWithEvent). Before it, the status went in a second write, so for a moment the delivery kept a rider's
+        // status with no rider, and a rider's step could land in between.
+        const now = new Date()
+        const moved = await this.writeWithEvent(
           deliveryId,
           { status: currentStatus, courierId: droppedCourierId },
           {
+            status: newStatus,
             courierId: null,
             matchedCourierId: newCourierId,
-            offeredAt: new Date(),
+            offeredAt: now,
             offerExpiresAt: null,
             // Spec 0048: the new rider's offer is a single one; the stack this job came from stays on its events.
             offerGroupId: null,
@@ -459,41 +468,25 @@ export class DeliveryEventService {
             totalCompensation,
             fee,
             feePercentage,
-          }
+            // Spec 0035 (AC-19): pay is owed for the wait this move ended, marked in the same write.
+            ...(waitPayOwed ? { waitPayOwedAt: now } : {}),
+          },
+          deliveryEvent,
+          { transitionSuccessful: true, oldStatus: currentStatus, newStatus }
         )
         if (!moved) {
           throw new CantUpdateDeliveryStatusError(
             `Delivery ${deliveryId} changed while it was being reassigned; nothing was moved`
           )
         }
-        // Spec 0048 (cross check 6): this job left its stack (the write above took its link), so the order
-        // its rider keeps goes on alone, with no stop sequence.
-        if (dbDelivery.offerGroupId) await this.settleStackStops(dbDelivery.offerGroupId, deliveryId)
-
-        // Sets status via the state machine result, saves the DeliveryEvent, notifies partner.
-        const updatedDelivery = await this.updateDeliveryAndSendNotifications(
-          deliveryEvent,
+        await this.followUpReassigned(deliveryEvent, {
+          newCourier,
+          droppedCourierId,
+          oldStatus: currentStatus,
           newStatus,
-          currentStatus,
-          waitPayOwed ? { waitPayOwedAt: new Date() } : {}
-        )
-        if (waitPayOwed) await this.settleWaitPay(deliveryId)
-
-        // The delivery no longer carries the dropped rider's id, so notifyCourier inside
-        // updateDeliveryAndSendNotifications did not reach them — tell them explicitly.
-        if (droppedCourierId) {
-          await this.notifyCourier(droppedCourierId, updatedDelivery, newStatus, currentStatus, deliveryEvent)
-        }
-        await this.saveOfferedEvent(
-          deliveryId,
-          newCourierId,
-          EnumEventActor.ADMIN,
-          null,
-          null,
-          [],
-          adminOfferReason(deliveryEvent.adminUserId)
-        )
-        await this.sendOfferToRider(newCourier, updatedDelivery)
+          offerGroupId: dbDelivery.offerGroupId,
+          waitPayOwed,
+        })
         return
       }
 
@@ -1276,6 +1269,87 @@ export class DeliveryEventService {
     return ended
   }
 
+  // Spec 0064 (AC-5): what follows a reassignment once its write and its REASSIGNED row committed together. Every step is
+  // guarded (or never throws), so none can make processDeliveryEvent save a failed REASSIGNED row beside the successful
+  // one. Never throws.
+  private async followUpReassigned(
+    event: DeliveryEvent,
+    move: {
+      newCourier: { id: string; userId: string }
+      droppedCourierId: string
+      oldStatus: EnumDeliveryStatus
+      newStatus: EnumDeliveryStatus
+      offerGroupId: string | null
+      waitPayOwed: boolean
+    }
+  ): Promise<void> {
+    const deliveryId = event.deliveryId
+    // Spec 0048 (cross check 6): this job left its stack (the write took its link), so the order its rider keeps goes
+    // on alone, with no stop sequence. Never throws. (Before spec 0064 this ran before the row was saved; nothing in it
+    // depends on that order.)
+    if (move.offerGroupId) await this.settleStackStops(move.offerGroupId, deliveryId)
+    // Spec 0035 (AC-19): the wait this move ended, paid from the mark the write set. Never throws.
+    if (move.waitPayOwed) await this.settleWaitPay(deliveryId)
+
+    // Read once more for the notices and the offer. A failed read skips what needs the delivery, but not the offer's
+    // record or its push (an admin's offer has no deadline, so nothing else would ever tell the rider).
+    let delivery: DeliveryEntity | null = null
+    try {
+      delivery = await this.deliveryRepository.findByIdOrThrow(deliveryId)
+    } catch (error) {
+      this.logger.error(`Could not read delivery ${deliveryId} after its reassignment: ${errorSummaryForLog(error)}`)
+    }
+
+    // The restaurant's notice and the dropped rider's, as before. Both report the move that committed, so they are sent
+    // even if something moved the delivery on since. Neither throws.
+    if (delivery) {
+      if (delivery.partnerId) await this.notifyPartner(delivery.partnerId, move.newStatus, move.oldStatus, event)
+      await this.notifyCourier(move.droppedCourierId, delivery, move.newStatus, move.oldStatus, event)
+    }
+
+    // The new rider's offer record, with the admin's reason (spec 0044). The REASSIGNED row already names the new rider,
+    // so a failure here loses the reason, not who was offered.
+    try {
+      await this.saveOfferedEvent(
+        deliveryId,
+        move.newCourier.id,
+        EnumEventActor.ADMIN,
+        null,
+        null,
+        [],
+        adminOfferReason(event.type === EnumDeliveryEventType.REASSIGNED ? event.adminUserId : null)
+      )
+    } catch (error) {
+      this.logger.error(
+        `Could not record the offer of reassigned delivery ${deliveryId} to courier ${move.newCourier.id}: ${errorSummaryForLog(
+          error
+        )}`
+      )
+    }
+
+    if (!delivery) {
+      // Push only: it needs ids, not the delivery. newOffer starts the work and returns at once.
+      try {
+        this.offerPushService.newOffer(move.newCourier.id, deliveryId)
+      } catch (error) {
+        this.logger.error(`Could not push the offer of delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
+      }
+      return
+    }
+    // Cross check 4: a delivery cancelled or taken on since the commit gets no offer pushed for it.
+    if (delivery.status !== EnumDeliveryStatus.ASSIGNING_COURIER || delivery.matchedCourierId !== move.newCourier.id) {
+      this.logger.log(`Delivery ${deliveryId} moved on before its reassignment's offer went out; not sent`)
+      return
+    }
+    try {
+      await this.sendOfferToRider(move.newCourier, delivery)
+    } catch (error) {
+      this.logger.error(
+        `Could not send the offer of delivery ${deliveryId} to courier ${move.newCourier.id}: ${errorSummaryForLog(error)}`
+      )
+    }
+  }
+
   // The follow up half, once the offer is gone and its OFFER_EXPIRED saved with it (spec 0062). Every step is guarded on
   // its own, so a failure in one (the rider lookup, the socket, matching) cannot leave the delivery with nobody looking for
   // a rider. OFFER_EXPIRED is never sent to restaurants, so there is no restaurant notice. Never throws.
@@ -1621,7 +1695,21 @@ export class DeliveryEventService {
         // test reads updatedAt, which the take stamps; any later write only makes the row look younger.
         const reason = await this.whyNotCompleteTake(delivery, courierId)
         if (reason) {
-          const givenBack = await this.deliveryRepository.updateIfMatches(
+          // Decision 172.4 (reversing 172.1, Fable and agy reviews of row 172): the give back is on the record. Nobody
+          // hears of it otherwise, unlike the accept's own give backs, which answer the rider at once. OFFER_EXPIRED
+          // by SYSTEM keeps the status, names the rider and the reason, and starts matching again; it never skip
+          // lists the rider, who did accept.
+          const givenBackEvent: DeliveryOfferExpiredEvent = {
+            deliveryId: delivery.id,
+            type: EnumDeliveryEventType.OFFER_EXPIRED,
+            actor: EnumEventActor.SYSTEM,
+            source: EnumDeliveryEventSource.OPENCOURIER,
+            courierId,
+            ...eventText('ACCEPT_GIVEN_BACK', { courierId, reason }),
+          }
+          // Spec 0064 (AC-1): the clear and its OFFER_EXPIRED row commit together (writeWithEvent), or neither does. A
+          // throw that did not commit reaches this loop's catch, and the next sweep finds the order still taken.
+          const givenBack = await this.writeWithEvent(
             delivery.id,
             { status: EnumDeliveryStatus.ASSIGNING_COURIER, courierId },
             {
@@ -1631,30 +1719,15 @@ export class DeliveryEventService {
               offerExpiresAt: null,
               offerGroupId: null,
               stopSequence: Prisma.DbNull,
-            }
+            },
+            givenBackEvent,
+            offerEndedOutcome(EnumDeliveryEventType.OFFER_EXPIRED)
           )
           if (givenBack) {
             this.logger.warn(
               `Accept of delivery ${delivery.id} by courier ${courierId} not completed (${reason}); the order waits for a rider again`
             )
-            // agy review of row 80: the other order, already the rider's job, is alone now, so its four stop
-            // sequence is cleared too (cross check 6); `delivery` is the row read before the write, so its
-            // offerGroupId still names the group.
-            if (delivery.offerGroupId) await this.settleStackStops(delivery.offerGroupId, delivery.id)
-            // Decision 172.4 (reversing 172.1, Fable and agy reviews of row 172): the give back is on the record. Nobody
-            // hears of it otherwise, unlike the accept's own give backs, which answer the rider at once. OFFER_EXPIRED
-            // by SYSTEM keeps the status, names the rider and the reason, and starts matching again; it never skip
-            // lists the rider, who did accept.
-            const givenBackEvent: DeliveryOfferExpiredEvent = {
-              deliveryId: delivery.id,
-              type: EnumDeliveryEventType.OFFER_EXPIRED,
-              actor: EnumEventActor.SYSTEM,
-              source: EnumDeliveryEventSource.OPENCOURIER,
-              courierId,
-              ...eventText('ACCEPT_GIVEN_BACK', { courierId, reason }),
-            }
-            await this.processDeliveryEvent(givenBackEvent)
-            await this.ensureBackstopIfStillWaiting(delivery.id)
+            await this.followUpGivenBack(delivery.id, delivery.offerGroupId)
           }
           continue
         }
@@ -1682,6 +1755,27 @@ export class DeliveryEventService {
       }
     }
     return completed
+  }
+
+  // Spec 0064 (AC-2): what follows a give back once its clear and its OFFER_EXPIRED row committed. Before it, the row went
+  // through processDeliveryEvent, which then matched the order. No restaurant notice (OFFER_EXPIRED is never sent to
+  // restaurants) and no rider notice, as before. Never throws.
+  private async followUpGivenBack(deliveryId: string, offerGroupId: string | null): Promise<void> {
+    // agy review of row 80: the other order, already the rider's job, is alone now, so its four stop sequence is cleared
+    // too (cross check 6). `offerGroupId` is from the row read before the write. Never throws.
+    if (offerGroupId) await this.settleStackStops(offerGroupId, deliveryId)
+    // Matched again, unless something else (a cancel) moved it on meanwhile.
+    if (!(await this.isStillLookingForRider(deliveryId))) return
+    try {
+      await this.offerOrWait(deliveryId)
+    } catch (error) {
+      this.logger.error(
+        `Matching after the give back of delivery ${deliveryId} failed: ${errorSummaryForLog(error)}`,
+        describeErrorForLog(error).stack
+      )
+    }
+    // If that left it waiting with nobody offered, a backstop retry matches it again later. Never throws.
+    await this.ensureBackstopIfStillWaiting(deliveryId)
   }
 
   // Row 172: why the sweep gives a take back instead of completing it, or null to complete it. In this order: a
