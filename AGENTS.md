@@ -71,6 +71,9 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   way to start work must check `refuseIfDispatchStopped` too. Start and end work run from a repeatable minute tick
   (a minute tick is retried like every job, but the next tick redoes a missed one anyway) and are marked done only after they ran. Stop times are entered and shown in
   `INSTANCE_TIMEZONE`, and the sentences riders and restaurants read are built on the server (`dispatch-stop-time.ts`).
+  A stop's start and end tell every Online rider (`ONLINE` or `LAST_CALL`, not deactivated) through
+  `DispatchStopNoticeService` (row 207): `DISPATCH_STOP_CHANGED` on both dispatchers plus a push. It never throws, writes
+  nothing and waits at most `DISPATCH_STOP_NOTICE_WAIT_MS`, so a notice can never hold up or undo the stop's own work.
 - The customer's phone (`dropoffPhoneNumber`) is in `DeliveryCourierDto` only while the rider holds the delivery
   (`CUSTOMER_PHONE_VISIBLE_STATUSES`, row 33); the socket dispatchers log ids and statuses, never the DTO.
 - A text setting needs `@RefuseIfNotSentAsString()` (row 72): the ValidationPipe turns a JSON number into text, losing a
