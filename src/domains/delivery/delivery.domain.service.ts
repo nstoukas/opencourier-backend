@@ -728,7 +728,8 @@ export class DeliveryDomainService {
         { matchedCourierId: null, offeredAt: null, offerExpiresAt: null, stopSequence: Prisma.DbNull }
       )
     } catch (error) {
-      if (claim) await this.undoOwnSkipListEntry(deliveryId, claim)
+      // Row 196: taken back only if the write did not land; the error goes on either way.
+      if (claim) await this.undoOwnSkipListEntryAfterThrownWrite(deliveryId, claim, 'decline')
       throw error
     }
     if (!declined) {
@@ -949,6 +950,34 @@ export class DeliveryDomainService {
         `Could not take courier ${courierIdFromSkipListMember(claim)} back off the skip list of ${deliveryId}: ${errorSummaryForLog(error)}`
       )
     }
+  }
+
+  // Row 196: after an act's conditional write threw. A write can throw after the database committed it (the connection
+  // drops on the reply); then the act did take the rider off, and their entry must stay or they could be offered the order
+  // straight back. So the delivery is read again: rider still on it (offered or holding) = the write did not land, the
+  // entry is taken back as spec 0060 rules; rider off it = it landed (or another act took them off), the entry stays for
+  // the full offerSkipMinutes. A failed read takes it back, as before row 196. The read shows the moment it ran; a write
+  // that commits even later is not seen. Never throws.
+  private async undoOwnSkipListEntryAfterThrownWrite(
+    deliveryId: string,
+    claim: SkipListClaim,
+    act: string
+  ): Promise<void> {
+    const courierId = courierIdFromSkipListMember(claim)
+    let riderOn = true
+    try {
+      riderOn = await this.deliveryRepository.isRiderOnDelivery(deliveryId, courierId)
+    } catch (error) {
+      this.logger.error(`Could not read delivery ${deliveryId} after its write failed: ${errorSummaryForLog(error)}`)
+    }
+    if (!riderOn) {
+      // Error, not warn: the act's write landed but threw, so its event and follow up were not written.
+      this.logger.error(
+        `The ${act} write on delivery ${deliveryId} threw but courier ${courierId} is off the delivery: it may have landed with no event (or another act took them off); they stay on its skip list`
+      )
+      return
+    }
+    await this.undoOwnSkipListEntry(deliveryId, claim)
   }
 
   // Writes a skip list entry of this call's own and returns it (spec 0060): the claim is the only entry

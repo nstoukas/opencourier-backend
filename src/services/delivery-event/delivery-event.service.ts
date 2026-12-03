@@ -1186,7 +1186,8 @@ export class DeliveryEventService {
   }
 
   // The write half of ending one delivery's offer: the skip list, then the conditional clear. Returns
-  // whether this call ended it. Throws only when the write itself fails (the skip entry taken back first).
+  // whether this call ended it. Throws only when the write itself fails (the skip entry taken back first, unless the
+  // write landed all the same: row 196).
   private async endOneOffer(
     deliveryId: string,
     courierId: string,
@@ -1222,7 +1223,8 @@ export class DeliveryEventService {
         stopSequence: Prisma.DbNull,
       })
     } catch (error) {
-      if (claim) await this.undoSkipListEntry(deliveryId, claim)
+      // Row 196: taken back only if the write did not land; the error goes on either way.
+      if (claim) await this.undoSkipListEntryAfterThrownWrite(deliveryId, claim, 'offer end')
       throw error
     }
     if (!ended) {
@@ -1309,6 +1311,34 @@ export class DeliveryEventService {
       this.logger.error(`Could not check whether delivery ${deliveryId} still waits: ${errorSummaryForLog(error)}`)
     }
     await this.scheduleNoCourierRetry(deliveryId)
+  }
+
+  // Row 196: after an act's conditional write threw. A write can throw after the database committed it (the connection
+  // drops on the reply); then the act did take the rider off, and their entry must stay or they could be offered the order
+  // straight back. So the delivery is read again: rider still on it (offered or holding) = the write did not land, the
+  // entry is taken back as spec 0060 rules; rider off it = it landed (or another act took them off), the entry stays for
+  // the full offerSkipMinutes. A failed read takes it back, as before row 196. The read shows the moment it ran; a write
+  // that commits even later is not seen. Never throws.
+  private async undoSkipListEntryAfterThrownWrite(
+    deliveryId: string,
+    claim: SkipListClaim,
+    act: string
+  ): Promise<void> {
+    const courierId = courierIdFromSkipListMember(claim)
+    let riderOn = true
+    try {
+      riderOn = await this.deliveryRepository.isRiderOnDelivery(deliveryId, courierId)
+    } catch (error) {
+      this.logger.error(`Could not read delivery ${deliveryId} after its write failed: ${errorSummaryForLog(error)}`)
+    }
+    if (!riderOn) {
+      // Error, not warn: the act's write landed but threw, so its event and follow up were not written.
+      this.logger.error(
+        `The ${act} write on delivery ${deliveryId} threw but courier ${courierId} is off the delivery: it may have landed with no event (or another act took them off); they stay on its skip list`
+      )
+      return
+    }
+    await this.undoSkipListEntry(deliveryId, claim)
   }
 
   // Never throws: undoing a skip list entry is cleanup, and its failure only means the rider sits
@@ -1437,9 +1467,12 @@ export class DeliveryEventService {
           },
           { matchedCourierId: null, offeredAt: null, offerExpiresAt: null, offerGroupId: null, stopSequence: Prisma.DbNull }
         )
-      } finally {
-        if (!declined && claim) await this.undoSkipListEntry(member.id, claim)
+      } catch (error) {
+        // Row 196: taken back only if the write did not land; the error goes on either way.
+        if (claim) await this.undoSkipListEntryAfterThrownWrite(member.id, claim, 'stack decline')
+        throw error
       }
+      if (!declined && claim) await this.undoSkipListEntry(member.id, claim)
       if (declined) ended.push(member)
     }
     if (ended.length > 1) await this.blockStackPair(ended.map((member) => member.id))
@@ -1721,7 +1754,8 @@ export class DeliveryEventService {
       )
     }
 
-    // Spec 0060 (AC-4): a write that throws ended nothing, so the entry is taken back before the error goes on.
+    // Spec 0060 (AC-4): when the write throws, the entry is taken back before the error goes on, unless the write landed
+    // all the same (row 196).
     let written: boolean
     try {
       written = await this.deliveryRepository.updateIfMatches(
@@ -1739,7 +1773,7 @@ export class DeliveryEventService {
         }
       )
     } catch (error) {
-      if (claim) await this.undoSkipListEntry(deliveryId, claim)
+      if (claim) await this.undoSkipListEntryAfterThrownWrite(deliveryId, claim, 'hand back')
       throw error
     }
 
@@ -1822,7 +1856,8 @@ export class DeliveryEventService {
       )
     }
 
-    // Spec 0060 (AC-4): a write that throws ended nothing, so the entry is taken back before the error goes on.
+    // Spec 0060 (AC-4): when the write throws, the entry is taken back before the error goes on, unless the write landed
+    // all the same (row 196).
     let written: boolean
     try {
       written = await this.deliveryRepository.updateIfMatches(
@@ -1842,7 +1877,7 @@ export class DeliveryEventService {
         }
       )
     } catch (error) {
-      if (claim) await this.undoSkipListEntry(deliveryId, claim)
+      if (claim) await this.undoSkipListEntryAfterThrownWrite(deliveryId, claim, 'leave wait')
       throw error
     }
 
@@ -3309,7 +3344,8 @@ export class DeliveryEventService {
       )
     }
 
-    // Spec 0060 (AC-4): a write that throws ended nothing, so the entry is taken back before the error goes on.
+    // Spec 0060 (AC-4): when the write throws, the entry is taken back before the error goes on, unless the write landed
+    // all the same (row 196).
     let written: boolean
     try {
       written = await this.deliveryRepository.updateIfMatches(
@@ -3329,7 +3365,7 @@ export class DeliveryEventService {
         }
       )
     } catch (error) {
-      if (claim) await this.undoSkipListEntry(deliveryId, claim)
+      if (claim) await this.undoSkipListEntryAfterThrownWrite(deliveryId, claim, 'removal')
       throw error
     }
 
