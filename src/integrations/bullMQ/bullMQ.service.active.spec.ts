@@ -1,5 +1,7 @@
 import { Queue, Job } from 'bullmq'
-import { BullMQService, JOB_RETRY_OPTIONS } from './bullMQ.service'
+import { Redis } from 'ioredis'
+import { REDIS_REQUEST_WAIT_MS } from '../../constants'
+import { BullMQService, JOB_RETRY_OPTIONS, PENDING_JOB_LISTS } from './bullMQ.service'
 
 describe('BullMQService (Row 141, Spec 0003 R3, Spec 0005 AC-7)', () => {
   let service: BullMQService
@@ -356,6 +358,99 @@ describe('BullMQService (Row 141, Spec 0003 R3, Spec 0005 AC-7)', () => {
 
       expect(remove1).toHaveBeenCalledTimes(1)
       expect(remove2).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Spec 0061: queue client command bound and findPendingJobIds', () => {
+    describe('onModuleInit (AC-2)', () => {
+      it('bounds queue.client with REDIS_REQUEST_WAIT_MS and a breaker when it is a plain ioredis Redis client', async () => {
+        const redisClient = new Redis({ lazyConnect: true, retryStrategy: () => null })
+        try {
+          const queueWithClient = {
+            ...mockQueue,
+            client: Promise.resolve(redisClient),
+          }
+          const boundService = new BullMQService(queueWithClient as unknown as Queue)
+
+          boundService.onModuleInit()
+          // Wait for the promise microtask inside onModuleInit to run.
+          await Promise.resolve()
+
+          expect(redisClient.options.commandTimeout).toBe(REDIS_REQUEST_WAIT_MS)
+          // boundRedisCommands wraps sendCommand on the client instance itself.
+          expect(Object.prototype.hasOwnProperty.call(redisClient, 'sendCommand')).toBe(true)
+        } finally {
+          redisClient.disconnect()
+        }
+      })
+
+      it('logs a warning and does not throw when queue.client is not a plain Redis instance', async () => {
+        const queueWithClusterStub = {
+          ...mockQueue,
+          client: Promise.resolve({ isCluster: true }),
+        }
+        const boundService = new BullMQService(queueWithClusterStub as unknown as Queue)
+        const warnSpy = jest.spyOn((boundService as any).logger, 'warn').mockImplementation(() => {})
+
+        boundService.onModuleInit()
+        await Promise.resolve()
+
+        expect(warnSpy).toHaveBeenCalledWith(
+          expect.stringContaining('not a plain Redis client')
+        )
+      })
+
+      it('logs an error and does not leave an unhandled rejection when queue.client rejects', async () => {
+        const queueWithFailingClient = {
+          ...mockQueue,
+          client: Promise.reject(new Error('Redis refused connection')),
+        }
+        const boundService = new BullMQService(queueWithFailingClient as unknown as Queue)
+        const errorSpy = jest.spyOn((boundService as any).logger, 'error').mockImplementation(() => {})
+
+        boundService.onModuleInit()
+        await new Promise((resolve) => setImmediate(resolve))
+
+        expect(errorSpy).toHaveBeenCalledWith(
+          expect.stringContaining('Could not bound the queue')
+        )
+      })
+    })
+
+    describe('findPendingJobIds (AC-4, AC-8)', () => {
+      it('asks queue.getJobs for exactly the four lists: delayed, waiting, active, prioritized', async () => {
+        mockQueue.getJobs.mockResolvedValueOnce([
+          { id: 'no-courier-retry-del-1-1000' },
+          { id: 'offer-expiry-del-2-2000' },
+        ])
+
+        const ids = await service.findPendingJobIds()
+
+        expect(PENDING_JOB_LISTS).toEqual(['delayed', 'waiting', 'active', 'prioritized'])
+        expect(mockQueue.getJobs).toHaveBeenCalledTimes(1)
+        expect(mockQueue.getJobs).toHaveBeenCalledWith(['delayed', 'waiting', 'active', 'prioritized'])
+        expect(ids).toEqual(['no-courier-retry-del-1-1000', 'offer-expiry-del-2-2000'])
+      })
+
+      it('skips undefined entries (jobs removed mid-read) and jobs without a string id', async () => {
+        mockQueue.getJobs.mockResolvedValueOnce([
+          undefined,
+          { id: 'no-courier-retry-del-1-1000' },
+          { id: undefined },
+          undefined,
+          { id: 'no-courier-retry-del-2-2000' },
+        ])
+
+        const ids = await service.findPendingJobIds()
+
+        expect(ids).toEqual(['no-courier-retry-del-1-1000', 'no-courier-retry-del-2-2000'])
+      })
+
+      it('propagates errors when the queue cannot be read so callers treat every job as possibly pending', async () => {
+        mockQueue.getJobs.mockRejectedValueOnce(new Error('Command timed out'))
+
+        await expect(service.findPendingJobIds()).rejects.toThrow('Command timed out')
+      })
     })
   })
 })
