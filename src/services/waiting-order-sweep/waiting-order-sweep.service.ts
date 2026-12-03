@@ -67,6 +67,7 @@ export class WaitingOrderSweepService implements OnModuleInit {
   // offer expiry switch says now. Runs during a dispatch stop too: an offer out then still has to end.
   // Returns how many late offers it found (the logged count), or a word when it could not read.
   private async endLateOffers(now: Date): Promise<number | string> {
+    // `Awaited<ReturnType<...>>`: the type the repository method's promise gives, so this follows it if it changes.
     let offers: Awaited<ReturnType<DeliveryRepository['findLateOffers']>>
     try {
       offers = await this.deliveryRepository.findLateOffers(

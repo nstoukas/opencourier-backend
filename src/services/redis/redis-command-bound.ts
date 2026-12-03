@@ -9,6 +9,12 @@ export const REDIS_COMMAND_TIMED_OUT = 'Command timed out'
 // The parts of an ioredis client the breaker reads: its connection status and the events it raises.
 type WatchedClient = Pick<Redis, 'status' | 'on'>
 
+// agy's review of row 195 (bug 1): a little shorter than the command bound. Both timers start when a command is sent,
+// the command's first, so with equal times the command gave up while the status was still `ready` (the breaker ignores
+// that) and only then was the silent connection dropped; the next command waited its 2 s again. Dropping the connection
+// first means the command gives up on a connection that is no longer `ready`, which opens the breaker.
+export const REDIS_SOCKET_SILENCE_MS = REDIS_REQUEST_WAIT_MS - 100
+
 // Spec 0061 (AC-2): knows whether Redis is unreachable, so a command can fail at once instead of waiting out
 // its bound. Open while the connection is not `ready` and either a command already timed out since it left
 // `ready`, or it has not been `ready` for longer than REDIS_REQUEST_WAIT_MS. Closed as soon as the
@@ -35,16 +41,24 @@ export class RedisBreaker {
     client.on('ready', () => this.close())
   }
 
-  isOpen(): boolean {
+  // `commandName`: the command about to be sent, so ioredis's own handshake can pass while the breaker is open.
+  isOpen(commandName?: string): boolean {
     if (this.client.status === 'ready') {
       this.close()
       return false
     }
     // `connect`: Redis answered and ioredis is running its handshake (its ready check sends INFO through this
     // very client). Refusing that would keep the connection from ever reaching `ready`, so the breaker would
-    // never close (seen live on dev: the clients reconnected in a loop after Redis came back). The handshake
-    // passes; any other command sent meanwhile waits in the offline queue, still bounded.
-    if (this.client.status === 'connect') return false
+    // never close (seen live on dev: the clients reconnected in a loop after Redis came back). Only the handshake
+    // commands pass, by ioredis's own list (agy's review, bug 2: on a stalled handshake every other command used to
+    // pass too, and each waited its 2 s); the app's commands follow the rules below.
+    if (
+      this.client.status === 'connect' &&
+      commandName !== undefined &&
+      Command.checkFlag('HANDSHAKE_COMMANDS', commandName)
+    ) {
+      return false
+    }
     // The status changed before its event arrived (ioredis raises events on the next tick).
     this.markNotReady()
     const notReadyFor = this.now() - (this.notReadySince ?? this.now())
@@ -87,12 +101,14 @@ export function boundRedisCommands(client: Redis, name: string, now: () => numbe
   // breaker would never open. With a socket timeout, a connection that sends nothing back for the bound after a command
   // is dropped; its status leaves `ready` and the breaker opens. ioredis arms it only while a reply is awaited, so an
   // idle connection is never dropped.
-  client.options.socketTimeout = REDIS_REQUEST_WAIT_MS
+  client.options.socketTimeout = REDIS_SOCKET_SILENCE_MS
   const breaker = new RedisBreaker(client, name, now)
   // `bind` keeps `this` pointing at the client when the original method runs from inside the wrapper.
   const send = client.sendCommand.bind(client)
+  // `Parameters<Redis['sendCommand']>[1]`: the type of the original method's second argument, so the wrapper takes
+  // exactly what ioredis passes it.
   client.sendCommand = (command: Command, stream?: Parameters<Redis['sendCommand']>[1]) => {
-    if (breaker.isOpen()) {
+    if (breaker.isOpen(command.name)) {
       command.reject(new Error(REDIS_COMMAND_TIMED_OUT))
       return command.promise
     }
