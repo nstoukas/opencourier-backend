@@ -949,6 +949,9 @@ export class DeliveryEventService {
       try {
         result = await this.offerToNextCourier(deliveryId)
       } catch (error) {
+        // Row 203: offered or taken meanwhile (another rider coming free, a sweep, an admin); nothing to report. The
+        // matcher has logged which.
+        if (error instanceof DeliveryOfferAlreadyMatchedException) continue
         this.logger.error(
           `Offering waiting delivery ${deliveryId} failed: ${errorSummaryForLog(error)}`,
           describeErrorForLog(error).stack
@@ -1013,6 +1016,9 @@ export class DeliveryEventService {
     try {
       result = await this.offerToNextCourier(payload.deliveryId)
     } catch (error) {
+      // Row 203: offered or taken between the check above and the matcher's read. Its own offer timer or rider looks after
+      // it, so the chain of retries stops here, as it does above.
+      if (error instanceof DeliveryOfferAlreadyMatchedException) return
       this.logger.error(
         `Retrying delivery ${payload.deliveryId} failed: ${errorSummaryForLog(error)}`,
         describeErrorForLog(error).stack
