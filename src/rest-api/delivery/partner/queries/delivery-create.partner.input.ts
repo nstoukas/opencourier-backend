@@ -28,6 +28,10 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     required: true,
     type: String,
   })
+  // Row 202: only JSON text; the global pipe would turn a number into text (a phone's + and leading 0 lost). The guard
+  // lets a left out value through (@IsString decides if it was required), and a field that takes null today still does
+  // (allowNull).
+  @RefuseIfNotSentAsString()
   @IsString()
   pickupName: string
 
@@ -41,6 +45,7 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   pickupPhoneNumber: string
 
@@ -48,6 +53,7 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   dropoffName: string
 
@@ -61,6 +67,7 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   dropoffPhoneNumber: string
 
@@ -77,6 +84,7 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   pickupBusinessName: string
 
@@ -116,6 +124,7 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   dropoffBusinessName: string
 
@@ -146,6 +155,7 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   dropoffSellerNotes: string
 
@@ -153,12 +163,14 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
   // columns (never the shared Location row), so the limits match those columns.
   @ApiProperty({ required: false, type: String, nullable: true, maxLength: 20 })
   @IsOptional()
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
   @MaxLength(20)
   dropoffFloor?: string | null
 
   @ApiProperty({ required: false, type: String, nullable: true, maxLength: 60 })
   @IsOptional()
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
   @MaxLength(60)
   dropoffDoorbell?: string | null
@@ -219,6 +231,7 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   quoteId: string
 
@@ -293,6 +306,7 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     type: String,
   })
   @IsOptional()
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
   idempotencyKey?: string
 
@@ -301,6 +315,7 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     type: String,
   })
   @IsOptional()
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
   externalStoreId?: string
 
@@ -318,6 +333,7 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     type: String,
   })
   @IsOptional()
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
   externalId?: string
 

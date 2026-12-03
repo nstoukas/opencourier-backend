@@ -13,6 +13,10 @@ export class TestDeliveryCreateAdminInput {
     required: false,
     type: String,
   })
+  // Row 202: only JSON text; the global pipe would turn a number into text (a phone's + and leading 0 lost). The guard
+  // lets a left out value through (@IsString decides if it was required), and a field that takes null today still does
+  // (allowNull).
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
   @IsOptional()
   courierToMatchTo?: string
@@ -21,6 +25,7 @@ export class TestDeliveryCreateAdminInput {
     required: false,
     type: String,
   })
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
   @IsOptional()
   quoteId?: string
@@ -29,6 +34,7 @@ export class TestDeliveryCreateAdminInput {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   partnerId: string
 
@@ -36,6 +42,7 @@ export class TestDeliveryCreateAdminInput {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   pickupName: string
 
@@ -51,6 +58,7 @@ export class TestDeliveryCreateAdminInput {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   pickupPhoneNumber: string
 
@@ -58,6 +66,7 @@ export class TestDeliveryCreateAdminInput {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   dropoffName: string
 
@@ -73,6 +82,7 @@ export class TestDeliveryCreateAdminInput {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   dropoffPhoneNumber: string
 
@@ -80,6 +90,7 @@ export class TestDeliveryCreateAdminInput {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   pickupBusinessName: string
 
@@ -118,6 +129,7 @@ export class TestDeliveryCreateAdminInput {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   dropoffBusinessName: string
 
@@ -208,6 +220,7 @@ export class TestDeliveryCreateAdminInput {
     type: String,
   })
   @IsOptional()
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
   externalId?: string
 }
