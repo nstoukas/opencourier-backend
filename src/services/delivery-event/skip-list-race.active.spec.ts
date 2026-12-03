@@ -203,6 +203,12 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
         deliveries.set(id, next)
         return true
       }),
+      // Row 196: re-read after a thrown conditional write checks whether the rider is still on the delivery.
+      isRiderOnDelivery: jest.fn(async (id: string, courierId: string) => {
+        const row = deliveries.get(id)
+        if (!row) return false
+        return row.matchedCourierId === courierId || row.courierId === courierId
+      }),
       findOpenGroupMembers: jest.fn().mockResolvedValue([]),
       releaseOpenGroupPartners: jest.fn().mockResolvedValue(0),
       findIdsWaitingForCourierOldestFirst: jest.fn().mockResolvedValue([]),
