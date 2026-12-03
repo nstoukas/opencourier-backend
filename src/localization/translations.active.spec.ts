@@ -412,4 +412,109 @@ describe('Server translations (spec 0054, AC-8)', () => {
     expect(en.server.error.OFFER_NOT_OPEN).toBe('This offer has already ended or changed.')
     expect(el.server.error.OFFER_NOT_OPEN).toBe('Αυτή η πρόταση έχει ήδη λήξει ή αλλάξει.')
   })
+
+  // Row 193: BOX_SIZE_SET_BY_SPLIT must render the human size words in both English and Greek, never raw codes.
+  test('BOX_SIZE_SET_BY_SPLIT renders size words in English and Greek and never raw codes (Row 193)', () => {
+    expect(EVENT_MESSAGE_CODES.BOX_SIZE_SET_BY_SPLIT).toEqual(['adminId', 'size', 'wasSize'])
+
+    // Both templates must look up boxSize words via $t(...) instead of printing raw {{size}} / {{wasSize}} codes.
+    expect(en.server.event.BOX_SIZE_SET_BY_SPLIT).toBe(
+      'Admin {{adminId}} set the size to $t(server.enum.boxSize.{{size}}) with the split (was $t(server.enum.boxSize.{{wasSize}}))'
+    )
+    expect(el.server.event.BOX_SIZE_SET_BY_SPLIT).toBe(
+      'Ο διαχειριστής {{adminId}} όρισε το μέγεθος σε $t(server.enum.boxSize.{{size}}) με τον διαχωρισμό (ήταν $t(server.enum.boxSize.{{wasSize}}))'
+    )
+
+    // Happy path: MEDIUM -> LARGE renders as words through both renderEventMessage and translate directly.
+    const enMsg = renderEventMessage('en', 'BOX_SIZE_SET_BY_SPLIT', {
+      adminId: 'admin-1',
+      size: 'LARGE',
+      wasSize: 'MEDIUM',
+    })
+    expect(enMsg).toBe('Admin admin-1 set the size to Large with the split (was Medium)')
+    expect(enMsg).not.toContain('LARGE')
+    expect(enMsg).not.toContain('MEDIUM')
+    expect(
+      translate('en', 'server.event.BOX_SIZE_SET_BY_SPLIT', {
+        adminId: 'admin-1',
+        size: 'LARGE',
+        wasSize: 'MEDIUM',
+      })
+    ).toBe(enMsg)
+
+    const elMsg = renderEventMessage('el', 'BOX_SIZE_SET_BY_SPLIT', {
+      adminId: 'admin-1',
+      size: 'LARGE',
+      wasSize: 'MEDIUM',
+    })
+    expect(elMsg).toBe('Ο διαχειριστής admin-1 όρισε το μέγεθος σε Μεγάλο με τον διαχωρισμό (ήταν Μεσαίο)')
+    expect(elMsg).not.toContain('LARGE')
+    expect(elMsg).not.toContain('MEDIUM')
+    expect(
+      translate('el', 'server.event.BOX_SIZE_SET_BY_SPLIT', {
+        adminId: 'admin-1',
+        size: 'LARGE',
+        wasSize: 'MEDIUM',
+      })
+    ).toBe(elMsg)
+
+    // Every BoxSize value in both positions (size and wasSize) renders as a word, never a raw enum code.
+    const pairs: Array<{
+      size: BoxSize
+      wasSize: BoxSize
+      enExpected: string
+      elExpected: string
+    }> = [
+      {
+        size: BoxSize.SMALL,
+        wasSize: BoxSize.MEDIUM,
+        enExpected: 'Admin admin-2 set the size to Small with the split (was Medium)',
+        elExpected: 'Ο διαχειριστής admin-2 όρισε το μέγεθος σε Μικρό με τον διαχωρισμό (ήταν Μεσαίο)',
+      },
+      {
+        size: BoxSize.MEDIUM,
+        wasSize: BoxSize.LARGE,
+        enExpected: 'Admin admin-2 set the size to Medium with the split (was Large)',
+        elExpected: 'Ο διαχειριστής admin-2 όρισε το μέγεθος σε Μεσαίο με τον διαχωρισμό (ήταν Μεγάλο)',
+      },
+      {
+        size: BoxSize.LARGE,
+        wasSize: BoxSize.SMALL,
+        enExpected: 'Admin admin-2 set the size to Large with the split (was Small)',
+        elExpected: 'Ο διαχειριστής admin-2 όρισε το μέγεθος σε Μεγάλο με τον διαχωρισμό (ήταν Μικρό)',
+      },
+    ]
+
+    for (const { size, wasSize, enExpected, elExpected } of pairs) {
+      const renderedEn = renderEventMessage('en', 'BOX_SIZE_SET_BY_SPLIT', { adminId: 'admin-2', size, wasSize })
+      expect(renderedEn).toBe(enExpected)
+      expect(renderedEn).not.toMatch(/\b(SMALL|MEDIUM|LARGE)\b/)
+
+      const renderedEl = renderEventMessage('el', 'BOX_SIZE_SET_BY_SPLIT', { adminId: 'admin-2', size, wasSize })
+      expect(renderedEl).toBe(elExpected)
+      expect(renderedEl).not.toMatch(/\b(SMALL|MEDIUM|LARGE)\b/)
+    }
+  })
+
+  test('BOX_SIZE_SET_BY_SPLIT falls back to the unresolved nested key for an unknown box size (Row 193)', () => {
+    // An unknown enum value still passes through $t(server.enum.boxSize...) and surfaces the missing key
+    // instead of silently printing blank text or throwing.
+    const enUnknown = renderEventMessage('en', 'BOX_SIZE_SET_BY_SPLIT', {
+      adminId: 'admin-1',
+      size: 'HUGE',
+      wasSize: 'TINY',
+    })
+    expect(enUnknown).toBe(
+      'Admin admin-1 set the size to server.enum.boxSize.HUGE with the split (was server.enum.boxSize.TINY)'
+    )
+
+    const elUnknown = renderEventMessage('el', 'BOX_SIZE_SET_BY_SPLIT', {
+      adminId: 'admin-1',
+      size: 'HUGE',
+      wasSize: 'TINY',
+    })
+    expect(elUnknown).toBe(
+      'Ο διαχειριστής admin-1 όρισε το μέγεθος σε server.enum.boxSize.HUGE με τον διαχωρισμό (ήταν server.enum.boxSize.TINY)'
+    )
+  })
 })

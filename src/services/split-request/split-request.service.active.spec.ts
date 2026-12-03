@@ -1188,9 +1188,14 @@ describe('SplitRequestService (spec 0047)', () => {
           deliveryId: DELIVERY_ID,
           type: EnumDeliveryEventType.BOX_SIZE_CHANGED,
           actor: EnumEventActor.ADMIN,
+          source: EnumDeliveryEventSource.OPENCOURIER,
+          messageCode: 'BOX_SIZE_SET_BY_SPLIT',
+          messageParams: { adminId: ADMIN.id, size: 'MEDIUM', wasSize: 'LARGE' },
+          message: 'Admin admin-user-9 set the size to Medium with the split (was Large)',
         })
-        expect(event.message).toContain('MEDIUM')
-        expect(event.message).toContain('LARGE')
+        // Row 193: the stored English message names the sizes as words, never raw enum codes.
+        expect(event.message).not.toContain('MEDIUM')
+        expect(event.message).not.toContain('LARGE')
       })
 
       it('writes no BOX_SIZE_CHANGED when the kept leg keeps its size', async () => {
@@ -1691,7 +1696,14 @@ describe('SplitRequestService (spec 0047)', () => {
         expect(delivery(DELIVERY_ID)).toMatchObject({ boxSize: 'LARGE', boxUnits: 100, boxSizeAssumed: false })
         expect(deliveryEventService.recordBoxEvent).toHaveBeenCalledTimes(1)
         const [event] = deliveryEventService.recordBoxEvent.mock.calls[0] as any[]
-        expect(event.type).toBe(EnumDeliveryEventType.BOX_SIZE_CHANGED)
+        expect(event).toMatchObject({
+          type: EnumDeliveryEventType.BOX_SIZE_CHANGED,
+          messageCode: 'BOX_SIZE_SET_BY_SPLIT',
+          messageParams: { adminId: ADMIN.id, size: 'LARGE', wasSize: 'MEDIUM' },
+          message: 'Admin admin-user-9 set the size to Large with the split (was Medium)',
+        })
+        expect(event.message).not.toContain('LARGE')
+        expect(event.message).not.toContain('MEDIUM')
         expect(deliveryUpdates.filter((call) => call.where.boxSizeAssumed === true)).toHaveLength(0)
       })
 
@@ -1706,7 +1718,14 @@ describe('SplitRequestService (spec 0047)', () => {
         expect(delivery(DELIVERY_ID)).toMatchObject({ boxSize: 'LARGE', boxUnits: 100, boxSizeAssumed: false })
         expect(deliveryEventService.recordBoxEvent).toHaveBeenCalledTimes(1)
         const [event] = deliveryEventService.recordBoxEvent.mock.calls[0] as any[]
-        expect(event.type).toBe(EnumDeliveryEventType.BOX_SIZE_CHANGED)
+        expect(event).toMatchObject({
+          type: EnumDeliveryEventType.BOX_SIZE_CHANGED,
+          messageCode: 'BOX_SIZE_SET_BY_SPLIT',
+          messageParams: { adminId: ADMIN.id, size: 'LARGE', wasSize: 'MEDIUM' },
+          message: 'Admin admin-user-9 set the size to Large with the split (was Medium)',
+        })
+        expect(event.message).not.toContain('LARGE')
+        expect(event.message).not.toContain('MEDIUM')
         expect(deliveryUpdates.filter((call) => call.where.boxSizeAssumed === true)).toHaveLength(0)
       })
 

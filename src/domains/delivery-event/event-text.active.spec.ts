@@ -57,6 +57,38 @@ describe('eventText and storedEventText (Spec 0054, AC-4)', () => {
         'Courier courier-9 paid 350 EUR (cents) under FULL_COMPENSATION for cancellation by COOP'
       )
     })
+
+    test('BOX_SIZE_SET_BY_SPLIT renders English size words in message while keeping raw codes in messageParams (Row 193)', () => {
+      // eventText is the exact helper SplitRequestService uses to build DeliveryEvent.message, messageCode and messageParams.
+      const text = eventText('BOX_SIZE_SET_BY_SPLIT', {
+        adminId: 'admin-1',
+        size: 'LARGE',
+        wasSize: 'MEDIUM',
+      })
+
+      expect(text.messageCode).toBe('BOX_SIZE_SET_BY_SPLIT')
+      expect(text.messageParams).toEqual({ adminId: 'admin-1', size: 'LARGE', wasSize: 'MEDIUM' })
+      expect(text.message).toBe('Admin admin-1 set the size to Large with the split (was Medium)')
+      expect(text.message).not.toContain('LARGE')
+      expect(text.message).not.toContain('MEDIUM')
+
+      // storedEventText passes all three columns to Prisma with the worded English message intact.
+      expect(storedEventText(text)).toEqual({
+        message: 'Admin admin-1 set the size to Large with the split (was Medium)',
+        messageCode: 'BOX_SIZE_SET_BY_SPLIT',
+        messageParams: { adminId: 'admin-1', size: 'LARGE', wasSize: 'MEDIUM' },
+      })
+
+      // Also check shrinking from LARGE to SMALL so every size word is verified through eventText.
+      const shrunk = eventText('BOX_SIZE_SET_BY_SPLIT', {
+        adminId: 'admin-1',
+        size: 'SMALL',
+        wasSize: 'LARGE',
+      })
+      expect(shrunk.message).toBe('Admin admin-1 set the size to Small with the split (was Large)')
+      expect(shrunk.message).not.toContain('SMALL')
+      expect(shrunk.message).not.toContain('LARGE')
+    })
   })
 
   describe('eventPart', () => {
