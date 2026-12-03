@@ -1,6 +1,7 @@
 import { Logger } from '@nestjs/common'
 import { MODULE_METADATA } from '@nestjs/common/constants'
 import { DispatchStop, EnumDispatchStopReason, EnumEventActor } from '@prisma/types'
+import { DISPATCH_STOP_NOTICE_WAIT_MS } from 'src/constants'
 import { stoppedSentence } from 'src/domains/dispatch-stop/dispatch-stop-time'
 import { el } from 'src/localization/el'
 import { en } from 'src/localization/en'
@@ -338,6 +339,120 @@ describe('DispatchStopNoticeService (Scope row 207, follow up of Spec 0014)', ()
     })
   })
 
+  describe('Bounded send wait (Row 207 review fix 2, fake timers)', () => {
+    // Installed Jest (29) has advanceTimersByTimeAsync to move fake timers and flush awaiting promises,
+    // while @types/jest (26) does not declare it yet, so we access it through a small typed view.
+    const advanceTimersByTimeAsync = (ms: number) =>
+      (jest as unknown as { advanceTimersByTimeAsync(ms: number): Promise<void> }).advanceTimersByTimeAsync(ms)
+
+    beforeEach(() => {
+      jest.useFakeTimers()
+    })
+
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+
+    test('hung push send: stopped() resolves with the rider count at DISPATCH_STOP_NOTICE_WAIT_MS and logs a warning naming the stop id', async () => {
+      // Simulate a hung FCM call that never resolves or rejects.
+      mockOfferPushService.sendDispatchStopNotice.mockImplementation(() => new Promise(() => {}))
+      const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+
+      let settled = false
+      let resolvedCount: number | undefined
+      const done = service.stopped(makeStop({ id: 'stop-hung-push' }), now).then((count) => {
+        settled = true
+        resolvedCount = count
+      })
+
+      // One millisecond before the budget ends, stopped() is still waiting.
+      await advanceTimersByTimeAsync(DISPATCH_STOP_NOTICE_WAIT_MS - 1)
+      expect(settled).toBe(false)
+      expect(warnSpy).not.toHaveBeenCalled()
+
+      // Once DISPATCH_STOP_NOTICE_WAIT_MS passes, stopped() gives up waiting and resolves with the rider count.
+      await advanceTimersByTimeAsync(1)
+      expect(settled).toBe(true)
+      expect(resolvedCount).toBe(2)
+      await done
+
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+      const warningText = String(warnSpy.mock.calls[0]?.[0])
+      expect(warningText).toContain('stop-hung-push')
+      expect(warningText).not.toContain('courier-online-1')
+      expect(warningText).not.toContain('user-online-1')
+      expect(jest.getTimerCount()).toBe(0)
+    })
+
+    test('hung live send: restarted() resolves with the rider count at DISPATCH_STOP_NOTICE_WAIT_MS and logs a warning naming the stop id', async () => {
+      // Simulate a hung live socket/Ably publish that never settles.
+      mockWebsocketDispatcher.sendDispatchStopNotice.mockImplementation(() => new Promise(() => {}))
+      const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+
+      let settled = false
+      let resolvedCount: number | undefined
+      const done = service.restarted(makeStop({ id: 'stop-hung-live', startedAt: now }), now).then((count) => {
+        settled = true
+        resolvedCount = count
+      })
+
+      await advanceTimersByTimeAsync(DISPATCH_STOP_NOTICE_WAIT_MS - 1)
+      expect(settled).toBe(false)
+      expect(warnSpy).not.toHaveBeenCalled()
+
+      await advanceTimersByTimeAsync(1)
+      expect(settled).toBe(true)
+      expect(resolvedCount).toBe(2)
+      await done
+
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+      expect(String(warnSpy.mock.calls[0]?.[0])).toContain('stop-hung-live')
+      expect(jest.getTimerCount()).toBe(0)
+    })
+
+    test('fast sends clear the wait timer immediately (no pending timer left and no timeout warning)', async () => {
+      const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+
+      const stoppedCount = await service.stopped(makeStop({ id: 'stop-fast-1' }), now)
+      expect(stoppedCount).toBe(2)
+      expect(jest.getTimerCount()).toBe(0)
+
+      const restartedCount = await service.restarted(makeStop({ id: 'stop-fast-2', startedAt: now }), now)
+      expect(restartedCount).toBe(2)
+      expect(jest.getTimerCount()).toBe(0)
+
+      expect(warnSpy).not.toHaveBeenCalled()
+    })
+
+    test('a hung send that rejects after the wait ran out logs its failure without becoming an unhandled rejection', async () => {
+      const rejectLatePushes: Array<(err: Error) => void> = []
+      mockOfferPushService.sendDispatchStopNotice.mockImplementation(
+        () =>
+          new Promise<void>((_resolve, reject) => {
+            rejectLatePushes.push(reject)
+          })
+      )
+      const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+
+      let settled = false
+      const done = service.stopped(makeStop({ id: 'stop-late-reject' }), now).then(() => {
+        settled = true
+      })
+
+      await advanceTimersByTimeAsync(DISPATCH_STOP_NOTICE_WAIT_MS)
+      expect(settled).toBe(true)
+      await done
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('stop-late-reject'))
+
+      // Now the hung pushes finally fail in the background: allSettled catches them and logs the failed count cleanly.
+      for (const reject of rejectLatePushes) reject(new Error('late FCM timeout'))
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('2 dispatch stop notice sends failed'))
+    })
+  })
+
   describe('Wired with DispatchStopService: notice failures never break start or end work (Clauses 1, 2, 4)', () => {
     let dispatchStopService: DispatchStopService
     let mockDispatchStopRepository: any
@@ -500,6 +615,77 @@ describe('DispatchStopNoticeService (Scope row 207, follow up of Spec 0014)', ()
       const providers = Reflect.getMetadata(MODULE_METADATA.PROVIDERS, DispatchStopModule) || []
       expect(providers).toContain(DispatchStopNoticeService)
       expect(providers).toContain(DispatchStopService)
+    })
+
+    describe('Hung push through DispatchStopService (Row 207 review fix 2, fake timers)', () => {
+      const advanceTimersByTimeAsync = (ms: number) =>
+        (jest as unknown as { advanceTimersByTimeAsync(ms: number): Promise<void> }).advanceTimersByTimeAsync(ms)
+
+      beforeEach(() => {
+        jest.useFakeTimers()
+      })
+
+      afterEach(() => {
+        jest.useRealTimers()
+      })
+
+      test('startWork with a hung push still reaches markStarted after DISPATCH_STOP_NOTICE_WAIT_MS', async () => {
+        mockOfferPushService.sendDispatchStopNotice.mockImplementation(() => new Promise(() => {}))
+        const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+        const stop = makeStop({ id: 'stop-wired-hung-start', startedAt: null })
+
+        let settled = false
+        const done = dispatchStopService.startWork(stop, EnumEventActor.ADMIN).then(() => {
+          settled = true
+        })
+
+        // Sweep runs first, then startWork waits on the notice budget before marking started.
+        await advanceTimersByTimeAsync(DISPATCH_STOP_NOTICE_WAIT_MS - 1)
+        expect(settled).toBe(false)
+        expect(mockDeliveryEventService.endAllOpenOffersForDispatchStop).toHaveBeenCalledTimes(1)
+        expect(mockDispatchStopRepository.markStarted).not.toHaveBeenCalled()
+
+        // Once DISPATCH_STOP_NOTICE_WAIT_MS elapses, startWork moves on and marks the stop started.
+        await advanceTimersByTimeAsync(1)
+        expect(settled).toBe(true)
+        await done
+
+        expect(mockDispatchStopRepository.markStarted).toHaveBeenCalledWith('stop-wired-hung-start', expect.any(Date))
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('stop-wired-hung-start'))
+        expect(jest.getTimerCount()).toBe(0)
+      })
+
+      test('endWork with a hung push still reaches matchAllWaitingDeliveriesAfterStop and markEndWorkDone after DISPATCH_STOP_NOTICE_WAIT_MS', async () => {
+        mockOfferPushService.sendDispatchStopNotice.mockImplementation(() => new Promise(() => {}))
+        const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+        const stop = makeStop({
+          id: 'stop-wired-hung-end',
+          startedAt: new Date('2026-07-15T08:00:00.000Z'),
+          endedAt: now,
+          endWorkDoneAt: null,
+        })
+
+        let settled = false
+        const done = dispatchStopService.endWork(stop).then(() => {
+          settled = true
+        })
+
+        // Before the wait budget runs out, matching has not started yet.
+        await advanceTimersByTimeAsync(DISPATCH_STOP_NOTICE_WAIT_MS - 1)
+        expect(settled).toBe(false)
+        expect(mockDeliveryEventService.matchAllWaitingDeliveriesAfterStop).not.toHaveBeenCalled()
+        expect(mockDispatchStopRepository.markEndWorkDone).not.toHaveBeenCalled()
+
+        // Once DISPATCH_STOP_NOTICE_WAIT_MS elapses, endWork proceeds to match waiting deliveries and mark done.
+        await advanceTimersByTimeAsync(1)
+        expect(settled).toBe(true)
+        await done
+
+        expect(mockDeliveryEventService.matchAllWaitingDeliveriesAfterStop).toHaveBeenCalledTimes(1)
+        expect(mockDispatchStopRepository.markEndWorkDone).toHaveBeenCalledWith('stop-wired-hung-end', expect.any(Date))
+        expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('stop-wired-hung-end'))
+        expect(jest.getTimerCount()).toBe(0)
+      })
     })
   })
 })

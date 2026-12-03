@@ -1253,5 +1253,77 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       expect(mockDeliveryEventService.matchAllWaitingDeliveriesAfterStop).not.toHaveBeenCalled()
       expect(mockDispatchStopRepository.markEndWorkDone).not.toHaveBeenCalled()
     })
+
+    // Row 207 review fix 1: a stop whose start work never ran (startedAt is null) never told riders
+    // it stopped, so endWork must not announce RESTARTED, while still matching waiting deliveries and marking done.
+    test('endWork sends no RESTARTED notice when startedAt is null (never started), yet still matches waiting deliveries and marks end work done', async () => {
+      const neverStartedStop: DispatchStop = {
+        ...baseStop,
+        id: 'stop-never-started-direct',
+        startedAt: null,
+        endedAt: new Date('2026-07-15T14:00:00.000Z'),
+        endWorkDoneAt: null,
+      }
+      mockDispatchStopRepository.findOn.mockResolvedValue(null)
+
+      await service.endWork(neverStartedStop)
+
+      expect(mockDispatchStopNoticeService.restarted).not.toHaveBeenCalled()
+      expect(mockDispatchStopNoticeService.stopped).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.matchAllWaitingDeliveriesAfterStop).toHaveBeenCalledTimes(1)
+      expect(mockDispatchStopRepository.markEndWorkDone).toHaveBeenCalledWith(
+        'stop-never-started-direct',
+        expect.any(Date)
+      )
+    })
+
+    test('restart through endOrCancel for an unstarted stop (startedAt null) sends no RESTARTED notice, yet still matches and marks done', async () => {
+      // Happens when an admin restarts a stop that is on before its minute-tick start work ran.
+      const unstartedRestartedStop: DispatchStop = {
+        ...baseStop,
+        id: 'stop-unstarted-restart',
+        startedAt: null,
+        endedAt: new Date('2026-07-15T09:00:30.000Z'),
+        endedByUserId: adminUserId,
+        endWorkDoneAt: null,
+      }
+      mockDispatchStopRepository.findById
+        .mockResolvedValueOnce({ id: 'stop-unstarted-restart' })
+        .mockResolvedValueOnce({ ...unstartedRestartedStop, endWorkDoneAt: new Date() })
+      mockDispatchStopRepository.endOrCancel.mockResolvedValueOnce(unstartedRestartedStop)
+      mockDispatchStopRepository.findOn.mockResolvedValueOnce(null)
+
+      await service.endOrCancel('stop-unstarted-restart', adminUserId)
+
+      expect(mockDispatchStopNoticeService.restarted).not.toHaveBeenCalled()
+      expect(mockDispatchStopNoticeService.stopped).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.matchAllWaitingDeliveriesAfterStop).toHaveBeenCalledTimes(1)
+      expect(mockDispatchStopRepository.markEndWorkDone).toHaveBeenCalledWith(
+        'stop-unstarted-restart',
+        expect.any(Date)
+      )
+    })
+
+    test('tick findDueToEnd for an unstarted stop (startedAt null) sends no RESTARTED notice, yet still matches and marks done', async () => {
+      // Happens when the server was down for the stop's entire window so findDueToEnd picks it up with startedAt null.
+      const missedWindowStop: DispatchStop = {
+        ...baseStop,
+        id: 'stop-missed-window',
+        startedAt: null,
+        endsAt: new Date('2026-07-15T14:00:00.000Z'),
+        endedAt: null,
+        endWorkDoneAt: null,
+      }
+      mockDispatchStopRepository.findDueToStart.mockResolvedValueOnce([])
+      mockDispatchStopRepository.findOn.mockResolvedValue(null)
+      mockDispatchStopRepository.findDueToEnd.mockResolvedValueOnce([missedWindowStop])
+
+      await service.tick(new Date('2026-07-15T14:05:00.000Z'))
+
+      expect(mockDispatchStopNoticeService.restarted).not.toHaveBeenCalled()
+      expect(mockDispatchStopNoticeService.stopped).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.matchAllWaitingDeliveriesAfterStop).toHaveBeenCalledTimes(1)
+      expect(mockDispatchStopRepository.markEndWorkDone).toHaveBeenCalledWith('stop-missed-window', expect.any(Date))
+    })
   })
 })
