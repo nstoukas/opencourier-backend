@@ -5,6 +5,7 @@ import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
 import { CourierDeviceRepository } from 'src/persistence/repositories/courier-device.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import {
+  DispatchStopNoticeMessage,
   JobEditedMessage,
   JobFinishedByDispatchMessage,
   JobReadyUpdatedMessage,
@@ -215,6 +216,30 @@ export class OfferPushService {
     }
     const result = await this.pushNotificationService.sendData(tokens, data, PUSH_DEFAULT_TTL_SECONDS)
     await this.handleSendResult(message.deliveryId, NotificationEventType.SPLIT_REQUEST_DECIDED, result)
+  }
+
+  // Row 207: dispatch stopped or restarted, to this rider's phones. Data only, every value a string ('' for none, the
+  // sentence's values as JSON text), so the phone words it in the rider's language. Five minutes to live, the default: a
+  // phone that comes back later reads the stop from `dispatch-state` instead. Never throws; logs the stop id only.
+  async sendDispatchStopNotice(courierId: string, message: DispatchStopNoticeMessage): Promise<void> {
+    if (!this.pushNotificationService.isEnabled()) return
+    try {
+      const tokens = await this.courierDeviceRepository.findTokensForCourier(courierId)
+      if (tokens.length === 0) return
+      const data: Record<string, string> = {
+        type: NotificationEventType.DISPATCH_STOP_CHANGED,
+        kind: message.kind,
+        stopId: message.stopId,
+        message: message.message ?? '',
+        messageCode: message.messageCode ?? '',
+        messageParams: JSON.stringify(message.messageParams),
+        sentAt: message.sentAt,
+      }
+      const result = await this.pushNotificationService.sendData(tokens, data, PUSH_DEFAULT_TTL_SECONDS)
+      await this.handleSendResult(`dispatch stop ${message.stopId}`, NotificationEventType.DISPATCH_STOP_CHANGED, result)
+    } catch (error) {
+      this.logger.error(`Dispatch stop push for stop ${message.stopId} failed: ${errorSummaryForLog(error)}`)
+    }
   }
 
   // A rider's removal request was answered (spec 0035, AC-11), to their own phones. Strings ('' for

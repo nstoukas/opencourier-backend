@@ -339,7 +339,9 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
       courierCompensationRepository,
       configDomainService,
       bullMQService,
-      { registerTaskHandler: jest.fn() } as unknown as TaskBusService
+      { registerTaskHandler: jest.fn() } as unknown as TaskBusService,
+      // Row 207: the riders' notice, not what this file tests.
+      { stopped: jest.fn().mockResolvedValue(0), restarted: jest.fn().mockResolvedValue(0) } as any
     )
   })
 

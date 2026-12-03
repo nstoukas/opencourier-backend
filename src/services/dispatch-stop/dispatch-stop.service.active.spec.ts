@@ -23,6 +23,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
   let mockConfigDomainService: any
   let mockBullMQService: any
   let mockTaskBusService: any
+  let mockDispatchStopNoticeService: any
 
   const adminUserId = 'admin-user-1'
 
@@ -75,6 +76,11 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       addRepeatableJob: jest.fn().mockResolvedValue(undefined),
     }
 
+    // Row 207: the riders' notice; its own tests are elsewhere.
+    mockDispatchStopNoticeService = {
+      stopped: jest.fn().mockResolvedValue(0),
+      restarted: jest.fn().mockResolvedValue(0),
+    }
     mockTaskBusService = {
       registerTaskHandler: jest.fn(),
     }
@@ -86,7 +92,8 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       mockCourierCompensationRepository,
       mockConfigDomainService,
       mockBullMQService,
-      mockTaskBusService
+      mockTaskBusService,
+      mockDispatchStopNoticeService
     )
   })
 

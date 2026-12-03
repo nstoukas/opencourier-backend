@@ -6,7 +6,7 @@ import { DeliveryCourierDto } from 'src/rest-api/delivery/courier/dtos/delivery.
 import {
   EnumDeliveryStatus,
   NotificationEventType,
-  JobEditedMessage, JobFinishedByDispatchMessage, JobReadyUpdatedMessage, OfferEndedMessage, RemovalRequestDecidedMessage, SplitRequestDecidedMessage,
+  DispatchStopNoticeMessage, JobEditedMessage, JobFinishedByDispatchMessage, JobReadyUpdatedMessage, OfferEndedMessage, RemovalRequestDecidedMessage, SplitRequestDecidedMessage,
   ChatMessageToCourier, ChatReadByDispatchMessage,
   courierNotificationChannel,
 } from 'src/shared-types/index'
@@ -91,6 +91,12 @@ export class AblyDispatcher extends WebsocketDispatcher {
   async sendRemovalRequestDecided(userId: string, message: RemovalRequestDecidedMessage) {
     this.logger.log(`emitting ${NotificationEventType.REMOVAL_REQUEST_DECIDED} for delivery ${message.deliveryId}`)
     await this.publishMessage(courierNotificationChannel(userId), NotificationEventType.REMOVAL_REQUEST_DECIDED, message)
+  }
+
+  // Row 207. Logged by stop id and kind only, never the rider.
+  async sendDispatchStopNotice(userId: string, message: DispatchStopNoticeMessage) {
+    this.logger.log(`emitting ${NotificationEventType.DISPATCH_STOP_CHANGED} (${message.kind}) for stop ${message.stopId}`)
+    await this.publishMessage(courierNotificationChannel(userId), NotificationEventType.DISPATCH_STOP_CHANGED, message)
   }
 
   // Spec 0034 (chat). Logged by message id only: the message carries what someone wrote.

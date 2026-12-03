@@ -682,6 +682,19 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
     return new Map(rows.map((row) => [row.id, `${row.firstName} ${row.lastName}`]))
   }
 
+  // Row 207: the riders a dispatch stop notice goes to. Online or on Last call (still out working), never
+  // Offline, never a deactivated account. Ids only: the notice needs the rider's id (push) and user id
+  // (live connection), nothing else about them.
+  async findOnlineForNotice(): Promise<Array<{ id: string; userId: string }>> {
+    return this.prisma.courier.findMany({
+      where: {
+        status: { in: [EnumCourierStatus.ONLINE, EnumCourierStatus.LAST_CALL] },
+        deactivatedAt: null,
+      },
+      select: { id: true, userId: true },
+    })
+  }
+
   async findById(courierId: string) {
     const result = await this.prisma.courier.findUnique({
       where: {

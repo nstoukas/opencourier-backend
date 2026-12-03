@@ -23,6 +23,7 @@ import { DeliveryRepository } from 'src/persistence/repositories/delivery.reposi
 import { DispatchStopRepository } from 'src/persistence/repositories/dispatch-stop.repository'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { TaskBusService } from 'src/services/taskBus/taskBus.service'
+import { DispatchStopNoticeService } from './dispatch-stop-notice.service'
 import { eventText } from 'src/domains/delivery-event/event-text'
 import { describeErrorForLog, errorSummaryForLog } from 'src/utils/errorForLog'
 
@@ -58,7 +59,9 @@ export class DispatchStopService implements OnModuleInit {
     private readonly courierCompensationRepository: CourierCompensationRepository,
     private readonly configDomainService: ConfigDomainService,
     private readonly bullMQService: BullMQService,
-    private readonly taskBusService: TaskBusService
+    private readonly taskBusService: TaskBusService,
+    // Row 207: tells the Online riders when a stop starts and ends.
+    private readonly dispatchStopNoticeService: DispatchStopNoticeService
   ) {
     // When the tick comes due, BullMQProcessor hands it to the task bus by name, which calls this.
     this.taskBusService.registerTaskHandler(DISPATCH_STOP_TICK_JOB, async () => {
@@ -185,6 +188,9 @@ export class DispatchStopService implements OnModuleInit {
   async startWork(stop: DispatchStop, actor: EnumEventActor): Promise<void> {
     if (stop.startedAt) return
     await this.sweep(stop, actor)
+    // Row 207: after the offers ended and the jobs went back, so the riders' screens already match what they read.
+    // Before the mark, so a crash here is told again by the next tick (the phone shows one notice per stop).
+    await this.dispatchStopNoticeService.stopped(stop, new Date())
     await this.dispatchStopRepository.markStarted(stop.id, new Date())
   }
 
@@ -211,6 +217,9 @@ export class DispatchStopService implements OnModuleInit {
     if (stop.endWorkDoneAt) return
     // A stop ending while another starts right away: nothing to match yet (the other's end will).
     if (!(await this.dispatchStopRepository.findOn(new Date()))) {
+      // Row 207: told before the offers go out, so "dispatch is on again" comes before the first offer rings. Not
+      // told when another stop is on: that stop's own start tells the riders it is stopped.
+      await this.dispatchStopNoticeService.restarted(stop, new Date())
       await this.deliveryEventService.matchAllWaitingDeliveriesAfterStop()
     }
     await this.dispatchStopRepository.markEndWorkDone(stop.id, new Date())

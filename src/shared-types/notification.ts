@@ -40,6 +40,9 @@ export enum NotificationEventType {
   // Spec 0052 (AC-4): a complaint about this rider needs their reply. Data only, the complaint id alone;
   // the phone shows "A complaint about a job needs your reply" (translated) on the chat's quiet channel.
   COMPLAINT_NEEDS_REPLY = 'COMPLAINT_NEEDS_REPLY',
+  // Row 207: dispatch stopped (heat, a storm) or restarted. Sent to every Online rider, live and by push, so
+  // the phone tells them at once instead of the rider learning it only when no offer comes (value 3).
+  DISPATCH_STOP_CHANGED = 'DISPATCH_STOP_CHANGED',
 }
 
 // Why an offer ended without the rider answering: the deadline passed, or the rider went offline.
@@ -131,6 +134,23 @@ export interface ChatReadByDispatchMessage {
 export interface ChatMessageToDispatch {
   threadId: string
   message: { id: string; [field: string]: unknown }
+}
+
+// Row 207: what every Online rider is told when a dispatch stop starts or ends. STOPPED carries the same sentence the
+// Home banner reads from `dispatch-state` (its code and values, so the phone says it in the rider's language, and the
+// English as `message`); RESTARTED carries no sentence, the phone words it. Reason and times only, never who (AC-10 of
+// spec 0014). The same notice arrives twice (live and by push): the phone shows it once, by `stopId` and `kind`.
+export type DispatchStopNoticeKind = 'STOPPED' | 'RESTARTED'
+
+export interface DispatchStopNoticeMessage {
+  kind: DispatchStopNoticeKind
+  stopId: string
+  // Null on RESTARTED.
+  message: string | null
+  messageCode: string | null
+  messageParams: Record<string, string | number | null>
+  // When the server sent it (ISO time).
+  sentAt: string
 }
 
 export interface ChatThreadReadMessage {
