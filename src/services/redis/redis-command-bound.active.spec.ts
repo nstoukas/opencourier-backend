@@ -1,8 +1,14 @@
 import { EventEmitter } from 'events'
+import * as net from 'net'
 import { ConfigService } from '@nestjs/config'
 import { Command, Redis } from 'ioredis'
 import { REDIS_REQUEST_WAIT_MS, REDIS_URL } from '../../constants'
-import { boundRedisCommands, REDIS_COMMAND_TIMED_OUT, RedisBreaker } from './redis-command-bound'
+import {
+  boundRedisCommands,
+  REDIS_COMMAND_TIMED_OUT,
+  REDIS_SOCKET_SILENCE_MS,
+  RedisBreaker,
+} from './redis-command-bound'
 import { redisClientFactory } from './redisClientFactory'
 
 // Minimal fake ioredis client for testing RedisBreaker and sendCommand interception directly
@@ -49,27 +55,118 @@ async function flushMicrotasks(turns = 10): Promise<void> {
   }
 }
 
+// Parses complete RESP array commands (*<count>\r\n$<len>\r\n<arg>\r\n...) from a TCP chunk buffer,
+// returning lowercase command names and any incomplete trailing bytes.
+function parseRespCommands(buffer: Buffer): { commands: string[]; remainder: Buffer } {
+  const commands: string[] = []
+  let offset = 0
+  while (offset < buffer.length) {
+    const start = offset
+    if (buffer[offset] !== 0x2a /* '*' */) break
+    const headerEnd = buffer.indexOf('\r\n', offset)
+    if (headerEnd === -1) break
+    const argCount = Number(buffer.toString('utf8', offset + 1, headerEnd))
+    offset = headerEnd + 2
+    const args: string[] = []
+    let complete = true
+    for (let i = 0; i < argCount; i++) {
+      if (offset >= buffer.length || buffer[offset] !== 0x24 /* '$' */) {
+        complete = false
+        break
+      }
+      const lenEnd = buffer.indexOf('\r\n', offset)
+      if (lenEnd === -1) {
+        complete = false
+        break
+      }
+      const argLen = Number(buffer.toString('utf8', offset + 1, lenEnd))
+      const argStart = lenEnd + 2
+      const argEnd = argStart + argLen
+      if (argEnd + 2 > buffer.length) {
+        complete = false
+        break
+      }
+      args.push(buffer.toString('utf8', argStart, argEnd))
+      offset = argEnd + 2
+    }
+    if (!complete) {
+      offset = start
+      break
+    }
+    if (args.length > 0) commands.push(args[0]!.toLowerCase())
+  }
+  return { commands, remainder: buffer.subarray(offset) }
+}
+
+// Starts a local TCP fake Redis on port 0. Answers INFO with a ready-check bulk string and every
+// other command with +OK until `setSilent(true)` is called, after which it keeps the socket open
+// and ignores all incoming data (simulating a hung Redis / blackholed TCP connection).
+async function startFakeRedisServer(): Promise<{
+  port: number
+  setSilent: (value: boolean) => void
+  close: () => Promise<void>
+}> {
+  let silent = false
+  const sockets = new Set<net.Socket>()
+  const infoBody = 'redis_version:7.2.0\r\nloading:0\r\n'
+  const infoReply = `$${Buffer.byteLength(infoBody)}\r\n${infoBody}\r\n`
+
+  const server = net.createServer((socket) => {
+    sockets.add(socket)
+    let pending: Buffer = Buffer.alloc(0)
+    socket.on('data', (chunk) => {
+      if (silent) return
+      pending = Buffer.concat([pending, chunk])
+      const parsed = parseRespCommands(pending)
+      pending = parsed.remainder
+      for (const cmd of parsed.commands) {
+        socket.write(cmd === 'info' ? infoReply : '+OK\r\n')
+      }
+    })
+    socket.on('close', () => sockets.delete(socket))
+    socket.on('error', () => sockets.delete(socket))
+  })
+
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', () => resolve()))
+  const address = server.address() as net.AddressInfo
+
+  return {
+    port: address.port,
+    setSilent: (value: boolean) => {
+      silent = value
+    },
+    close: async () => {
+      for (const socket of sockets) socket.destroy()
+      sockets.clear()
+      await new Promise<void>((resolve) => server.close(() => resolve()))
+    },
+  }
+}
+
 describe('Redis command bound and breaker (Spec 0061, AC-2, AC-8)', () => {
   afterEach(() => {
     jest.useRealTimers()
     jest.restoreAllMocks()
   })
 
-  describe('REDIS_REQUEST_WAIT_MS constant', () => {
-    it('is fixed at 2000 ms', () => {
+  describe('REDIS_REQUEST_WAIT_MS and REDIS_SOCKET_SILENCE_MS constants', () => {
+    it('fixes REDIS_REQUEST_WAIT_MS at 2000 ms and sets REDIS_SOCKET_SILENCE_MS below it (1900 ms)', () => {
       expect(REDIS_REQUEST_WAIT_MS).toBe(2000)
+      expect(REDIS_SOCKET_SILENCE_MS).toBe(1900)
+      expect(REDIS_SOCKET_SILENCE_MS).toBeLessThan(REDIS_REQUEST_WAIT_MS)
     })
   })
 
   describe('boundRedisCommands with a real ioredis client that never answers', () => {
-    it('sets client.options.commandTimeout and socketTimeout to REDIS_REQUEST_WAIT_MS (2000)', () => {
+    it('sets client.options.commandTimeout to REDIS_REQUEST_WAIT_MS (2000) and socketTimeout to REDIS_SOCKET_SILENCE_MS (below the command bound)', () => {
       const client = createHangingIoredisClient('reconnecting')
       try {
         boundRedisCommands(client, 'cache')
         expect(client.options.commandTimeout).toBe(2000)
         expect(client.options.commandTimeout).toBe(REDIS_REQUEST_WAIT_MS)
-        expect(client.options.socketTimeout).toBe(2000)
-        expect(client.options.socketTimeout).toBe(REDIS_REQUEST_WAIT_MS)
+        expect(client.options.socketTimeout).toBe(1900)
+        expect(client.options.socketTimeout).toBe(REDIS_SOCKET_SILENCE_MS)
+        expect(client.options.socketTimeout).toBeLessThan(REDIS_REQUEST_WAIT_MS)
       } finally {
         client.disconnect()
       }
@@ -133,6 +230,69 @@ describe('Redis command bound and breaker (Spec 0061, AC-2, AC-8)', () => {
         client.disconnect()
       }
     })
+    it('opens the breaker on a silent TCP socket after ready so command 1 times out around REDIS_REQUEST_WAIT_MS and commands 2 and 3 fail within a few ms', async () => {
+      const fakeServer = await startFakeRedisServer()
+      const client = new Redis({
+        host: '127.0.0.1',
+        port: fakeServer.port,
+        enableReadyCheck: true,
+        // Keep reconnecting like production (so a dropped socket enters 'reconnecting', not 'end');
+        // a short disconnectTimeout prevents ioredis from holding an already-closed stream timer open after teardown.
+        retryStrategy: () => 500,
+        disconnectTimeout: 10,
+      })
+      // Absorb expected socket-drop errors when socketTimeout closes the silent connection.
+      client.on('error', () => {})
+      try {
+        boundRedisCommands(client, 'cache')
+
+        // Wait until the real ioredis client finishes its INFO handshake and enters 'ready'.
+        await new Promise<void>((resolve, reject) => {
+          if (client.status === 'ready') {
+            resolve()
+            return
+          }
+          client.once('ready', () => resolve())
+          client.once('end', () => reject(new Error('Client ended before reaching ready')))
+        })
+        expect(await client.get('before-silence')).toBe('OK')
+
+        // Keep the TCP socket open, but stop replying to any command.
+        fakeServer.setSilent(true)
+
+        const timeFailure = async (key: string): Promise<{ elapsedMs: number; error: unknown }> => {
+          const startedAt = Date.now()
+          try {
+            await client.get(key)
+            return { elapsedMs: Date.now() - startedAt, error: undefined }
+          } catch (error) {
+            return { elapsedMs: Date.now() - startedAt, error }
+          }
+        }
+
+        // Command 1 waits for the bound (~2000 ms); socketTimeout drops the silent socket first (1900 ms),
+        // so the command times out while not 'ready' and opens the breaker.
+        const first = await timeFailure('silent-1')
+        expect(first.error).toBeInstanceOf(Error)
+        expect((first.error as Error).message).toBe(REDIS_COMMAND_TIMED_OUT)
+        expect(first.elapsedMs).toBeGreaterThanOrEqual(REDIS_REQUEST_WAIT_MS - 150)
+        expect(first.elapsedMs).toBeLessThan(REDIS_REQUEST_WAIT_MS + 1000)
+
+        // Commands 2 and 3 hit the open breaker and reject immediately (within a few ms, not another 2000 ms).
+        const second = await timeFailure('silent-2')
+        expect(second.error).toBeInstanceOf(Error)
+        expect((second.error as Error).message).toBe(REDIS_COMMAND_TIMED_OUT)
+        expect(second.elapsedMs).toBeLessThan(200)
+
+        const third = await timeFailure('silent-3')
+        expect(third.error).toBeInstanceOf(Error)
+        expect((third.error as Error).message).toBe(REDIS_COMMAND_TIMED_OUT)
+        expect(third.elapsedMs).toBeLessThan(200)
+      } finally {
+        client.disconnect()
+        await fakeServer.close()
+      }
+    }, 10_000)
   })
 
   describe('RedisBreaker and boundRedisCommands state rules', () => {
@@ -233,7 +393,7 @@ describe('Redis command bound and breaker (Spec 0061, AC-2, AC-8)', () => {
       expect(breaker.isOpen()).toBe(false)
     })
 
-    it('passes commands through while status is "connect" so ioredis handshake (INFO ready check) can finish', async () => {
+    it('while status is "connect" and the breaker is open, lets only ioredis handshake commands pass and rejects app commands at once', async () => {
       let clock = 300_000
       const fake = new FakeRedisClient('reconnecting')
       const originalSend = fake.sendCommand
@@ -244,17 +404,64 @@ describe('Redis command bound and breaker (Spec 0061, AC-2, AC-8)', () => {
       breaker.noteTimeout()
       expect(breaker.isOpen()).toBe(true)
 
-      // Redis starts answering TCP again and ioredis enters 'connect' to send its INFO handshake.
+      // Redis answers TCP again and ioredis enters 'connect' to run its handshake.
       fake.status = 'connect'
-      expect(breaker.isOpen()).toBe(false)
 
-      const handshakeInfo = new Command('info', [])
-      await expect(fake.sendCommand(handshakeInfo)).resolves.toBe('OK')
+      // Handshake commands pass through the open breaker so the connection can reach 'ready'.
+      const handshakeCommands: Array<[string, string[]]> = [
+        ['info', []],
+        ['client', ['setinfo', 'lib-name', 'ioredis']],
+        ['auth', ['secret']],
+        ['select', ['0']],
+        ['readonly', []],
+      ]
+      for (const [name, args] of handshakeCommands) {
+        expect(breaker.isOpen(name)).toBe(false)
+        await expect(fake.sendCommand(new Command(name, args))).resolves.toBe('OK')
+      }
+      expect(originalSend).toHaveBeenCalledTimes(handshakeCommands.length)
+
+      // Application commands (and calls with no command name) still hit the open breaker and fail at once.
+      expect(breaker.isOpen('get')).toBe(true)
+      expect(breaker.isOpen('evalsha')).toBe(true)
+      expect(breaker.isOpen()).toBe(true)
+
+      await expect(fake.sendCommand(new Command('get', ['k']))).rejects.toThrow(REDIS_COMMAND_TIMED_OUT)
+      await expect(fake.sendCommand(new Command('evalsha', ['sha-1', '0']))).rejects.toThrow(REDIS_COMMAND_TIMED_OUT)
+      expect(originalSend).toHaveBeenCalledTimes(handshakeCommands.length)
+
+      // If the handshake drops back to 'reconnecting', even handshake commands are blocked again.
+      fake.status = 'reconnecting'
+      expect(breaker.isOpen('info')).toBe(true)
+      expect(breaker.isOpen()).toBe(true)
+    })
+
+    it('while status is "connect" and the breaker is closed (a blip shorter than the bound), still lets app commands through', async () => {
+      let clock = 350_000
+      const fake = new FakeRedisClient('ready')
+      const originalSend = fake.sendCommand
+      const breaker = boundRedisCommands(fake as unknown as Redis, 'cache', () => clock)
+
+      // Connection drops briefly and starts reconnecting within REDIS_REQUEST_WAIT_MS.
+      fake.status = 'reconnecting'
+      fake.emit('close')
+      clock += 500
+      fake.status = 'connect'
+
+      expect(breaker.isOpen('get')).toBe(false)
+      await expect(fake.sendCommand(new Command('get', ['during-blip']))).resolves.toBe('OK')
       expect(originalSend).toHaveBeenCalledTimes(1)
 
-      // If the handshake drops back to 'reconnecting', the breaker is still open (did not reset).
-      fake.status = 'reconnecting'
-      expect(breaker.isOpen()).toBe(true)
+      // If the 'connect' handshake stalls longer than the bound, app commands are blocked while 'info' still passes.
+      clock += REDIS_REQUEST_WAIT_MS
+      expect(breaker.isOpen('get')).toBe(true)
+      expect(breaker.isOpen('info')).toBe(false)
+      await expect(fake.sendCommand(new Command('get', ['after-stalled-connect']))).rejects.toThrow(
+        REDIS_COMMAND_TIMED_OUT
+      )
+      expect(originalSend).toHaveBeenCalledTimes(1)
+      await expect(fake.sendCommand(new Command('info', []))).resolves.toBe('OK')
+      expect(originalSend).toHaveBeenCalledTimes(2)
     })
 
     it('does NOT open when a command times out while status is "ready" (and does not poison a later brief blip)', async () => {
@@ -340,7 +547,8 @@ describe('Redis command bound and breaker (Spec 0061, AC-2, AC-8)', () => {
       try {
         expect(client).toBeInstanceOf(Redis)
         expect(client.options.commandTimeout).toBe(REDIS_REQUEST_WAIT_MS)
-        expect(client.options.socketTimeout).toBe(REDIS_REQUEST_WAIT_MS)
+        expect(client.options.socketTimeout).toBe(REDIS_SOCKET_SILENCE_MS)
+        expect(client.options.socketTimeout).toBeLessThan(REDIS_REQUEST_WAIT_MS)
         // boundRedisCommands wraps client.sendCommand as an own property on the instance.
         expect(Object.prototype.hasOwnProperty.call(client, 'sendCommand')).toBe(true)
         expect(connectSpy).toHaveBeenCalled()

@@ -1,6 +1,7 @@
 import { Queue, Job } from 'bullmq'
 import { Redis } from 'ioredis'
 import { REDIS_REQUEST_WAIT_MS } from '../../constants'
+import { REDIS_SOCKET_SILENCE_MS } from '../../services/redis/redis-command-bound'
 import { BullMQService, JOB_RETRY_OPTIONS, PENDING_JOB_LISTS } from './bullMQ.service'
 
 describe('BullMQService (Row 141, Spec 0003 R3, Spec 0005 AC-7)', () => {
@@ -380,7 +381,8 @@ describe('BullMQService (Row 141, Spec 0003 R3, Spec 0005 AC-7)', () => {
           await Promise.resolve()
 
           expect(redisClient.options.commandTimeout).toBe(REDIS_REQUEST_WAIT_MS)
-          expect(redisClient.options.socketTimeout).toBe(REDIS_REQUEST_WAIT_MS)
+          expect(redisClient.options.socketTimeout).toBe(REDIS_SOCKET_SILENCE_MS)
+          expect(redisClient.options.socketTimeout).toBeLessThan(REDIS_REQUEST_WAIT_MS)
           // boundRedisCommands wraps sendCommand on the client instance itself.
           expect(Object.prototype.hasOwnProperty.call(redisClient, 'sendCommand')).toBe(true)
         } finally {
