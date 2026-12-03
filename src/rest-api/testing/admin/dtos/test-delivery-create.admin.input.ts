@@ -5,6 +5,7 @@ import { Type } from 'class-transformer'
 import { DeliveryAddressInput } from 'src/rest-api/delivery/partner/queries/delivery-address-input'
 import { DeliveryVerificationInput } from 'src/rest-api/delivery/partner/queries/delivery-verification.input'
 import { RefuseIfNotSentAsNumber } from 'src/decorators/refuseIfNotSentAsNumber.decorator'
+import { RefuseIfNotSentAsString } from 'src/decorators/refuseIfNotSentAsString.decorator'
 import { ORDER_TOTAL_CENTS_CEILING } from 'src/domains/delivery/partner-edit'
 
 export class TestDeliveryCreateAdminInput {
@@ -100,6 +101,8 @@ export class TestDeliveryCreateAdminInput {
     required: true,
     type: String,
   })
+  // Row 199: only JSON text; the global pipe would turn the number 5 into the text "5" before @IsString() looks.
+  @RefuseIfNotSentAsString()
   @IsString()
   pickupNotes: string
 
@@ -150,6 +153,8 @@ export class TestDeliveryCreateAdminInput {
     required: true,
     type: String,
   })
+  // Row 199: only JSON text; the global pipe would turn the number 5 into the text "5" before @IsString() looks.
+  @RefuseIfNotSentAsString()
   @IsString()
   orderReference: string
 

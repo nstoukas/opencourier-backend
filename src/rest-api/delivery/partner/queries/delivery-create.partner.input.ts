@@ -14,6 +14,7 @@ import {
   ValidateNested,
 } from 'class-validator'
 import { RefuseIfNotSentAsNumber } from 'src/decorators/refuseIfNotSentAsNumber.decorator'
+import { RefuseIfNotSentAsString } from 'src/decorators/refuseIfNotSentAsString.decorator'
 import { ORDER_TOTAL_CENTS_CEILING, TIP_CENTS_CEILING } from 'src/domains/delivery/partner-edit'
 import { DeliveryAddressInput } from './delivery-address-input'
 import { DeliveryCreationDetails } from 'src/shared-types/index'
@@ -97,6 +98,8 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     required: true,
     type: String,
   })
+  // Row 199: only JSON text; the global pipe would turn the number 5 into the text "5" before @IsString() looks.
+  @RefuseIfNotSentAsString()
   @IsString()
   pickupNotes: string
 
@@ -134,6 +137,8 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     required: true,
     type: String,
   })
+  // Row 199: only JSON text; the global pipe would turn the number 5 into the text "5" before @IsString() looks.
+  @RefuseIfNotSentAsString()
   @IsString()
   dropoffNotes: string
 
@@ -187,6 +192,8 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
     required: true,
     type: String,
   })
+  // Row 199: only JSON text; the global pipe would turn the number 5 into the text "5" before @IsString() looks.
+  @RefuseIfNotSentAsString()
   @IsString()
   orderReference: string
 
