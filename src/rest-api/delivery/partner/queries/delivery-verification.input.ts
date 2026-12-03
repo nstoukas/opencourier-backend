@@ -2,6 +2,7 @@ import { ApiProperty } from '@nestjs/swagger'
 import { Barcode, DeliveryVerification, Identification, Pincode, SignatureRequirement } from 'src/shared-types/index'
 import { Type } from 'class-transformer'
 import { IsBoolean, IsNumber, IsString, ValidateNested } from 'class-validator'
+import { RefuseIfNotSentAsString } from 'src/decorators/refuseIfNotSentAsString.decorator'
 
 export class DeliverySignatureRequirementInput implements SignatureRequirement {
   @ApiProperty({
@@ -47,6 +48,9 @@ export class DeliveryVerificationBarcodeInput implements Barcode {
     required: true,
     type: String,
   })
+  // Row 202: only JSON text; the global pipe would turn a number into text (a phone's + and leading 0 lost). Left
+  // out passes, and a field that takes null today still does (allowNull).
+  @RefuseIfNotSentAsString()
   @IsString()
   value: string
 
@@ -54,6 +58,7 @@ export class DeliveryVerificationBarcodeInput implements Barcode {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   type: string
 }
@@ -70,6 +75,7 @@ export class DeliveryPincodeInput implements Pincode {
     required: true,
     type: String,
   })
+  @RefuseIfNotSentAsString()
   @IsString()
   value: string
 }

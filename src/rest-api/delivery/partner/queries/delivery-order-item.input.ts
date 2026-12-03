@@ -32,6 +32,9 @@ export class DeliveryOrderItemInput implements OrderItem {
     required: true,
     type: String,
   })
+  // Row 202: only JSON text; the global pipe would turn a number into text (a phone's + and leading 0 lost). Left
+  // out passes, and a field that takes null today still does (allowNull).
+  @RefuseIfNotSentAsString()
   @IsString()
   name: string
 
@@ -46,6 +49,7 @@ export class DeliveryOrderItemInput implements OrderItem {
     required: false,
     type: String,
   })
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
   @IsOptional()
   size?: string
