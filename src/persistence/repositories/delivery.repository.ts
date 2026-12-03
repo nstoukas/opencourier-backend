@@ -568,6 +568,42 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     return rows.map((row) => row.id)
   }
 
+  // Spec 0061 (AC-5): open offers whose deadline passed before `before`, the oldest deadline first, `take` at
+  // most. Only an offer with a deadline: a hand offer, or one made with expiry off, has none and is never here.
+  // `offeredAt` exactly as stored, because the expiry handler compares it for equality.
+  async findLateOffers(
+    before: Date,
+    take: number
+  ): Promise<Array<{ id: string; matchedCourierId: string; offeredAt: Date }>> {
+    const rows = await this.prisma.delivery.findMany({
+      where: {
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        matchedCourierId: { not: null },
+        courierId: null,
+        offeredAt: { not: null },
+        offerExpiresAt: { lt: before },
+      },
+      select: { id: true, matchedCourierId: true, offeredAt: true },
+      orderBy: [{ offerExpiresAt: 'asc' }, { id: 'asc' }],
+      take,
+    })
+    // The `where` already excludes nulls; this tells TypeScript so.
+    return rows.flatMap((row) =>
+      row.matchedCourierId && row.offeredAt
+        ? [{ id: row.id, matchedCourierId: row.matchedCourierId, offeredAt: row.offeredAt }]
+        : []
+    )
+  }
+
+  // Spec 0061 (AC-4): every order waiting for a rider (no offer out, nobody holds it), with when it was created.
+  async findWaitingForCourier(): Promise<Array<{ id: string; createdAt: Date }>> {
+    return this.prisma.delivery.findMany({
+      where: { status: EnumDeliveryStatus.ASSIGNING_COURIER, matchedCourierId: null, courierId: null },
+      select: { id: true, createdAt: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    })
+  }
+
   // Spec 0046 (AC-4): the same question as the claim's, without the lock, for an admin path to answer
   // 409 before it writes anything (reassign, the hand offer's early check).
   async holdsSiblingLeg(courierId: string, deliveryId: string): Promise<boolean> {

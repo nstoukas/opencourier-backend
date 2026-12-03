@@ -158,7 +158,8 @@ interface NoCourierRetryJobPayload {
 
 // Job ids use '-', never ':' (BullMQ refuses ':' in custom ids).
 const offerExpiryJobId = (deliveryId: string, offeredAt: Date) => `offer-expiry-${deliveryId}-${offeredAt.getTime()}`
-const noCourierRetryJobIdPrefix = (deliveryId: string) => `no-courier-retry-${deliveryId}-`
+// Exported for the waiting order sweep (spec 0061), which looks for these ids in the queue.
+export const noCourierRetryJobIdPrefix = (deliveryId: string) => `no-courier-retry-${deliveryId}-`
 
 // The only events that start a round of matching. OFFERED and NO_COURIER_AVAILABLE are recorded
 // by this service itself inside the ASSIGNING_COURIER case, so recording them never matches again.
