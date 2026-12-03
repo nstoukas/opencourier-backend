@@ -280,6 +280,12 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   never an ADMIN login; the reset switches the API key off (`setPasswordAndRemoveApiKey`) and issues no session.
   When it switches a key off it notes the time in `User.apiKeyRemovedByResetAt`, shown on the admin restaurant page; every admin
   write that stores or removes a key clears it (row 162).
+- Redis may be down (spec 0061): every command on the cache client and on the queue's producer connection gives up after
+  `REDIS_REQUEST_WAIT_MS` (2 s) behind a breaker (`boundRedisCommands`), so a caller of the cache or of `BullMQService` gets
+  "Command timed out" and must treat it like any Redis failure (log and go on, or refuse for a guard), never wait. A new
+  ioredis client gets `boundRedisCommands` too; the BullMQ worker does not (its blocking reads wait on purpose). A timer
+  lost while Redis was down is caught by the minute `waiting-order-sweep` (late offers ended, waiting orders with no retry
+  job offered again), so a new kind of timer that matching depends on needs a branch there.
 - The `OFFER_ENDED` push is built from `OFFER_ENDED_PUSH_KEYS` (`offer-card-payload.ts`, row 190), which the courier app copies and
   its parity test compares: a new key goes in the list and the app's copy, in the same row.
 - `OfferEndedMessage` carries `offeredAt` (null when unknown), and a rider's accept or decline sends `OFFER_ENDED` with `ANSWERED` to all

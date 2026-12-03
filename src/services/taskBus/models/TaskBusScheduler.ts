@@ -22,6 +22,8 @@ export type TaskName =
   | 'address-note-retention'
   // Spec 0049: every minute, records Offline changes during a booked shift whose break limit has passed.
   | 'shift-offline-sweep'
+  // Spec 0061: every minute, ends late offers and offers again waiting orders whose timer was lost.
+  | 'waiting-order-sweep'
 
 export abstract class TaskBusScheduler {
   abstract scheduleTask<T>(taskName: TaskName, scheduleAt: Date, payload: T): Promise<void>
