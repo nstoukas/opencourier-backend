@@ -272,10 +272,11 @@ export class RemovalRequestService {
         (request as { labelEl?: string | null }).labelEl ?? null
       )
     } catch (error) {
-      // Spec 0062 (AC-5): the write threw. Its REMOVAL_APPROVED row commits with it, so the row says whether it landed:
-      // not there, the request opens again and the admin can approve again; there, it stays approved and the minute
-      // sweep settles its pay (sweepApprovedUnsettled), as after a crash.
-      await this.undoClaimUnlessOnTrail(request)
+      // Spec 0062 (AC-5): the write threw. Rider still holding the order: it did not land, so the request opens again
+      // and the admin can approve again. Otherwise it stays approved, and the minute sweep (sweepApprovedUnsettled)
+      // settles its pay if REMOVAL_APPROVED is on the trail, or undoes it after two minutes if not. Never closed here,
+      // so a removal that landed never loses its pay (agy's review of row 201).
+      await this.reopenClaimIfRiderStillHolds(request)
       throw error
     }
     if (!event) {
@@ -434,17 +435,25 @@ export class RemovalRequestService {
     })
   }
 
-  // Spec 0062 (AC-5): after a removal's write threw. Never throws: a failed read leaves the request approved, and the
-  // minute sweep decides it (settled if its record is on the trail, undone after two minutes if not).
-  private async undoClaimUnlessOnTrail(request: DeliveryRemovalRequest): Promise<void> {
+  // Spec 0062 (AC-5): after a removal's write threw. Reopens the request only while its rider still holds the order;
+  // anything else (the rider off, a read or write that fails, another request open for the order) leaves it approved
+  // for the minute sweep. Never throws.
+  private async reopenClaimIfRiderStillHolds(request: DeliveryRemovalRequest): Promise<void> {
     try {
-      const onTrail =
-        request.decidedAt !== null &&
-        (await this.deliveryEventRepository.hasSuccessfulRemovalApprovedSince(request.deliveryId, request.decidedAt))
-      if (!onTrail) await this.undoClaim(request)
+      const delivery = await this.deliveryRepository.findById(request.deliveryId)
+      if (!this.riderHolds(delivery, request.courierId)) return
+      await this.removalRequestRepository.updateIfApproved(request.id, {
+        status: EnumRemovalRequestStatus.OPEN,
+        openFor: request.deliveryId,
+        decidedAt: null,
+        decidedByUserId: null,
+        payAmount: null,
+        payPolicy: null,
+        afterPickup: false,
+      })
     } catch (error) {
       this.logger.error(
-        `Could not tell whether the removal of delivery ${request.deliveryId} landed; the minute sweep will: ${errorSummaryForLog(
+        `Could not reopen the removal request of delivery ${request.deliveryId} after its write failed; the minute sweep will decide it: ${errorSummaryForLog(
           error
         )}`
       )

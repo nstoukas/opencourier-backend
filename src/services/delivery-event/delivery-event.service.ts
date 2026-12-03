@@ -1288,7 +1288,8 @@ export class DeliveryEventService {
     }
 
     // Offers the delivery to the next rider, like a decline (what processDeliveryEvent ran after saving it, before spec
-    // 0062).
+    // 0062), unless something else (a cancel) moved it on meanwhile.
+    if (!(await this.isStillLookingForRider(deliveryId))) return
     try {
       await this.offerOrWait(deliveryId)
     } catch (error) {
@@ -1301,6 +1302,23 @@ export class DeliveryEventService {
     // If that left the delivery waiting with nobody offered (matching failed, or nobody is free),
     // make sure a backstop retry is pending, so it is matched again later.
     await this.ensureBackstopIfStillWaiting(deliveryId)
+  }
+
+  // Review of row 201: processDeliveryEvent only matched a delivery still looking for a rider. Between an offer's end
+  // and its follow up a cancel (or anything else) can move it on; matching it then would record NO_COURIER_AVAILABLE
+  // and arm a retry on a cancelled order, and tell its restaurant it is looking for a rider again. A failed read
+  // answers yes: matching reads the delivery itself and fails on its own.
+  private async isStillLookingForRider(deliveryId: string): Promise<boolean> {
+    try {
+      const delivery = await this.deliveryRepository.findById(deliveryId)
+      if (delivery && delivery.status !== EnumDeliveryStatus.ASSIGNING_COURIER) {
+        this.logger.log(`Delivery ${deliveryId} moved on to ${delivery.status} before its offer's follow up; not matched`)
+        return false
+      }
+    } catch (error) {
+      this.logger.error(`Could not read delivery ${deliveryId} before matching it again: ${errorSummaryForLog(error)}`)
+    }
+    return true
   }
 
   // Spec 0048 (cross check 9): the two deliveries of a stack the rider declined or missed are not stacked
@@ -1522,13 +1540,17 @@ export class DeliveryEventService {
     for (const { member, rejected } of ended) {
       await this.followUpDecline(rejected, member.partnerId)
     }
-    if (!ended.some(({ member }) => member.id === delivery.id)) {
+    const tappedEnded = ended.some(({ member }) => member.id === delivery.id)
+    // Review of row 201: every failure is logged before anything is thrown, except the tapped delivery's own, which
+    // goes on to the rider.
+    for (const [id, error] of failedWrites) {
+      if (!tappedEnded && id === delivery.id) continue
+      this.logger.error(`The stack decline could not end delivery ${id}; its own expiry ends it: ${errorSummaryForLog(error)}`)
+    }
+    if (!tappedEnded) {
       // The tapped delivery did not end: its own write's error if it threw, else the offer had ended.
       if (failedWrites.has(delivery.id)) throw failedWrites.get(delivery.id)
       throw new OfferHasEndedException()
-    }
-    for (const [id, error] of failedWrites) {
-      this.logger.error(`The stack decline could not end delivery ${id}; its own expiry ends it: ${errorSummaryForLog(error)}`)
     }
   }
 
@@ -1536,6 +1558,7 @@ export class DeliveryEventService {
   // saving it: the restaurant told (the status stays ASSIGNING_COURIER), then matching. Never throws: the decline is
   // done, and no failed row is written for it. `partnerId` comes from the delivery the decline read before its write.
   async followUpDecline(rejected: DeliveryRejectedEvent, partnerId: string | null): Promise<void> {
+    if (!(await this.isStillLookingForRider(rejected.deliveryId))) return
     if (partnerId) {
       try {
         await this.notifyPartner(
@@ -4024,8 +4047,8 @@ export class DeliveryEventService {
     }
   }
 
-  // Spec 0062 (AC-1): an act's conditional write and its event row in one database transaction, so a change that takes a
-  // rider off never lands without its record (binding value 1), and the record never without the change. The row is
+  // Spec 0062 (AC-1): for an act that ends with one conditional write (a decline, an offer's end, a hand back and the
+  // like): the write and its event row in one database transaction, so a change that takes a rider off never lands without its record (binding value 1), and the record never without the change. The row is
   // written only when the write matched: a lost race writes nothing here (a failed row, where the act has one, is saved
   // apart, as before). The row's after save work runs once the transaction has committed. Whatever the transaction throws
   // goes on to the act, whose catch keeps or takes back its skip list entry (row 196). Returns whether the write matched.

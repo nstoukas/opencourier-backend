@@ -88,7 +88,9 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
         deliveryId,
         type: EnumDeliveryEventType.REMOVAL_APPROVED,
         transitionSuccessful: true,
-        createdAt: { gte: since },
+        // agy's review of row 201: `since` is the app's clock and `createdAt` the database's, so a few ms of drift could
+        // hide the row; its `occurredAt` (when the removal ended) comes from the app's clock, after `since`.
+        OR: [{ createdAt: { gte: since } }, { occurredAt: { gte: since } }],
       },
       select: { id: true },
     })
