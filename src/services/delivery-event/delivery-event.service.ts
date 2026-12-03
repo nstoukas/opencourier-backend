@@ -236,6 +236,16 @@ export type EventOutcome = {
   text?: EventText
 }
 
+// Spec 0062: how an act that ends an offer (a decline, an expiry, a withdraw) records its row: a success, and the status
+// stays ASSIGNING_COURIER, as the state machine says for these events.
+export function offerEndedOutcome(type: EnumDeliveryEventType): EventOutcome {
+  return {
+    transitionSuccessful: true,
+    oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+    newStatus: STATE_MACHINE[EnumDeliveryStatus.ASSIGNING_COURIER].on[type] ?? EnumDeliveryStatus.ASSIGNING_COURIER,
+  }
+}
+
 // What the timing check of one offer came to (spec 0031): how long to hold it, and the words the
 // OFFERED event adds. `note` is empty when the offer is not a timed one.
 // `note`: what the OFFERED record says about the timing, as parts of its message (spec 0054).
@@ -1064,8 +1074,17 @@ export class DeliveryEventService {
     const ended: string[] = []
     let failedWrite: { error: unknown } | null = null
     for (const id of ids) {
+      // Spec 0062: each delivery's OFFER_EXPIRED is saved with its own write, in one transaction.
+      const expiredEvent: DeliveryOfferExpiredEvent = {
+        deliveryId: id,
+        type: EnumDeliveryEventType.OFFER_EXPIRED,
+        actor: EnumEventActor.SYSTEM,
+        source: EnumDeliveryEventSource.OPENCOURIER,
+        courierId,
+        ...(isStack ? stackVariantOf(text) : text),
+      }
       try {
-        if (await this.endOneOffer(id, courierId, reason, stillThisOffer)) ended.push(id)
+        if (await this.endOneOffer(id, courierId, reason, stillThisOffer, expiredEvent)) ended.push(id)
       } catch (error) {
         failedWrite ??= { error }
       }
@@ -1081,7 +1100,7 @@ export class DeliveryEventService {
     if (isStack && reason === 'EXPIRED') await this.blockStackPair(ids)
 
     for (const id of ended) {
-      await this.followUpEndedOffer(id, courierId, args.offeredAt, reason, isStack ? stackVariantOf(text) : text)
+      await this.followUpEndedOffer(id, courierId, args.offeredAt, reason)
     }
     if (failedWrite) {
       this.logger.error(
@@ -1126,7 +1145,19 @@ export class DeliveryEventService {
       offeredAt,
       courierId: null,
     }
-    if (!(await this.endOneOffer(deliveryId, courierId, 'WITHDRAWN', stillThisOffer))) {
+    // AC-1: saved as a success with the write itself (spec 0062: one transaction), never through processDeliveryEvent, so a
+    // matcher offering the order to someone else in between can never turn the admin's act into a failed row.
+    const withdrawnEvent: DeliveryOfferWithdrawnEvent = {
+      deliveryId,
+      type: EnumDeliveryEventType.OFFER_WITHDRAWN,
+      actor: EnumEventActor.ADMIN,
+      source: EnumDeliveryEventSource.OPENCOURIER,
+      courierId,
+      ...(note
+        ? eventText('OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON', { admin, courierId, note })
+        : eventText('OFFER_WITHDRAWN_BY_ADMIN', { admin, courierId })),
+    }
+    if (!(await this.endOneOffer(deliveryId, courierId, 'WITHDRAWN', stillThisOffer, withdrawnEvent))) {
       throw new ConflictException(OFFER_NOT_OPEN_SENTENCE)
     }
 
@@ -1146,28 +1177,6 @@ export class DeliveryEventService {
     } catch (error) {
       const why = errorSummaryForLog(error)
       this.logger.error(`Could not tell courier ${courierId} that the offer of ${deliveryId} was withdrawn: ${why}`)
-    }
-
-    // AC-1: saved directly as a success (never through processDeliveryEvent), so a matcher offering the order to
-    // someone else in between can never turn the admin's act into a failed row.
-    const withdrawnEvent: DeliveryOfferWithdrawnEvent = {
-      deliveryId,
-      type: EnumDeliveryEventType.OFFER_WITHDRAWN,
-      actor: EnumEventActor.ADMIN,
-      source: EnumDeliveryEventSource.OPENCOURIER,
-      courierId,
-      ...(note
-        ? eventText('OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON', { admin, courierId, note })
-        : eventText('OFFER_WITHDRAWN_BY_ADMIN', { admin, courierId })),
-    }
-    try {
-      await this.saveDeliveryEvent(withdrawnEvent, {
-        transitionSuccessful: true,
-        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
-        newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
-      })
-    } catch (error) {
-      this.logger.error(`Recording OFFER_WITHDRAWN for delivery ${deliveryId} failed: ${errorSummaryForLog(error)}`)
     }
 
     // AC-3: matching again at once (a delivery a matcher already offered meanwhile is not matched twice), then the
@@ -1203,7 +1212,9 @@ export class DeliveryEventService {
     deliveryId: string,
     courierId: string,
     reason: OfferEndedReason,
-    stillThisOffer: Prisma.DeliveryWhereInput
+    stillThisOffer: Prisma.DeliveryWhereInput,
+    // Spec 0062: the act's record (OFFER_EXPIRED, or OFFER_WITHDRAWN for an admin's withdraw), saved with the write.
+    event: DeliveryOfferExpiredEvent | DeliveryOfferWithdrawnEvent
   ): Promise<boolean> {
     // Skipped for this delivery like a decline (the same list, for the co-op's offerSkipMinutes). Added BEFORE the offer is
     // cleared, so a matcher running in between (a rider coming Online, a retry) cannot offer the
@@ -1223,16 +1234,24 @@ export class DeliveryEventService {
       }
     }
 
+    // Spec 0062: the clear and the act's record commit together, or neither does. The status stays ASSIGNING_COURIER
+    // (STATE_MACHINE: an ended offer keeps looking for a rider).
     let ended: boolean
     try {
-      ended = await this.deliveryRepository.updateIfMatches(deliveryId, stillThisOffer, {
-        matchedCourierId: null,
-        offeredAt: null,
-        offerExpiresAt: null,
-        // Spec 0048: an ended offer is no longer part of a stack.
-        offerGroupId: null,
-        stopSequence: Prisma.DbNull,
-      })
+      ended = await this.writeWithEvent(
+        deliveryId,
+        stillThisOffer,
+        {
+          matchedCourierId: null,
+          offeredAt: null,
+          offerExpiresAt: null,
+          // Spec 0048: an ended offer is no longer part of a stack.
+          offerGroupId: null,
+          stopSequence: Prisma.DbNull,
+        },
+        event,
+        offerEndedOutcome(event.type)
+      )
     } catch (error) {
       // Row 196: taken back only if the write did not land; the error goes on either way.
       if (claim) await this.undoSkipListEntryAfterThrownWrite(deliveryId, claim, 'offer end')
@@ -1247,16 +1266,14 @@ export class DeliveryEventService {
     return ended
   }
 
-  // The follow up half, once the offer is gone. Every step is guarded on its own, so a failure in one
-  // (the rider lookup, the socket, the event pipeline) cannot leave the delivery with no OFFER_EXPIRED
-  // row and nobody looking for a rider. The expiry job's retry (row 141) could not help: by then the offer is
-  // gone, so the retry finds nothing to end and never reaches this.
+  // The follow up half, once the offer is gone and its OFFER_EXPIRED saved with it (spec 0062). Every step is guarded on
+  // its own, so a failure in one (the rider lookup, the socket, matching) cannot leave the delivery with nobody looking for
+  // a rider. OFFER_EXPIRED is never sent to restaurants, so there is no restaurant notice. Never throws.
   private async followUpEndedOffer(
     deliveryId: string,
     courierId: string,
     offeredAt: Date | null,
-    reason: OfferEndedReason,
-    text: EventText
+    reason: OfferEndedReason
   ): Promise<void> {
     // Tell the rider first, so their screen drops the offer before matching takes its time.
     try {
@@ -1270,20 +1287,13 @@ export class DeliveryEventService {
       )
     }
 
-    const expiredEvent: DeliveryOfferExpiredEvent = {
-      deliveryId,
-      type: EnumDeliveryEventType.OFFER_EXPIRED,
-      actor: EnumEventActor.SYSTEM,
-      source: EnumDeliveryEventSource.OPENCOURIER,
-      courierId,
-      ...text,
-    }
-    // Saves OFFER_EXPIRED and offers the delivery to the next rider, like a decline.
+    // Offers the delivery to the next rider, like a decline (what processDeliveryEvent ran after saving it, before spec
+    // 0062).
     try {
-      await this.processDeliveryEvent(expiredEvent)
+      await this.offerOrWait(deliveryId)
     } catch (error) {
       this.logger.error(
-        `Recording OFFER_EXPIRED for delivery ${deliveryId} failed: ${errorSummaryForLog(error)}`,
+        `Matching after the offer of delivery ${deliveryId} ended failed: ${errorSummaryForLog(error)}`,
         describeErrorForLog(error).stack
       )
     }
@@ -1343,9 +1353,11 @@ export class DeliveryEventService {
       this.logger.error(`Could not read delivery ${deliveryId} after its write failed: ${errorSummaryForLog(error)}`)
     }
     if (!riderOn) {
-      // Error, not warn: the act's write landed but threw, so its event and follow up were not written.
+      // Error, not warn: the act's write may have landed but threw, so its follow up (matching, notices) did not run.
+      // Spec 0062 (AC-9): its event commits with the write, so if it landed its record is on the trail, and the minute
+      // sweeps offer the order again and settle any wait pay.
       this.logger.error(
-        `The ${act} write on delivery ${deliveryId} threw but courier ${courierId} is off the delivery: it may have landed with no event (or another act took them off); they stay on its skip list`
+        `The ${act} write on delivery ${deliveryId} threw but courier ${courierId} is off the delivery: it may have landed (its record is then on the trail and the sweeps finish its matching and any wait pay), or another act took them off; they stay on its skip list`
       )
       return
     }
@@ -1453,7 +1465,9 @@ export class DeliveryEventService {
     const members = await this.deliveryRepository.findOpenGroupMembers(delivery.offerGroupId, courierId, delivery.offeredAt)
     if (!members.some((member) => member.id === delivery.id)) throw new OfferHasEndedException()
 
-    const ended: DeliveryEntity[] = []
+    const ended: { member: DeliveryEntity; rejected: DeliveryRejectedEvent }[] = []
+    // Spec 0062 (AC-6): a write that throws does not stop the other, as in endOffer; kept by delivery id.
+    const failedWrites = new Map<string, unknown>()
     for (const member of members) {
       // Before the offer is cleared, as for a single decline, so a matcher running in between cannot offer
       // it straight back to this rider. A failed write is logged: the decline must still go through.
@@ -1466,9 +1480,22 @@ export class DeliveryEventService {
           `Could not add courier ${courierId} to the skip list of ${member.id}: ${errorSummaryForLog(error)}`
         )
       }
+      // The stack's other delivery, named in the REJECTED_TOGETHER text.
+      const otherId = members.find((other) => other.id !== member.id)?.id
+      const rejected: DeliveryRejectedEvent = {
+        deliveryId: member.id,
+        type: EnumDeliveryEventType.REJECTED,
+        actor: EnumEventActor.COURIER,
+        courierId,
+        source: EnumDeliveryEventSource.OPENCOURIER,
+        ...(otherId
+          ? eventText('REJECTED_TOGETHER', { courierId, deliveryId: member.id, otherDeliveryId: otherId })
+          : eventText('REJECTED', { courierId, deliveryId: member.id })),
+      }
+      // Spec 0062: this delivery's clear and its REJECTED row commit together, or neither does.
       let declined = false
       try {
-        declined = await this.deliveryRepository.updateIfMatches(
+        declined = await this.writeWithEvent(
           member.id,
           {
             status: EnumDeliveryStatus.ASSIGNING_COURIER,
@@ -1476,33 +1503,61 @@ export class DeliveryEventService {
             offeredAt: delivery.offeredAt,
             courierId: null,
           },
-          { matchedCourierId: null, offeredAt: null, offerExpiresAt: null, offerGroupId: null, stopSequence: Prisma.DbNull }
+          { matchedCourierId: null, offeredAt: null, offerExpiresAt: null, offerGroupId: null, stopSequence: Prisma.DbNull },
+          rejected,
+          offerEndedOutcome(EnumDeliveryEventType.REJECTED)
         )
       } catch (error) {
-        // Row 196: taken back only if the write did not land; the error goes on either way.
+        // Row 196: taken back only if the write did not land.
         if (claim) await this.undoSkipListEntryAfterThrownWrite(member.id, claim, 'stack decline')
-        throw error
+        failedWrites.set(member.id, error)
+        continue
       }
       if (!declined && claim) await this.undoSkipListEntry(member.id, claim)
-      if (declined) ended.push(member)
+      if (declined) ended.push({ member, rejected })
     }
-    if (ended.length > 1) await this.blockStackPair(ended.map((member) => member.id))
+    if (ended.length > 1) await this.blockStackPair(ended.map(({ member }) => member.id))
 
-    for (const member of ended) {
-      const partnerId = members.find((other) => other.id !== member.id)?.id
-      const rejected: DeliveryRejectedEvent = {
-        deliveryId: member.id,
-        type: EnumDeliveryEventType.REJECTED,
-        actor: EnumEventActor.COURIER,
-        courierId,
-        source: EnumDeliveryEventSource.OPENCOURIER,
-        ...(partnerId
-          ? eventText('REJECTED_TOGETHER', { courierId, deliveryId: member.id, otherDeliveryId: partnerId })
-          : eventText('REJECTED', { courierId, deliveryId: member.id })),
-      }
-      await this.processDeliveryEvent(rejected)
+    // Every write first, then each delivery's follow up, the earlier created first (cross check 9).
+    for (const { member, rejected } of ended) {
+      await this.followUpDecline(rejected, member.partnerId)
     }
-    if (!ended.some((member) => member.id === delivery.id)) throw new OfferHasEndedException()
+    if (!ended.some(({ member }) => member.id === delivery.id)) {
+      // The tapped delivery did not end: its own write's error if it threw, else the offer had ended.
+      if (failedWrites.has(delivery.id)) throw failedWrites.get(delivery.id)
+      throw new OfferHasEndedException()
+    }
+    for (const [id, error] of failedWrites) {
+      this.logger.error(`The stack decline could not end delivery ${id}; its own expiry ends it: ${errorSummaryForLog(error)}`)
+    }
+  }
+
+  // Spec 0062 (AC-3): after a decline's write and its REJECTED row committed together, what processDeliveryEvent ran after
+  // saving it: the restaurant told (the status stays ASSIGNING_COURIER), then matching. Never throws: the decline is
+  // done, and no failed row is written for it. `partnerId` comes from the delivery the decline read before its write.
+  async followUpDecline(rejected: DeliveryRejectedEvent, partnerId: string | null): Promise<void> {
+    if (partnerId) {
+      try {
+        await this.notifyPartner(
+          partnerId,
+          EnumDeliveryStatus.ASSIGNING_COURIER,
+          EnumDeliveryStatus.ASSIGNING_COURIER,
+          rejected
+        )
+      } catch (error) {
+        this.logger.error(
+          `Could not tell the restaurant that delivery ${rejected.deliveryId} was declined: ${errorSummaryForLog(error)}`
+        )
+      }
+    }
+    try {
+      await this.offerOrWait(rejected.deliveryId)
+    } catch (error) {
+      this.logger.error(
+        `Matching after the decline of delivery ${rejected.deliveryId} failed: ${errorSummaryForLog(error)}`,
+        describeErrorForLog(error).stack
+      )
+    }
   }
 
   // Spec 0048 (cross check 8): the minute sweep's step. A stack the rider accepted whose second ACCEPTED did

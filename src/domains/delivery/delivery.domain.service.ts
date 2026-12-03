@@ -18,6 +18,7 @@ import type {
   DeliveryBoxOverCapacityConfirmedEvent,
   DeliveryFoodReadyEvent,
   DeliveryReadyDelayedEvent,
+  DeliveryRejectedEvent,
 } from 'src/shared-types/delivery-events'
 import { boxUnitsFor, wouldOverfillBox, RIDER_BOX_UNITS } from './box'
 import { OrderLeg, missingLegNumbers } from './legs'
@@ -71,7 +72,7 @@ import {
   DeliveryCantBeAcceptedException,
   OfferHasEndedException,
 } from 'src/errors'
-import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
+import { DeliveryEventService, offerEndedOutcome } from 'src/services/delivery-event/delivery-event.service'
 import {
   DeliveryCanceledEvent,
   DeliveryConfirmedEvent,
@@ -712,11 +713,21 @@ export class DeliveryDomainService {
       )
     }
 
+    const rejected: DeliveryRejectedEvent = {
+      deliveryId: delivery.id,
+      type: EnumDeliveryEventType.REJECTED,
+      actor: EnumEventActor.COURIER,
+      courierId: courierId,
+      source: EnumDeliveryEventSource.OPENCOURIER,
+      ...eventText('REJECTED', { courierId, deliveryId: delivery.id }),
+    }
+
     // End the offer in one conditional update (all three offer fields are cleared together), so a
-    // decline and the expiry job racing for the same offer cannot both act on it.
+    // decline and the expiry job racing for the same offer cannot both act on it. Spec 0062: the update and the
+    // REJECTED row commit together, in one transaction the event service runs, or neither does.
     let declined: boolean
     try {
-      declined = await this.deliveryRepository.updateIfMatches(
+      declined = await this.deliveryEventService.writeWithEvent(
         deliveryId,
         {
           status: EnumDeliveryStatus.ASSIGNING_COURIER,
@@ -725,7 +736,9 @@ export class DeliveryDomainService {
           courierId: null,
         },
         // Row 81: a declined add on also loses its stop list through the rider's job (null on any other single).
-        { matchedCourierId: null, offeredAt: null, offerExpiresAt: null, stopSequence: Prisma.DbNull }
+        { matchedCourierId: null, offeredAt: null, offerExpiresAt: null, stopSequence: Prisma.DbNull },
+        rejected,
+        offerEndedOutcome(EnumDeliveryEventType.REJECTED)
       )
     } catch (error) {
       // Row 196: taken back only if the write did not land; the error goes on either way.
@@ -737,14 +750,8 @@ export class DeliveryDomainService {
       throw new OfferHasEndedException()
     }
 
-    await this.deliveryEventService.processDeliveryEvent({
-      deliveryId: delivery.id,
-      type: EnumDeliveryEventType.REJECTED,
-      actor: EnumEventActor.COURIER,
-      courierId: courierId,
-      source: EnumDeliveryEventSource.OPENCOURIER,
-      ...eventText('REJECTED', { courierId, deliveryId: delivery.id }),
-    })
+    // The restaurant told and matching run again, as processDeliveryEvent did after saving REJECTED. Never throws.
+    await this.deliveryEventService.followUpDecline(rejected, delivery.partnerId)
 
     return delivery
   }
@@ -971,9 +978,11 @@ export class DeliveryDomainService {
       this.logger.error(`Could not read delivery ${deliveryId} after its write failed: ${errorSummaryForLog(error)}`)
     }
     if (!riderOn) {
-      // Error, not warn: the act's write landed but threw, so its event and follow up were not written.
+      // Error, not warn: the act's write may have landed but threw, so its follow up (matching, notices) did not run.
+      // Spec 0062 (AC-9): its event commits with the write, so if it landed its record is on the trail, and the minute
+      // sweeps offer the order again and settle any wait pay.
       this.logger.error(
-        `The ${act} write on delivery ${deliveryId} threw but courier ${courierId} is off the delivery: it may have landed with no event (or another act took them off); they stay on its skip list`
+        `The ${act} write on delivery ${deliveryId} threw but courier ${courierId} is off the delivery: it may have landed (its record is then on the trail and the sweeps finish its matching and any wait pay), or another act took them off; they stay on its skip list`
       )
       return
     }
