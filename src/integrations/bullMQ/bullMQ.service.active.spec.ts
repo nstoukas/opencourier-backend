@@ -10,6 +10,7 @@ describe('BullMQService (Row 141, Spec 0003 R3, Spec 0005 AC-7)', () => {
     getRepeatableJobs: jest.Mock
     removeRepeatableByKey: jest.Mock
     getJobs: jest.Mock
+    getRanges: jest.Mock
     getAllJobs?: jest.Mock
   }
   let loggerLogSpy: jest.SpyInstance
@@ -20,12 +21,14 @@ describe('BullMQService (Row 141, Spec 0003 R3, Spec 0005 AC-7)', () => {
       getRepeatableJobs: jest.fn().mockResolvedValue([]),
       removeRepeatableByKey: jest.fn().mockResolvedValue(undefined),
       getJobs: jest.fn().mockResolvedValue([]),
+      getRanges: jest.fn().mockResolvedValue([]),
     }
     service = new BullMQService(mockQueue as unknown as Queue)
     loggerLogSpy = jest.spyOn((service as any).logger, 'log').mockImplementation(() => {})
   })
 
   afterEach(() => {
+    jest.useRealTimers()
     jest.restoreAllMocks()
   })
 
@@ -377,6 +380,7 @@ describe('BullMQService (Row 141, Spec 0003 R3, Spec 0005 AC-7)', () => {
           await Promise.resolve()
 
           expect(redisClient.options.commandTimeout).toBe(REDIS_REQUEST_WAIT_MS)
+          expect(redisClient.options.socketTimeout).toBe(REDIS_REQUEST_WAIT_MS)
           // boundRedisCommands wraps sendCommand on the client instance itself.
           expect(Object.prototype.hasOwnProperty.call(redisClient, 'sendCommand')).toBe(true)
         } finally {
@@ -418,38 +422,318 @@ describe('BullMQService (Row 141, Spec 0003 R3, Spec 0005 AC-7)', () => {
     })
 
     describe('findPendingJobIds (AC-4, AC-8)', () => {
-      it('asks queue.getJobs for exactly the four lists: delayed, waiting, active, prioritized', async () => {
-        mockQueue.getJobs.mockResolvedValueOnce([
-          { id: 'no-courier-retry-del-1-1000' },
-          { id: 'offer-expiry-del-2-2000' },
+      it('asks queue.getRanges for exactly the four lists from index 0 to -1', async () => {
+        mockQueue.getRanges.mockResolvedValueOnce([
+          'no-courier-retry-del-1-1000',
+          'offer-expiry-del-2-2000',
         ])
 
         const ids = await service.findPendingJobIds()
 
         expect(PENDING_JOB_LISTS).toEqual(['delayed', 'waiting', 'active', 'prioritized'])
-        expect(mockQueue.getJobs).toHaveBeenCalledTimes(1)
-        expect(mockQueue.getJobs).toHaveBeenCalledWith(['delayed', 'waiting', 'active', 'prioritized'])
+        expect(mockQueue.getRanges).toHaveBeenCalledTimes(1)
+        expect(mockQueue.getRanges).toHaveBeenCalledWith(['delayed', 'waiting', 'active', 'prioritized'], 0, -1)
+        expect(mockQueue.getJobs).not.toHaveBeenCalled()
         expect(ids).toEqual(['no-courier-retry-del-1-1000', 'offer-expiry-del-2-2000'])
       })
 
-      it('skips undefined entries (jobs removed mid-read) and jobs without a string id', async () => {
-        mockQueue.getJobs.mockResolvedValueOnce([
-          undefined,
-          { id: 'no-courier-retry-del-1-1000' },
-          { id: undefined },
-          undefined,
-          { id: 'no-courier-retry-del-2-2000' },
+      it('deduplicates an id returned in more than one list', async () => {
+        mockQueue.getRanges.mockResolvedValueOnce([
+          'no-courier-retry-del-1-1000',
+          'offer-expiry-del-2-2000',
+          'no-courier-retry-del-1-1000',
         ])
 
         const ids = await service.findPendingJobIds()
 
-        expect(ids).toEqual(['no-courier-retry-del-1-1000', 'no-courier-retry-del-2-2000'])
+        expect(ids).toEqual(['no-courier-retry-del-1-1000', 'offer-expiry-del-2-2000'])
       })
 
       it('propagates errors when the queue cannot be read so callers treat every job as possibly pending', async () => {
-        mockQueue.getJobs.mockRejectedValueOnce(new Error('Command timed out'))
+        mockQueue.getRanges.mockRejectedValueOnce(new Error('Command timed out'))
 
         await expect(service.findPendingJobIds()).rejects.toThrow('Command timed out')
+      })
+    })
+
+    describe('before-ready bound and fail-fast breaker (withinBound, AC-1, AC-2, AC-8)', () => {
+      // Flushes pending Promise microtasks so async steps between fake timer ticks can run.
+      async function flushMicrotasks(turns = 10): Promise<void> {
+        for (let i = 0; i < turns; i++) {
+          await Promise.resolve()
+        }
+      }
+
+      // Creates a Promise together with resolve/reject handles so tests can settle it on demand.
+      function createDeferred<T>() {
+        let resolve!: (value: T) => void
+        let reject!: (reason?: unknown) => void
+        const promise = new Promise<T>((res, rej) => {
+          resolve = res
+          reject = rej
+        })
+        return { promise, resolve, reject }
+      }
+
+      it.each([
+        ['addJob', (svc: BullMQService) => svc.addJob('offer-expiry', { deliveryId: 'del-1' })],
+        ['removeDelayedJobs', (svc: BullMQService) => svc.removeDelayedJobs(() => true)],
+        ['findPendingJobIds', (svc: BullMQService) => svc.findPendingJobIds()],
+      ] as const)(
+        '%s rejects with "Command timed out" right at 2000 ms (and not before) when queue.client never resolves',
+        async (_methodName, invoke) => {
+          jest.useFakeTimers()
+          const hangingQueue = {
+            ...mockQueue,
+            client: new Promise<Redis>(() => {}),
+            add: jest.fn(() => new Promise(() => {})),
+            getJobs: jest.fn(() => new Promise(() => {})),
+            getRanges: jest.fn(() => new Promise(() => {})),
+          }
+          const boundService = new BullMQService(hangingQueue as unknown as Queue)
+          boundService.onModuleInit()
+
+          let outcome: 'pending' | 'resolved' | 'rejected' = 'pending'
+          let rejectedError: unknown
+          const pending = invoke(boundService).then(
+            () => {
+              outcome = 'resolved'
+            },
+            (err) => {
+              outcome = 'rejected'
+              rejectedError = err
+            }
+          )
+
+          // One millisecond before the bound: still waiting.
+          jest.advanceTimersByTime(REDIS_REQUEST_WAIT_MS - 1)
+          await flushMicrotasks()
+          expect(outcome).toBe('pending')
+
+          // At 2000 ms: withinBound fires and rejects with 'Command timed out'.
+          jest.advanceTimersByTime(1)
+          await flushMicrotasks()
+          expect(outcome).toBe('rejected')
+          await pending
+          expect(rejectedError).toBeInstanceOf(Error)
+          expect((rejectedError as Error).message).toBe('Command timed out')
+        }
+      )
+
+      it('does not produce an unhandled rejection when an abandoned call rejects after timing out', async () => {
+        jest.useFakeTimers()
+        const deferredAdd = createDeferred<unknown>()
+        const hangingQueue = {
+          ...mockQueue,
+          client: new Promise<Redis>(() => {}),
+          add: jest.fn(() => deferredAdd.promise),
+        }
+        const boundService = new BullMQService(hangingQueue as unknown as Queue)
+        boundService.onModuleInit()
+
+        const unhandled: unknown[] = []
+        const onUnhandled = (reason: unknown) => {
+          unhandled.push(reason)
+        }
+        process.on('unhandledRejection', onUnhandled)
+        try {
+          const pending = boundService.addJob('offer-expiry', { deliveryId: 'del-1' }).catch((err: unknown) => err)
+
+          jest.advanceTimersByTime(REDIS_REQUEST_WAIT_MS)
+          await flushMicrotasks()
+          const err = await pending
+          expect(err).toBeInstanceOf(Error)
+          expect((err as Error).message).toBe('Command timed out')
+
+          // The underlying BullMQ promise rejects later after withinBound already gave up.
+          deferredAdd.reject(new Error('Late Redis disconnect'))
+          await flushMicrotasks()
+
+          // Switch to real timers and yield a macrotask so Node's unhandledRejection check runs.
+          jest.useRealTimers()
+          await new Promise((resolve) => setImmediate(resolve))
+          expect(unhandled).toEqual([])
+        } finally {
+          process.off('unhandledRejection', onUnhandled)
+        }
+      })
+
+      it('resolves normally and clears its timer when a call settles before REDIS_REQUEST_WAIT_MS', async () => {
+        jest.useFakeTimers()
+        const deferredRanges = createDeferred<string[]>()
+        const deferredAdd = createDeferred<unknown>()
+        const queueBeforeReady = {
+          ...mockQueue,
+          client: new Promise<Redis>(() => {}),
+          getRanges: jest.fn(() => deferredRanges.promise),
+          add: jest.fn(() => deferredAdd.promise),
+        }
+        const boundService = new BullMQService(queueBeforeReady as unknown as Queue)
+        boundService.onModuleInit()
+
+        const idsPromise = boundService.findPendingJobIds()
+        // One timeout timer is armed while the call is in flight.
+        expect(jest.getTimerCount()).toBe(1)
+
+        jest.advanceTimersByTime(500)
+        deferredRanges.resolve(['no-courier-retry-del-1-1000'])
+        await expect(idsPromise).resolves.toEqual(['no-courier-retry-del-1-1000'])
+        expect(jest.getTimerCount()).toBe(0)
+
+        // A call that rejects before the bound also clears its timer and propagates its own error.
+        const addPromise = boundService.addJob('offer-expiry', { deliveryId: 'del-2' })
+        expect(jest.getTimerCount()).toBe(1)
+        deferredAdd.reject(new Error('Invalid job payload'))
+        await expect(addPromise).rejects.toThrow('Invalid job payload')
+        expect(jest.getTimerCount()).toBe(0)
+      })
+
+      it('fails all three methods immediately without calling the queue once one call timed out before ready, then resumes after queue.client bounds the client', async () => {
+        jest.useFakeTimers()
+        const clientDeferred = createDeferred<Redis>()
+        const redisClient = new Redis({ lazyConnect: true, retryStrategy: () => null })
+        try {
+          const mockAdd = jest.fn(() => new Promise(() => {}))
+          const mockGetJobs = jest.fn(() => new Promise(() => {}))
+          const mockGetRanges = jest.fn(() => new Promise(() => {}))
+          const queue = {
+            ...mockQueue,
+            client: clientDeferred.promise,
+            add: mockAdd,
+            getJobs: mockGetJobs,
+            getRanges: mockGetRanges,
+          }
+          const boundService = new BullMQService(queue as unknown as Queue)
+          boundService.onModuleInit()
+
+          // First call hangs and times out at 2000 ms, tripping gaveUpBeforeReady.
+          let firstOutcome: 'pending' | 'resolved' | 'rejected' = 'pending'
+          let firstErr: unknown
+          const first = boundService.addJob('offer-expiry', { deliveryId: 'del-1' }).then(
+            () => {
+              firstOutcome = 'resolved'
+            },
+            (err: unknown) => {
+              firstOutcome = 'rejected'
+              firstErr = err
+            }
+          )
+          jest.advanceTimersByTime(REDIS_REQUEST_WAIT_MS)
+          await flushMicrotasks()
+          expect(firstOutcome).toBe('rejected')
+          await first
+          expect(firstErr).toBeInstanceOf(Error)
+          expect((firstErr as Error).message).toBe('Command timed out')
+          expect(mockAdd).toHaveBeenCalledTimes(1)
+
+          // Next calls to all three methods reject immediately with 0 ms elapsed and never touch the queue.
+          const secondCalls = [
+            boundService.addJob('no-courier-retry', { deliveryId: 'del-1' }),
+            boundService.removeDelayedJobs(() => true),
+            boundService.findPendingJobIds(),
+          ]
+          const secondOutcomes = ['pending', 'pending', 'pending']
+          const secondErrors: unknown[] = [undefined, undefined, undefined]
+          secondCalls.forEach((p, idx) => {
+            p.then(
+              () => {
+                secondOutcomes[idx] = 'resolved'
+              },
+              (err: unknown) => {
+                secondOutcomes[idx] = 'rejected'
+                secondErrors[idx] = err
+              }
+            )
+          })
+          await flushMicrotasks()
+          expect(secondOutcomes).toEqual(['rejected', 'rejected', 'rejected'])
+          for (const err of secondErrors) {
+            expect(err).toBeInstanceOf(Error)
+            expect((err as Error).message).toBe('Command timed out')
+          }
+
+          expect(mockAdd).toHaveBeenCalledTimes(1)
+          expect(mockGetJobs).not.toHaveBeenCalled()
+          expect(mockGetRanges).not.toHaveBeenCalled()
+          expect(jest.getTimerCount()).toBe(0)
+
+          // Once queue.client resolves with a real ioredis Redis client, onModuleInit bounds it and calls go through again.
+          clientDeferred.resolve(redisClient)
+          await flushMicrotasks()
+
+          mockAdd.mockResolvedValueOnce({ id: 'job-after-ready' })
+          mockGetJobs.mockResolvedValueOnce([])
+          mockGetRanges.mockResolvedValueOnce(['job-after-ready'])
+
+          await expect(boundService.addJob('after-ready', { deliveryId: 'del-2' })).resolves.toBeUndefined()
+          await expect(boundService.removeDelayedJobs(() => true)).resolves.toEqual([])
+          await expect(boundService.findPendingJobIds()).resolves.toEqual(['job-after-ready'])
+
+          expect(mockAdd).toHaveBeenCalledTimes(2)
+          expect(mockGetJobs).toHaveBeenCalledTimes(1)
+          expect(mockGetRanges).toHaveBeenCalledTimes(1)
+        } finally {
+          redisClient.disconnect()
+        }
+      })
+
+      it('passes calls straight through with no extra timer once queue.client has resolved with a real ioredis Redis client', async () => {
+        // Construct Redis before fake timers so ioredis's constructor nextTick does not count as a fake timer.
+        const redisClient = new Redis({ lazyConnect: true, retryStrategy: () => null })
+        jest.useFakeTimers()
+        const clientDeferred = createDeferred<Redis>()
+        try {
+          const deferredAdd = createDeferred<{ id: string }>()
+          const deferredGetJobs = createDeferred<Job[]>()
+          const deferredGetRanges = createDeferred<string[]>()
+
+          const queue = {
+            ...mockQueue,
+            client: clientDeferred.promise,
+            add: jest.fn(() => deferredAdd.promise),
+            getJobs: jest.fn(() => deferredGetJobs.promise),
+            getRanges: jest.fn(() => deferredGetRanges.promise),
+          }
+          const boundService = new BullMQService(queue as unknown as Queue)
+          boundService.onModuleInit()
+
+          // Resolve queue.client so onModuleInit bounds the client and sets queueBounded = true.
+          clientDeferred.resolve(redisClient)
+          await flushMicrotasks()
+
+          // Start all three calls; none should arm a withinBound timer.
+          const outcomes = { add: 'pending', remove: 'pending', find: 'pending' }
+          const addPromise = boundService.addJob('slow-add', {}).then(() => {
+            outcomes.add = 'resolved'
+          })
+          const removePromise = boundService.removeDelayedJobs(() => false).then((res) => {
+            outcomes.remove = 'resolved'
+            return res
+          })
+          const findPromise = boundService.findPendingJobIds().then((res) => {
+            outcomes.find = 'resolved'
+            return res
+          })
+
+          expect(jest.getTimerCount()).toBe(0)
+
+          // Advance past REDIS_REQUEST_WAIT_MS (3000 ms > 2000 ms): none of the calls time out.
+          jest.advanceTimersByTime(REDIS_REQUEST_WAIT_MS + 1000)
+          await flushMicrotasks()
+          expect(outcomes).toEqual({ add: 'pending', remove: 'pending', find: 'pending' })
+
+          // Resolving the underlying calls after 2000 ms still resolves cleanly.
+          deferredAdd.resolve({ id: 'slow-1' })
+          deferredGetJobs.resolve([])
+          deferredGetRanges.resolve(['slow-job-id'])
+
+          await expect(addPromise).resolves.toBeUndefined()
+          await expect(removePromise).resolves.toEqual([])
+          await expect(findPromise).resolves.toEqual(['slow-job-id'])
+          expect(outcomes).toEqual({ add: 'resolved', remove: 'resolved', find: 'resolved' })
+        } finally {
+          redisClient.disconnect()
+        }
       })
     })
   })

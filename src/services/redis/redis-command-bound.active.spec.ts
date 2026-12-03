@@ -9,7 +9,7 @@ import { redisClientFactory } from './redisClientFactory'
 // without opening a network socket.
 class FakeRedisClient extends EventEmitter {
   status: Redis['status']
-  options: { commandTimeout?: number } = {}
+  options: { commandTimeout?: number; socketTimeout?: number } = {}
   sendCommand: jest.Mock
 
   constructor(initialStatus: Redis['status'] = 'ready') {
@@ -62,12 +62,14 @@ describe('Redis command bound and breaker (Spec 0061, AC-2, AC-8)', () => {
   })
 
   describe('boundRedisCommands with a real ioredis client that never answers', () => {
-    it('sets client.options.commandTimeout to REDIS_REQUEST_WAIT_MS (2000)', () => {
+    it('sets client.options.commandTimeout and socketTimeout to REDIS_REQUEST_WAIT_MS (2000)', () => {
       const client = createHangingIoredisClient('reconnecting')
       try {
         boundRedisCommands(client, 'cache')
         expect(client.options.commandTimeout).toBe(2000)
         expect(client.options.commandTimeout).toBe(REDIS_REQUEST_WAIT_MS)
+        expect(client.options.socketTimeout).toBe(2000)
+        expect(client.options.socketTimeout).toBe(REDIS_REQUEST_WAIT_MS)
       } finally {
         client.disconnect()
       }
@@ -338,6 +340,7 @@ describe('Redis command bound and breaker (Spec 0061, AC-2, AC-8)', () => {
       try {
         expect(client).toBeInstanceOf(Redis)
         expect(client.options.commandTimeout).toBe(REDIS_REQUEST_WAIT_MS)
+        expect(client.options.socketTimeout).toBe(REDIS_REQUEST_WAIT_MS)
         // boundRedisCommands wraps client.sendCommand as an own property on the instance.
         expect(Object.prototype.hasOwnProperty.call(client, 'sendCommand')).toBe(true)
         expect(connectSpy).toHaveBeenCalled()

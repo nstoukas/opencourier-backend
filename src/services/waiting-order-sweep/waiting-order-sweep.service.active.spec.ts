@@ -304,11 +304,12 @@ describe('WaitingOrderSweepService (Spec 0061, AC-4, AC-5, AC-7, AC-8)', () => {
     it.each(['delayed', 'waiting', 'active', 'prioritized'] as const)(
       'skips a quiet waiting order when its retry job is in the "%s" queue list (real BullMQService)',
       async (listName) => {
-        // Real BullMQService over a fake Queue that returns the retry job ONLY if `listName` is requested.
+        // Real BullMQService over a fake Queue that returns the retry job id ONLY if `listName` is requested
+        // across the full range (0 to -1).
         const fakeQueue = {
-          getJobs: jest.fn(async (types: string[]) => {
-            if (types.includes(listName)) {
-              return [{ id: `${noCourierRetryJobIdPrefix('del-has-job')}1700000000000` }]
+          getRanges: jest.fn(async (types: string[], start: number, end: number) => {
+            if (types.includes(listName) && start === 0 && end === -1) {
+              return [`${noCourierRetryJobIdPrefix('del-has-job')}1700000000000`]
             }
             return []
           }),
@@ -331,7 +332,7 @@ describe('WaitingOrderSweepService (Spec 0061, AC-4, AC-5, AC-7, AC-8)', () => {
 
         await sweepWithRealQueue.sweep(fixedNow)
 
-        expect(fakeQueue.getJobs).toHaveBeenCalledWith(['delayed', 'waiting', 'active', 'prioritized'])
+        expect(fakeQueue.getRanges).toHaveBeenCalledWith(['delayed', 'waiting', 'active', 'prioritized'], 0, -1)
         expect(mockDeliveryEventService.offerOrWait).toHaveBeenCalledTimes(1)
         expect(mockDeliveryEventService.offerOrWait).toHaveBeenCalledWith('del-no-job')
       }
