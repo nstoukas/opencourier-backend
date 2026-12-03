@@ -1155,4 +1155,38 @@ describe('CourierRepository - busy riders matching (scope row 62)', () => {
       })
     })
   })
+
+  describe('findOnlineForNotice (Row 207)', () => {
+    test('queries ONLINE and LAST_CALL riders with deactivatedAt null, excluding OFFLINE, and selects id and userId only', async () => {
+      const rows = [
+        { id: 'c-online', userId: 'u-online' },
+        { id: 'c-last-call', userId: 'u-last-call' },
+      ]
+      mockPrisma.courier.findMany.mockResolvedValueOnce(rows)
+
+      const result = await repository.findOnlineForNotice()
+
+      expect(result).toEqual(rows)
+      expect(mockPrisma.courier.findMany).toHaveBeenCalledTimes(1)
+      const queryArg = mockPrisma.courier.findMany.mock.calls[0][0]
+
+      // Online here means ONLINE or LAST_CALL — never OFFLINE, never deactivated
+      expect(queryArg.where.status.in).toContain(EnumCourierStatus.ONLINE)
+      expect(queryArg.where.status.in).toContain(EnumCourierStatus.LAST_CALL)
+      expect(queryArg.where.status.in).not.toContain(EnumCourierStatus.OFFLINE)
+      expect(queryArg.where.status.in).toHaveLength(2)
+      expect(queryArg.where.deactivatedAt).toBeNull()
+
+      // Selects only id and userId (no names, phone numbers, or locations)
+      expect(queryArg.select).toEqual({ id: true, userId: true })
+    })
+
+    test('returns an empty list when no Online or Last call riders are active', async () => {
+      mockPrisma.courier.findMany.mockResolvedValueOnce([])
+
+      const result = await repository.findOnlineForNotice()
+
+      expect(result).toEqual([])
+    })
+  })
 })

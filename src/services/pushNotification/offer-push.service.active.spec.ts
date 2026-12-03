@@ -14,6 +14,7 @@ import { CourierRepository } from 'src/persistence/repositories/courier.reposito
 import { OsrmRoutingService } from 'src/services/osrm/osrm-routing.service'
 import { IOsrmRouteInput } from 'src/services/osrm/interfaces/IOsrmRouteInput'
 import {
+  DispatchStopNoticeMessage,
   NotificationEventType,
   OfferEndedReason,
   JobEditedMessage,
@@ -1661,6 +1662,126 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
       await service.sendJobFinishedByDispatch('courier-1', finishedMessage)
 
       expect(mockCourierDeviceRepository.deleteByTokens).toHaveBeenCalledWith(['token-device-b'])
+    })
+  })
+
+  describe('sendDispatchStopNotice (Row 207)', () => {
+    const stoppedMessage: DispatchStopNoticeMessage = {
+      kind: 'STOPPED',
+      stopId: 'stop-push-207',
+      message: 'Dispatch is stopped until 17:00 (heat).',
+      messageCode: 'DISPATCH_STOPPED_RIDER',
+      messageParams: { reason: 'HEAT', until: '2026-07-15T14:00:00.000Z' },
+      sentAt: '2026-07-15T09:00:00.000Z',
+    }
+
+    const restartedMessage: DispatchStopNoticeMessage = {
+      kind: 'RESTARTED',
+      stopId: 'stop-push-207',
+      message: null,
+      messageCode: null,
+      messageParams: {},
+      sentAt: '2026-07-15T14:00:00.000Z',
+    }
+
+    test('sends STOPPED data-only push with all string values, JSON messageParams, and PUSH_DEFAULT_TTL_SECONDS', async () => {
+      await service.sendDispatchStopNotice('courier-1', stoppedMessage)
+
+      expect(mockCourierDeviceRepository.findTokensForCourier).toHaveBeenCalledWith('courier-1')
+      expect(mockPushNotificationService.sendData).toHaveBeenCalledTimes(1)
+      expect(mockPushNotificationService.sendData).toHaveBeenCalledWith(
+        ['token-device-a', 'token-device-b'],
+        {
+          type: NotificationEventType.DISPATCH_STOP_CHANGED,
+          kind: 'STOPPED',
+          stopId: 'stop-push-207',
+          message: 'Dispatch is stopped until 17:00 (heat).',
+          messageCode: 'DISPATCH_STOPPED_RIDER',
+          messageParams: JSON.stringify({ reason: 'HEAT', until: '2026-07-15T14:00:00.000Z' }),
+          sentAt: '2026-07-15T09:00:00.000Z',
+        },
+        PUSH_DEFAULT_TTL_SECONDS
+      )
+
+      const payload = mockPushNotificationService.sendData.mock.calls[0]![1]
+      expect(Object.keys(payload).sort()).toEqual([
+        'kind',
+        'message',
+        'messageCode',
+        'messageParams',
+        'sentAt',
+        'stopId',
+        'type',
+      ])
+      for (const value of Object.values(payload)) {
+        expect(typeof value).toBe('string')
+      }
+    })
+
+    test('sends RESTARTED data-only push with empty strings for null message and messageCode and "{}" for messageParams', async () => {
+      await service.sendDispatchStopNotice('courier-1', restartedMessage)
+
+      expect(mockPushNotificationService.sendData).toHaveBeenCalledWith(
+        ['token-device-a', 'token-device-b'],
+        {
+          type: NotificationEventType.DISPATCH_STOP_CHANGED,
+          kind: 'RESTARTED',
+          stopId: 'stop-push-207',
+          message: '',
+          messageCode: '',
+          messageParams: '{}',
+          sentAt: '2026-07-15T14:00:00.000Z',
+        },
+        PUSH_DEFAULT_TTL_SECONDS
+      )
+
+      const payload = mockPushNotificationService.sendData.mock.calls[0]![1]
+      for (const value of Object.values(payload)) {
+        expect(typeof value).toBe('string')
+      }
+    })
+
+    test('returns immediately without querying tokens or sending when push is disabled', async () => {
+      mockPushNotificationService.isEnabled.mockReturnValue(false)
+
+      await service.sendDispatchStopNotice('courier-1', stoppedMessage)
+
+      expect(mockCourierDeviceRepository.findTokensForCourier).not.toHaveBeenCalled()
+      expect(mockPushNotificationService.sendData).not.toHaveBeenCalled()
+    })
+
+    test('returns without sending when rider has no registered device tokens', async () => {
+      mockCourierDeviceRepository.findTokensForCourier.mockResolvedValueOnce([])
+
+      await service.sendDispatchStopNotice('courier-no-phone', stoppedMessage)
+
+      expect(mockPushNotificationService.sendData).not.toHaveBeenCalled()
+    })
+
+    test('deletes dead tokens reported by sendData', async () => {
+      mockPushNotificationService.sendData.mockResolvedValueOnce({
+        deadTokens: ['token-device-a'],
+        failureCodes: ['messaging/registration-token-not-registered'],
+      })
+
+      await service.sendDispatchStopNotice('courier-1', stoppedMessage)
+
+      expect(mockCourierDeviceRepository.deleteByTokens).toHaveBeenCalledWith(['token-device-a'])
+    })
+
+    test('catches sendData or token-lookup failure, logs stopId only, and never throws', async () => {
+      const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined)
+
+      mockPushNotificationService.sendData.mockRejectedValueOnce(new Error('FCM unavailable'))
+      await expect(service.sendDispatchStopNotice('courier-secret-id', stoppedMessage)).resolves.toBeUndefined()
+
+      mockCourierDeviceRepository.findTokensForCourier.mockRejectedValueOnce(new Error('DB lookup error'))
+      await expect(service.sendDispatchStopNotice('courier-secret-id', restartedMessage)).resolves.toBeUndefined()
+
+      const logged = errorSpy.mock.calls.map((c) => String(c[0])).join('\n')
+      expect(logged).toContain('stop-push-207')
+      expect(logged).not.toContain('courier-secret-id')
+      expect(logged).not.toContain('Dispatch is stopped')
     })
   })
 })

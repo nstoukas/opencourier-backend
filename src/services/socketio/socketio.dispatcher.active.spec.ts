@@ -3,7 +3,12 @@ import { SocketIOService } from './socketio.service'
 import { AdminSocketGateway } from './admin-socket.gateway'
 import { SocketWithAuth } from './types/socket-with-auth.type'
 import { describeErrorForLog, errorSummaryForLog } from 'src/utils/errorForLog'
-import { NotificationEventType, JobEditedMessage, courierNotificationChannel } from 'src/shared-types/index'
+import {
+  NotificationEventType,
+  DispatchStopNoticeMessage,
+  JobEditedMessage,
+  courierNotificationChannel,
+} from 'src/shared-types/index'
 
 describe('SocketIODispatcher (Spec 0013 / Spec 0034 review fix / Row 139)', () => {
   let dispatcher: SocketIODispatcher
@@ -79,6 +84,72 @@ describe('SocketIODispatcher (Spec 0013 / Spec 0034 review fix / Row 139)', () =
     const logged = loggerLogSpy.mock.calls.map((c) => String(c[0])).join('\n')
     expect(logged).toContain('del-164')
     expect(logged).not.toContain('Secret Business Name')
+  })
+
+  test('sendDispatchStopNotice publishes DISPATCH_STOP_CHANGED on COURIER:<userId> and logs stop id and kind only (Row 207)', async () => {
+    const loggerLogSpy = jest.spyOn((dispatcher as any).logger, 'log').mockImplementation(() => {})
+    const socketPublishSpy = jest.spyOn(socketIOService, 'publishMessage').mockImplementation(() => {})
+
+    const stoppedMsg: DispatchStopNoticeMessage = {
+      kind: 'STOPPED',
+      stopId: 'stop-sio-207',
+      message: 'Dispatch is stopped until 17:00 (heat).',
+      messageCode: 'DISPATCH_STOPPED_RIDER',
+      messageParams: { reason: 'HEAT', until: '2026-07-15T14:00:00.000Z' },
+      sentAt: '2026-07-15T09:00:00.000Z',
+    }
+    const restartedMsg: DispatchStopNoticeMessage = {
+      kind: 'RESTARTED',
+      stopId: 'stop-sio-207',
+      message: null,
+      messageCode: null,
+      messageParams: {},
+      sentAt: '2026-07-15T14:00:00.000Z',
+    }
+
+    await dispatcher.sendDispatchStopNotice('rider-user-sio-1', stoppedMsg)
+    await dispatcher.sendDispatchStopNotice('rider-user-sio-1', restartedMsg)
+
+    expect(NotificationEventType.DISPATCH_STOP_CHANGED).toBe('DISPATCH_STOP_CHANGED')
+    expect(socketPublishSpy).toHaveBeenNthCalledWith(
+      1,
+      courierNotificationChannel('rider-user-sio-1'),
+      NotificationEventType.DISPATCH_STOP_CHANGED,
+      stoppedMsg
+    )
+    expect(socketPublishSpy).toHaveBeenNthCalledWith(
+      2,
+      'COURIER:rider-user-sio-1',
+      NotificationEventType.DISPATCH_STOP_CHANGED,
+      restartedMsg
+    )
+
+    // Logged by stop id and kind only — never the rider's user id or sentence text
+    const logged = loggerLogSpy.mock.calls.map((c) => String(c[0])).join('\n')
+    expect(logged).toContain('stop-sio-207')
+    expect(logged).toContain('STOPPED')
+    expect(logged).toContain('RESTARTED')
+    expect(logged).not.toContain('rider-user-sio-1')
+    expect(logged).not.toContain('Dispatch is stopped')
+  })
+
+  test('sendDispatchStopNotice does not throw when socketIOService.publishMessage fails (Row 207)', async () => {
+    jest.spyOn((dispatcher as any).logger, 'log').mockImplementation(() => {})
+    jest.spyOn(socketIOService, 'publishMessage').mockImplementationOnce(() => {
+      throw new Error('socket down')
+    })
+
+    await expect(
+      dispatcher.sendDispatchStopNotice('rider-user-sio-err', {
+        kind: 'STOPPED',
+        stopId: 'stop-sio-err',
+        message: 'Dispatch is stopped until the co-op restarts it (storm).',
+        messageCode: 'DISPATCH_STOPPED_RIDER_OPEN',
+        messageParams: { reason: 'STORM' },
+        sentAt: '2026-07-15T09:00:00.000Z',
+      })
+    ).resolves.toBeUndefined()
+    expect(loggerErrorSpy).toHaveBeenCalledTimes(1)
   })
 })
 

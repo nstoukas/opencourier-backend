@@ -1045,4 +1045,213 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       expect(mockDispatchStopRepository.markEndWorkDone).toHaveBeenCalledTimes(1)
     })
   })
+
+  describe('Rider dispatch stop notices (Row 207)', () => {
+    const baseStop: DispatchStop = {
+      id: 'stop-notice-1',
+      reason: EnumDispatchStopReason.HEAT,
+      startsAt: new Date('2026-07-15T09:00:00.000Z'),
+      endsAt: new Date('2026-07-15T14:00:00.000Z'),
+      startedAt: null,
+      endedAt: null,
+      cancelledAt: null,
+      createdByUserId: adminUserId,
+      createdAt: new Date('2026-07-15T08:00:00.000Z'),
+      endedByUserId: null,
+      cancelledByUserId: null,
+      endWorkDoneAt: null,
+    }
+
+    test('stop now through create sends STOPPED notice to Online riders', async () => {
+      mockDispatchStopRepository.createIfNoOverlap.mockResolvedValue(baseStop)
+      mockDispatchStopRepository.findById.mockResolvedValue({ ...baseStop, startedAt: new Date() })
+
+      await service.create({ reason: EnumDispatchStopReason.HEAT }, adminUserId)
+
+      expect(mockDispatchStopNoticeService.stopped).toHaveBeenCalledTimes(1)
+      expect(mockDispatchStopNoticeService.stopped).toHaveBeenCalledWith(baseStop, expect.any(Date))
+      expect(mockDispatchStopNoticeService.restarted).not.toHaveBeenCalled()
+    })
+
+    test('scheduling a future stop through create sends no notice', async () => {
+      const futureDate = dayjs().add(2, 'day').format('YYYY-MM-DD')
+      const scheduledStop = { ...baseStop, id: 'stop-notice-sched' }
+      mockDispatchStopRepository.createIfNoOverlap.mockResolvedValue(scheduledStop)
+      mockDispatchStopRepository.findById.mockResolvedValue(scheduledStop)
+
+      await service.create(
+        {
+          reason: EnumDispatchStopReason.STORM,
+          startsOn: { date: futureDate, time: '12:00' },
+          endsOn: { date: futureDate, time: '17:00' },
+        },
+        adminUserId
+      )
+
+      expect(mockDispatchStopNoticeService.stopped).not.toHaveBeenCalled()
+      expect(mockDispatchStopNoticeService.restarted).not.toHaveBeenCalled()
+    })
+
+    test('startWork sends STOPPED notice AFTER sweep (offers ended, jobs returned) and BEFORE markStarted', async () => {
+      const order: string[] = []
+      mockDeliveryEventService.endAllOpenOffersForDispatchStop.mockImplementation(async () => {
+        order.push('endOffers')
+        return 1
+      })
+      mockDeliveryRepository.findAllHeldBeforePickup.mockImplementation(async () => {
+        order.push('readHeld')
+        return [{ id: 'del-1', courierId: 'c-1' }]
+      })
+      mockDeliveryEventService.returnToWaitingForDispatchStop.mockImplementation(async () => {
+        order.push('returnDelivery')
+        return { returned: true, totalCompensation: 500, currencyCode: 'EUR' }
+      })
+      mockDispatchStopNoticeService.stopped.mockImplementation(async () => {
+        order.push('noticeStopped')
+        return 2
+      })
+      mockDispatchStopRepository.markStarted.mockImplementation(async () => {
+        order.push('markStarted')
+        return true
+      })
+
+      await service.startWork(baseStop, EnumEventActor.ADMIN)
+
+      expect(order).toEqual(['endOffers', 'readHeld', 'returnDelivery', 'noticeStopped', 'markStarted'])
+    })
+
+    test('startWork on an already started stop (startedAt set) sends no notice', async () => {
+      await service.startWork({ ...baseStop, startedAt: new Date() }, EnumEventActor.SYSTEM)
+
+      expect(mockDispatchStopNoticeService.stopped).not.toHaveBeenCalled()
+      expect(mockDispatchStopNoticeService.restarted).not.toHaveBeenCalled()
+    })
+
+    test('tick sends STOPPED for a scheduled stop due to start, and sends nothing during the minute re-sweep while on', async () => {
+      const dueStart = { ...baseStop, id: 'stop-tick-due-start', startedAt: null }
+      const alreadyActive = { ...baseStop, id: 'stop-tick-already-on', startedAt: new Date() }
+
+      // Tick 1: scheduled start runs startWork -> sends STOPPED
+      mockDispatchStopRepository.findDueToStart.mockResolvedValueOnce([dueStart])
+      mockDispatchStopRepository.findOn.mockResolvedValueOnce(null)
+      mockDispatchStopRepository.findDueToEnd.mockResolvedValueOnce([])
+
+      await service.tick(new Date())
+      expect(mockDispatchStopNoticeService.stopped).toHaveBeenCalledTimes(1)
+      expect(mockDispatchStopNoticeService.stopped).toHaveBeenCalledWith(dueStart, expect.any(Date))
+
+      // Tick 2: stop is already on -> re-sweep runs, but NO notice is sent
+      jest.clearAllMocks()
+      mockDispatchStopRepository.findDueToStart.mockResolvedValueOnce([])
+      mockDispatchStopRepository.findOn.mockResolvedValueOnce(alreadyActive)
+      mockDispatchStopRepository.findDueToEnd.mockResolvedValueOnce([])
+
+      await service.tick(new Date())
+      expect(mockDeliveryEventService.endAllOpenOffersForDispatchStop).toHaveBeenCalledTimes(1)
+      expect(mockDispatchStopNoticeService.stopped).not.toHaveBeenCalled()
+      expect(mockDispatchStopNoticeService.restarted).not.toHaveBeenCalled()
+    })
+
+    test('restart through endOrCancel sends RESTARTED notice; cancelling a scheduled stop sends nothing', async () => {
+      const restartedStop: DispatchStop = {
+        ...baseStop,
+        id: 'stop-notice-restarted',
+        startedAt: new Date(),
+        endedAt: new Date(),
+        endedByUserId: adminUserId,
+      }
+      mockDispatchStopRepository.findById
+        .mockResolvedValueOnce({ id: 'stop-notice-restarted' })
+        .mockResolvedValueOnce({ ...restartedStop, endWorkDoneAt: new Date() })
+      mockDispatchStopRepository.endOrCancel.mockResolvedValueOnce(restartedStop)
+      mockDispatchStopRepository.findOn.mockResolvedValueOnce(null)
+
+      await service.endOrCancel('stop-notice-restarted', adminUserId)
+
+      expect(mockDispatchStopNoticeService.restarted).toHaveBeenCalledTimes(1)
+      expect(mockDispatchStopNoticeService.restarted).toHaveBeenCalledWith(restartedStop, expect.any(Date))
+      expect(mockDispatchStopNoticeService.stopped).not.toHaveBeenCalled()
+
+      // Cancel a scheduled stop that never started -> sends nothing
+      jest.clearAllMocks()
+      const cancelledStop: DispatchStop = {
+        ...baseStop,
+        id: 'stop-notice-cancelled',
+        startedAt: null,
+        endedAt: null,
+        cancelledAt: new Date(),
+        cancelledByUserId: adminUserId,
+      }
+      mockDispatchStopRepository.findById
+        .mockResolvedValueOnce({ id: 'stop-notice-cancelled' })
+        .mockResolvedValueOnce(cancelledStop)
+      mockDispatchStopRepository.endOrCancel.mockResolvedValueOnce(cancelledStop)
+
+      await service.endOrCancel('stop-notice-cancelled', adminUserId)
+
+      expect(mockDispatchStopNoticeService.restarted).not.toHaveBeenCalled()
+      expect(mockDispatchStopNoticeService.stopped).not.toHaveBeenCalled()
+    })
+
+    test('tick sends RESTARTED when a scheduled stop end time passes', async () => {
+      const dueEnd: DispatchStop = {
+        ...baseStop,
+        id: 'stop-tick-due-end',
+        startedAt: new Date('2026-07-15T09:00:00.000Z'),
+        endsAt: new Date('2026-07-15T14:00:00.000Z'),
+        endWorkDoneAt: null,
+      }
+      mockDispatchStopRepository.findDueToStart.mockResolvedValueOnce([])
+      mockDispatchStopRepository.findOn.mockResolvedValue(null)
+      mockDispatchStopRepository.findDueToEnd.mockResolvedValueOnce([dueEnd])
+
+      await service.tick(new Date('2026-07-15T14:01:00.000Z'))
+
+      expect(mockDispatchStopNoticeService.restarted).toHaveBeenCalledTimes(1)
+      expect(mockDispatchStopNoticeService.restarted).toHaveBeenCalledWith(dueEnd, expect.any(Date))
+    })
+
+    test('endWork sends RESTARTED BEFORE matchAllWaitingDeliveriesAfterStop and BEFORE markEndWorkDone', async () => {
+      const order: string[] = []
+      mockDispatchStopRepository.findOn.mockResolvedValue(null)
+      mockDispatchStopNoticeService.restarted.mockImplementation(async () => {
+        order.push('noticeRestarted')
+        return 2
+      })
+      mockDeliveryEventService.matchAllWaitingDeliveriesAfterStop.mockImplementation(async () => {
+        order.push('matchWaiting')
+      })
+      mockDispatchStopRepository.markEndWorkDone.mockImplementation(async () => {
+        order.push('markEndWorkDone')
+        return true
+      })
+
+      await service.endWork({ ...baseStop, startedAt: new Date(), endedAt: new Date() })
+
+      expect(order).toEqual(['noticeRestarted', 'matchWaiting', 'markEndWorkDone'])
+    })
+
+    test('endWork does NOT send RESTARTED when another stop is on (findOn returns a stop)', async () => {
+      mockDispatchStopRepository.findOn.mockResolvedValue({ ...baseStop, id: 'another-stop-on' })
+
+      await service.endWork({ ...baseStop, startedAt: new Date(), endedAt: new Date() })
+
+      expect(mockDispatchStopNoticeService.restarted).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.matchAllWaitingDeliveriesAfterStop).not.toHaveBeenCalled()
+      expect(mockDispatchStopRepository.markEndWorkDone).toHaveBeenCalledWith(baseStop.id, expect.any(Date))
+    })
+
+    test('endWork on a stop with endWorkDoneAt already set sends no notice', async () => {
+      await service.endWork({
+        ...baseStop,
+        startedAt: new Date(),
+        endedAt: new Date(),
+        endWorkDoneAt: new Date(),
+      })
+
+      expect(mockDispatchStopNoticeService.restarted).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.matchAllWaitingDeliveriesAfterStop).not.toHaveBeenCalled()
+      expect(mockDispatchStopRepository.markEndWorkDone).not.toHaveBeenCalled()
+    })
+  })
 })

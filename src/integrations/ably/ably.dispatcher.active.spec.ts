@@ -1,7 +1,12 @@
 import { AblyDispatcher } from './ably.dispatcher'
 import { AblyService } from './ably.service'
 import { describeErrorForLog, errorForConsole, errorSummaryForLog } from 'src/utils/errorForLog'
-import { NotificationEventType, JobEditedMessage, courierNotificationChannel } from 'src/shared-types/index'
+import {
+  NotificationEventType,
+  DispatchStopNoticeMessage,
+  JobEditedMessage,
+  courierNotificationChannel,
+} from 'src/shared-types/index'
 
 describe('AblyDispatcher (Row 139)', () => {
   let dispatcher: AblyDispatcher
@@ -86,5 +91,59 @@ describe('AblyDispatcher (Row 139)', () => {
     const logged = loggerLogSpy.mock.calls.map((c) => String(c[0])).join('\n')
     expect(logged).toContain('del-164')
     expect(logged).not.toContain('Secret Business Name')
+  })
+
+  test('sendDispatchStopNotice publishes DISPATCH_STOP_CHANGED on COURIER:<userId> and logs stop id and kind only (Row 207)', async () => {
+    const loggerLogSpy = jest.spyOn((dispatcher as any).logger, 'log').mockImplementation(() => {})
+
+    const stoppedMsg: DispatchStopNoticeMessage = {
+      kind: 'STOPPED',
+      stopId: 'stop-ably-207',
+      message: 'Dispatch is stopped until 17:00 (heat).',
+      messageCode: 'DISPATCH_STOPPED_RIDER',
+      messageParams: { reason: 'HEAT', until: '2026-07-15T14:00:00.000Z' },
+      sentAt: '2026-07-15T09:00:00.000Z',
+    }
+    const restartedMsg: DispatchStopNoticeMessage = {
+      kind: 'RESTARTED',
+      stopId: 'stop-ably-207',
+      message: null,
+      messageCode: null,
+      messageParams: {},
+      sentAt: '2026-07-15T14:00:00.000Z',
+    }
+
+    await dispatcher.sendDispatchStopNotice('rider-user-ably-1', stoppedMsg)
+    await dispatcher.sendDispatchStopNotice('rider-user-ably-1', restartedMsg)
+
+    expect(mockAblyService.getChannel).toHaveBeenCalledWith(courierNotificationChannel('rider-user-ably-1'))
+    expect(mockAblyService.getChannel).toHaveBeenCalledWith('COURIER:rider-user-ably-1')
+    expect(mockChannel.publish).toHaveBeenNthCalledWith(1, NotificationEventType.DISPATCH_STOP_CHANGED, stoppedMsg)
+    expect(mockChannel.publish).toHaveBeenNthCalledWith(2, NotificationEventType.DISPATCH_STOP_CHANGED, restartedMsg)
+
+    // Logged by stop id and kind only — never the rider's user id or sentence text
+    const logged = loggerLogSpy.mock.calls.map((c) => String(c[0])).join('\n')
+    expect(logged).toContain('stop-ably-207')
+    expect(logged).toContain('STOPPED')
+    expect(logged).toContain('RESTARTED')
+    expect(logged).not.toContain('rider-user-ably-1')
+    expect(logged).not.toContain('Dispatch is stopped')
+  })
+
+  test('sendDispatchStopNotice does not throw when Ably publish rejects (Row 207)', async () => {
+    jest.spyOn((dispatcher as any).logger, 'log').mockImplementation(() => {})
+    mockChannel.publish.mockRejectedValueOnce(new Error('Ably unreachable'))
+
+    await expect(
+      dispatcher.sendDispatchStopNotice('rider-user-ably-err', {
+        kind: 'RESTARTED',
+        stopId: 'stop-ably-err',
+        message: null,
+        messageCode: null,
+        messageParams: {},
+        sentAt: '2026-07-15T14:00:00.000Z',
+      })
+    ).resolves.toBeUndefined()
+    expect(consoleLogSpy).toHaveBeenCalledTimes(1)
   })
 })
