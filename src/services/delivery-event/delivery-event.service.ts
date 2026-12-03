@@ -2123,6 +2123,11 @@ export class DeliveryEventService {
     try {
       result = await this.offerToNextCourier(deliveryId)
     } catch (error) {
+      // Row 200 (decision 195.3): the delivery is already offered or held, for example as the second order of a stack
+      // offered a moment ago in the same loop (the waiting order sweep, the end of a dispatch stop). Its own offer timer
+      // or its rider looks after it, so there is nothing to offer, nothing to report and no retry to arm. The matcher
+      // has already logged which.
+      if (error instanceof DeliveryOfferAlreadyMatchedException) return
       // The triggering event is already saved, so this is not a failed transition. Try again
       // later rather than leave the delivery with nobody looking at it.
       this.logger.error(
