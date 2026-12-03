@@ -1221,7 +1221,8 @@ export class DeliveryEventService {
         stopSequence: Prisma.DbNull,
       })
     } catch (error) {
-      if (claim) await this.undoSkipListEntry(deliveryId, claim)
+      // Row 196: taken back only if the write did not land; the error goes on either way.
+      if (claim) await this.undoSkipListEntryAfterThrownWrite(deliveryId, stillThisOffer, claim)
       throw error
     }
     if (!ended) {
@@ -1308,6 +1309,30 @@ export class DeliveryEventService {
       this.logger.error(`Could not check whether delivery ${deliveryId} still waits: ${errorSummaryForLog(error)}`)
     }
     await this.scheduleNoCourierRetry(deliveryId)
+  }
+
+  // Row 196: after an act's conditional write threw. A write can throw after it committed (the connection drops on the
+  // reply), and then the rider's turn did end, so their entry must stay or they could be offered the order straight
+  // back. The database tells: if the delivery still matches the write's condition, the write did not land and the entry
+  // is taken back (spec 0060); if not, it is kept. A failed read takes it back, as before row 196. Never throws.
+  private async undoSkipListEntryAfterThrownWrite(
+    deliveryId: string,
+    where: Prisma.DeliveryWhereInput,
+    claim: SkipListClaim
+  ): Promise<void> {
+    let landed = false
+    try {
+      landed = !(await this.deliveryRepository.stillMatches(deliveryId, where))
+    } catch (error) {
+      this.logger.error(`Could not read delivery ${deliveryId} after its write failed: ${errorSummaryForLog(error)}`)
+    }
+    if (landed) {
+      this.logger.warn(
+        `The write on delivery ${deliveryId} failed but it no longer matches what was read; courier ${courierIdFromSkipListMember(claim)} stays on its skip list`
+      )
+      return
+    }
+    await this.undoSkipListEntry(deliveryId, claim)
   }
 
   // Never throws: undoing a skip list entry is cleanup, and its failure only means the rider sits
@@ -1424,21 +1449,27 @@ export class DeliveryEventService {
           `Could not add courier ${courierId} to the skip list of ${member.id}: ${errorSummaryForLog(error)}`
         )
       }
+      const stillThisOffer: Prisma.DeliveryWhereInput = {
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        matchedCourierId: courierId,
+        offeredAt: delivery.offeredAt,
+        courierId: null,
+      }
       let declined = false
       try {
-        declined = await this.deliveryRepository.updateIfMatches(
-          member.id,
-          {
-            status: EnumDeliveryStatus.ASSIGNING_COURIER,
-            matchedCourierId: courierId,
-            offeredAt: delivery.offeredAt,
-            courierId: null,
-          },
-          { matchedCourierId: null, offeredAt: null, offerExpiresAt: null, offerGroupId: null, stopSequence: Prisma.DbNull }
-        )
-      } finally {
-        if (!declined && claim) await this.undoSkipListEntry(member.id, claim)
+        declined = await this.deliveryRepository.updateIfMatches(member.id, stillThisOffer, {
+          matchedCourierId: null,
+          offeredAt: null,
+          offerExpiresAt: null,
+          offerGroupId: null,
+          stopSequence: Prisma.DbNull,
+        })
+      } catch (error) {
+        // Row 196: taken back only if the write did not land; the error goes on either way.
+        if (claim) await this.undoSkipListEntryAfterThrownWrite(member.id, stillThisOffer, claim)
+        throw error
       }
+      if (!declined && claim) await this.undoSkipListEntry(member.id, claim)
       if (declined) ended.push(member)
     }
     if (ended.length > 1) await this.blockStackPair(ended.map((member) => member.id))
@@ -1720,12 +1751,13 @@ export class DeliveryEventService {
       )
     }
 
-    // Spec 0060 (AC-4): a write that throws ended nothing, so the entry is taken back before the error goes on.
+    // Spec 0060 (AC-4): a write that throws is taken back before the error goes on, unless it landed (row 196).
+    const stillHeld: Prisma.DeliveryWhereInput = { status: oldStatus, courierId }
     let written: boolean
     try {
       written = await this.deliveryRepository.updateIfMatches(
         deliveryId,
-        { status: oldStatus, courierId },
+        stillHeld,
         {
           status: EnumDeliveryStatus.ASSIGNING_COURIER,
           courierId: null,
@@ -1738,7 +1770,7 @@ export class DeliveryEventService {
         }
       )
     } catch (error) {
-      if (claim) await this.undoSkipListEntry(deliveryId, claim)
+      if (claim) await this.undoSkipListEntryAfterThrownWrite(deliveryId, stillHeld, claim)
       throw error
     }
 
@@ -1821,12 +1853,13 @@ export class DeliveryEventService {
       )
     }
 
-    // Spec 0060 (AC-4): a write that throws ended nothing, so the entry is taken back before the error goes on.
+    // Spec 0060 (AC-4): a write that throws is taken back before the error goes on, unless it landed (row 196).
+    const stillHeld: Prisma.DeliveryWhereInput = { status: oldStatus, courierId }
     let written: boolean
     try {
       written = await this.deliveryRepository.updateIfMatches(
         deliveryId,
-        { status: oldStatus, courierId },
+        stillHeld,
         {
           status: EnumDeliveryStatus.ASSIGNING_COURIER,
           courierId: null,
@@ -1841,7 +1874,7 @@ export class DeliveryEventService {
         }
       )
     } catch (error) {
-      if (claim) await this.undoSkipListEntry(deliveryId, claim)
+      if (claim) await this.undoSkipListEntryAfterThrownWrite(deliveryId, stillHeld, claim)
       throw error
     }
 
@@ -3308,12 +3341,13 @@ export class DeliveryEventService {
       )
     }
 
-    // Spec 0060 (AC-4): a write that throws ended nothing, so the entry is taken back before the error goes on.
+    // Spec 0060 (AC-4): a write that throws is taken back before the error goes on, unless it landed (row 196).
+    const stillHeld: Prisma.DeliveryWhereInput = { status: oldStatus, courierId }
     let written: boolean
     try {
       written = await this.deliveryRepository.updateIfMatches(
         deliveryId,
-        { status: oldStatus, courierId },
+        stillHeld,
         {
           status: EnumDeliveryStatus.ASSIGNING_COURIER,
           courierId: null,
@@ -3328,7 +3362,7 @@ export class DeliveryEventService {
         }
       )
     } catch (error) {
-      if (claim) await this.undoSkipListEntry(deliveryId, claim)
+      if (claim) await this.undoSkipListEntryAfterThrownWrite(deliveryId, stillHeld, claim)
       throw error
     }
 

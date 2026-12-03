@@ -714,21 +714,23 @@ export class DeliveryDomainService {
 
     // End the offer in one conditional update (all three offer fields are cleared together), so a
     // decline and the expiry job racing for the same offer cannot both act on it.
+    const stillThisOffer: Prisma.DeliveryWhereInput = {
+      status: EnumDeliveryStatus.ASSIGNING_COURIER,
+      matchedCourierId: courierId,
+      offeredAt: delivery.offeredAt,
+      courierId: null,
+    }
     let declined: boolean
     try {
       declined = await this.deliveryRepository.updateIfMatches(
         deliveryId,
-        {
-          status: EnumDeliveryStatus.ASSIGNING_COURIER,
-          matchedCourierId: courierId,
-          offeredAt: delivery.offeredAt,
-          courierId: null,
-        },
+        stillThisOffer,
         // Row 81: a declined add on also loses its stop list through the rider's job (null on any other single).
         { matchedCourierId: null, offeredAt: null, offerExpiresAt: null, stopSequence: Prisma.DbNull }
       )
     } catch (error) {
-      if (claim) await this.undoOwnSkipListEntry(deliveryId, claim)
+      // Row 196: the entry is taken back only if the write did not land; the error goes on either way.
+      if (claim) await this.undoOwnSkipListEntryAfterThrownWrite(deliveryId, stillThisOffer, claim)
       throw error
     }
     if (!declined) {
@@ -949,6 +951,30 @@ export class DeliveryDomainService {
         `Could not take courier ${courierIdFromSkipListMember(claim)} back off the skip list of ${deliveryId}: ${errorSummaryForLog(error)}`
       )
     }
+  }
+
+  // Row 196: after the decline's conditional write threw. A write can throw after it committed (the connection drops
+  // on the reply), and then the rider's turn did end, so their entry must stay or they could be offered the order
+  // straight back. The database tells: if the delivery still matches the write's condition, the write did not land
+  // and the entry is taken back (spec 0060); if not, it is kept. A failed read takes it back, as before row 196.
+  private async undoOwnSkipListEntryAfterThrownWrite(
+    deliveryId: string,
+    where: Prisma.DeliveryWhereInput,
+    claim: SkipListClaim
+  ): Promise<void> {
+    let landed = false
+    try {
+      landed = !(await this.deliveryRepository.stillMatches(deliveryId, where))
+    } catch (error) {
+      this.logger.error(`Could not read delivery ${deliveryId} after its write failed: ${errorSummaryForLog(error)}`)
+    }
+    if (landed) {
+      this.logger.warn(
+        `The write on delivery ${deliveryId} failed but its offer is no longer open; courier ${courierIdFromSkipListMember(claim)} stays on its skip list`
+      )
+      return
+    }
+    await this.undoOwnSkipListEntry(deliveryId, claim)
   }
 
   // Writes a skip list entry of this call's own and returns it (spec 0060): the claim is the only entry
