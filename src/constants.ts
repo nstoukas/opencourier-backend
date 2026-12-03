@@ -377,6 +377,10 @@ export const INSTANCE_TIMEZONE = 'Europe/Athens'
 // A stop that starts within this many hours shows in the riders' and restaurants' banners (spec 0014).
 export const DISPATCH_STOP_LOOKAHEAD_HOURS = 12
 
+// Row 207 review: the longest a stop's start or end work waits for the riders' notices before it goes on (the sends
+// carry on behind). A hung push call must not hold up an admin's Stop now or the restart's matching.
+export const DISPATCH_STOP_NOTICE_WAIT_MS = 3000
+
 // The dispatch map leaves out a rider whose last position is older than this (spec 0034, AC-12).
 // A dead phone must not look like a rider standing still.
 export const DISPATCH_MAP_POSITION_MAX_AGE_MINUTES = 5

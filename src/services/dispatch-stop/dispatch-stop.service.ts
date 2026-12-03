@@ -218,8 +218,10 @@ export class DispatchStopService implements OnModuleInit {
     // A stop ending while another starts right away: nothing to match yet (the other's end will).
     if (!(await this.dispatchStopRepository.findOn(new Date()))) {
       // Row 207: told before the offers go out, so "dispatch is on again" comes before the first offer rings. Not
-      // told when another stop is on: that stop's own start tells the riders it is stopped.
-      await this.dispatchStopNoticeService.restarted(stop, new Date())
+      // told when another stop is on: that stop's own start tells the riders it is stopped. Nor for a stop whose
+      // start work never ran (the server was down all through it, or it was ended first): the riders were never told
+      // it stopped (row 207 review).
+      if (stop.startedAt) await this.dispatchStopNoticeService.restarted(stop, new Date())
       await this.deliveryEventService.matchAllWaitingDeliveriesAfterStop()
     }
     await this.dispatchStopRepository.markEndWorkDone(stop.id, new Date())

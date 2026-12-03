@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common'
+import { DISPATCH_STOP_NOTICE_WAIT_MS } from 'src/constants'
 import { DispatchStop } from '@prisma/types'
 import { stoppedSentence } from 'src/domains/dispatch-stop/dispatch-stop-time'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
@@ -33,8 +34,9 @@ export class DispatchStopNoticeService {
     return this.send(this.message('RESTARTED', stop.id, now, null))
   }
 
-  // Sends to every Online rider, all at once, and answers how many riders it tried. Never throws: a notice that
-  // fails must never stop or delay the stop's own work, which has already run.
+  // Sends to every Online rider, all at once, and answers how many riders it tried. Never throws, and waits at most
+  // DISPATCH_STOP_NOTICE_WAIT_MS for the sends (they carry on behind): a notice that fails or hangs must never stop
+  // or hold up the stop's own work (row 207 review).
   private async send(message: DispatchStopNoticeMessage): Promise<number> {
     let riders: Array<{ id: string; userId: string }>
     try {
@@ -46,17 +48,32 @@ export class DispatchStopNoticeService {
 
     // allSettled waits for every rider and never rejects, so one rider's failure does not skip the others.
     // Both dispatchers and the push catch their own errors; this is the last guard.
-    const results = await Promise.allSettled(
+    const sends = Promise.allSettled(
       riders.flatMap((rider) => [
         Promise.resolve().then(() => this.websocketDispatcher.sendDispatchStopNotice(rider.userId, message)),
         this.offerPushService.sendDispatchStopNotice(rider.id, message),
       ])
-    )
-    const failed = results.filter((result) => result.status === 'rejected').length
-    if (failed > 0) this.logger.warn(`${failed} dispatch stop notice sends failed for stop ${message.stopId}`)
+    ).then((results) => {
+      const failed = results.filter((result) => result.status === 'rejected').length
+      if (failed > 0) this.logger.warn(`${failed} dispatch stop notice sends failed for stop ${message.stopId}`)
+    })
+
+    // Whichever comes first: every send settled, or the wait ran out. The timer is cleared either way, so it never
+    // keeps the process (or a test) waiting.
+    let timer: NodeJS.Timeout | undefined
+    const waitRanOut = new Promise<'timeout'>((resolve) => {
+      timer = setTimeout(() => resolve('timeout'), DISPATCH_STOP_NOTICE_WAIT_MS)
+    })
+    const outcome = await Promise.race([sends.then(() => 'done' as const), waitRanOut])
+    clearTimeout(timer)
+    if (outcome === 'timeout') {
+      this.logger.warn(
+        `Dispatch stop ${message.stopId}: notices still sending after ${DISPATCH_STOP_NOTICE_WAIT_MS} ms; going on`
+      )
+    }
 
     // Counts only, never who (value 5).
-    this.logger.log(`Dispatch stop ${message.stopId}: ${message.kind} notice sent to ${riders.length} Online riders`)
+    this.logger.log(`Dispatch stop ${message.stopId}: ${message.kind} notice tried for ${riders.length} Online riders`)
     return riders.length
   }
 
