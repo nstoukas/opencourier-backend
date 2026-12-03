@@ -224,6 +224,8 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
         savedEvents.push(row)
         return row
       }),
+      // Spec 0063: default false ("not committed") so thrown-write tests exercise the rollback catch path cleanly.
+      existsById: jest.fn().mockResolvedValue(false),
       findLatestOfTypes: jest.fn().mockResolvedValue(null),
       hasSuccessfulReassignedWithMessage: jest.fn().mockResolvedValue(false),
       findLatestAddOnJoinOf: jest.fn().mockResolvedValue(null),

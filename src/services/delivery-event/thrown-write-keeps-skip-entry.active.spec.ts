@@ -220,6 +220,8 @@ describe('Row 196: thrown conditional write keeps skip entry when write landed, 
         savedEvents.push(row)
         return row
       }),
+      // Spec 0063: default false ("event row not committed") so these tests exercise row 196's fallback catch path.
+      existsById: jest.fn().mockResolvedValue(false),
       findLatestOfTypes: jest.fn().mockResolvedValue(null),
       hasSuccessfulReassignedWithMessage: jest.fn().mockResolvedValue(false),
       findLatestAddOnJoinOf: jest.fn().mockResolvedValue(null),

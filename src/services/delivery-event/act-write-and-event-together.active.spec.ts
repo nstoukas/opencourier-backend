@@ -141,6 +141,8 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
         order.push(`eventCreate:${row.deliveryId}:${row.type}:tx=${tx?.txId ?? 'none'}`)
         return { id: `evt-${order.length}`, ...row }
       }),
+      // Spec 0063: default false ("transaction did not commit") so rollback tests rethrow without noisy lookup errors.
+      existsById: jest.fn().mockResolvedValue(false),
       findLatestOfTypes: jest.fn().mockResolvedValue(null),
       findLatestAddOnJoinOf: jest.fn().mockResolvedValue(null),
       findWaitEvents: jest.fn().mockResolvedValue([]),
@@ -437,6 +439,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       const [row, eventTx] = deliveryEventRepository.create.mock.calls[0]!
       expect(eventTx).toBe(tx)
       expect(row).toEqual({
+        id: expect.stringMatching(/^c[a-z0-9]{24}$/),
         deliveryId,
         type: EnumDeliveryEventType.REJECTED,
         actor: EnumEventActor.COURIER,
@@ -604,6 +607,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       expect(deliveryEventRepository.create).toHaveBeenCalledTimes(2)
       expect(deliveryEventRepository.create.mock.calls[0]![1]).toBe(tx1)
       expect(deliveryEventRepository.create.mock.calls[0]![0]).toEqual({
+        id: expect.stringMatching(/^c[a-z0-9]{24}$/),
         deliveryId,
         type: EnumDeliveryEventType.REJECTED,
         actor: EnumEventActor.COURIER,
@@ -617,6 +621,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       })
       expect(deliveryEventRepository.create.mock.calls[1]![1]).toBe(tx2)
       expect(deliveryEventRepository.create.mock.calls[1]![0]).toEqual({
+        id: expect.stringMatching(/^c[a-z0-9]{24}$/),
         deliveryId: secondDeliveryId,
         type: EnumDeliveryEventType.REJECTED,
         actor: EnumEventActor.COURIER,
@@ -884,6 +889,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       const [row, eventTx] = deliveryEventRepository.create.mock.calls[0]!
       expect(eventTx).toBe(tx)
       expect(row).toEqual({
+        id: expect.stringMatching(/^c[a-z0-9]{24}$/),
         deliveryId,
         type: EnumDeliveryEventType.OFFER_EXPIRED,
         actor: EnumEventActor.SYSTEM,
@@ -1124,6 +1130,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       const [row, eventTx] = deliveryEventRepository.create.mock.calls[0]!
       expect(eventTx).toBe(tx)
       expect(row).toEqual({
+        id: expect.stringMatching(/^c[a-z0-9]{24}$/),
         deliveryId,
         type: EnumDeliveryEventType.OFFER_WITHDRAWN,
         actor: EnumEventActor.ADMIN,
@@ -1212,6 +1219,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       const [row, eventTx] = deliveryEventRepository.create.mock.calls[0]!
       expect(eventTx).toBe(tx)
       expect(row).toEqual({
+        id: expect.stringMatching(/^c[a-z0-9]{24}$/),
         deliveryId,
         type: EnumDeliveryEventType.HANDED_BACK,
         actor: EnumEventActor.COURIER,
@@ -1313,6 +1321,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       const [row, eventTx] = deliveryEventRepository.create.mock.calls[0]!
       expect(eventTx).toBe(tx)
       expect(row).toEqual({
+        id: expect.stringMatching(/^c[a-z0-9]{24}$/),
         deliveryId,
         type: EnumDeliveryEventType.WAIT_UNDISPATCHED,
         actor: EnumEventActor.COURIER,
@@ -1418,6 +1427,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       const [row, eventTx] = deliveryEventRepository.create.mock.calls[0]!
       expect(eventTx).toBe(tx)
       expect(row).toEqual({
+        id: expect.stringMatching(/^c[a-z0-9]{24}$/),
         deliveryId,
         type: EnumDeliveryEventType.REMOVAL_APPROVED,
         actor: EnumEventActor.ADMIN,
@@ -1506,6 +1516,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       const [row, eventTx] = deliveryEventRepository.create.mock.calls[0]!
       expect(eventTx).toBe(tx)
       expect(row).toEqual({
+        id: expect.stringMatching(/^c[a-z0-9]{24}$/),
         deliveryId,
         type: EnumDeliveryEventType.RETURNED_TO_WAITING,
         actor: EnumEventActor.ADMIN,
