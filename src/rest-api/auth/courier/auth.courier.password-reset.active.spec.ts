@@ -1,6 +1,7 @@
 import { RequestMethod } from '@nestjs/common'
 import { HTTP_CODE_METADATA, METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants'
 import { IS_PUBLIC_KEY } from 'src/decorators/public.decorator'
+import { addressTracker, COUNT_BY_ACCOUNT } from 'src/services/request-limit/request-limit'
 import { AuthCourierRestApiController } from './auth.courier.rest-api.controller'
 import { PasswordResetCourierRestApiService } from './password-reset.courier.rest-api.service'
 import { AuthDomainService } from 'src/domains/auth/auth.domain.service'
@@ -72,9 +73,11 @@ describe('AuthCourierRestApiController Password Reset Routes (Spec 0039 AC-7, AC
         expect(Reflect.getMetadata(HTTP_CODE_METADATA, controller.forgotPassword)).toBe(202)
       })
 
-      test('uses PUBLIC_DEFAULT_THROTTLE (limit 3, ttl 60000)', () => {
-        expect(Reflect.getMetadata('THROTTLER:LIMITdefault', controller.forgotPassword)).toBe(3)
+      test('uses @CountByAccount() (address limit 30, ttl 60000, account count enabled)', () => {
+        expect(Reflect.getMetadata(COUNT_BY_ACCOUNT, controller.forgotPassword)).toBe(true)
+        expect(Reflect.getMetadata('THROTTLER:LIMITdefault', controller.forgotPassword)).toBe(30)
         expect(Reflect.getMetadata('THROTTLER:TTLdefault', controller.forgotPassword)).toBe(60000)
+        expect(Reflect.getMetadata('THROTTLER:TRACKERdefault', controller.forgotPassword)).toBe(addressTracker)
       })
     })
 
@@ -92,9 +95,11 @@ describe('AuthCourierRestApiController Password Reset Routes (Spec 0039 AC-7, AC
         expect(Reflect.getMetadata(HTTP_CODE_METADATA, controller.resetPassword)).toBe(200)
       })
 
-      test('uses PUBLIC_DEFAULT_THROTTLE (limit 3, ttl 60000)', () => {
-        expect(Reflect.getMetadata('THROTTLER:LIMITdefault', controller.resetPassword)).toBe(3)
+      test('uses @CountByAccount() (address limit 30, ttl 60000, account count enabled)', () => {
+        expect(Reflect.getMetadata(COUNT_BY_ACCOUNT, controller.resetPassword)).toBe(true)
+        expect(Reflect.getMetadata('THROTTLER:LIMITdefault', controller.resetPassword)).toBe(30)
         expect(Reflect.getMetadata('THROTTLER:TTLdefault', controller.resetPassword)).toBe(60000)
+        expect(Reflect.getMetadata('THROTTLER:TRACKERdefault', controller.resetPassword)).toBe(addressTracker)
       })
     })
   })

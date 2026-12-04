@@ -14,6 +14,7 @@ import { RequestMethod } from '@nestjs/common'
 import { PasswordResetPartnerRestApiService } from './password-reset.partner.rest-api.service'
 import { ForgotPasswordPartnerInput, ResetPasswordPartnerInput } from './queries/password-reset.partner.input'
 import { PasswordResetPartnerDto } from './dtos/password-reset.partner.dto'
+import { addressTracker, COUNT_BY_ACCOUNT } from 'src/services/request-limit/request-limit'
 
 describe('AuthPartnerRestApiController', () => {
   let controller: AuthPartnerRestApiController
@@ -239,9 +240,11 @@ describe('AuthPartnerRestApiController', () => {
         expect(Reflect.getMetadata(HTTP_CODE_METADATA, controller.forgotPassword)).toBe(202)
       })
 
-      test('uses PUBLIC_DEFAULT_THROTTLE (limit 3, ttl 60000)', () => {
-        expect(Reflect.getMetadata('THROTTLER:LIMITdefault', controller.forgotPassword)).toBe(3)
+      test('uses @CountByAccount() (address limit 30, ttl 60000, account count enabled)', () => {
+        expect(Reflect.getMetadata(COUNT_BY_ACCOUNT, controller.forgotPassword)).toBe(true)
+        expect(Reflect.getMetadata('THROTTLER:LIMITdefault', controller.forgotPassword)).toBe(30)
         expect(Reflect.getMetadata('THROTTLER:TTLdefault', controller.forgotPassword)).toBe(60000)
+        expect(Reflect.getMetadata('THROTTLER:TRACKERdefault', controller.forgotPassword)).toBe(addressTracker)
       })
 
       test('calls passwordResetPartnerRestApiService.forgotPassword and returns undefined (empty body)', () => {
@@ -269,9 +272,11 @@ describe('AuthPartnerRestApiController', () => {
         expect(Reflect.getMetadata(HTTP_CODE_METADATA, controller.resetPassword)).toBe(200)
       })
 
-      test('uses PUBLIC_DEFAULT_THROTTLE (limit 3, ttl 60000)', () => {
-        expect(Reflect.getMetadata('THROTTLER:LIMITdefault', controller.resetPassword)).toBe(3)
+      test('uses @CountByAccount() (address limit 30, ttl 60000, account count enabled)', () => {
+        expect(Reflect.getMetadata(COUNT_BY_ACCOUNT, controller.resetPassword)).toBe(true)
+        expect(Reflect.getMetadata('THROTTLER:LIMITdefault', controller.resetPassword)).toBe(30)
         expect(Reflect.getMetadata('THROTTLER:TTLdefault', controller.resetPassword)).toBe(60000)
+        expect(Reflect.getMetadata('THROTTLER:TRACKERdefault', controller.resetPassword)).toBe(addressTracker)
       })
 
       test('calls passwordResetPartnerRestApiService.resetPassword and returns PasswordResetPartnerDto with apiKeyRemoved', async () => {
