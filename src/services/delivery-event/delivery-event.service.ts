@@ -231,7 +231,13 @@ export const BOX_EVENT_TYPES: EnumDeliveryEventType[] = [
 
 // What one try at offering a delivery came to. NOT_WAITING: someone else offered or took it first.
 // STOPPED: dispatch is stopped (spec 0014); no offer is made and nothing is recorded or retried.
-type OfferStepResult = 'OFFERED' | 'NO_COURIER' | 'NOT_WAITING' | 'STOPPED' | 'NOT_DUE'
+// NOBODY_FOUND (spec 0066, AC-4): the matcher found no free rider at all; NO_COURIER: it found one but the offer was refused
+// (an SOS, a full box, two held, another leg). Both mean "nobody now"; only the first records the count of riders left
+// out for an old position, since after a refused match that count would not explain why nobody was offered.
+type OfferStepResult = 'OFFERED' | 'NO_COURIER' | 'NOBODY_FOUND' | 'NOT_WAITING' | 'STOPPED' | 'NOT_DUE'
+
+// Either way, nobody was offered this delivery now.
+const isNobody = (result: OfferStepResult): boolean => result === 'NO_COURIER' || result === 'NOBODY_FOUND'
 
 // How a DeliveryEvent row records its step (spec 0062 names it; saveDeliveryEvent always took this shape).
 export type EventOutcome = {
@@ -973,7 +979,7 @@ export class DeliveryEventService {
       // Nobody for this one most likely means nobody for the rest. Not certain (a newer delivery may
       // sit near a rider the 20 km rule kept from this one), but every waiting delivery has its own
       // backstop retry pending, which finds that rider within noCourierRetrySeconds.
-      if (result === 'NO_COURIER') break
+      if (isNobody(result)) break
       // Dispatch is stopped (spec 0014): nothing is offered to anyone until it restarts.
       if (result === 'STOPPED') break
     }
@@ -1035,7 +1041,7 @@ export class DeliveryEventService {
     }
 
     // Still nobody: try again later. No new event, it is the same waiting spell.
-    if (result === 'NO_COURIER') {
+    if (isNobody(result)) {
       await this.scheduleNoCourierRetry(payload.deliveryId)
     }
   }
@@ -1505,8 +1511,8 @@ export class DeliveryEventService {
   async offerWaitingDeliveryNow(deliveryId: string) {
     // The admin test routes offer at once, like a hand offer: no hold (spec 0031).
     const result = await this.offerToNextCourier(deliveryId, { ignoreTiming: true })
-    if (result === 'NO_COURIER') {
-      await this.recordNoCourierAvailable(deliveryId)
+    if (isNobody(result)) {
+      await this.recordNoCourierAvailable(deliveryId, result === 'NOBODY_FOUND')
       return undefined
     }
     if (result === 'NOT_WAITING') {
@@ -2336,8 +2342,8 @@ export class DeliveryEventService {
     }
 
     // STOPPED records nothing and arms no backstop: the end of the stop matches it again.
-    if (result === 'NO_COURIER') {
-      await this.recordNoCourierAvailable(deliveryId)
+    if (isNobody(result)) {
+      await this.recordNoCourierAvailable(deliveryId, result === 'NOBODY_FOUND')
     }
   }
 
@@ -2390,7 +2396,7 @@ export class DeliveryEventService {
 
     if (!match) {
       this.logger.log(`No courier found for delivery ${deliveryId}`)
-      return 'NO_COURIER'
+      return 'NOBODY_FOUND'
     }
     const { courier } = match
     if (riderInSos) {
@@ -2635,6 +2641,8 @@ export class DeliveryEventService {
       [first, second, timingNote],
       [second, first, []],
     ]
+    // Spec 0066 (AC-3): counted once, for the delivery the matcher read, and carried by both rows.
+    const leftOutCount = await this.leftOutForPosition(match.delivery.id)
     for (const [delivery, partner, note] of pairs) {
       // The event says which order it was paired with and the stops, so members can audit each pairing
       // (value 1; scope row 80, Done when). Ids only, never an address.
@@ -2646,7 +2654,8 @@ export class DeliveryEventService {
           offerExpiresAt,
           null,
           [...note, eventPart('STACK_PAIRED', { otherDeliveryId: partner.id, stops })],
-          stackOfferReason(match.reason, partner.id, plan.sequence)
+          stackOfferReason(match.reason, partner.id, plan.sequence),
+          leftOutCount
         )
       } catch (error) {
         this.logger.error(
@@ -2899,7 +2908,9 @@ export class DeliveryEventService {
   // Matching found nobody (flow 4): one NO_COURIER_AVAILABLE per waiting spell, then the backstop.
   // A spell starts when nobody is found and ends when an offer goes out, so a new
   // NO_COURIER_AVAILABLE is written unless the newer of the two is already NO_COURIER_AVAILABLE.
-  private async recordNoCourierAvailable(deliveryId: string): Promise<void> {
+  // `countLeftOut`: the matcher found nobody (spec 0066, AC-4), so the record counts the riders left out for an old
+  // position; after a refused match it carries no count.
+  private async recordNoCourierAvailable(deliveryId: string, countLeftOut = false): Promise<void> {
     const latest = await this.deliveryEventRepository.findLatestOfTypes(deliveryId, [
       EnumDeliveryEventType.OFFERED,
       EnumDeliveryEventType.NO_COURIER_AVAILABLE,
@@ -2916,7 +2927,7 @@ export class DeliveryEventService {
         ...eventText(
           'NO_COURIER_AVAILABLE',
           {},
-          { leftOutNoRecentPosition: await this.leftOutForPosition(deliveryId) }
+          countLeftOut ? { leftOutNoRecentPosition: await this.leftOutForPosition(deliveryId) } : {}
         ),
       }
       await this.saveDeliveryEvent(noCourierEvent, {
@@ -2942,7 +2953,9 @@ export class DeliveryEventService {
     replacedCourierId: string | null = null,
     // Spec 0054: what else the record says (timing, the stack's partner and stops, the add on), as parts.
     notes: EventPart[] = [],
-    reason: OfferReasonInput | null = null
+    reason: OfferReasonInput | null = null,
+    // Spec 0066 (AC-3): a count worked out once by the caller (both rows of a stack offer carry the same one).
+    leftOutCount?: number
   ): Promise<void> {
     const deadline = offerExpiresAt
       ? eventPart('OFFER_DEADLINE', { at: offerExpiresAt.toISOString() })
@@ -2968,7 +2981,8 @@ export class DeliveryEventService {
     try {
       if (!this.offerReasonRepository) throw new Error('OfferReasonRepository is not provided')
       // Spec 0066 (row 209, AC-3): an automatic offer counts the riders in range left out only for an old position.
-      const leftOutNoRecentPosition = actor === EnumEventActor.SYSTEM ? await this.leftOutForPosition(deliveryId) : 0
+      const leftOutNoRecentPosition =
+        actor !== EnumEventActor.SYSTEM ? 0 : leftOutCount ?? (await this.leftOutForPosition(deliveryId))
       await this.offerReasonRepository.create(saved.id, deliveryId, courierId, { ...reason, leftOutNoRecentPosition })
     } catch (error) {
       this.logger.error(`Could not record the offer reason for delivery ${deliveryId}: ${errorSummaryForLog(error)}`)

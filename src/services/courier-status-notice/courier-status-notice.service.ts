@@ -43,10 +43,17 @@ export class CourierStatusNoticeService {
         changedAt: (result.changedAt ?? new Date()).toISOString(),
       }
       // Both copies at once; one failing never stops the other (`allSettled` waits for both and never rejects).
-      await Promise.allSettled([
+      const [live, push] = await Promise.allSettled([
         Promise.resolve().then(() => this.websocketDispatcher.sendCourierStatusChanged(courier.userId, message)),
         this.offerPushService.sendCourierStatusChanged(courierId, message),
       ])
+      // A copy that failed is logged by the courier's id and the status, never dropped silently (agy, row 209).
+      if (live.status === 'rejected') {
+        this.logger.warn(`Live status message for courier ${courierId} (${toStatus}) failed: ${errorSummaryForLog(live.reason)}`)
+      }
+      if (push.status === 'rejected') {
+        this.logger.warn(`Status push for courier ${courierId} (${toStatus}) failed: ${errorSummaryForLog(push.reason)}`)
+      }
     } catch (error) {
       this.logger.warn(`Could not send the status change of courier ${courierId} (${toStatus}): ${errorSummaryForLog(error)}`)
     }
