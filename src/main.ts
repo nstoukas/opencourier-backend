@@ -25,6 +25,16 @@ async function main() {
 
   logger.info('Initialized logger.')
 
+  // Read before anything starts (row 206 review): a TRUST_PROXY Express cannot read stops the server here, with exit
+  // code 1, before it connects to the database, Redis or the queues.
+  let trustProxy: string | number
+  try {
+    trustProxy = trustProxySetting(process.env.TRUST_PROXY)
+  } catch (error) {
+    logger.error(`TRUST_PROXY "${process.env.TRUST_PROXY ?? ''}" cannot be used: ${(error as Error).message}`)
+    process.exit(1)
+  }
+
   const app = await NestFactory.create<NestExpressApplication>(AppModule, {
     cors: true,
     logger: WinstonModule.createLogger({
@@ -34,12 +44,7 @@ async function main() {
 
   // Spec 0065 (row 206): believe X-Forwarded-For only from the hops TRUST_PROXY lists, so each caller is counted by their
   // own address, never by request-web's or a proxy's, and never by an address a caller made up.
-  const trustProxy = trustProxySetting(process.env.TRUST_PROXY)
-  try {
-    app.set('trust proxy', trustProxy)
-  } catch (error) {
-    throw new Error(`TRUST_PROXY "${process.env.TRUST_PROXY}" is not a list Express can read: ${(error as Error).message}`)
-  }
+  app.set('trust proxy', trustProxy)
 
   // Sentry
   if (process.env.SENTRY_DSN) {

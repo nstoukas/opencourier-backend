@@ -4,12 +4,12 @@ import { ConfigModule, ConfigService } from '@nestjs/config'
 import { EventEmitterModule } from '@nestjs/event-emitter'
 import { ThrottlerModule } from '@nestjs/throttler'
 import { RequestLimitGuard } from './services/request-limit/request-limit.guard'
-import { ACCOUNT_THROTTLER, accountTracker, skipAccountCount } from './services/request-limit/request-limit'
+import { REQUEST_LIMIT_THROTTLERS } from './services/request-limit/request-limit'
 import { CancellationSweepModule } from './services/cancellation/cancellation-sweep.module'
 import { WaitingOrderSweepModule } from './services/waiting-order-sweep/waiting-order-sweep.module'
 
 // General
-import { AUTH_ROUTE_THROTTLE, REDIS_URL, REQUEST_LIMIT } from './constants'
+import { REDIS_URL } from './constants'
 import { InternalServerError } from './errors'
 import { redisClientFactory } from './services/redis/redisClientFactory'
 
@@ -154,15 +154,7 @@ INTEGRATION_MODULES.push(selectWebsocketDispatcherModule(process.env.WEBSOCKET_D
     }),
     // Spec 0065 (row 206): two counts. `default` per user or address (RequestLimitGuard), `account` per email and
     // address on the routes marked @CountByAccount() only. Listed in this order, so the address is checked first.
-    ThrottlerModule.forRoot([
-      { name: 'default', ...REQUEST_LIMIT },
-      {
-        name: ACCOUNT_THROTTLER,
-        ...AUTH_ROUTE_THROTTLE.account,
-        getTracker: accountTracker,
-        skipIf: skipAccountCount,
-      },
-    ]),
+    ThrottlerModule.forRoot(REQUEST_LIMIT_THROTTLERS),
     HealthModule,
     PrismaModule,
     PersistenceModule,

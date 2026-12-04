@@ -1,4 +1,6 @@
 import { ExecutionContext } from '@nestjs/common'
+import { ThrottlerOptions } from '@nestjs/throttler'
+import { AUTH_ROUTE_THROTTLE, REQUEST_LIMIT } from 'src/constants'
 import { AuthedRequest } from 'src/core/models/AuthedRequest'
 
 // Spec 0065 (row 206): what a request limit counts. Every key carries its kind (`user:`, `ip:`, `account:`), so a user id
@@ -48,3 +50,16 @@ export const skipAccountCount = (context: ExecutionContext): boolean => {
   const req = context.switchToHttp().getRequest<AuthedRequest>()
   return accountEmail(req.body) === null
 }
+
+// The two counts, as the app registers them (app.module.ts) and the tests read them (row 206 review: one list, so a
+// test cannot pass against a copy). Listed in this order with the same ttl, so the throttler library, which sorts by
+// ttl, checks the address first; keep both ttls equal.
+export const REQUEST_LIMIT_THROTTLERS: ThrottlerOptions[] = [
+  { name: 'default', ...REQUEST_LIMIT },
+  {
+    name: ACCOUNT_THROTTLER,
+    ...AUTH_ROUTE_THROTTLE.account,
+    getTracker: accountTracker,
+    skipIf: skipAccountCount,
+  },
+]
