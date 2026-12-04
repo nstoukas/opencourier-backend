@@ -248,6 +248,52 @@ describe('CourierRepository - stale position matching and count (Spec 0066, AC-1
       expect(countQuery.values).toContain(10)
     })
 
+    it('findMostSeniorAvailableCourier uses the exact same freeRiderConditions SQL as nearestAvailableRows and countLeftOutForPosition', async () => {
+      const sharedArgs = {
+        location: volosPickup,
+        maxDistanceInKM: 7,
+        excludeCourierIds: ['courier-skip-1'],
+        boxUnits: 40,
+        siblingOfDeliveryId: 'del-sibling-1',
+        positionMaxAgeMinutes: 10,
+      }
+
+      mockPrisma.$queryRaw.mockResolvedValueOnce([])
+      await repository.findNearestAvailableCandidates(sharedArgs, 5)
+      const nearestSql = sqlTextOf(mockPrisma.$queryRaw.mock.calls[0]?.[0] as Prisma.Sql)
+
+      mockPrisma.$queryRaw.mockResolvedValueOnce([])
+      await repository.findMostSeniorAvailableCourier(sharedArgs)
+      const seniorityQuery = mockPrisma.$queryRaw.mock.calls[1]?.[0] as Prisma.Sql
+      const senioritySql = sqlTextOf(seniorityQuery)
+
+      mockPrisma.$queryRaw.mockResolvedValueOnce([{ count: 2 }])
+      await repository.countLeftOutForPosition(sharedArgs)
+      const countSql = sqlTextOf(mockPrisma.$queryRaw.mock.calls[2]?.[0] as Prisma.Sql)
+
+      // Extract the normalized WHERE clause before each query's position-age comment so any drift fails immediately.
+      const extractFreeRiderWhere = (sql: string, marker: string) => {
+        const whereIdx = sql.indexOf('WHERE ')
+        const markerIdx = sql.indexOf(marker)
+        expect(whereIdx).toBeGreaterThan(-1)
+        expect(markerIdx).toBeGreaterThan(whereIdx)
+        return sql.slice(whereIdx + 'WHERE '.length, markerIdx).replace(/\s+/g, ' ').trim()
+      }
+
+      const nearestFreeWhere = extractFreeRiderWhere(nearestSql, '-- A recent position')
+      const seniorityFreeWhere = extractFreeRiderWhere(senioritySql, '-- A recent position')
+      const countFreeWhere = extractFreeRiderWhere(countSql, '-- No recent position')
+
+      expect(seniorityFreeWhere).toBe(nearestFreeWhere)
+      expect(seniorityFreeWhere).toBe(countFreeWhere)
+      expect(seniorityFreeWhere).toContain('"currentLocation" IS NOT NULL')
+      expect(seniorityFreeWhere).toContain('"deactivatedAt" IS NULL')
+      expect(seniorityQuery.values).toContain('courier-skip-1')
+      expect(seniorityQuery.values).toContain(40)
+      expect(seniorityQuery.values).toContain('del-sibling-1')
+      expect(seniorityQuery.values).toContain(10)
+    })
+
     it('returns 0 when the count query returns an empty row array', async () => {
       mockPrisma.$queryRaw.mockResolvedValueOnce([])
 

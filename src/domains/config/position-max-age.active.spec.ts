@@ -62,25 +62,41 @@ describe('positionMaxAgeMinutes setting and positionMaxAgeOrOff (Spec 0066, AC-1
   })
 
   describe('positionMaxAgeOrOff (AC-1, decision 209.3)', () => {
-    it.each([0, 5, 10, 60])('returns %i when getPositionMaxAgeMinutes resolves to %i', async (minutes) => {
+    it.each([0, 5, 10, 60])('returns %i without warning when getPositionMaxAgeMinutes resolves to %i', async (minutes) => {
       const config = { getPositionMaxAgeMinutes: jest.fn().mockResolvedValue(minutes) }
+      const logger = { warn: jest.fn() }
 
-      await expect(positionMaxAgeOrOff(config)).resolves.toBe(minutes)
+      await expect(positionMaxAgeOrOff(config, logger)).resolves.toBe(minutes)
       expect(config.getPositionMaxAgeMinutes).toHaveBeenCalledTimes(1)
+      expect(logger.warn).not.toHaveBeenCalled()
     })
 
-    it('returns 0 (off) when getPositionMaxAgeMinutes rejects', async () => {
+    it('logs a warning through the given logger and returns 0 (off) when getPositionMaxAgeMinutes rejects', async () => {
       const config = { getPositionMaxAgeMinutes: jest.fn().mockRejectedValue(new Error('DB connection lost')) }
+      const logger = { warn: jest.fn() }
 
-      await expect(positionMaxAgeOrOff(config)).resolves.toBe(0)
+      await expect(positionMaxAgeOrOff(config, logger)).resolves.toBe(0)
+      expect(logger.warn).toHaveBeenCalledTimes(1)
+      expect(logger.warn.mock.calls[0]?.[0]).toContain('positionMaxAgeMinutes')
+      expect(logger.warn.mock.calls[0]?.[0]).toContain('DB connection lost')
     })
 
-    it('returns 0 (off) when getPositionMaxAgeMinutes throws synchronously', async () => {
+    it('logs a warning through the given logger and returns 0 (off) when getPositionMaxAgeMinutes throws synchronously', async () => {
       const config = {
         getPositionMaxAgeMinutes: jest.fn().mockImplementation(() => {
           throw new Error('Unexpected sync failure')
         }),
       }
+      const logger = { warn: jest.fn() }
+
+      await expect(positionMaxAgeOrOff(config, logger)).resolves.toBe(0)
+      expect(logger.warn).toHaveBeenCalledTimes(1)
+      expect(logger.warn.mock.calls[0]?.[0]).toContain('positionMaxAgeMinutes')
+      expect(logger.warn.mock.calls[0]?.[0]).toContain('Unexpected sync failure')
+    })
+
+    it('still returns 0 (off) when no logger is passed and reading fails', async () => {
+      const config = { getPositionMaxAgeMinutes: jest.fn().mockRejectedValue(new Error('DB connection lost')) }
 
       await expect(positionMaxAgeOrOff(config)).resolves.toBe(0)
     })

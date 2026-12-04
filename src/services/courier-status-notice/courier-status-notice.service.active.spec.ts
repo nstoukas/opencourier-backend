@@ -11,7 +11,7 @@ import {
   EnumStripeAccountStatus,
   EnumUserRole,
 } from '@prisma/types'
-import { PUSH_DEFAULT_TTL_SECONDS } from 'src/constants'
+import { COURIER_STATUS_NOTICE_WAIT_MS, PUSH_DEFAULT_TTL_SECONDS } from 'src/constants'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
 import { AblyDispatcher } from 'src/integrations/ably/ably.dispatcher'
@@ -45,6 +45,7 @@ describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spe
   const changedAtIso = changedAt.toISOString()
 
   afterEach(() => {
+    jest.useRealTimers()
     jest.restoreAllMocks()
   })
 
@@ -96,8 +97,11 @@ describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spe
         expect(mockOfferPushService.sendCourierStatusChanged).toHaveBeenCalledTimes(1)
         expect(mockOfferPushService.sendCourierStatusChanged).toHaveBeenCalledWith('courier-1', expectedMessage)
 
-        // Privacy: payload carries only status and changedAt, never the cause or any admin id.
-        expect(Object.keys(expectedMessage).sort()).toEqual(['changedAt', 'status'])
+        // Privacy: payload sent to both channels carries only status and changedAt, never the cause or any admin id.
+        const liveMessage = mockWebsocketDispatcher.sendCourierStatusChanged.mock.calls[0]?.[1]
+        const pushMessage = mockOfferPushService.sendCourierStatusChanged.mock.calls[0]?.[1]
+        expect(Object.keys(liveMessage).sort()).toEqual(['changedAt', 'status'])
+        expect(Object.keys(pushMessage).sort()).toEqual(['changedAt', 'status'])
       }
     )
 
@@ -187,6 +191,115 @@ describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spe
       expect(mockWebsocketDispatcher.sendCourierStatusChanged).toHaveBeenCalledTimes(1)
       // Spec 0066 invariant: a failing notice send is logged by ids and status, never silently dropped.
       expect(warnSpy.mock.calls.length + errorSpy.mock.calls.length).toBeGreaterThanOrEqual(1)
+    })
+
+    it('logs and still sends the live copy when OfferPushService throws synchronously', async () => {
+      mockOfferPushService.sendCourierStatusChanged.mockImplementationOnce(() => {
+        throw new Error('FCM sync failure')
+      })
+      const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+
+      await expect(
+        service.afterChange('courier-1', EnumCourierStatus.OFFLINE, EnumCourierStatusChangeCause.ADMIN, {
+          changed: true,
+          fromStatus: EnumCourierStatus.ONLINE,
+          changedAt,
+        })
+      ).resolves.toBeUndefined()
+
+      expect(mockWebsocketDispatcher.sendCourierStatusChanged).toHaveBeenCalledTimes(1)
+      expect(mockWebsocketDispatcher.sendCourierStatusChanged).toHaveBeenCalledWith('user-rider-1', {
+        status: EnumCourierStatus.OFFLINE,
+        changedAt: changedAtIso,
+      })
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+      expect(warnSpy.mock.calls[0]?.[0]).toContain('Status push for courier courier-1 (OFFLINE) failed')
+      expect(warnSpy.mock.calls[0]?.[0]).toContain('FCM sync failure')
+    })
+
+    it.each(['push', 'dispatcher'] as const)(
+      'returns after COURIER_STATUS_NOTICE_WAIT_MS when %s never settles, logs "still sending", and clears its timer',
+      async (hangingChannel) => {
+        jest.useFakeTimers()
+        const clearTimeoutSpy = jest.spyOn(global, 'clearTimeout')
+        const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+        const neverSettles = new Promise<void>(() => undefined)
+        // Drain queued Promise callbacks so findByIdOrThrow finishes and registers the race timer.
+        const flushMicrotasks = async () => {
+          for (let i = 0; i < 6; i += 1) await Promise.resolve()
+        }
+
+        if (hangingChannel === 'push') {
+          mockOfferPushService.sendCourierStatusChanged.mockReturnValueOnce(neverSettles)
+        } else {
+          mockWebsocketDispatcher.sendCourierStatusChanged.mockReturnValueOnce(neverSettles)
+        }
+
+        let finished = false
+        const pending = service
+          .afterChange('courier-1', EnumCourierStatus.OFFLINE, EnumCourierStatusChangeCause.ADMIN, {
+            changed: true,
+            fromStatus: EnumCourierStatus.ONLINE,
+            changedAt,
+          })
+          .then(() => {
+            finished = true
+          })
+
+        await flushMicrotasks()
+        // Advancing just short of the wait bound must keep afterChange waiting with no warning yet.
+        jest.advanceTimersByTime(COURIER_STATUS_NOTICE_WAIT_MS - 1)
+        await flushMicrotasks()
+        expect(finished).toBe(false)
+        expect(warnSpy).not.toHaveBeenCalled()
+
+        // Reaching COURIER_STATUS_NOTICE_WAIT_MS ends the wait, logs the warning, and clears the timer.
+        jest.advanceTimersByTime(1)
+        await pending
+
+        expect(finished).toBe(true)
+        expect(clearTimeoutSpy).toHaveBeenCalledTimes(1)
+        expect(jest.getTimerCount()).toBe(0)
+        expect(warnSpy).toHaveBeenCalledTimes(1)
+        expect(warnSpy.mock.calls[0]?.[0]).toContain('still sending')
+        expect(warnSpy.mock.calls[0]?.[0]).toContain(String(COURIER_STATUS_NOTICE_WAIT_MS))
+        expect(warnSpy.mock.calls[0]?.[0]).toContain('courier-1')
+        expect(warnSpy.mock.calls[0]?.[0]).toContain(EnumCourierStatus.OFFLINE)
+      }
+    )
+
+    it('still logs a copy that rejects after COURIER_STATUS_NOTICE_WAIT_MS has elapsed', async () => {
+      jest.useFakeTimers()
+      const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+      const flushMicrotasks = async () => {
+        for (let i = 0; i < 6; i += 1) await Promise.resolve()
+      }
+      let rejectPush!: (error: Error) => void
+      const slowPush = new Promise<void>((_, reject) => {
+        rejectPush = reject
+      })
+      mockOfferPushService.sendCourierStatusChanged.mockReturnValueOnce(slowPush)
+
+      const pending = service.afterChange('courier-1', EnumCourierStatus.OFFLINE, EnumCourierStatusChangeCause.ADMIN, {
+        changed: true,
+        fromStatus: EnumCourierStatus.ONLINE,
+        changedAt,
+      })
+
+      await flushMicrotasks()
+      jest.advanceTimersByTime(COURIER_STATUS_NOTICE_WAIT_MS)
+      await pending
+
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+      expect(warnSpy.mock.calls[0]?.[0]).toContain('still sending')
+
+      // Rejecting the push after afterChange already returned must still be logged by the attached handler.
+      rejectPush(new Error('FCM late rejection'))
+      await flushMicrotasks()
+
+      expect(warnSpy).toHaveBeenCalledTimes(2)
+      expect(warnSpy.mock.calls[1]?.[0]).toContain('Status push for courier courier-1 (OFFLINE) failed')
+      expect(warnSpy.mock.calls[1]?.[0]).toContain('FCM late rejection')
     })
   })
 
@@ -329,11 +442,22 @@ describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spe
   })
 
   describe('Callers of changeStatus wire afterChange with their cause (AC-6)', () => {
-    it('CourierAccountService.editByAdmin and reactivate call afterChange with ADMIN and the changeStatus result', async () => {
+    it('CourierAccountService.editByAdmin and reactivate call afterChange before handleCourierStatusChanged, even if handleCourierStatusChanged throws', async () => {
       const changedResult = { changed: true, fromStatus: EnumCourierStatus.ONLINE, changedAt }
-      const mockNotice = { afterChange: jest.fn().mockResolvedValue(undefined) }
+      const callOrder: string[] = []
+      const mockNotice = {
+        afterChange: jest.fn().mockImplementation(async () => {
+          callOrder.push('afterChange')
+        }),
+      }
+      const mockHandleStatusChanged = jest.fn().mockImplementation(async () => {
+        callOrder.push('handleCourierStatusChanged')
+      })
       const mockCourierDomain = {
-        changeStatus: jest.fn().mockResolvedValue(changedResult),
+        changeStatus: jest.fn().mockImplementation(async () => {
+          callOrder.push('changeStatus')
+          return changedResult
+        }),
         getByIdOrThrow: jest.fn().mockResolvedValue(
           new CourierEntity({
             id: 'courier-1',
@@ -383,7 +507,7 @@ describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spe
         {} as any,
         {} as any,
         {} as any,
-        { handleCourierStatusChanged: jest.fn().mockResolvedValue(undefined) } as any,
+        { handleCourierStatusChanged: mockHandleStatusChanged } as any,
         {} as any,
         {} as any,
         { delete: jest.fn() } as any,
@@ -393,7 +517,7 @@ describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spe
         mockNotice as unknown as CourierStatusNoticeService
       )
 
-      // 1) editByAdmin with a status change
+      // 1) editByAdmin: changeStatus -> afterChange -> handleCourierStatusChanged
       await accountService.editByAdmin('courier-1', { status: EnumCourierStatus.OFFLINE }, 'admin-1')
       expect(mockNotice.afterChange).toHaveBeenCalledWith(
         'courier-1',
@@ -401,11 +525,42 @@ describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spe
         EnumCourierStatusChangeCause.ADMIN,
         changedResult
       )
+      expect(callOrder).toEqual(['changeStatus', 'afterChange', 'handleCourierStatusChanged'])
 
+      // 2) editByAdmin when handleCourierStatusChanged throws: the notice was still sent first.
+      callOrder.length = 0
       mockNotice.afterChange.mockClear()
+      mockHandleStatusChanged.mockRejectedValueOnce(new Error('Offer cleanup failed'))
+      await expect(
+        accountService.editByAdmin('courier-1', { status: EnumCourierStatus.OFFLINE }, 'admin-1')
+      ).rejects.toThrow('Offer cleanup failed')
+      expect(mockNotice.afterChange).toHaveBeenCalledTimes(1)
+      expect(mockNotice.afterChange).toHaveBeenCalledWith(
+        'courier-1',
+        EnumCourierStatus.OFFLINE,
+        EnumCourierStatusChangeCause.ADMIN,
+        changedResult
+      )
 
-      // 2) reactivate sets the rider Offline and sends the notice
+      // 3) reactivate: changeStatus -> afterChange -> handleCourierStatusChanged
+      callOrder.length = 0
+      mockNotice.afterChange.mockClear()
       await accountService.reactivate('courier-1', 'admin-1', null)
+      expect(mockNotice.afterChange).toHaveBeenCalledWith(
+        'courier-1',
+        EnumCourierStatus.OFFLINE,
+        EnumCourierStatusChangeCause.ADMIN,
+        changedResult
+      )
+      expect(callOrder).toEqual(['changeStatus', 'afterChange', 'handleCourierStatusChanged'])
+
+      // 4) reactivate when handleCourierStatusChanged throws: the notice was still sent first.
+      callOrder.length = 0
+      mockNotice.afterChange.mockClear()
+      jest.spyOn((accountService as any).logger, 'error').mockImplementation(() => undefined)
+      mockHandleStatusChanged.mockRejectedValueOnce(new Error('Offer cleanup failed'))
+      await accountService.reactivate('courier-1', 'admin-1', null)
+      expect(mockNotice.afterChange).toHaveBeenCalledTimes(1)
       expect(mockNotice.afterChange).toHaveBeenCalledWith(
         'courier-1',
         EnumCourierStatus.OFFLINE,

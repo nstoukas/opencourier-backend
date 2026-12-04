@@ -384,6 +384,99 @@ describe('Stale position age across matchers, add-ons, quotes, and left-out coun
         failureReason: DeliveryQuoteCreationFailureReason.NO_AVAILABLE_COURIERS,
       })
     })
+
+    it('creates a quote when positionMaxAgeMinutes is 0 (off) so a stale rider in range is still found', async () => {
+      // Simulate a rider whose position is stale: found only when positionMaxAgeMinutes is 0 (off).
+      const courierDomainService = {
+        getNearestAvailableCourier: jest.fn().mockImplementation(async (args: { positionMaxAgeMinutes?: number }) => {
+          if (args.positionMaxAgeMinutes && args.positionMaxAgeMinutes > 0) return null
+          return {
+            courier: { id: 'courier-stale-1', userId: 'user-stale-1' },
+            distance: 450,
+            courierLocation: pickupLocation,
+            pickupLocation,
+          }
+        }),
+        getNearestAvailableCandidates: jest.fn(),
+      }
+      const instanceConfig = {
+        getDetails: jest.fn().mockResolvedValue({}),
+        getMaxAssignmentDistanceInKM: jest.fn().mockResolvedValue(20),
+        getOfferTimingEnabled: jest.fn().mockResolvedValue(false),
+        getOfferTimingCandidates: jest.fn().mockResolvedValue(5),
+        getPositionMaxAgeMinutes: jest.fn().mockResolvedValue(0),
+      }
+      const nearestMatcher = new NearestCourierMatcherService(
+        courierDomainService as unknown as CourierDomainService,
+        { instanceConfig } as unknown as ConfigDomainService,
+        { getRoute: jest.fn() } as unknown as OsrmRoutingService
+      )
+      const courierMatcherService = {
+        findCourierForDelivery: jest.fn().mockImplementation((input, forcedType) => {
+          expect(forcedType).toBe(EnumCourierMatcherType.NEAREST_COURIER)
+          return nearestMatcher.findCourierForDelivery(input)
+        }),
+      }
+      const createdQuote = { id: 'quote-stale-ok-1' }
+      const deliveryQuoteDomainService = {
+        create: jest.fn().mockResolvedValue(createdQuote),
+      }
+      const quoteService = new DeliveryQuotePartnerRestApiService(
+        deliveryQuoteDomainService as any,
+        {
+          getById: jest.fn().mockResolvedValue(
+            new PartnerEntity({
+              id: 'partner-1',
+              name: 'To Steki',
+              logo: null,
+              phoneNumber: '+302421012345',
+              webhookUrl: null,
+              usualPrepMinutes: 15,
+              busyExtraMinutes: null,
+              pausedUntil: null,
+              disabledAt: null,
+              disabledReason: null,
+              userId: 'user-1',
+              pickupLocationId: 'loc-1',
+              createdAt: new Date('2026-07-01T10:00:00Z'),
+              updatedAt: new Date('2026-07-01T10:00:00Z'),
+            })
+          ),
+        } as any,
+        {
+          findOrCreate: jest
+            .fn()
+            .mockResolvedValueOnce({ id: 'loc-p', ...pickupLocation })
+            .mockResolvedValueOnce({ id: 'loc-d', ...dropoffLocation }),
+        } as any,
+        courierMatcherService as any,
+        { instanceConfig } as any,
+        { findOn: jest.fn().mockResolvedValue(null) } as any
+      )
+
+      const response = await quoteService.create('partner-1', {
+        pickupAddress: { street: 'Iasonos 1', city: 'Volos' },
+        pickupLatitude: pickupLocation.latitude,
+        pickupLongitude: pickupLocation.longitude,
+        dropoffAddress: { street: 'Dimitriadis 2', city: 'Volos' },
+        dropoffLatitude: dropoffLocation.latitude,
+        dropoffLongitude: dropoffLocation.longitude,
+        pickupPhoneNumber: '+302421012345',
+        dropoffPhoneNumber: '+306912345678',
+      } as any)
+
+      expect(courierDomainService.getNearestAvailableCourier).toHaveBeenCalledWith(
+        expect.objectContaining({
+          location: pickupLocation,
+          maxDistanceInKM: 20,
+          positionMaxAgeMinutes: 0,
+        })
+      )
+      expect(deliveryQuoteDomainService.create).toHaveBeenCalledTimes(1)
+      expect(response).toEqual({
+        deliveryQuote: createdQuote,
+      })
+    })
   })
 
   describe('StaticCourierMatcherService is unchanged (AC-1)', () => {

@@ -9,6 +9,7 @@ import { OfferReasonAdminDto } from 'src/rest-api/delivery/admin/dtos/offer-reas
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { EnumCourierMatcherType } from 'src/shared-types/courier-matching'
 import { EVENT_MESSAGE_CODES } from 'src/shared-types/event-messages'
+import { EnumTwoOrderPolicy } from 'src/shared-types/stacking'
 import { DeliveryEventService } from './delivery-event.service'
 
 // Spec 0066 (row 209), AC-3 & AC-4, decisions 209.2 & 209.3:
@@ -142,6 +143,18 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
       })
     })
 
+    test('eventText never lets a recordOnly value overwrite a template param of the same name', () => {
+      // OFFER_EXPIRED_AFTER renders "{{seconds}}" from template params; a colliding key in recordOnly must not replace it.
+      const built = eventText('OFFER_EXPIRED_AFTER', { seconds: 60 }, { seconds: 999, leftOutNoRecentPosition: 2 })
+
+      expect(built.messageCode).toBe('OFFER_EXPIRED_AFTER')
+      expect(built.message).toContain('60')
+      expect(built.messageParams).toEqual({
+        seconds: 60,
+        leftOutNoRecentPosition: 2,
+      })
+    })
+
     test('Spec 0054 translations rule: NO_COURIER_AVAILABLE lists no params and neither EN nor EL template has placeholders', () => {
       expect(EVENT_MESSAGE_CODES.NO_COURIER_AVAILABLE).toEqual([])
       expect(en.server.event.NO_COURIER_AVAILABLE).toBe(
@@ -166,6 +179,7 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
     let mockDeliveryMatchingService: any
     let mockCourierRepository: any
     let mockTwoOrderService: any
+    let mockInstanceConfig: any
     let mockBullMQService: {
       addJob: jest.Mock
       removeJob: jest.Mock
@@ -199,6 +213,7 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
           deliveryUnits: 30,
         }),
         claimStackWithinBox: jest.fn().mockResolvedValue('CLAIMED'),
+        claimAddOnWithinBox: jest.fn().mockResolvedValue('CLAIMED'),
         updateIfMatches: jest.fn().mockResolvedValue(true),
         inTransaction: jest.fn(async (work: (tx: unknown) => unknown) => work(fakeTx)),
       }
@@ -223,6 +238,14 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
       }
 
       mockCourierRepository = {
+        findById: jest.fn().mockImplementation((id: string) =>
+          Promise.resolve({
+            id,
+            userId: `user-${id}`,
+            name: 'Fresh Rider',
+            phone: '+306912345678',
+          })
+        ),
         findByIdOrThrow: jest.fn().mockImplementation((id: string) =>
           Promise.resolve({
             id,
@@ -244,6 +267,14 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
         addJob: jest.fn().mockResolvedValue(undefined),
         removeJob: jest.fn().mockResolvedValue(undefined),
         removeDelayedJobsWithIdPrefix: jest.fn().mockResolvedValue(undefined),
+      }
+
+      mockInstanceConfig = {
+        getOfferExpiryEnabled: jest.fn().mockResolvedValue(false),
+        getOfferExpirySeconds: jest.fn().mockResolvedValue(60),
+        getOfferTimingEnabled: jest.fn().mockResolvedValue(false),
+        getNoCourierRetrySeconds: jest.fn().mockResolvedValue(30),
+        getAddOnOffersEnabled: jest.fn().mockResolvedValue(false),
       }
 
       service = new DeliveryEventService(
@@ -270,15 +301,7 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
           }),
         } as any,
         mockBullMQService as any,
-        {
-          instanceConfig: {
-            getOfferExpiryEnabled: jest.fn().mockResolvedValue(false),
-            getOfferExpirySeconds: jest.fn().mockResolvedValue(60),
-            getOfferTimingEnabled: jest.fn().mockResolvedValue(false),
-            getNoCourierRetrySeconds: jest.fn().mockResolvedValue(30),
-            getAddOnOffersEnabled: jest.fn().mockResolvedValue(false),
-          },
-        } as any,
+        { instanceConfig: mockInstanceConfig } as any,
         { get: jest.fn(), save: jest.fn() } as any,
         { sendPushToCourier: jest.fn(), newOffer: jest.fn(), offerEnded: jest.fn() } as any,
         { findOn: jest.fn().mockResolvedValue(null) } as any,
@@ -430,12 +453,113 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
 
       await (service as any).offerToNextCourier(deliveryId)
 
+      // Spec 0066 AC-3: counted once for the delivery the matcher read, then shared by both rows.
+      expect(mockDeliveryMatchingService.countLeftOutForPosition).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryMatchingService.countLeftOutForPosition).toHaveBeenCalledWith(deliveryId)
       expect(mockOfferReasonRepository.create).toHaveBeenCalledTimes(2)
       const firstRow = mockOfferReasonRepository.create.mock.calls[0]?.[3]
       const secondRow = mockOfferReasonRepository.create.mock.calls[1]?.[3]
       expect(firstRow.leftOutNoRecentPosition).toBe(3)
       // Spec 0066 AC-3: "Both rows of a stack offer carry the same count."
       expect(secondRow.leftOutNoRecentPosition).toBe(firstRow.leftOutNoRecentPosition)
+    })
+
+    test('STATIC offer via offerToNextCourier writes leftOutNoRecentPosition: 0 and never calls countLeftOutForPosition', async () => {
+      mockDeliveryMatchingService.countLeftOutForPosition.mockResolvedValue(4)
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValueOnce({
+        courier: { id: courierId, userId: `user-${courierId}` },
+        distance: 250,
+        reason: { strategy: EnumCourierMatcherType.STATIC, values: {} },
+        delivery: { id: deliveryId, readyAt: null, foodReadyAt: null, undispatchedAt: null },
+        pickupLocation: { latitude: 39.36, longitude: 22.94 },
+      })
+
+      await expect((service as any).offerToNextCourier(deliveryId)).resolves.toBe('OFFERED')
+
+      expect(mockDeliveryMatchingService.countLeftOutForPosition).not.toHaveBeenCalled()
+      expect(mockOfferReasonRepository.create).toHaveBeenCalledWith(
+        expect.any(String),
+        deliveryId,
+        courierId,
+        expect.objectContaining({
+          strategy: EnumCourierMatcherType.STATIC,
+          leftOutNoRecentPosition: 0,
+        })
+      )
+    })
+
+    test('STATIC stack offer via offerStack writes leftOutNoRecentPosition: 0 on both rows and never calls countLeftOutForPosition', async () => {
+      mockDeliveryMatchingService.countLeftOutForPosition.mockResolvedValue(4)
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValueOnce({
+        courier: { id: courierId, userId: `user-${courierId}` },
+        distance: 250,
+        reason: { strategy: EnumCourierMatcherType.STATIC, values: {} },
+        delivery: { id: deliveryId, readyAt: null, foodReadyAt: null, undispatchedAt: null },
+        pickupLocation: { latitude: 39.36, longitude: 22.94 },
+      })
+      mockTwoOrderService.findStackPartner.mockResolvedValueOnce({
+        partner: { id: secondDeliveryId, readyAt: null, foodReadyAt: null, undispatchedAt: null },
+        sequence: {
+          stops: [
+            { deliveryId, stop: 'PICKUP' },
+            { deliveryId: secondDeliveryId, stop: 'PICKUP' },
+            { deliveryId, stop: 'DROPOFF' },
+            { deliveryId: secondDeliveryId, stop: 'DROPOFF' },
+          ],
+          delaySeconds: 90,
+          totalSeconds: 500,
+        },
+      })
+
+      await expect((service as any).offerToNextCourier(deliveryId)).resolves.toBe('OFFERED')
+
+      expect(mockDeliveryMatchingService.countLeftOutForPosition).not.toHaveBeenCalled()
+      expect(mockOfferReasonRepository.create).toHaveBeenCalledTimes(2)
+      expect(mockOfferReasonRepository.create.mock.calls[0]?.[3].leftOutNoRecentPosition).toBe(0)
+      expect(mockOfferReasonRepository.create.mock.calls[1]?.[3].leftOutNoRecentPosition).toBe(0)
+    })
+
+    test('offerAddOn saves OfferReason with leftOutNoRecentPosition from countLeftOutForPosition (AC-3)', async () => {
+      mockInstanceConfig.getAddOnOffersEnabled.mockResolvedValueOnce(true)
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValueOnce(undefined)
+      mockDeliveryMatchingService.countLeftOutForPosition.mockResolvedValueOnce(4)
+      mockTwoOrderService.findAddOn.mockResolvedValueOnce({
+        courierId,
+        job: { id: 'job-held-1', status: EnumDeliveryStatus.ACCEPTED },
+        sequence: {
+          stops: [
+            { deliveryId: 'job-held-1', stop: 'PICKUP' },
+            { deliveryId, stop: 'PICKUP' },
+            { deliveryId: 'job-held-1', stop: 'DROPOFF' },
+            { deliveryId, stop: 'DROPOFF' },
+          ],
+          extraMetres: 450,
+          extraSeconds: 180,
+          delaySeconds: 120,
+          totalSeconds: 700,
+        },
+        carryingFood: false,
+        candidateCount: 1,
+        strategy: EnumCourierMatcherType.FAIRNESS,
+        policy: EnumTwoOrderPolicy.SHORTAGE_ONLY,
+        freeRiderFound: false,
+        jobStatuses: [EnumDeliveryStatus.ACCEPTED],
+      })
+
+      await expect((service as any).offerToNextCourier(deliveryId)).resolves.toBe('OFFERED')
+
+      expect(mockDeliveryMatchingService.countLeftOutForPosition).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryMatchingService.countLeftOutForPosition).toHaveBeenCalledWith(deliveryId)
+      expect(mockOfferReasonRepository.create).toHaveBeenCalledWith(
+        expect.any(String),
+        deliveryId,
+        courierId,
+        expect.objectContaining({
+          kind: 'ADD_ON',
+          strategy: EnumCourierMatcherType.FAIRNESS,
+          leftOutNoRecentPosition: 4,
+        })
+      )
     })
 
     test('NO_COURIER_AVAILABLE records unchanged code and sentence with leftOutNoRecentPosition in messageParams (AC-4)', async () => {
@@ -457,7 +581,26 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
       )
     })
 
-    test('NO_COURIER_AVAILABLE records leftOutNoRecentPosition: 0 when countLeftOutForPosition throws (decision 209.3)', async () => {
+    test('NO_COURIER_AVAILABLE stores messageParams {} when countLeftOutForPosition resolves to 0', async () => {
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValueOnce(undefined)
+      mockDeliveryMatchingService.countLeftOutForPosition.mockResolvedValueOnce(0)
+
+      await (service as any).offerOrWait(deliveryId)
+
+      expect(mockDeliveryMatchingService.countLeftOutForPosition).toHaveBeenCalledWith(deliveryId)
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.NO_COURIER_AVAILABLE,
+          messageCode: 'NO_COURIER_AVAILABLE',
+          messageParams: {},
+        })
+      )
+      const created = mockDeliveryEventRepository.create.mock.calls[0]?.[0]
+      expect(created.messageParams?.leftOutNoRecentPosition).toBeUndefined()
+    })
+
+    test('NO_COURIER_AVAILABLE stores messageParams {} when countLeftOutForPosition throws (decision 209.3)', async () => {
       mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValueOnce(undefined)
       mockDeliveryMatchingService.countLeftOutForPosition.mockRejectedValueOnce(new Error('DB timeout'))
 
@@ -468,9 +611,57 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
           deliveryId,
           type: EnumDeliveryEventType.NO_COURIER_AVAILABLE,
           messageCode: 'NO_COURIER_AVAILABLE',
-          messageParams: { leftOutNoRecentPosition: 0 },
+          messageParams: {},
         })
       )
+      const created = mockDeliveryEventRepository.create.mock.calls[0]?.[0]
+      expect(created.messageParams?.leftOutNoRecentPosition).toBeUndefined()
+    })
+
+    test('offerWaitingDeliveryNow records leftOutNoRecentPosition on NOBODY_FOUND and omits it on NO_COURIER (refused match)', async () => {
+      // 1) Matcher finds nobody (NOBODY_FOUND) -> counts stale riders and records leftOutNoRecentPosition.
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValueOnce(undefined)
+      mockDeliveryMatchingService.countLeftOutForPosition.mockResolvedValueOnce(3)
+
+      const nobodyResult = await service.offerWaitingDeliveryNow(deliveryId)
+
+      expect(nobodyResult).toBeUndefined()
+      expect(mockDeliveryMatchingService.countLeftOutForPosition).toHaveBeenCalledWith(deliveryId)
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.NO_COURIER_AVAILABLE,
+          messageCode: 'NO_COURIER_AVAILABLE',
+          messageParams: { leftOutNoRecentPosition: 3 },
+        })
+      )
+
+      // 2) Match refused (BOX_FULL -> NO_COURIER) -> does NOT call countLeftOutForPosition and records {}.
+      mockDeliveryMatchingService.countLeftOutForPosition.mockClear()
+      mockDeliveryEventRepository.create.mockClear()
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValueOnce({
+        courier: { id: courierId, userId: `user-${courierId}` },
+        distance: 200,
+        reason: { strategy: EnumCourierMatcherType.STATIC, values: {} },
+        delivery: { id: deliveryId, readyAt: null, foodReadyAt: null, undispatchedAt: null },
+        pickupLocation: { latitude: 39.36, longitude: 22.94 },
+      })
+      mockDeliveryRepository.claimOfferWithinBox.mockResolvedValueOnce('BOX_FULL')
+
+      const refusedResult = await service.offerWaitingDeliveryNow(deliveryId)
+
+      expect(refusedResult).toBeUndefined()
+      expect(mockDeliveryMatchingService.countLeftOutForPosition).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.NO_COURIER_AVAILABLE,
+          messageCode: 'NO_COURIER_AVAILABLE',
+          messageParams: {},
+        })
+      )
+      const created = mockDeliveryEventRepository.create.mock.calls[0]?.[0]
+      expect(created.messageParams?.leftOutNoRecentPosition).toBeUndefined()
     })
 
     test('NO_COURIER_AVAILABLE is written once per waiting spell and skips countLeftOutForPosition on repeat misses', async () => {
