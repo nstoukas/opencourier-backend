@@ -81,6 +81,9 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   refresh token, and a refresh token beside any non empty `Authorization` header, with 401 `MIXED_CREDENTIALS_MESSAGE`,
   before any lookup. A new kind of credential gets the same check. The courier app's refresh is a plain axios call
   with `x-refresh-token` alone (`session.test.ts` pins its headers), so it never trips this.
+  A refresh token is a login only at `REFRESH_TOKENS_METHOD` `REFRESH_TOKENS_PATH` (the courier refresh, matched exactly on
+  `originalUrl`, row 212); anywhere else it gets the plain 401 `Unauthorized` before any lookup. Renaming that route means
+  changing the constant too (a test compares it with the route's metadata).
 - A dispatch stop (spec 0014) is a `DispatchStop` row; while one is on, `offerToNextCourier` answers `'STOPPED'` and
   makes no offer, and every other offer path (admin hand offer, reassign, accept, test routes) refuses with 409. A new
   way to start work must check `refuseIfDispatchStopped` too. Start and end work run from a repeatable minute tick
