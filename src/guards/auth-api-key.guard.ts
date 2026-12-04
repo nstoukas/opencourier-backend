@@ -21,7 +21,8 @@ export class AuthApiKeyGuard implements CanActivate {
     // this request is authenticated — @Roles() below decides whether THIS user may call
     // THIS route. We use `instanceof UserEntity` so this guard agrees exactly with
     // RolesGuard, which makes the same check.
-    // Note: This includes bearer, API-key, and refresh-token credentials as set by AuthMiddleware.
+    // Note: This includes bearer and API-key credentials as set by AuthMiddleware. A refresh token never reaches here:
+    // AuthMiddleware refuses it on every route but the courier refresh, which is not an API key route (row 212).
     // Spec 0037: AuthMiddleware is the one place a key is looked up (hashed first). It runs on every
     // route before any guard and refuses an unknown key with 401, so with no user here nothing else
     // can find one: the request is simply not signed in.

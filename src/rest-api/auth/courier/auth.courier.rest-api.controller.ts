@@ -49,6 +49,8 @@ export class AuthCourierRestApiController {
     return new UserInfoCourierDto(result)
   }
 
+  // Row 212: AuthMiddleware accepts a refresh token only at this method and path (`REFRESH_TOKENS_PATH`); a rename
+  // here must change it there too, or every rider's refresh is refused.
   @Post('refresh-tokens')
   @PrivateWithRefreshToken()
   @swagger.ApiBody({ type: EmailLoginCourierInput })

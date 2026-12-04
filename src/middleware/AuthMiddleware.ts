@@ -11,6 +11,7 @@ import { EnumUserRole } from '@prisma/types'
 import { PartnerDomainService } from 'src/domains/partner/partner.domain.service'
 import { API_KEY_IN_URL_MESSAGE, queryHasApiKey } from 'src/domains/auth/api-key'
 import { errorForConsole } from 'src/utils/errorForLog'
+import { COURIER_API_V1_PREFIX } from 'src/constants'
 
 // The 401's sentence when a request carries an API key and a login token together (row 113), or a refresh token
 // beside an Authorization header (row 211).
@@ -18,6 +19,11 @@ export const MIXED_CREDENTIALS_MESSAGE = 'Send either an API key or a login toke
 
 // "Bearer <token>" as passport-jwt reads it: the word in any case, then any whitespace (row 113 review).
 export const BEARER_SCHEME = /^\s*bearer\s+/i
+
+// Row 212: the one route a refresh token is accepted on, the courier app's refresh (the only route marked
+// `@PrivateWithRefreshToken()`, in `auth.courier.rest-api.controller.ts`). Rename that route and this must follow.
+export const REFRESH_TOKENS_METHOD = 'POST'
+export const REFRESH_TOKENS_PATH = `/${COURIER_API_V1_PREFIX}/auth/refresh-tokens`
 
 @Injectable()
 export class AuthMiddleware implements NestMiddleware {
@@ -70,6 +76,18 @@ export class AuthMiddleware implements NestMiddleware {
       return
     }
 
+    // Row 212: a refresh token alone is a login only on the refresh route. Anywhere else it would become the
+    // signed in user below, and the API key guard accepts any signed in user, so on `@ApiKeyAuth()` routes a refresh
+    // token worked as a login for its whole, longer life. Refused before any lookup, like rows 113 and 211.
+    // The path is compared exactly, query string aside: Express would also route "/Refresh-Tokens" or a trailing
+    // slash there, and those are refused too (fails closed; the courier app always sends the exact path).
+    // The plain 'Unauthorized' of a bad token: the request is simply not signed in. No co-op app sends a refresh token
+    // anywhere else, so no rider or restaurant reads this, and it needs no coded sentence (spec 0054).
+    if (refreshToken && !isRefreshRoute(req)) {
+      next(new UnauthorizedException('Unauthorized'))
+      return
+    }
+
     try {
       let user
       if (refreshToken) {
@@ -119,4 +137,11 @@ export class AuthMiddleware implements NestMiddleware {
   async findUserForApiKey(apiKey: string) {
     return this.authService.userForApiKey(apiKey)
   }
+}
+
+// Row 212: whether this request is the refresh call. `originalUrl` is the whole address as the client sent it
+// (a middleware's `req.path` can be cut by where Nest mounted it), so the query string is dropped before comparing.
+function isRefreshRoute(req: AuthedRequest): boolean {
+  const path = req.originalUrl.split('?')[0]
+  return req.method === REFRESH_TOKENS_METHOD && path === REFRESH_TOKENS_PATH
 }
