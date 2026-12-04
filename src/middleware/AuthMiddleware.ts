@@ -12,7 +12,8 @@ import { PartnerDomainService } from 'src/domains/partner/partner.domain.service
 import { API_KEY_IN_URL_MESSAGE, queryHasApiKey } from 'src/domains/auth/api-key'
 import { errorForConsole } from 'src/utils/errorForLog'
 
-// The 401's sentence when a request carries an API key and a login token together (row 113).
+// The 401's sentence when a request carries an API key and a login token together (row 113), or a refresh token
+// beside an Authorization header (row 211).
 export const MIXED_CREDENTIALS_MESSAGE = 'Send either an API key or a login token, not both'
 
 // "Bearer <token>" as passport-jwt reads it: the word in any case, then any whitespace (row 113 review).
@@ -55,6 +56,15 @@ export class AuthMiddleware implements NestMiddleware {
     // came, so any login plus a restaurant's key acted as that restaurant. One credential per request:
     // never guess which one.
     if (apiKey && (authHeader.trim() !== '' || refreshToken)) {
+      next(new UnauthorizedException(MIXED_CREDENTIALS_MESSAGE))
+      return
+    }
+
+    // Row 211: a refresh token beside any Authorization header is refused the same way. The refresh token would win
+    // below, so another user's login plus a refresh token acted as the refresh token's user. No client sends both
+    // (the courier app's refresh is a plain call with the refresh token alone), so this refuses only a mixed request.
+    // The same sentence as row 113's: one credential per request (decision 211.2).
+    if (refreshToken && authHeader.trim() !== '') {
       next(new UnauthorizedException(MIXED_CREDENTIALS_MESSAGE))
       return
     }
