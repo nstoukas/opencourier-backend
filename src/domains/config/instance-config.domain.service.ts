@@ -117,6 +117,9 @@ import {
   DEFAULT_ARRIVAL_RADIUS_METRES,
   ARRIVAL_RADIUS_METRES_MIN,
   ARRIVAL_RADIUS_METRES_MAX,
+  DEFAULT_POSITION_MAX_AGE_MINUTES,
+  POSITION_MAX_AGE_MINUTES_MIN,
+  POSITION_MAX_AGE_MINUTES_MAX,
 } from 'src/constants'
 import {
   EnumCourierCompensationCalculationType,
@@ -439,6 +442,15 @@ export const NUMERIC_SETTING_RULES: {
     max: ARRIVAL_RADIUS_METRES_MAX,
     zeroSwitchesOff: 'detection',
   },
+  // Spec 0066 (row 209): 0 switches the position age check off; otherwise 5 to 60 minutes.
+  {
+    key: 'positionMaxAgeMinutes',
+    whyZeroIsRefused: null,
+    mustBeInteger: true,
+    min: POSITION_MAX_AGE_MINUTES_MIN,
+    max: POSITION_MAX_AGE_MINUTES_MAX,
+    zeroSwitchesOff: 'the position age check',
+  },
   // Shifts (spec 0026): hours before a booked shift's start it may still be dropped; 0 means up to
   // the start, so 0 is a real value, not "off".
   {
@@ -562,6 +574,7 @@ export class InstanceConfigDomainService {
     const stackPairBlockMinutes = await this.getStackPairBlockMinutes()
     const sosLocationRetentionDays = await this.getSosLocationRetentionDays()
     const arrivalRadiusMetres = await this.getArrivalRadiusMetres()
+    const positionMaxAgeMinutes = await this.getPositionMaxAgeMinutes()
     const shiftsEnabled = await this.getShiftsEnabled()
     const shiftDropNoticeHours = await this.getShiftDropNoticeHours()
     const dispatchPhoneNumber = await this.getDispatchPhoneNumber()
@@ -636,6 +649,7 @@ export class InstanceConfigDomainService {
       stackPairBlockMinutes,
       sosLocationRetentionDays,
       arrivalRadiusMetres,
+      positionMaxAgeMinutes,
       shiftsEnabled,
       shiftDropNoticeHours,
       dispatchPhoneNumber,
@@ -1053,6 +1067,9 @@ export class InstanceConfigDomainService {
     }
     if (data.arrivalRadiusMetres !== undefined) {
       save(ConfigKey.ARRIVAL_RADIUS_METRES, data.arrivalRadiusMetres)
+    }
+    if (data.positionMaxAgeMinutes !== undefined) {
+      save(ConfigKey.POSITION_MAX_AGE_MINUTES, data.positionMaxAgeMinutes)
     }
     // !== undefined, so a `false` (Shifts off) is saved, not dropped (as for offerExpiryEnabled).
     if (data.shiftsEnabled !== undefined) {
@@ -1807,6 +1824,31 @@ export class InstanceConfigDomainService {
   // Spec 0021: metres from a stop that the rider's app counts as arrived (0 = detection off). Read by
   // every rider's app with the dispatch number, so a missing row (an instance seeded before row 19, until
   // a representative saves it) is read quietly as the default; a bad stored value still warns.
+  // Spec 0066 (row 209): read on every automatic rider read (a hot path), so a missing row is read quietly as 0 (off);
+  // a bad stored value warns and reads as 0 too, never as a stricter check than the co-op chose.
+  async getPositionMaxAgeMinutes(): Promise<number> {
+    let value: string | number | boolean | null
+    try {
+      value = (await this.configRepository.getByKey(ConfigKey.POSITION_MAX_AGE_MINUTES)).normalizedValue
+    } catch (error) {
+      if (error instanceof Error && isRecordNotFoundError(error)) {
+        return DEFAULT_POSITION_MAX_AGE_MINUTES
+      }
+      throw error
+    }
+    if (
+      typeof value === 'number' &&
+      Number.isInteger(value) &&
+      (value === 0 || (value >= POSITION_MAX_AGE_MINUTES_MIN && value <= POSITION_MAX_AGE_MINUTES_MAX))
+    ) {
+      return value
+    }
+    this.logger.warn(
+      `Invalid ${ConfigKey.POSITION_MAX_AGE_MINUTES} in config (${String(value)}), using ${DEFAULT_POSITION_MAX_AGE_MINUTES} (off)`
+    )
+    return DEFAULT_POSITION_MAX_AGE_MINUTES
+  }
+
   async getArrivalRadiusMetres(): Promise<number> {
     let value: string | number | boolean | null
     try {

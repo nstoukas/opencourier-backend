@@ -3,6 +3,7 @@ import { MiddlewareConsumer, Module, ModuleMetadata, NestModule, RequestMethod }
 import { ConfigModule, ConfigService } from '@nestjs/config'
 import { EventEmitterModule } from '@nestjs/event-emitter'
 import { ThrottlerModule } from '@nestjs/throttler'
+import { CourierStatusNoticeModule } from './services/courier-status-notice/courier-status-notice.module'
 import { RequestLimitGuard } from './services/request-limit/request-limit.guard'
 import { REQUEST_LIMIT_THROTTLERS } from './services/request-limit/request-limit'
 import { CancellationSweepModule } from './services/cancellation/cancellation-sweep.module'
@@ -102,6 +103,8 @@ const INFRASTRUCTURE_MODULES: ModuleMetadata['imports'] = [
   CancellationSweepModule,
   // Spec 0061: offers again an order whose timer was lost (a Redis outage), each minute.
   WaitingOrderSweepModule,
+  // Spec 0066 (row 209): tells a rider's phone at once when an admin or Last call changes their status.
+  CourierStatusNoticeModule,
 ]
 
 const INTEGRATION_MODULES: ModuleMetadata['imports'] = [

@@ -21,6 +21,8 @@ export interface OfferReasonInput {
   // How many riders were scored, and how many passed every filter.
   candidateCount?: number
   ridersInRange?: number
+  // Spec 0066 (row 209): riders in range left out only for an old position; a count, never who.
+  leftOutNoRecentPosition?: number
   // Fairness only, admin only: every scored rider's raw values, scaled values and score.
   candidates?: Record<string, unknown>[] | null
   // Spec 0048: SINGLE (left out), STACK for one of two orders offered together, ADD_ON for row 81.

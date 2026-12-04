@@ -1,3 +1,4 @@
+import { CourierStatusNoticeService } from 'src/services/courier-status-notice/courier-status-notice.service'
 import { OfferReasonRepository } from 'src/persistence/repositories/offer-reason.repository'
 import { eventText } from 'src/domains/delivery-event/event-text'
 import { RIDER_DEACTIVATED_SENTENCE } from 'src/domains/courier/account-upkeep'
@@ -134,7 +135,9 @@ export class DeliveryDomainService {
     private configDomainService: ConfigDomainService,
     private partnerRepository: PartnerRepository,
     // Spec 0044 (decision 12.6): last and optional for TypeScript only; Nest always injects it.
-    private offerReasonRepository?: OfferReasonRepository
+    private offerReasonRepository?: OfferReasonRepository,
+    // Spec 0066: optional for the same reason; tells the rider's phone an admin set them Offline.
+    private courierStatusNoticeService?: CourierStatusNoticeService
   ) {}
 
   async getById(deliveryId: string, otherFilters?: DeliveryWhereArgs) {
@@ -1319,13 +1322,15 @@ export class DeliveryDomainService {
     // AC-8: the admin's existing Offline path (as courier-account.service.ts does), which ends any open offer to them.
     let riderSetOffline = false
     if (input.setRiderOffline) {
-      await this.courierRepository.changeStatus(
+      const changed = await this.courierRepository.changeStatus(
         courierId,
         EnumCourierStatus.OFFLINE,
         EnumCourierStatusChangeCause.ADMIN,
         admin.id
       )
       riderSetOffline = true
+      // Spec 0066 (AC-6): the rider's phone stops tracking at once, even asleep.
+      await this.courierStatusNoticeService?.afterChange(courierId, EnumCourierStatus.OFFLINE, EnumCourierStatusChangeCause.ADMIN, changed)
       await this.deliveryEventService.handleCourierStatusChanged(courierId, EnumCourierStatus.OFFLINE)
     }
 

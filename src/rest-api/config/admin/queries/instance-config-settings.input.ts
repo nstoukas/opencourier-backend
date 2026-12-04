@@ -71,6 +71,7 @@ export class InstanceConfigSettingsInput {
   stackPairBlockMinutes?: number
   sosLocationRetentionDays?: number
   arrivalRadiusMetres?: number
+  positionMaxAgeMinutes?: number
   shiftsEnabled?: boolean
   shiftDropNoticeHours?: number
   dispatchPhoneNumber?: string

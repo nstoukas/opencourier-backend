@@ -65,6 +65,7 @@ describe('How offers and pay work shows offerSkipMinutes setting (row 144, Claus
     stackPairBlockMinutes: 20,
     sosLocationRetentionDays: 30,
     arrivalRadiusMetres: 50,
+    positionMaxAgeMinutes: 0,
     shiftsEnabled: false,
     shiftDropNoticeHours: 12,
     dispatchPhoneNumber: '+302421012345',

@@ -338,6 +338,13 @@ export class InstanceConfigSettingsAdminInput implements InstanceConfigSettingsI
   @RefuseIfNotSentAsNumber()
   arrivalRadiusMetres?: number
 
+  // Spec 0066 (row 209): minutes; 0 switches the position age check off, otherwise 5 to 60.
+  @ApiProperty({ type: Number, required: false })
+  @IsOptional()
+  @IsNumber()
+  @RefuseIfNotSentAsNumber()
+  positionMaxAgeMinutes?: number
+
   // Shifts (spec 0026): the co-op switch. @RefuseIfNotSentAsBoolean: the text "false" would save as true.
   @ApiProperty({ type: Boolean, required: false })
   @IsOptional()

@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common'
+import { CourierStatusNoticeService } from 'src/services/courier-status-notice/courier-status-notice.service'
 import { languageOf, translate } from 'src/localization/translate'
 import {
   EnumCourierAccountChangeKind,
@@ -68,7 +69,10 @@ export class CourierAccountService {
     private readonly cacheService: CacheService,
     private readonly mailService: MailService,
     private readonly configDomainService: ConfigDomainService,
-    private readonly prisma: PrismaService
+    private readonly prisma: PrismaService,
+    // Spec 0066: tells the rider's phone an admin changed their status. Last and optional for TypeScript only, so tests
+    // that build this service with the older argument list still compile; Nest always injects it (its module is global).
+    private readonly courierStatusNoticeService?: CourierStatusNoticeService
   ) {}
 
   // AC-1, cross checks 1, 4, 6, 8. The checks and writes commit together; then the rider is cut off
@@ -105,13 +109,15 @@ export class CourierAccountService {
     if (result.outcome === 'NOT_DEACTIVATED') throw new ConflictException(ACCOUNT_SENTENCES.notDeactivated)
     // Cross check 9 (review fix): back Offline, whatever a failed cut off or a status change in flight left.
     try {
-      await this.courierDomainService.changeStatus(
+      const changed = await this.courierDomainService.changeStatus(
         courierId,
         EnumCourierStatus.OFFLINE,
         EnumCourierStatusChangeCause.ADMIN,
         adminUserId
       )
       await this.deliveryEventService.handleCourierStatusChanged(courierId, EnumCourierStatus.OFFLINE)
+      // Spec 0066 (AC-6): sent after the change committed; never throws.
+      await this.courierStatusNoticeService?.afterChange(courierId, EnumCourierStatus.OFFLINE, EnumCourierStatusChangeCause.ADMIN, changed)
     } catch (error) {
       this.logger.error(
         `Could not set reactivated courier ${courierId} Offline: ${errorSummaryForLog(error)}`,
@@ -136,13 +142,15 @@ export class CourierAccountService {
       if (current.deactivatedAt && input.status !== EnumCourierStatus.OFFLINE) {
         throw new ConflictException(RIDER_DEACTIVATED_SENTENCE)
       }
-      await this.courierDomainService.changeStatus(
+      const changed = await this.courierDomainService.changeStatus(
         courierId,
         input.status,
         EnumCourierStatusChangeCause.ADMIN,
         adminUserId
       )
       await this.deliveryEventService.handleCourierStatusChanged(courierId, input.status)
+      // Spec 0066 (AC-6): the rider's phone learns it at once, live and by push.
+      await this.courierStatusNoticeService?.afterChange(courierId, input.status, EnumCourierStatusChangeCause.ADMIN, changed)
     }
 
     const courierData: Record<string, string | null> = {}

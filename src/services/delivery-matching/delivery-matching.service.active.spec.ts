@@ -63,7 +63,9 @@ describe('DeliveryMatchingService (Row 148: Skip list reader pinned)', () => {
       mockLocationDomainService,
       mockCourierMatcherService,
       mockDeliveryRepository,
-      mockCacheService
+      mockCacheService,
+      {} as any, // courierRepository (row 209: the left out count)
+      {} as any // configDomainService (row 209)
     )
   })
 

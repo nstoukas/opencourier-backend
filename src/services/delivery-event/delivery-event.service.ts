@@ -1,3 +1,4 @@
+import { CourierStatusNoticeService } from 'src/services/courier-status-notice/courier-status-notice.service'
 import { OfferReasonRepository } from 'src/persistence/repositories/offer-reason.repository'
 import { RIDER_DEACTIVATED_SENTENCE } from 'src/domains/courier/account-upkeep'
 import { SIBLING_LEG_HELD_SENTENCE } from 'src/domains/delivery/legs'
@@ -300,7 +301,9 @@ export class DeliveryEventService {
     private readonly splitRequestRepository?: SplitRequestRepository,
     // Spec 0048: optional for the same reason; pairs a second waiting delivery into a stacked offer. Without
     // it every offer is a single one, as before stacks existed.
-    private readonly twoOrderService?: TwoOrderService
+    private readonly twoOrderService?: TwoOrderService,
+    // Spec 0066: optional for the same reason; tells the rider's phone that Last call ended at their accept.
+    private readonly courierStatusNoticeService?: CourierStatusNoticeService
   ) {
     // When a delayed job comes due, BullMQProcessor hands it to the task bus by name, which calls
     // the handler registered here. Arrow functions keep `this` pointing at this service.
@@ -566,10 +569,17 @@ export class DeliveryEventService {
             // Spec 0040 (AC-1): recorded as LAST_CALL_ACCEPTED. The accept is already saved, so a failure
             // here is logged and the accept kept: the rider stays on Last Call, which gets no new offers.
             try {
-              await this.courierRepository.changeStatus(
+              const changed = await this.courierRepository.changeStatus(
                 courierId,
                 EnumCourierStatus.OFFLINE,
                 EnumCourierStatusChangeCause.LAST_CALL_ACCEPTED
+              )
+              // Spec 0066 (AC-6): the rider's phone stops tracking at once, even asleep.
+              await this.courierStatusNoticeService?.afterChange(
+                courierId,
+                EnumCourierStatus.OFFLINE,
+                EnumCourierStatusChangeCause.LAST_CALL_ACCEPTED,
+                changed
               )
             } catch (error) {
               this.logger.error(
@@ -2876,6 +2886,16 @@ export class DeliveryEventService {
     await this.saveDeliveryEvent(event, { transitionSuccessful: true, oldStatus: job.status, newStatus: job.status })
   }
 
+  // Spec 0066 (row 209): the count of riders left out only for an old position, for a record. A count that cannot be
+  // read is 0, so the offer's reason or the no rider record is always written.
+  private async leftOutForPosition(deliveryId: string): Promise<number> {
+    try {
+      return await this.deliveryMatchingService.countLeftOutForPosition(deliveryId)
+    } catch {
+      return 0
+    }
+  }
+
   // Matching found nobody (flow 4): one NO_COURIER_AVAILABLE per waiting spell, then the backstop.
   // A spell starts when nobody is found and ends when an offer goes out, so a new
   // NO_COURIER_AVAILABLE is written unless the newer of the two is already NO_COURIER_AVAILABLE.
@@ -2891,7 +2911,13 @@ export class DeliveryEventService {
         type: EnumDeliveryEventType.NO_COURIER_AVAILABLE,
         actor: EnumEventActor.SYSTEM,
         source: EnumDeliveryEventSource.OPENCOURIER,
-        ...eventText('NO_COURIER_AVAILABLE', {}),
+        // Spec 0066 (row 209, AC-4): riders in range left out only for an old position, a count that only adminweb
+        // shows; the sentence is today's for everyone.
+        ...eventText(
+          'NO_COURIER_AVAILABLE',
+          {},
+          { leftOutNoRecentPosition: await this.leftOutForPosition(deliveryId) }
+        ),
       }
       await this.saveDeliveryEvent(noCourierEvent, {
         transitionSuccessful: true,
@@ -2941,7 +2967,9 @@ export class DeliveryEventService {
     }
     try {
       if (!this.offerReasonRepository) throw new Error('OfferReasonRepository is not provided')
-      await this.offerReasonRepository.create(saved.id, deliveryId, courierId, reason)
+      // Spec 0066 (row 209, AC-3): an automatic offer counts the riders in range left out only for an old position.
+      const leftOutNoRecentPosition = actor === EnumEventActor.SYSTEM ? await this.leftOutForPosition(deliveryId) : 0
+      await this.offerReasonRepository.create(saved.id, deliveryId, courierId, { ...reason, leftOutNoRecentPosition })
     } catch (error) {
       this.logger.error(`Could not record the offer reason for delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
     }

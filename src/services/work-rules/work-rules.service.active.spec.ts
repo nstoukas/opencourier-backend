@@ -70,6 +70,7 @@ describe('WorkRulesService (spec 0038, AC-11, AC-13)', () => {
     stackPairBlockMinutes: 20,
     sosLocationRetentionDays: 30,
     arrivalRadiusMetres: 50,
+    positionMaxAgeMinutes: 0,
     shiftsEnabled: true,
     shiftDropNoticeHours: 12,
     dispatchPhoneNumber: '+302421012345',

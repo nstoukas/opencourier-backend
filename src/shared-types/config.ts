@@ -90,6 +90,7 @@ export type InstanceConfigSettings = {
   stackPairBlockMinutes: number
   // Arrival detection (spec 0021): metres from a stop that count as arrived; 0 switches it off.
   arrivalRadiusMetres: number
+  positionMaxAgeMinutes: number
   // Shifts (spec 0026): the co-op switch, and the hours before a shift's start it may still be dropped.
   shiftsEnabled: boolean
   shiftDropNoticeHours: number
@@ -205,6 +206,7 @@ export enum ConfigKey {
   STACK_PAIR_BLOCK_MINUTES = 'stackPairBlockMinutes',
   SOS_LOCATION_RETENTION_DAYS = 'sosLocationRetentionDays',
   ARRIVAL_RADIUS_METRES = 'arrivalRadiusMetres',
+  POSITION_MAX_AGE_MINUTES = 'positionMaxAgeMinutes',
   SHIFTS_ENABLED = 'shiftsEnabled',
   SHIFT_DROP_NOTICE_HOURS = 'shiftDropNoticeHours',
   DISPATCH_PHONE_NUMBER = 'dispatchPhoneNumber',

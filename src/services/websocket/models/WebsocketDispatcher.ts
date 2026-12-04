@@ -5,7 +5,7 @@ import {
   ChatMessageToDispatch,
   ChatReadByDispatchMessage,
   ChatThreadReadMessage,
-  DispatchStopNoticeMessage,
+  DispatchStopNoticeMessage, CourierStatusChangedMessage,
   JobEditedMessage,
   JobFinishedByDispatchMessage,
   JobReadyUpdatedMessage,
@@ -36,6 +36,8 @@ export abstract class WebsocketDispatcher {
   abstract sendSplitRequestDecided(courierUserId: string, message: SplitRequestDecidedMessage): Promise<void> | void
   // Row 207: dispatch stopped or restarted. The caller sends it to every Online rider at once.
   abstract sendDispatchStopNotice(courierUserId: string, message: DispatchStopNoticeMessage): Promise<void> | void
+  // Spec 0066 (row 209): the rider's status changed on the server (an admin, Last call ending).
+  abstract sendCourierStatusChanged(courierUserId: string, message: CourierStatusChangedMessage): Promise<void> | void
   // Chat (spec 0034): a message in this rider's thread, and dispatch reading it (AC-6, AC-8).
   abstract sendChatMessageToCourier(courierUserId: string, message: ChatMessageToCourier): Promise<void> | void
   abstract sendChatReadByDispatch(courierUserId: string, message: ChatReadByDispatchMessage): Promise<void> | void

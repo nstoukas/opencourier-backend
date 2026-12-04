@@ -1,4 +1,5 @@
 import { EnumCourierMatcherType } from 'src/shared-types/courier-matching'
+import { positionMaxAgeOrOff } from 'src/domains/config/position-max-age'
 import { Injectable, Logger } from '@nestjs/common'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { ICourierMatcherInput } from './interfaces/ICourierMatcherInput'
@@ -27,6 +28,8 @@ export class CourierSeniorityMatcherService implements ICourierMatcherService {
       excludeCourierIds: rejectedCourierIds,
       boxUnits,
       siblingOfDeliveryId: deliveryId,
+      // Spec 0066 (row 209): riders whose last position is too old are left out (0: no check).
+      positionMaxAgeMinutes: await positionMaxAgeOrOff(this.configDomainService.instanceConfig),
     })
 
     if (!result?.courier) {

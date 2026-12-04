@@ -238,6 +238,10 @@ export const RIDER_FACING_SETTINGS_EL: Record<string, RiderFacingSetting> = {
     label: 'Απόσταση στην οποία η εφαρμογή σας σημειώνει ότι φτάσατε',
     format: (value) => (asNumber(value) === 0 ? 'ανενεργό' : withUnit('μέτρα')(value)),
   },
+  positionMaxAgeMinutes: {
+    label: 'Οι προτάσεις παραλείπουν διανομέα που δεν έχει στείλει θέση για',
+    format: (value) => (asNumber(value) === 0 ? 'ανενεργό' : withUnit('λεπτά')(value)),
+  },
   cancellationPayoutPolicy: { label: 'Πληρωμή όταν ακυρώνεται μια δουλειά που αποδεχτήκατε', format: policyNameEl },
   reassignmentPayoutPolicies: {
     label: 'Κανόνες πληρωμής για μια δουλειά από την οποία αποδεσμευτήκατε',

@@ -7,7 +7,7 @@ import { AdminSocketGateway } from './admin-socket.gateway'
 import {
   EnumDeliveryStatus,
   NotificationEventType,
-  DispatchStopNoticeMessage, JobEditedMessage, JobFinishedByDispatchMessage, JobReadyUpdatedMessage, OfferEndedMessage, RemovalRequestDecidedMessage, SplitRequestDecidedMessage,
+  DispatchStopNoticeMessage, CourierStatusChangedMessage, JobEditedMessage, JobFinishedByDispatchMessage, JobReadyUpdatedMessage, OfferEndedMessage, RemovalRequestDecidedMessage, SplitRequestDecidedMessage,
   ChatMessageToCourier, ChatMessageToDispatch, ChatReadByDispatchMessage, ChatThreadReadMessage,
   courierNotificationChannel,
 } from 'src/shared-types/index'
@@ -108,6 +108,12 @@ export class SocketIODispatcher extends WebsocketDispatcher {
   async sendDispatchStopNotice(userId: string, message: DispatchStopNoticeMessage) {
     this.logger.log(`emitting ${NotificationEventType.DISPATCH_STOP_CHANGED} (${message.kind}) for stop ${message.stopId}`)
     await this.publishMessage(courierNotificationChannel(userId), NotificationEventType.DISPATCH_STOP_CHANGED, message)
+  }
+
+  // Spec 0066 (row 209). Logged by status only: the rider is named by the channel, never in the log.
+  async sendCourierStatusChanged(userId: string, message: CourierStatusChangedMessage) {
+    this.logger.log(`emitting ${NotificationEventType.COURIER_STATUS_CHANGED} (${message.status})`)
+    await this.publishMessage(courierNotificationChannel(userId), NotificationEventType.COURIER_STATUS_CHANGED, message)
   }
 
   // Spec 0034 (chat). Logged by message id only: the message carries what someone wrote.

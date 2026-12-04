@@ -1,4 +1,5 @@
 import { EnumCourierMatcherType } from 'src/shared-types/courier-matching'
+import { positionMaxAgeOrOff } from 'src/domains/config/position-max-age'
 import { Injectable, Logger } from '@nestjs/common'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { ICourierMatcherInput } from './interfaces/ICourierMatcherInput'
@@ -22,10 +23,12 @@ export class NearestCourierMatcherService implements ICourierMatcherService {
     const { pickupLocation, rejectedCourierIds, boxUnits, deliveryId } = input
 
     const maxAssignmentDistance = await this.configDomainService.instanceConfig.getMaxAssignmentDistanceInKM()
+    // Spec 0066 (row 209): riders whose last position is too old are left out (0: no check). Quotes use this matcher too.
+    const positionMaxAgeMinutes = await positionMaxAgeOrOff(this.configDomainService.instanceConfig)
 
     // Spec 0031: with offers timed, compare the nearest few by road time to the pickup.
     if (await this.configDomainService.instanceConfig.getOfferTimingEnabled()) {
-      return this.findByRoadTime(pickupLocation, maxAssignmentDistance, rejectedCourierIds, boxUnits, deliveryId)
+      return this.findByRoadTime(pickupLocation, maxAssignmentDistance, rejectedCourierIds, boxUnits, deliveryId, positionMaxAgeMinutes)
     }
 
     const result = await this.courierDomainService.getNearestAvailableCourier({
@@ -37,6 +40,7 @@ export class NearestCourierMatcherService implements ICourierMatcherService {
       excludeCourierIds: rejectedCourierIds,
       boxUnits,
       siblingOfDeliveryId: deliveryId,
+      positionMaxAgeMinutes,
     })
 
     if (!result?.courier) {
@@ -59,11 +63,19 @@ export class NearestCourierMatcherService implements ICourierMatcherService {
     maxDistanceInKM: number | null,
     rejectedCourierIds: string[],
     boxUnits?: number,
-    deliveryId?: string
+    deliveryId?: string,
+    positionMaxAgeMinutes?: number
   ): Promise<ICourierMatcherResult | null> {
     const limit = await this.configDomainService.instanceConfig.getOfferTimingCandidates()
     const candidates = await this.courierDomainService.getNearestAvailableCandidates(
-      { location: pickupLocation, maxDistanceInKM, excludeCourierIds: rejectedCourierIds, boxUnits, siblingOfDeliveryId: deliveryId },
+      {
+        location: pickupLocation,
+        maxDistanceInKM,
+        excludeCourierIds: rejectedCourierIds,
+        boxUnits,
+        siblingOfDeliveryId: deliveryId,
+        positionMaxAgeMinutes,
+      },
       limit
     )
     if (candidates.length === 0) return null

@@ -247,7 +247,9 @@ describe('Box Model: Matcher & Offer Claim Capacity (AC-5)', () => {
         mockLocationDomainService as any,
         mockCourierMatcherService as any,
         mockDeliveryRepository as any,
-        mockCacheService as any
+        mockCacheService as any,
+        {} as any, // courierRepository (row 209: the left out count)
+        {} as any // configDomainService (row 209)
       )
 
       await service.findCourierForDelivery('del-1')

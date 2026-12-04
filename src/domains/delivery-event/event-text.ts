@@ -22,10 +22,21 @@ export interface EventText {
 
 // `<C extends EventMessageCode>` is a generic: C is whichever code the caller names, and `ParamsOf<C>`
 // then requires exactly that code's params, so a missing or misspelt value is a type error.
-export function eventText<C extends EventMessageCode>(code: C, params: ParamsOf<C>): EventText {
+// `recordOnly` (spec 0066, row 209): values kept beside the sentence's own on the stored row, that no sentence says. Only
+// an admin screen reads them by name (the no rider record's count of riders left out for an old position); every app
+// renders the sentence from its listed values, so these never reach a restaurant or a rider.
+export function eventText<C extends EventMessageCode>(
+  code: C,
+  params: ParamsOf<C>,
+  recordOnly: Record<string, number> = {}
+): EventText {
   // ParamsOf<C> is a plain object of EventParamValue, which is what EventMessageParams describes.
   const values = params as EventMessageParams
-  return { message: renderEventMessage('en', code, values), messageCode: code, messageParams: values }
+  return {
+    message: renderEventMessage('en', code, values),
+    messageCode: code,
+    messageParams: { ...values, ...recordOnly },
+  }
 }
 
 // A piece of a message (see EventPart), checked the same way.

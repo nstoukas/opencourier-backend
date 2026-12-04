@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common'
+import { positionMaxAgeOrOff } from 'src/domains/config/position-max-age'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { OsrmRoutingService } from '../osrm/osrm-routing.service'
@@ -55,7 +56,15 @@ export class FairnessCourierMatcherService implements ICourierMatcherService {
       ])
 
     const inRange = await this.courierDomainService.getNearestAvailableCandidates(
-      { location: pickupLocation, maxDistanceInKM, excludeCourierIds: rejectedCourierIds, boxUnits, siblingOfDeliveryId: deliveryId },
+      {
+        location: pickupLocation,
+        maxDistanceInKM,
+        excludeCourierIds: rejectedCourierIds,
+        boxUnits,
+        siblingOfDeliveryId: deliveryId,
+        // Spec 0066 (row 209): riders whose last position is too old are left out (0: no check).
+        positionMaxAgeMinutes: await positionMaxAgeOrOff(config),
+      },
       RIDERS_IN_RANGE_READ_LIMIT
     )
     if (inRange.length === 0) return null

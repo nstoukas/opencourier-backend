@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common'
+import { positionMaxAgeOrOff } from 'src/domains/config/position-max-age'
 import { EnumDeliveryEventType, EnumDeliveryStatus } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { RIDER_BOX_UNITS } from 'src/domains/delivery/box'
@@ -204,6 +205,8 @@ export class TwoOrderService {
           excludeCourierIds: skipped,
           boxUnits: delivery.boxUnits,
           siblingOfDeliveryId: delivery.id,
+          // Spec 0066 (row 209): a rider whose last position is too old gets no add on either (0: no check).
+          positionMaxAgeMinutes: await positionMaxAgeOrOff(this.configDomainService.instanceConfig),
           // `undefined` (left out) for the other two moments, where any restaurant's job may qualify.
           sameRestaurantAs:
             sameRestaurant && delivery.partnerId

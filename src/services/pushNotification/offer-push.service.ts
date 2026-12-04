@@ -5,7 +5,7 @@ import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
 import { CourierDeviceRepository } from 'src/persistence/repositories/courier-device.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import {
-  DispatchStopNoticeMessage,
+  DispatchStopNoticeMessage, CourierStatusChangedMessage,
   JobEditedMessage,
   JobFinishedByDispatchMessage,
   JobReadyUpdatedMessage,
@@ -239,6 +239,25 @@ export class OfferPushService {
       await this.handleSendResult(`dispatch stop ${message.stopId}`, NotificationEventType.DISPATCH_STOP_CHANGED, result)
     } catch (error) {
       this.logger.error(`Dispatch stop push for stop ${message.stopId} failed: ${errorSummaryForLog(error)}`)
+    }
+  }
+
+  // Spec 0066 (row 209): the rider's status changed on the server, to all their phones, data only, so a phone asleep reads
+  // the rider again and stops tracking after an admin's Offline. Never throws.
+  async sendCourierStatusChanged(courierId: string, message: CourierStatusChangedMessage): Promise<void> {
+    if (!this.pushNotificationService.isEnabled()) return
+    try {
+      const tokens = await this.courierDeviceRepository.findTokensForCourier(courierId)
+      if (tokens.length === 0) return
+      const data: Record<string, string> = {
+        type: NotificationEventType.COURIER_STATUS_CHANGED,
+        status: message.status,
+        changedAt: message.changedAt,
+      }
+      const result = await this.pushNotificationService.sendData(tokens, data, PUSH_DEFAULT_TTL_SECONDS)
+      await this.handleSendResult(`courier ${courierId} status`, NotificationEventType.COURIER_STATUS_CHANGED, result)
+    } catch (error) {
+      this.logger.error(`Status push for courier ${courierId} failed: ${errorSummaryForLog(error)}`)
     }
   }
 

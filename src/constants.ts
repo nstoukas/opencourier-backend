@@ -301,6 +301,13 @@ export const SOS_LOCATION_RETENTION_DAYS_MAX = 365
 export const DEFAULT_ARRIVAL_RADIUS_METRES = 50
 export const ARRIVAL_RADIUS_METRES_MIN = 20
 export const ARRIVAL_RADIUS_METRES_MAX = 300
+// Spec 0066 (row 209): automatic matching and quotes skip a rider whose last position is older than this many minutes
+// (the co-op setting positionMaxAgeMinutes). 0, and a missing row, switch it off: an instance whose riders do not yet
+// run the app that refreshes a still phone's position every 4 minutes must not pass them over. 5 is the floor because
+// the app refreshes every 4; 10 is the value the co-op is advised to set.
+export const DEFAULT_POSITION_MAX_AGE_MINUTES = 0
+export const POSITION_MAX_AGE_MINUTES_MIN = 5
+export const POSITION_MAX_AGE_MINUTES_MAX = 60
 // Phones are read as Greek numbers unless they start with a country code: this instance serves Volos.
 export const DEFAULT_PHONE_REGION = 'GR'
 

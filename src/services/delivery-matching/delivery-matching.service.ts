@@ -1,4 +1,6 @@
 import { OfferReasonInput } from 'src/domains/matching/offer-reason'
+import { positionMaxAgeOrOff } from 'src/domains/config/position-max-age'
+import { errorSummaryForLog } from 'src/utils/errorForLog'
 import { Injectable, Logger } from '@nestjs/common'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { LocationDomainService } from 'src/domains/location/location.domain.service'
@@ -7,6 +9,8 @@ import { CacheService } from '../cache/cache.service'
 import { getRejectedCourierIds } from '../cache/rejected-couriers'
 import { DeliveryNotFoundException, DeliveryOfferAlreadyMatchedException } from 'src/errors'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
+import { CourierRepository } from 'src/persistence/repositories/courier.repository'
+import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 
 // What one matching found: the rider, the delivery, its pickup, the road time when the matcher worked
 // it out (spec 0031), and why this rider (spec 0044, saved with the OFFERED event).
@@ -26,8 +30,35 @@ export class DeliveryMatchingService {
     private readonly locationDomainService: LocationDomainService,
     private readonly courierMatcherService: CourierMatcherService,
     private readonly deliveryRepository: DeliveryRepository,
-    private readonly cacheService: CacheService
+    private readonly cacheService: CacheService,
+    private readonly courierRepository: CourierRepository,
+    private readonly configDomainService: ConfigDomainService
   ) {}
+
+  // Spec 0066 (row 209, AC-3, AC-4): how many riders in range were left out of this delivery's matching only because
+  // their last position is too old: the same free rider filters the matchers use (its pickup, the co-op's distance, its
+  // skip list, its box units, its other legs). A count, never who (value 5). 0 when the check is off. Never throws: a
+  // count that cannot be read is 0, and the offer or the record goes on without it.
+  async countLeftOutForPosition(deliveryId: string): Promise<number> {
+    try {
+      const config = this.configDomainService.instanceConfig
+      const positionMaxAgeMinutes = await positionMaxAgeOrOff(config)
+      if (positionMaxAgeMinutes <= 0) return 0
+      const delivery = await this.deliveryRepository.findByIdOrThrow(deliveryId)
+      const pickupLocation = await this.locationDomainService.getByIdOrThrow(delivery.pickupLocationId)
+      return await this.courierRepository.countLeftOutForPosition({
+        location: { latitude: pickupLocation.latitude, longitude: pickupLocation.longitude },
+        maxDistanceInKM: await config.getMaxAssignmentDistanceInKM(),
+        excludeCourierIds: await this.getRejectedCourierIds(deliveryId),
+        boxUnits: delivery.boxUnits,
+        siblingOfDeliveryId: deliveryId,
+        positionMaxAgeMinutes,
+      })
+    } catch (error) {
+      this.logger.warn(`Could not count riders left out for an old position on ${deliveryId}: ${errorSummaryForLog(error)}`)
+      return 0
+    }
+  }
 
   // Finds the courier the configured matcher picks for this delivery, skipping everyone on its
   // skip list, and writes nothing. Returns undefined when nobody is free.

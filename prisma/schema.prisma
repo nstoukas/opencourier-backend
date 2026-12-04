@@ -626,6 +626,9 @@ model OfferReason {
   // How many riders were scored, and how many passed every filter (the shortlist may leave some out).
   candidateCount  Int           @default(0)
   ridersInRange   Int           @default(0)
+  // Spec 0066 (row 209): riders in range left out only because their last position was too old. A count, never
+  // who (value 5); 0 when the check was off.
+  leftOutNoRecentPosition Int   @default(0)
   candidates      Json?
   // SINGLE today; spec 0048 adds STACK and ADD_ON.
   kind            String        @default("SINGLE")

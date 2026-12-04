@@ -43,6 +43,8 @@ export enum NotificationEventType {
   // Row 207: dispatch stopped (heat, a storm) or restarted. Sent to every Online rider, live and by push, so
   // the phone tells them at once instead of the rider learning it only when no offer comes (value 3).
   DISPATCH_STOP_CHANGED = 'DISPATCH_STOP_CHANGED',
+  // Spec 0066 (row 209): an admin, or Last call ending at an accept, changed the rider's status.
+  COURIER_STATUS_CHANGED = 'COURIER_STATUS_CHANGED',
 }
 
 // Why an offer ended without the rider answering: the deadline passed, or the rider went offline.
@@ -151,6 +153,14 @@ export interface DispatchStopNoticeMessage {
   messageParams: Record<string, string | number | null>
   // When the server sent it (ISO time).
   sentAt: string
+}
+
+// Spec 0066 (row 209): the rider's new status, sent to their own phones so tracking follows it at once. Nothing else: not
+// the cause, never the admin.
+export interface CourierStatusChangedMessage {
+  status: string
+  // When the change was recorded (ISO time).
+  changedAt: string
 }
 
 export interface ChatThreadReadMessage {

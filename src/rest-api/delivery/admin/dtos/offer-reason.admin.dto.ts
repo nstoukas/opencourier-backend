@@ -14,6 +14,8 @@ export class OfferReasonAdminDto {
   @ApiProperty({ type: Number, nullable: true }) score: number | null
   @ApiProperty({ type: Number }) candidateCount: number
   @ApiProperty({ type: Number }) ridersInRange: number
+  // Spec 0066 (row 209): admin only, a count.
+  @ApiProperty({ type: Number }) leftOutNoRecentPosition: number
   @ApiProperty({ type: [Object], nullable: true }) candidates: Record<string, unknown>[] | null
   @ApiProperty({ type: String }) kind: string
   @ApiProperty({ type: Date }) createdAt: Date
@@ -28,6 +30,7 @@ export class OfferReasonAdminDto {
     this.score = row.score
     this.candidateCount = row.candidateCount
     this.ridersInRange = row.ridersInRange
+    this.leftOutNoRecentPosition = row.leftOutNoRecentPosition ?? 0
     this.candidates = (row.candidates as Record<string, unknown>[] | null) ?? null
     this.kind = row.kind
     this.createdAt = row.createdAt

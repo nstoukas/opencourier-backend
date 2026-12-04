@@ -153,6 +153,24 @@ export function heldBoxCountSql(riderId: Prisma.Sql, exceptDeliveryId?: string):
   }`
 }
 
+// Spec 0066 (row 209): inside a matcher query, keeps only riders whose last position is newer than `maxAgeMinutes`
+// minutes. The column is written as `NOW() AT TIME ZONE 'UTC'`, so it is compared in that same form (the dispatch
+// board's rule). Empty when the check is off (0 or left out). `column` names the outer row's column.
+export function freshPositionCondition(
+  maxAgeMinutes: number | undefined,
+  column: Prisma.Sql = Prisma.sql`"currentLocationAt"`
+): Prisma.Sql {
+  if (!maxAgeMinutes || maxAgeMinutes <= 0) return Prisma.empty
+  return Prisma.sql`-- A recent position (spec 0066, AC-1)
+      AND ${column} >= (NOW() AT TIME ZONE 'UTC') - make_interval(mins => ${maxAgeMinutes}::int)`
+}
+
+// Spec 0066 (AC-3): the opposite, for counting the riders left out: no position time, or one older than the limit.
+export function stalePositionCondition(maxAgeMinutes: number, column: Prisma.Sql = Prisma.sql`"currentLocationAt"`): Prisma.Sql {
+  return Prisma.sql`-- No recent position (spec 0066, AC-3)
+      AND (${column} IS NULL OR ${column} < (NOW() AT TIME ZONE 'UTC') - make_interval(mins => ${maxAgeMinutes}::int))`
+}
+
 // Spec 0043 (AC-5): inside a matcher query, keeps only riders with room for `deliveryUnits` more.
 // Correlated with the outer "Courier" row. Empty when the matcher was not told the delivery's units.
 export function boxRoomCondition(deliveryUnits: number | undefined): Prisma.Sql {
@@ -350,7 +368,8 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
       // clock_timestamp() is the moment this statement runs, after the lock above (NOW() would be the
       // transaction's start, which can come before a change that held the lock first). In UTC, as Prisma
       // stores every DateTime.
-      await tx.$executeRaw`
+      // RETURNING hands back the recorded time, which the rider's status notice carries (spec 0066).
+      const recorded = await tx.$queryRaw<Array<{ createdAt: Date }>>`
         INSERT INTO "CourierStatusChange" ("id", "courierId", "fromStatus", "toStatus", "cause", "adminUserId", "createdAt")
         VALUES (
           ${randomUUID()},
@@ -361,8 +380,9 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
           ${adminUserId ?? null},
           clock_timestamp() AT TIME ZONE 'UTC'
         )
+        RETURNING "createdAt"
       `
-      return { changed: true, fromStatus }
+      return { changed: true, fromStatus, changedAt: recorded[0]?.createdAt }
     })
   }
 
@@ -387,9 +407,10 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
     })
   }
 
-  // The available riders nearest to a point, closest first, at most `limit`. Shared by the single
-  // nearest rider and the shortlist the travel time matcher compares (spec 0031).
-  private async nearestAvailableRows(args: ICourierFindNearestArgs, limit: number) {
+  // The free rider filters every automatic read shares (spec 0031), the position's age aside: Online or Last call, not
+  // busy, no SOS, not deactivated, room in the box, no other leg of the order, not skipped, within the distance.
+  // Shared by the riders read and the count of those left out for an old position (spec 0066), so the two never drift.
+  private freeRiderConditions(args: ICourierFindNearestArgs) {
     const { location, excludeCourierIds, maxDistanceInKM } = args
 
     const courierActiveStatuses = [EnumCourierStatus.ONLINE, EnumCourierStatus.LAST_CALL]
@@ -405,14 +426,7 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
 
     const maxDistanceInMeters = maxDistanceInKM ? maxDistanceInKM * 1000 : null
 
-    const query = Prisma.sql`
-      SELECT 
-        "id",
-        ST_AsGeoJSON("currentLocation") AS "currentLocation",
-        ${distanceRawSubQuery} AS distance
-
-      FROM "Courier"
-      WHERE "currentLocation" IS NOT NULL
+    const conditions = Prisma.sql`"currentLocation" IS NOT NULL
       -- Add the condition to check if the courier is available
       AND "status"::text in (${Prisma.join(courierActiveStatuses, ',')})
       AND NOT EXISTS (${ongoingDeliveryRawSubQuery})
@@ -438,13 +452,46 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
         maxDistanceInMeters
           ? Prisma.sql`AND "currentLocation" && _ST_Expand(${locationGeographyPointSql}, ${maxDistanceInMeters})`
           : Prisma.empty
-      }
+      }`
+
+    return { conditions, distanceRawSubQuery }
+  }
+
+  // The available riders nearest to a point, closest first, at most `limit`. Shared by the single
+  // nearest rider and the shortlist the travel time matcher compares (spec 0031).
+  private async nearestAvailableRows(args: ICourierFindNearestArgs, limit: number) {
+    const { conditions, distanceRawSubQuery } = this.freeRiderConditions(args)
+
+    const query = Prisma.sql`
+      SELECT 
+        "id",
+        ST_AsGeoJSON("currentLocation") AS "currentLocation",
+        ${distanceRawSubQuery} AS distance
+
+      FROM "Courier"
+      WHERE ${conditions}
+      ${freshPositionCondition(args.positionMaxAgeMinutes)}
 
       ORDER BY distance
       LIMIT ${limit}
     `
 
     return this.prisma.$queryRaw<Array<{ id: string; distance: number; currentLocation: string }>>(query)
+  }
+
+  // Spec 0066 (row 209, AC-3, AC-4): how many riders passed every free rider filter for this delivery except the
+  // position's age. A count only, never who (value 5). 0 when the check is off.
+  async countLeftOutForPosition(args: ICourierFindNearestArgs): Promise<number> {
+    const maxAge = args.positionMaxAgeMinutes
+    if (!maxAge || maxAge <= 0) return 0
+    const { conditions } = this.freeRiderConditions(args)
+    const rows = await this.prisma.$queryRaw<Array<{ count: number }>>(Prisma.sql`
+      SELECT COUNT(*)::int AS "count"
+      FROM "Courier"
+      WHERE ${conditions}
+      ${stalePositionCondition(maxAge)}
+    `)
+    return rows[0]?.count ?? 0
   }
 
   // GeoJSON lists a point as [longitude, latitude], the same order getCurrentLocation reads.
@@ -513,6 +560,7 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
       AND "Courier"."deactivatedAt" IS NULL
       ${boxRoomCondition(args.boxUnits)}
       ${siblingLegCondition(args.siblingOfDeliveryId)}
+      ${freshPositionCondition(args.positionMaxAgeMinutes, Prisma.sql`"Courier"."currentLocationAt"`)}
       ${
         excludeCourierIds && excludeCourierIds.length > 0
           ? Prisma.sql`AND "Courier"."id" NOT IN (${Prisma.join(excludeCourierIds, ',')})`
@@ -604,6 +652,7 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
       AND "deactivatedAt" IS NULL
       ${boxRoomCondition(args.boxUnits)}
       ${siblingLegCondition(args.siblingOfDeliveryId)}
+      ${freshPositionCondition(args.positionMaxAgeMinutes)}
 
       -- Exclude courier ids
       ${

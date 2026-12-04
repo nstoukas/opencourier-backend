@@ -212,6 +212,11 @@ export const RIDER_FACING_SETTINGS: Record<string, RiderFacingSetting> = {
     label: 'Distance at which the app marks you arrived',
     format: (value) => (asNumber(value) === 0 ? 'off' : withUnit('metres')(value)),
   },
+  // Spec 0066 (row 209): riders see when the co-op turns this on or changes it.
+  positionMaxAgeMinutes: {
+    label: 'Offers skip a rider whose phone has sent no position for',
+    format: (value) => (asNumber(value) === 0 ? 'off' : withUnit('minutes')(value)),
+  },
   cancellationPayoutPolicy: { label: 'Pay when a job you accepted is cancelled', format: policyName },
   // Each policy with its percentage ("full compensation 100%"): a change of percentage alone must read
   // differently, or the What changed list would drop it as unchanged (decision 30.7).
