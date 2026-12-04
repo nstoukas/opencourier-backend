@@ -43,16 +43,27 @@ export class CourierStatusNoticeService {
         status: toStatus,
         changedAt: (result.changedAt ?? new Date()).toISOString(),
       }
-      // Both copies at once; one failing never stops the other (`allSettled` waits for both and never rejects).
+      // Both copies at once; one failing never stops the other (`allSettled` waits for both and never rejects). Each copy
+      // is wrapped in `Promise.resolve().then(...)`, so even a throw before its promise exists becomes a failure here.
+      // The failure log is attached to the sends themselves, so a copy that fails after the wait below is still logged.
       const sends = Promise.allSettled([
         Promise.resolve().then(() => this.websocketDispatcher.sendCourierStatusChanged(courier.userId, message)),
-        this.offerPushService.sendCourierStatusChanged(courierId, message),
-      ])
+        Promise.resolve().then(() => this.offerPushService.sendCourierStatusChanged(courierId, message)),
+      ]).then(([live, push]) => {
+        // A copy that failed is logged by the courier's id and the status, never dropped silently (agy, row 209).
+        if (live.status === 'rejected') {
+          this.logger.warn(`Live status message for courier ${courierId} (${toStatus}) failed: ${errorSummaryForLog(live.reason)}`)
+        }
+        if (push.status === 'rejected') {
+          this.logger.warn(`Status push for courier ${courierId} (${toStatus}) failed: ${errorSummaryForLog(push.reason)}`)
+        }
+      })
       // Bounded (row 209 review): callers, a rider's accept among them, never wait on a slow push longer than this. The
-      // copies carry on after the wait ends; their outcome is then not logged here.
+      // copies carry on after the wait ends.
+      // `ReturnType<typeof setTimeout>`: "whatever setTimeout returns", the timer's handle, kept to clear it.
       let timer: ReturnType<typeof setTimeout> | undefined
       const outcome = await Promise.race([
-        sends,
+        sends.then(() => 'DONE' as const),
         new Promise<'TIMED_OUT'>((resolve) => {
           timer = setTimeout(() => resolve('TIMED_OUT'), COURIER_STATUS_NOTICE_WAIT_MS)
         }),
@@ -60,15 +71,6 @@ export class CourierStatusNoticeService {
       clearTimeout(timer)
       if (outcome === 'TIMED_OUT') {
         this.logger.warn(`Status message for courier ${courierId} (${toStatus}) still sending after ${COURIER_STATUS_NOTICE_WAIT_MS} ms`)
-        return
-      }
-      const [live, push] = outcome
-      // A copy that failed is logged by the courier's id and the status, never dropped silently (agy, row 209).
-      if (live.status === 'rejected') {
-        this.logger.warn(`Live status message for courier ${courierId} (${toStatus}) failed: ${errorSummaryForLog(live.reason)}`)
-      }
-      if (push.status === 'rejected') {
-        this.logger.warn(`Status push for courier ${courierId} (${toStatus}) failed: ${errorSummaryForLog(push.reason)}`)
       }
     } catch (error) {
       this.logger.warn(`Could not send the status change of courier ${courierId} (${toStatus}): ${errorSummaryForLog(error)}`)

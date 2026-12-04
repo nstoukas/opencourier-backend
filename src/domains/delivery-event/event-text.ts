@@ -35,7 +35,8 @@ export function eventText<C extends EventMessageCode>(
   return {
     message: renderEventMessage('en', code, values),
     messageCode: code,
-    messageParams: { ...values, ...recordOnly },
+    // The sentence's own values last, so a record only value can never overwrite one (agy review).
+    messageParams: { ...recordOnly, ...values },
   }
 }
 

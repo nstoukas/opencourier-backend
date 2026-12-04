@@ -2642,8 +2642,12 @@ export class DeliveryEventService {
       [first, second, timingNote],
       [second, first, []],
     ]
-    // Spec 0066 (AC-3): counted once, for the delivery the matcher read, and carried by both rows.
-    const leftOutCount = await this.leftOutForPosition(match.delivery.id)
+    // Spec 0066 (AC-3): counted once, for the delivery the matcher read, and carried by both rows; never for STATIC, which
+    // leaves nobody out (agy review).
+    const leftOutCount =
+      match.reason && match.reason.strategy !== EnumCourierMatcherType.STATIC
+        ? await this.leftOutForPosition(match.delivery.id)
+        : 0
     for (const [delivery, partner, note] of pairs) {
       // The event says which order it was paired with and the stops, so members can audit each pairing
       // (value 1; scope row 80, Done when). Ids only, never an address.
@@ -2902,6 +2906,7 @@ export class DeliveryEventService {
     try {
       return await this.deliveryMatchingService.countLeftOutForPosition(deliveryId)
     } catch {
+      // `catch {` with no name: the error itself is not needed, only that the count could not be read.
       return 0
     }
   }

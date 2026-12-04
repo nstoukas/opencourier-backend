@@ -90,6 +90,7 @@ export type InstanceConfigSettings = {
   stackPairBlockMinutes: number
   // Arrival detection (spec 0021): metres from a stop that count as arrived; 0 switches it off.
   arrivalRadiusMetres: number
+  // Spec 0066: minutes after which a rider's last position is too old for automatic matching; 0 = off.
   positionMaxAgeMinutes: number
   // Shifts (spec 0026): the co-op switch, and the hours before a shift's start it may still be dropped.
   shiftsEnabled: boolean
