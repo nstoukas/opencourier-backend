@@ -217,7 +217,8 @@ export const SPLIT_EVENT_TYPES: EnumDeliveryEventType[] = [
   EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED,
 ]
 
-// Spec 0043: the box events are written by recordBoxEvent only, with no status change. Refused on
+// Spec 0043: the box events are written outside processDeliveryEvent, with no status change: by recordBoxEvent, or (row
+// 210) a restaurant's size change and confirmation by writeWithEvents, with the edit's write. Refused on
 // the event route, so an admin cannot post one and have it dropped silently.
 export const BOX_EVENT_TYPES: EnumDeliveryEventType[] = [
   EnumDeliveryEventType.BOX_SIZE_ASSUMED,
