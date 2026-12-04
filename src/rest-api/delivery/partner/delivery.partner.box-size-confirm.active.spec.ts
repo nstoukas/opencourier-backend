@@ -13,7 +13,11 @@ import { BOX_SIZE_LOCKED_MESSAGE } from 'src/errors'
 import { el } from 'src/localization/el'
 import { en } from 'src/localization/en'
 import { translate } from 'src/localization/translate'
-import { BOX_EVENT_TYPES, DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
+import {
+  BOX_EVENT_TYPES,
+  DeliveryEventService,
+  unchangedStatusOutcome,
+} from 'src/services/delivery-event/delivery-event.service'
 import { EVENT_MESSAGE_CODES } from 'src/shared-types/event-messages'
 import { DeliveryPartnerRestApiService } from './delivery.partner.rest-api.service'
 
@@ -21,8 +25,8 @@ import { DeliveryPartnerRestApiService } from './delivery.partner.rest-api.servi
  * Spec 0057 (Scope Row 184): Confirming an assumed box size on partner edit.
  *
  * Uses a real DeliveryDomainService wired into DeliveryPartnerRestApiService so
- * boxSizeConfirmFor, boxSizeChangeFor, recordBoxSizeConfirmed and tryPartnerEdit
- * are tested together against the spec's acceptance criteria (AC-1 to AC-8).
+ * boxSizeConfirmFor, boxSizeChangeFor, boxSizeConfirmedEvent and tryPartnerEdit
+ * are tested together against the spec's acceptance criteria (AC-1 to AC-8) and row 210.
  */
 describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
   const partnerId = 'partner-nosh'
@@ -87,6 +91,7 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
     mockDeliveryRepository = {
       findByIdOrThrow: jest.fn(),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => work({ txName: 'confirm-tx' })),
       update: jest.fn(),
     }
 
@@ -101,8 +106,8 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
     }
 
     mockDeliveryEventService = {
+      writeWithEvents: jest.fn().mockResolvedValue(true),
       recordBoxEvent: jest.fn().mockResolvedValue(undefined),
-      recordTipChangedEvent: jest.fn().mockResolvedValue(undefined),
       recordDropoffPointCorrectedEvent: jest.fn().mockResolvedValue(undefined),
       notifyJobEdited: jest.fn().mockResolvedValue(undefined),
       processDeliveryEvent: jest.fn().mockResolvedValue(undefined),
@@ -123,7 +128,7 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
       isValidDeliveryLocationDrift: jest.fn().mockResolvedValue(true),
     }
 
-    // Real DeliveryDomainService so boxSizeConfirmFor, boxSizeChangeFor and recordBoxSizeConfirmed run for real.
+    // Real DeliveryDomainService so boxSizeConfirmFor, boxSizeChangeFor and boxSizeConfirmedEvent run for real.
     deliveryDomainService = new DeliveryDomainService(
       mockDeliveryRepository,
       { emit: jest.fn() } as any,
@@ -153,7 +158,7 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
   // AC-1 & AC-2: Confirming an assumed box size and recording BOX_SIZE_CONFIRMED
   // ============================================================================
   describe('AC-1 & AC-2: confirming an assumed size clears the flag without moving units and records BOX_SIZE_CONFIRMED', () => {
-    it('assumed MEDIUM + edit with boxSize MEDIUM sends boxSizeAssumed: true in where, boxSizeAssumed: false in data (no boxSize or boxUnits), and records one BOX_SIZE_CONFIRMED after the write lands', async () => {
+    it('assumed MEDIUM + edit with boxSize MEDIUM sends boxSizeAssumed: true in where, boxSizeAssumed: false in data (no boxSize or boxUnits), and passes one BOX_SIZE_CONFIRMED record to writeWithEvents', async () => {
       const initial = makeDelivery({
         status: EnumDeliveryStatus.ASSIGNING_COURIER,
         boxSize: BoxSize.MEDIUM,
@@ -165,14 +170,9 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
       mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved)
 
       const callOrder: string[] = []
-      mockDeliveryRepository.updateIfMatches.mockImplementation(async () => {
-        callOrder.push('updateIfMatches')
-        // Event must NOT have been recorded before the conditional write completes.
-        expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+      mockDeliveryEventService.writeWithEvents.mockImplementation(async () => {
+        callOrder.push('writeWithEvents')
         return true
-      })
-      mockDeliveryEventService.recordBoxEvent.mockImplementation(async () => {
-        callOrder.push('recordBoxEvent')
       })
       mockDeliveryEventService.notifyJobEdited.mockImplementation(async () => {
         callOrder.push('notifyJobEdited')
@@ -183,9 +183,11 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
       } as any)
 
       expect(result.boxSizeAssumed).toBe(false)
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
 
-      const [writtenId, where, data] = mockDeliveryRepository.updateIfMatches.mock.calls[0]
+      const [writtenId, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
       expect(writtenId).toBe(initial.id)
       // Conditional write requires the size and the assumed flag still true.
       expect(where).toMatchObject({
@@ -197,23 +199,25 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
       expect(data).not.toHaveProperty('boxSize')
       expect(data).not.toHaveProperty('boxUnits')
 
-      // Exactly one BOX_SIZE_CONFIRMED event with stored size and units, actor PARTNER, no courierId, same status.
-      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledTimes(1)
-      const [recordedEvent, recordedStatus] = mockDeliveryEventService.recordBoxEvent.mock.calls[0]
-      expect(recordedEvent).toEqual({
-        deliveryId: initial.id,
-        type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
-        actor: EnumEventActor.PARTNER,
-        source: EnumDeliveryEventSource.PARTNER_APP,
-        message: 'Box size confirmed by the restaurant: Medium (50 units)',
-        messageCode: 'BOX_SIZE_CONFIRMED_BY_RESTAURANT',
-        messageParams: { size: BoxSize.MEDIUM, units: 50 },
-      })
-      expect(recordedEvent).not.toHaveProperty('courierId')
-      expect(recordedStatus).toBe(EnumDeliveryStatus.ASSIGNING_COURIER)
+      // Exactly one BOX_SIZE_CONFIRMED record with stored size and units, actor PARTNER, no courierId, same status.
+      expect(records).toEqual([
+        {
+          event: {
+            deliveryId: initial.id,
+            type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
+            actor: EnumEventActor.PARTNER,
+            source: EnumDeliveryEventSource.PARTNER_APP,
+            message: 'Box size confirmed by the restaurant: Medium (50 units)',
+            messageCode: 'BOX_SIZE_CONFIRMED_BY_RESTAURANT',
+            messageParams: { size: BoxSize.MEDIUM, units: 50 },
+          },
+          outcome: unchangedStatusOutcome(EnumDeliveryStatus.ASSIGNING_COURIER),
+        },
+      ])
+      expect(records[0].event).not.toHaveProperty('courierId')
 
-      // Strict ordering: conditional write -> event -> rider edit notice.
-      expect(callOrder).toEqual(['updateIfMatches', 'recordBoxEvent', 'notifyJobEdited'])
+      // Strict ordering: conditional write + event transaction -> rider edit notice.
+      expect(callOrder).toEqual(['writeWithEvents', 'notifyJobEdited'])
     })
 
     it('leaves boxUnits untouched and does not read unit settings even when box unit settings changed since creation', async () => {
@@ -238,23 +242,25 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
       expect(mockConfigDomainService.instanceConfig.getBoxUnitsLarge).not.toHaveBeenCalled()
 
       // Write never includes boxUnits or boxSize.
-      const [, , data] = mockDeliveryRepository.updateIfMatches.mock.calls[0]
+      const [, , data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
       expect(data.boxSizeAssumed).toBe(false)
       expect(data).not.toHaveProperty('boxUnits')
       expect(data).not.toHaveProperty('boxSize')
 
       // Event names the stored 50 units, not the new 75 setting.
-      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
-          messageParams: { size: BoxSize.MEDIUM, units: 50 },
-          message: 'Box size confirmed by the restaurant: Medium (50 units)',
-        }),
-        initial.status
-      )
+      expect(records).toEqual([
+        {
+          event: expect.objectContaining({
+            type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
+            messageParams: { size: BoxSize.MEDIUM, units: 50 },
+            message: 'Box size confirmed by the restaurant: Medium (50 units)',
+          }),
+          outcome: unchangedStatusOutcome(initial.status),
+        },
+      ])
     })
 
-    it('if recording BOX_SIZE_CONFIRMED throws after the write landed, logs the error, still returns the saved delivery, and still runs the rider edit notice', async () => {
+    it('decision 210.2: if saving BOX_SIZE_CONFIRMED fails inside the transaction, the edit throws and the rider edit notice does not run', async () => {
       const initial = makeDelivery({
         status: EnumDeliveryStatus.ACCEPTED,
         courierId: 'courier-holding',
@@ -262,32 +268,69 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
         boxUnits: 50,
         boxSizeAssumed: true,
       })
-      const saved = makeDelivery({ ...initial, boxSizeAssumed: false, pickupNotes: 'Use side gate' })
 
-      mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved)
-      mockDeliveryEventService.recordBoxEvent.mockRejectedValueOnce(new Error('DB event insert failed'))
-
-      const loggerErrorSpy = jest.spyOn((deliveryDomainService as any).logger, 'error').mockImplementation(() => {})
-
-      const result = await partnerService.update(initial.id, partnerId, {
-        boxSize: BoxSize.MEDIUM,
-        pickupNotes: 'Use side gate',
-      } as any)
-
-      // Edit still answers as landed.
-      expect(result).toBe(saved)
-      // Failure was logged, never thrown.
-      expect(loggerErrorSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Could not record BOX_SIZE_CONFIRMED for delivery ${initial.id}`)
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce(initial)
+      const mockEventRepo = {
+        create: jest.fn().mockRejectedValueOnce(new Error('DB event insert failed')),
+        existsById: jest.fn().mockResolvedValue(false),
+      }
+      const realEventService = new DeliveryEventService(
+        {} as any,
+        {} as any,
+        { clearLocationIfOfflineAndFree: jest.fn().mockResolvedValue(undefined) } as any,
+        mockDeliveryRepository,
+        mockEventRepo as any,
+        {} as any,
+        { registerTaskHandler: jest.fn() } as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any,
+        {} as any
       )
-      // Rider's edit notice still ran.
-      expect(mockDeliveryEventService.notifyJobEdited).toHaveBeenCalledTimes(1)
+      const notifySpy = jest.spyOn(realEventService, 'notifyJobEdited').mockResolvedValue(undefined)
+      const partnerWithRealEvents = new DeliveryPartnerRestApiService(
+        mockDeliveryQuoteDomainService,
+        deliveryDomainService,
+        {} as any,
+        mockLocationDomainService,
+        {} as any,
+        mockQuoteToDeliveryConversionService,
+        { findOn: jest.fn().mockResolvedValue(null) } as any,
+        mockConfigDomainService,
+        realEventService,
+        {} as any
+      )
 
-      loggerErrorSpy.mockRestore()
+      // Decision 210.2: confirmation row failure rolls back and fails the edit, so the rider is never told.
+      await expect(
+        partnerWithRealEvents.update(initial.id, partnerId, {
+          boxSize: BoxSize.MEDIUM,
+          pickupNotes: 'Use side gate',
+        } as any)
+      ).rejects.toThrow('DB event insert failed')
+
+      expect(mockDeliveryRepository.inTransaction).toHaveBeenCalledTimes(1)
+      expect(mockEventRepo.create).toHaveBeenCalledTimes(1)
+      expect(notifySpy).not.toHaveBeenCalled()
     })
 
-    it('real DeliveryEventService.recordBoxEvent persists BOX_SIZE_CONFIRMED with oldStatus equal to newStatus and no courierId', async () => {
-      const mockEventRepo = { create: jest.fn().mockResolvedValue({ id: 'evt-confirm-1' }) }
+    it('real DeliveryEventService.writeWithEvents persists BOX_SIZE_CONFIRMED on the same tx with oldStatus equal to newStatus and no courierId', async () => {
+      const tx = { txName: 'confirm-tx-real' }
+      mockDeliveryRepository.inTransaction.mockImplementationOnce(async (work: (t: unknown) => Promise<unknown>) =>
+        work(tx)
+      )
+      const mockEventRepo = {
+        create: jest.fn().mockResolvedValue({ id: 'evt-confirm-1' }),
+        existsById: jest.fn().mockResolvedValue(false),
+      }
       const realDeliveryEventService = new DeliveryEventService(
         {} as any,
         {} as any,
@@ -329,10 +372,22 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
         boxSizeAssumed: true,
       })
 
-      await domainWithRealEvents.recordBoxSizeConfirmed(held)
+      await realDeliveryEventService.writeWithEvents(
+        held.id,
+        { status: held.status, boxSize: BoxSize.MEDIUM, boxSizeAssumed: true },
+        { boxSizeAssumed: false },
+        [{ event: domainWithRealEvents.boxSizeConfirmedEvent(held), outcome: unchangedStatusOutcome(held.status) }]
+      )
 
+      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
+        held.id,
+        { status: held.status, boxSize: BoxSize.MEDIUM, boxSizeAssumed: true },
+        { boxSizeAssumed: false },
+        tx
+      )
       expect(mockEventRepo.create).toHaveBeenCalledTimes(1)
-      const savedRow = mockEventRepo.create.mock.calls[0][0]
+      const [savedRow, createTx] = mockEventRepo.create.mock.calls[0]
+      expect(createTx).toBe(tx)
       expect(savedRow).toMatchObject({
         deliveryId: held.id,
         type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
@@ -367,22 +422,23 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
       const result = await partnerService.update(offered.id, partnerId, { boxSize: BoxSize.MEDIUM } as any)
 
       expect(result.boxSizeAssumed).toBe(false)
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
-      const [, where, data] = mockDeliveryRepository.updateIfMatches.mock.calls[0]
+      expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+      const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
       expect(where).toMatchObject({ boxSize: BoxSize.MEDIUM, boxSizeAssumed: true })
       expect(where.matchedCourierId).toBeUndefined()
       expect(data.boxSizeAssumed).toBe(false)
       expect(data).not.toHaveProperty('boxSize')
       expect(data).not.toHaveProperty('boxUnits')
 
-      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledTimes(1)
-      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
-          actor: EnumEventActor.PARTNER,
-        }),
-        EnumDeliveryStatus.ASSIGNING_COURIER
-      )
+      expect(records).toEqual([
+        {
+          event: expect.objectContaining({
+            type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
+            actor: EnumEventActor.PARTNER,
+          }),
+          outcome: unchangedStatusOutcome(EnumDeliveryStatus.ASSIGNING_COURIER),
+        },
+      ])
     })
 
     it('confirms without 409 while a rider holds the order (courierId set), applies allowed edits, and notifies the rider', async () => {
@@ -403,8 +459,8 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
       } as any)
 
       expect(result.boxSizeAssumed).toBe(false)
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
-      const [, where, data] = mockDeliveryRepository.updateIfMatches.mock.calls[0]
+      expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+      const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
       expect(where).toMatchObject({
         courierId: 'courier-holding',
         boxSize: BoxSize.MEDIUM,
@@ -415,11 +471,10 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
       expect(data).not.toHaveProperty('boxSize')
       expect(data).not.toHaveProperty('boxUnits')
 
-      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledTimes(1)
-      const [event, status] = mockDeliveryEventService.recordBoxEvent.mock.calls[0]
-      expect(event.type).toBe(EnumDeliveryEventType.BOX_SIZE_CONFIRMED)
-      expect(event).not.toHaveProperty('courierId')
-      expect(status).toBe(EnumDeliveryStatus.ACCEPTED)
+      expect(records).toHaveLength(1)
+      expect(records[0].event.type).toBe(EnumDeliveryEventType.BOX_SIZE_CONFIRMED)
+      expect(records[0].event).not.toHaveProperty('courierId')
+      expect(records[0].outcome).toEqual(unchangedStatusOutcome(EnumDeliveryStatus.ACCEPTED))
       expect(mockDeliveryEventService.notifyJobEdited).toHaveBeenCalledTimes(1)
     })
 
@@ -441,7 +496,7 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
         } as any)
       ).rejects.toThrow(ConflictException)
 
-      expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
     })
 
@@ -460,7 +515,7 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
           partnerService.update(ended.id, partnerId, { boxSize: BoxSize.MEDIUM } as any)
         ).rejects.toThrow(new ConflictException(PARTNER_EDIT_SENTENCES.ended))
 
-        expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
       }
     )
@@ -484,14 +539,14 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
         pickupNotes: 'Ring twice',
       } as any)
 
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
-      const [, where, data] = mockDeliveryRepository.updateIfMatches.mock.calls[0]
+      expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+      const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
       expect(where).not.toHaveProperty('boxSize')
       expect(where).not.toHaveProperty('boxSizeAssumed')
       expect(data).not.toHaveProperty('boxSize')
       expect(data).not.toHaveProperty('boxUnits')
       expect(data).not.toHaveProperty('boxSizeAssumed')
-      expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+      expect(records).toEqual([])
     })
 
     it('omitting boxSize (undefined) on an assumed delivery writes no size fields and records no event', async () => {
@@ -505,14 +560,14 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
 
       await partnerService.update(assumed.id, partnerId, { pickupNotes: 'No size sent' } as any)
 
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
-      const [, where, data] = mockDeliveryRepository.updateIfMatches.mock.calls[0]
+      expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+      const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
       expect(where).not.toHaveProperty('boxSize')
       expect(where).not.toHaveProperty('boxSizeAssumed')
       expect(data).not.toHaveProperty('boxSize')
       expect(data).not.toHaveProperty('boxUnits')
       expect(data).not.toHaveProperty('boxSizeAssumed')
-      expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+      expect(records).toEqual([])
     })
 
     it('sending boxSize: null on an assumed delivery writes no size fields and records no event', async () => {
@@ -526,14 +581,14 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
 
       await partnerService.update(assumed.id, partnerId, { boxSize: null, pickupNotes: 'Null size' } as any)
 
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
-      const [, where, data] = mockDeliveryRepository.updateIfMatches.mock.calls[0]
+      expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+      const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
       expect(where).not.toHaveProperty('boxSize')
       expect(where).not.toHaveProperty('boxSizeAssumed')
       expect(data).not.toHaveProperty('boxSize')
       expect(data).not.toHaveProperty('boxUnits')
       expect(data).not.toHaveProperty('boxSizeAssumed')
-      expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+      expect(records).toEqual([])
     })
   })
 
@@ -559,8 +614,8 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
 
       await partnerService.update(assumed.id, partnerId, { boxSize: BoxSize.LARGE } as any)
 
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
-      const [, where, data] = mockDeliveryRepository.updateIfMatches.mock.calls[0]
+      expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+      const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
       expect(where).toMatchObject({
         matchedCourierId: null,
         courierId: null,
@@ -573,14 +628,15 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
         boxSizeAssumed: false,
       })
 
-      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledTimes(1)
-      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: EnumDeliveryEventType.BOX_SIZE_CHANGED,
-          messageCode: 'BOX_SIZE_CHANGED_BY_RESTAURANT',
-        }),
-        assumed.status
-      )
+      expect(records).toEqual([
+        {
+          event: expect.objectContaining({
+            type: EnumDeliveryEventType.BOX_SIZE_CHANGED,
+            messageCode: 'BOX_SIZE_CHANGED_BY_RESTAURANT',
+          }),
+          outcome: unchangedStatusOutcome(assumed.status),
+        },
+      ])
     })
 
     it('still refuses a different size with 409 BOX_SIZE_LOCKED_MESSAGE while a rider is offered or holds the assumed order', async () => {
@@ -611,7 +667,7 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
         partnerService.update(held.id, partnerId, { boxSize: BoxSize.SMALL } as any)
       ).rejects.toThrow(new ConflictException(BOX_SIZE_LOCKED_MESSAGE))
 
-      expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
     })
   })
@@ -640,7 +696,7 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
         .mockResolvedValueOnce(saved)
 
       // Try 1 loses the conditional write; try 2 lands.
-      mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+      mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
       const result = await partnerService.update(try1Delivery.id, partnerId, {
         boxSize: BoxSize.MEDIUM,
@@ -648,23 +704,21 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
       } as any)
 
       expect(result).toBe(saved)
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(2)
+      expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
 
       // Try 1 carried boxSizeAssumed: true in where (the guard that causes the loser to miss).
-      const [, try1Where, try1Data] = mockDeliveryRepository.updateIfMatches.mock.calls[0]
+      const [, try1Where, try1Data] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
       expect(try1Where).toMatchObject({ boxSize: BoxSize.MEDIUM, boxSizeAssumed: true })
       expect(try1Data.boxSizeAssumed).toBe(false)
 
-      // Try 2 saw boxSizeAssumed: false, so it wrote no size fields at all.
-      const [, try2Where, try2Data] = mockDeliveryRepository.updateIfMatches.mock.calls[1]
+      // Try 2 saw boxSizeAssumed: false, so it wrote no size fields and no event records at all.
+      const [, try2Where, try2Data, try2Records] = mockDeliveryEventService.writeWithEvents.mock.calls[1]
       expect(try2Where).not.toHaveProperty('boxSize')
       expect(try2Where).not.toHaveProperty('boxSizeAssumed')
       expect(try2Data).not.toHaveProperty('boxSize')
       expect(try2Data).not.toHaveProperty('boxUnits')
       expect(try2Data).not.toHaveProperty('boxSizeAssumed')
-
-      // The losing confirmation records zero events, so across two concurrent confirms at most one event is written.
-      expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
+      expect(try2Records).toEqual([])
     })
 
     it('when try 1 loses to an unrelated change and try 2 still sees boxSizeAssumed: true and lands, BOX_SIZE_CONFIRMED is recorded once', async () => {
@@ -677,17 +731,19 @@ describe('Spec 0057 (Row 184): Confirming an assumed box size', () => {
         .mockResolvedValueOnce(try2Delivery)
         .mockResolvedValueOnce(saved)
 
-      mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+      mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
       await partnerService.update(try1Delivery.id, partnerId, { boxSize: BoxSize.MEDIUM } as any)
 
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(2)
-      // Recorded once (on the landed try 2), never on the lost try 1.
-      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledTimes(1)
-      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledWith(
-        expect.objectContaining({ type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED }),
-        try2Delivery.status
-      )
+      expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
+      // Landed try 2 carries BOX_SIZE_CONFIRMED once (try 1 did not match, so writeWithEvents creates no row for try 1).
+      const [, , , try2Records] = mockDeliveryEventService.writeWithEvents.mock.calls[1]
+      expect(try2Records).toEqual([
+        {
+          event: expect.objectContaining({ type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED }),
+          outcome: unchangedStatusOutcome(try2Delivery.status),
+        },
+      ])
     })
   })
 

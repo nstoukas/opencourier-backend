@@ -403,6 +403,7 @@ describe('Multi leg orders (spec 0046)', () => {
     const partnerId = 'partner-legs'
     let service: DeliveryPartnerRestApiService
     let deliveries: any
+    let events: any
 
     const stored = (overrides: Record<string, unknown> = {}) => ({
       id: 'del-leg-1',
@@ -425,9 +426,13 @@ describe('Multi leg orders (spec 0046)', () => {
         update: jest.fn().mockResolvedValue({ id: 'del-leg-1' }),
         updateIfMatches: jest.fn().mockResolvedValue(true),
         boxSizeChangeFor: jest.fn(),
-        recordBoxSizeChanged: jest.fn(),
+        boxSizeChangedEvent: jest.fn(),
         boxSizeConfirmFor: jest.fn().mockReturnValue(null),
-        recordBoxSizeConfirmed: jest.fn().mockResolvedValue(undefined),
+        boxSizeConfirmedEvent: jest.fn(),
+      }
+      events = {
+        writeWithEvents: jest.fn().mockResolvedValue(true),
+        notifyJobEdited: jest.fn().mockResolvedValue(undefined),
       }
       service = new DeliveryPartnerRestApiService(
         { getByIdOrThrow: jest.fn() } as any,
@@ -438,11 +443,7 @@ describe('Multi leg orders (spec 0046)', () => {
         {} as any,
         { findOn: jest.fn().mockResolvedValue(null) } as any,
         { instanceConfig: { getRestaurantHistoryDays: async () => 30 } } as any,
-        {
-          recordDropoffPointCorrectedEvent: jest.fn(),
-          recordTipChangedEvent: jest.fn().mockResolvedValue(undefined),
-          notifyJobEdited: jest.fn().mockResolvedValue(undefined),
-        } as any,
+        events,
         {} as any
       )
     })
@@ -455,17 +456,19 @@ describe('Multi leg orders (spec 0046)', () => {
       expect(LEG_LABELS_LOCKED_SENTENCE).toBe(LEG_LOCKED)
       expect(deliveries.update).not.toHaveBeenCalled()
       expect(deliveries.updateIfMatches).not.toHaveBeenCalled()
+      expect(events.writeWithEvents).not.toHaveBeenCalled()
       expect(deliveries.boxSizeChangeFor).not.toHaveBeenCalled()
-      expect(deliveries.recordBoxSizeChanged).not.toHaveBeenCalled()
+      expect(deliveries.boxSizeChangedEvent).not.toHaveBeenCalled()
     })
 
     test('the same orderReference on a leg is updated as usual', async () => {
       await service.update('del-leg-1', partnerId, body('order-77'))
 
-      expect(deliveries.updateIfMatches).toHaveBeenCalledWith(
+      expect(events.writeWithEvents).toHaveBeenCalledWith(
         'del-leg-1',
         expect.anything(),
-        expect.objectContaining({ orderReference: 'order-77' })
+        expect.objectContaining({ orderReference: 'order-77' }),
+        []
       )
     })
 
@@ -474,17 +477,18 @@ describe('Multi leg orders (spec 0046)', () => {
 
       await service.update('del-leg-1', partnerId, body('another-order'))
 
-      expect(deliveries.updateIfMatches).toHaveBeenCalledWith(
+      expect(events.writeWithEvents).toHaveBeenCalledWith(
         'del-leg-1',
         expect.anything(),
-        expect.objectContaining({ orderReference: 'another-order' })
+        expect.objectContaining({ orderReference: 'another-order' }),
+        []
       )
     })
 
     test('the update never writes a leg number or count (the route does not take them)', async () => {
       await service.update('del-leg-1', partnerId, { ...body('order-77'), legNumber: 2, legCount: 4 })
 
-      const written = deliveries.updateIfMatches.mock.calls[0][2]
+      const written = events.writeWithEvents.mock.calls[0][2]
       expect(written).not.toHaveProperty('legNumber')
       expect(written).not.toHaveProperty('legCount')
     })

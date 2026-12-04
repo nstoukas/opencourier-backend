@@ -301,17 +301,17 @@ describe('Multi leg orders: review fixes (spec 0046)', () => {
         update: jest.fn().mockResolvedValue({ id: 'del-leg-1' }),
         updateIfMatches: jest.fn().mockResolvedValue(true),
         boxSizeChangeFor: jest.fn(),
-        recordBoxSizeChanged: jest.fn(),
+        boxSizeChangedEvent: jest.fn(),
         boxSizeConfirmFor: jest.fn().mockReturnValue(null),
-        recordBoxSizeConfirmed: jest.fn().mockResolvedValue(undefined),
+        boxSizeConfirmedEvent: jest.fn(),
       }
       locations = {
         getById: jest.fn().mockResolvedValue({ id: 'loc-1', latitude: 39.36, longitude: 22.94 }),
         create: jest.fn().mockResolvedValue({ id: 'loc-new' }),
       }
       events = {
+        writeWithEvents: jest.fn().mockResolvedValue(true),
         recordDropoffPointCorrectedEvent: jest.fn().mockResolvedValue(undefined),
-        recordTipChangedEvent: jest.fn().mockResolvedValue(undefined),
         notifyJobEdited: jest.fn().mockResolvedValue(undefined),
       }
       service = new DeliveryPartnerRestApiService(
@@ -336,8 +336,9 @@ describe('Multi leg orders: review fixes (spec 0046)', () => {
       expect(locations.create).not.toHaveBeenCalled()
       expect(deliveries.update).not.toHaveBeenCalled()
       expect(deliveries.updateIfMatches).not.toHaveBeenCalled()
+      expect(events.writeWithEvents).not.toHaveBeenCalled()
       expect(deliveries.boxSizeChangeFor).not.toHaveBeenCalled()
-      expect(deliveries.recordBoxSizeChanged).not.toHaveBeenCalled()
+      expect(deliveries.boxSizeChangedEvent).not.toHaveBeenCalled()
       expect(events.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
     })
 
@@ -345,10 +346,15 @@ describe('Multi leg orders: review fixes (spec 0046)', () => {
       await service.update('del-leg-1', partnerId, movedBody('order-77'))
 
       expect(locations.create).toHaveBeenCalledTimes(1)
-      expect(deliveries.updateIfMatches).toHaveBeenCalledWith(
+      expect(events.writeWithEvents).toHaveBeenCalledWith(
         'del-leg-1',
         expect.anything(),
-        expect.objectContaining({ dropoffLocationId: 'loc-new' })
+        expect.objectContaining({ dropoffLocationId: 'loc-new' }),
+        expect.arrayContaining([
+          expect.objectContaining({
+            event: expect.objectContaining({ type: 'DROPOFF_POINT_CORRECTED' }),
+          }),
+        ])
       )
     })
 

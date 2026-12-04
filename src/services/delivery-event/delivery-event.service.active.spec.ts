@@ -7,7 +7,7 @@ import {
   EnumEventActor,
   Prisma,
 } from '@prisma/types'
-import { DeliveryEventService } from './delivery-event.service'
+import { DeliveryEventService, unchangedStatusOutcome } from './delivery-event.service'
 import { WebsocketDispatcher } from '../websocket/models/WebsocketDispatcher'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
@@ -63,12 +63,14 @@ describe('DeliveryEventService', () => {
       findByIdOrThrow: jest.fn(),
       update: jest.fn().mockResolvedValue({ id: 'del-1', partnerId: null, courierId: null } as any),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => work({ txName: 'event-tx' })),
       claimForRiderWithinBox: jest.fn().mockResolvedValue({ outcome: 'CLAIMED', heldUnits: 0, deliveryUnits: 50 }),
       findIdsWaitingForCourierOldestFirst: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<DeliveryRepository>
 
     mockDeliveryEventRepository = {
       create: jest.fn().mockResolvedValue({ id: 'evt-1' } as any),
+      existsById: jest.fn().mockResolvedValue(false),
       findLatestJobStepOccurredAt: jest.fn().mockResolvedValue(null),
     } as unknown as jest.Mocked<DeliveryEventRepository>
 
@@ -935,11 +937,15 @@ describe('DeliveryEventService', () => {
     })
   })
 
-  describe('recordTipChangedEvent (Row 160, clause 5)', () => {
-    test('saves through saveDeliveryEvent with transitionSuccessful true and oldStatus = newStatus = status, never through processDeliveryEvent', async () => {
+  describe('TIP_CHANGED via writeWithEvents + unchangedStatusOutcome (Row 160 clause 5 & Row 210)', () => {
+    test('saves in one transaction with transitionSuccessful true and oldStatus = newStatus = status, never through processDeliveryEvent', async () => {
       const processDeliveryEventSpy = jest.spyOn(service, 'processDeliveryEvent')
       const deliveryId = 'del-tip-1'
       const status = EnumDeliveryStatus.ASSIGNING_COURIER
+      const tx = { txName: 'tip-tx-1' }
+      ;(mockDeliveryRepository.inTransaction as jest.Mock).mockImplementationOnce(
+        async (work: (t: unknown) => Promise<unknown>) => work(tx)
+      )
       const event: DeliveryTipChangedEvent = {
         deliveryId,
         type: EnumDeliveryEventType.TIP_CHANGED,
@@ -950,8 +956,15 @@ describe('DeliveryEventService', () => {
         messageParams: { oldTip: 150, newTip: 0, currency: 'EUR' },
       }
 
-      await service.recordTipChangedEvent(event, status)
+      const written = await service.writeWithEvents(
+        deliveryId,
+        { status, tips: 150 },
+        { tips: 0 },
+        [{ event, outcome: unchangedStatusOutcome(status) }]
+      )
 
+      expect(written).toBe(true)
+      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(deliveryId, { status, tips: 150 }, { tips: 0 }, tx)
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
@@ -964,7 +977,8 @@ describe('DeliveryEventService', () => {
           message: 'Tip changed by the restaurant from 150 to 0 EUR (cents)',
           messageCode: 'TIP_CHANGED_BY_RESTAURANT',
           messageParams: { oldTip: 150, newTip: 0, currency: 'EUR' },
-        })
+        }),
+        tx
       )
       // courierId is not present / undefined on a tip change before rider holds
       const createArg = mockDeliveryEventRepository.create.mock.calls[0]?.[0]
@@ -976,6 +990,10 @@ describe('DeliveryEventService', () => {
       const processDeliveryEventSpy = jest.spyOn(service, 'processDeliveryEvent')
       const deliveryId = 'del-tip-2'
       const status = EnumDeliveryStatus.CREATED
+      const tx = { txName: 'tip-tx-2' }
+      ;(mockDeliveryRepository.inTransaction as jest.Mock).mockImplementationOnce(
+        async (work: (t: unknown) => Promise<unknown>) => work(tx)
+      )
       const event: DeliveryTipChangedEvent = {
         deliveryId,
         type: EnumDeliveryEventType.TIP_CHANGED,
@@ -986,8 +1004,15 @@ describe('DeliveryEventService', () => {
         messageParams: { oldTip: 0, newTip: 300, currency: 'EUR' },
       }
 
-      await service.recordTipChangedEvent(event, status)
+      const written = await service.writeWithEvents(
+        deliveryId,
+        { status, tips: 0 },
+        { tips: 300 },
+        [{ event, outcome: unchangedStatusOutcome(status) }]
+      )
 
+      expect(written).toBe(true)
+      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(deliveryId, { status, tips: 0 }, { tips: 300 }, tx)
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
@@ -1000,7 +1025,8 @@ describe('DeliveryEventService', () => {
           message: 'Tip changed by the restaurant from 0 to 300 EUR (cents)',
           messageCode: 'TIP_CHANGED_BY_RESTAURANT',
           messageParams: { oldTip: 0, newTip: 300, currency: 'EUR' },
-        })
+        }),
+        tx
       )
       expect(processDeliveryEventSpy).not.toHaveBeenCalled()
     })

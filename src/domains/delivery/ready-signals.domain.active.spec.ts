@@ -2,7 +2,7 @@ import { ConflictException } from '@nestjs/common'
 import { EnumDeliveryEventSource, EnumDeliveryEventType, EnumDeliveryStatus, EnumEventActor } from '@prisma/types'
 import { DeliveryDomainService } from './delivery.domain.service'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
-import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
+import { DeliveryEventService, unchangedStatusOutcome } from 'src/services/delivery-event/delivery-event.service'
 import { PartnerRepository } from 'src/persistence/repositories/partner.repository'
 import { PARTNER_ENDED_STATUSES, READY_ACTION_STATUSES } from './ready-signals'
 
@@ -53,7 +53,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
 
     deliveryEventService = {
       processDeliveryEvent: jest.fn().mockResolvedValue(undefined),
-      recordReadyEvent: jest.fn().mockResolvedValue(undefined),
+      writeWithEvent: jest.fn().mockResolvedValue(true),
       notifyReadyUpdated: jest.fn().mockResolvedValue(undefined),
       recordBoxEvent: jest.fn().mockResolvedValue(undefined),
     }
@@ -95,6 +95,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
   // Every write the ready actions make, so AC-10 can be checked against the whole list.
   const expectNoOtherWrites = () => {
     expect(deliveryRepository.update).not.toHaveBeenCalled()
+    expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
     expect(deliveryRepository.create).not.toHaveBeenCalled()
     expect(deliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     expect(courierRepository.update).not.toHaveBeenCalled()
@@ -216,11 +217,14 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
       const result = await service.delayReady('del-1', 10, new Date(at(8)))
 
       expect(result).toBe(updated)
-      expect(deliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
-      expect(deliveryRepository.updateIfMatches).toHaveBeenCalledWith(
+      expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      expect(deliveryEventService.writeWithEvent).toHaveBeenCalledTimes(1)
+      expect(deliveryEventService.writeWithEvent).toHaveBeenCalledWith(
         'del-1',
         { readyAt: delivery.readyAt, foodReadyAt: null, status: { in: READY_ACTION_STATUSES } },
-        { readyAt: at(18) }
+        { readyAt: at(18) },
+        expect.objectContaining({ type: EnumDeliveryEventType.READY_DELAYED }),
+        unchangedStatusOutcome(delivery.status)
       )
     })
 
@@ -230,7 +234,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
 
       await service.delayReady('del-1', 5, new Date(at(-12)))
 
-      const data = deliveryRepository.updateIfMatches.mock.calls[0][2] as any
+      const data = deliveryEventService.writeWithEvent.mock.calls[0][2] as any
       expect(data).toEqual({ readyAt: at(5) })
     })
 
@@ -240,10 +244,12 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
 
       await service.delayReady('del-1', 15, null)
 
-      expect(deliveryRepository.updateIfMatches).toHaveBeenCalledWith(
+      expect(deliveryEventService.writeWithEvent).toHaveBeenCalledWith(
         'del-1',
         { readyAt: null, foodReadyAt: null, status: { in: READY_ACTION_STATUSES } },
-        { readyAt: at(15) }
+        { readyAt: at(15) },
+        expect.objectContaining({ type: EnumDeliveryEventType.READY_DELAYED }),
+        unchangedStatusOutcome(delivery.status)
       )
     })
 
@@ -253,8 +259,8 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
 
       await service.delayReady('del-1', 10, new Date(at(8)))
 
-      expect(deliveryEventService.recordReadyEvent).toHaveBeenCalledTimes(1)
-      const [event, status] = deliveryEventService.recordReadyEvent.mock.calls[0]
+      expect(deliveryEventService.writeWithEvent).toHaveBeenCalledTimes(1)
+      const [, , , event, outcome] = deliveryEventService.writeWithEvent.mock.calls[0]
       expect(event).toEqual({
         deliveryId: 'del-1',
         type: EnumDeliveryEventType.READY_DELAYED,
@@ -268,22 +274,20 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
         },
       })
       expect(event).not.toHaveProperty('courierId')
-      expect(status).toBe(EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION)
+      expect(outcome).toEqual(unchangedStatusOutcome(EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION))
       expect(deliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
 
-    test('the event is recorded after the write succeeds, and the rider is told after it, with the minutes', async () => {
+    test('the write and event run together before the rider is told, with the minutes', async () => {
       const delivery = baseDelivery()
       const updated = baseDelivery({ readyAt: at(13) })
       deliveryRepository.findByIdOrThrow.mockResolvedValueOnce(delivery).mockResolvedValueOnce(updated)
 
       await service.delayReady('del-1', 5, new Date(at(8)))
 
-      const writeOrder = deliveryRepository.updateIfMatches.mock.invocationCallOrder[0]
-      const eventOrder = deliveryEventService.recordReadyEvent.mock.invocationCallOrder[0]
+      const writeWithEventOrder = deliveryEventService.writeWithEvent.mock.invocationCallOrder[0]
       const notifyOrder = deliveryEventService.notifyReadyUpdated.mock.invocationCallOrder[0]
-      expect(writeOrder).toBeLessThan(eventOrder)
-      expect(eventOrder).toBeLessThan(notifyOrder)
+      expect(writeWithEventOrder).toBeLessThan(notifyOrder)
       // The rider hears the delivery as it is after the write.
       expect(deliveryEventService.notifyReadyUpdated).toHaveBeenCalledWith(updated, 5)
     })
@@ -293,7 +297,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
 
       await service.delayReady('del-1', 10, new Date(at(8)))
 
-      const data = deliveryRepository.updateIfMatches.mock.calls[0][2] as any
+      const data = deliveryEventService.writeWithEvent.mock.calls[0][2] as any
       expect(Object.keys(data)).toEqual(['readyAt'])
       expectNoOtherWrites()
     })
@@ -308,7 +312,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
         'The ready time just changed. Look again.'
       )
       expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
-      expect(deliveryEventService.recordReadyEvent).not.toHaveBeenCalled()
+      expect(deliveryEventService.writeWithEvent).not.toHaveBeenCalled()
       expect(deliveryEventService.notifyReadyUpdated).not.toHaveBeenCalled()
     })
 
@@ -325,15 +329,14 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
         'The ready time just changed. Look again.'
       )
 
-      expect(deliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
-      expect(deliveryEventService.recordReadyEvent).toHaveBeenCalledTimes(1)
+      expect(deliveryEventService.writeWithEvent).toHaveBeenCalledTimes(1)
     })
 
     test('expectedReadyAt null while the delivery has a readyAt is refused with "Look again"', async () => {
       deliveryRepository.findByIdOrThrow.mockResolvedValue(baseDelivery({ readyAt: at(8) }))
 
       await expect(service.delayReady('del-1', 10, null)).rejects.toThrow('The ready time just changed. Look again.')
-      expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      expect(deliveryEventService.writeWithEvent).not.toHaveBeenCalled()
     })
 
     test('a readyAt set while expectedReadyAt is a time is refused when the delivery has none', async () => {
@@ -342,7 +345,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
       await expect(service.delayReady('del-1', 10, new Date(at(8)))).rejects.toThrow(
         'The ready time just changed. Look again.'
       )
-      expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      expect(deliveryEventService.writeWithEvent).not.toHaveBeenCalled()
     })
 
     test('food already marked ready is refused with its sentence, nothing written', async () => {
@@ -351,8 +354,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
       await expect(service.delayReady('del-1', 10, new Date(at(8)))).rejects.toThrow(
         new ConflictException('The food is already marked ready.')
       )
-      expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
-      expect(deliveryEventService.recordReadyEvent).not.toHaveBeenCalled()
+      expect(deliveryEventService.writeWithEvent).not.toHaveBeenCalled()
     })
 
     test.each([
@@ -365,8 +367,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
       await expect(service.delayReady('del-1', 10, new Date(at(8)))).rejects.toThrow(
         new ConflictException('The rider has already picked this order up.')
       )
-      expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
-      expect(deliveryEventService.recordReadyEvent).not.toHaveBeenCalled()
+      expect(deliveryEventService.writeWithEvent).not.toHaveBeenCalled()
     })
 
     test.each([EnumDeliveryStatus.DROPPED_OFF, EnumDeliveryStatus.CANCELED, EnumDeliveryStatus.FAILED])(
@@ -377,8 +378,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
         await expect(service.delayReady('del-1', 10, new Date(at(8)))).rejects.toThrow(
           new ConflictException('This order has ended.')
         )
-        expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
-        expect(deliveryEventService.recordReadyEvent).not.toHaveBeenCalled()
+        expect(deliveryEventService.writeWithEvent).not.toHaveBeenCalled()
       }
     )
 
@@ -389,8 +389,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
       await expect(service.delayReady('del-1', 10, new Date(NOW))).rejects.toThrow(
         new ConflictException('A ready time can be at most 3 hours after the order was placed.')
       )
-      expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
-      expect(deliveryEventService.recordReadyEvent).not.toHaveBeenCalled()
+      expect(deliveryEventService.writeWithEvent).not.toHaveBeenCalled()
     })
 
     test('a new time exactly createdAt + 180 min is allowed', async () => {
@@ -398,13 +397,13 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
 
       await service.delayReady('del-1', 10, new Date(NOW))
 
-      expect(deliveryRepository.updateIfMatches.mock.calls[0][2]).toEqual({ readyAt: at(10) })
-      expect(deliveryEventService.recordReadyEvent).toHaveBeenCalledTimes(1)
+      expect(deliveryEventService.writeWithEvent).toHaveBeenCalledTimes(1)
+      expect(deliveryEventService.writeWithEvent.mock.calls[0][2]).toEqual({ readyAt: at(10) })
     })
 
     describe('the conditional write misses (something changed between read and write)', () => {
       beforeEach(() => {
-        deliveryRepository.updateIfMatches.mockResolvedValue(false)
+        deliveryEventService.writeWithEvent.mockResolvedValue(false)
       })
 
       const missThenReread = (reread: any) => {
@@ -412,11 +411,10 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
       }
 
       const expectNothingRecorded = () => {
-        expect(deliveryEventService.recordReadyEvent).not.toHaveBeenCalled()
         expect(deliveryEventService.notifyReadyUpdated).not.toHaveBeenCalled()
       }
 
-      test('food marked ready meanwhile: "already marked ready", no event', async () => {
+      test('food marked ready meanwhile: "already marked ready", no notice', async () => {
         missThenReread(baseDelivery({ foodReadyAt: NOW }))
 
         await expect(service.delayReady('del-1', 10, new Date(at(8)))).rejects.toThrow(
@@ -426,7 +424,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
         expectNothingRecorded()
       })
 
-      test('picked up meanwhile: the picked up sentence, no event', async () => {
+      test('picked up meanwhile: the picked up sentence, no notice', async () => {
         missThenReread(baseDelivery({ status: EnumDeliveryStatus.PICKED_UP }))
 
         await expect(service.delayReady('del-1', 10, new Date(at(8)))).rejects.toThrow(
@@ -435,27 +433,27 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
         expectNothingRecorded()
       })
 
-      test('cancelled meanwhile: the ended sentence, no event', async () => {
+      test('cancelled meanwhile: the ended sentence, no notice', async () => {
         missThenReread(baseDelivery({ status: EnumDeliveryStatus.CANCELED }))
 
         await expect(service.delayReady('del-1', 10, new Date(at(8)))).rejects.toThrow('This order has ended.')
         expectNothingRecorded()
       })
 
-      test('another delay landed meanwhile: "Look again", no event, no retry', async () => {
+      test('another delay landed meanwhile: "Look again", no notice, no retry', async () => {
         missThenReread(baseDelivery({ readyAt: at(13) }))
 
         await expect(service.delayReady('del-1', 10, new Date(at(8)))).rejects.toThrow(
           new ConflictException('The ready time just changed. Look again.')
         )
-        expect(deliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
+        expect(deliveryEventService.writeWithEvent).toHaveBeenCalledTimes(1)
         expectNothingRecorded()
       })
     })
   })
 
   describe('markFoodReady (AC-4, AC-5)', () => {
-    test('sets foodReadyAt to now with one conditional write, records one FOOD_READY event, then tells the rider', async () => {
+    test('sets foodReadyAt to now with one conditional write and one FOOD_READY event, then tells the rider', async () => {
       const delivery = baseDelivery({ status: EnumDeliveryStatus.ACCEPTED })
       const updated = baseDelivery({ status: EnumDeliveryStatus.ACCEPTED, foodReadyAt: NOW })
       deliveryRepository.findByIdOrThrow.mockResolvedValueOnce(delivery).mockResolvedValueOnce(updated)
@@ -463,14 +461,12 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
       const result = await service.markFoodReady('del-1')
 
       expect(result).toBe(updated)
-      expect(deliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
-      expect(deliveryRepository.updateIfMatches).toHaveBeenCalledWith(
-        'del-1',
-        { foodReadyAt: null, status: { in: READY_ACTION_STATUSES } },
-        { foodReadyAt: NOW }
-      )
-      expect(deliveryEventService.recordReadyEvent).toHaveBeenCalledTimes(1)
-      const [event, status] = deliveryEventService.recordReadyEvent.mock.calls[0]
+      expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      expect(deliveryEventService.writeWithEvent).toHaveBeenCalledTimes(1)
+      const [id, where, data, event, outcome] = deliveryEventService.writeWithEvent.mock.calls[0]
+      expect(id).toBe('del-1')
+      expect(where).toEqual({ foodReadyAt: null, status: { in: READY_ACTION_STATUSES } })
+      expect(data).toEqual({ foodReadyAt: NOW })
       expect(event).toEqual({
         deliveryId: 'del-1',
         type: EnumDeliveryEventType.FOOD_READY,
@@ -483,10 +479,10 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
         },
       })
       expect(event).not.toHaveProperty('courierId')
-      expect(status).toBe(EnumDeliveryStatus.ACCEPTED)
+      expect(outcome).toEqual(unchangedStatusOutcome(EnumDeliveryStatus.ACCEPTED))
       expect(deliveryEventService.notifyReadyUpdated).toHaveBeenCalledWith(updated, null)
-      expect(deliveryRepository.updateIfMatches.mock.invocationCallOrder[0]).toBeLessThan(
-        deliveryEventService.recordReadyEvent.mock.invocationCallOrder[0]
+      expect(deliveryEventService.writeWithEvent.mock.invocationCallOrder[0]).toBeLessThan(
+        deliveryEventService.notifyReadyUpdated.mock.invocationCallOrder[0]
       )
     })
 
@@ -495,7 +491,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
 
       await service.markFoodReady('del-1')
 
-      expect(Object.keys(deliveryRepository.updateIfMatches.mock.calls[0][2] as any)).toEqual(['foodReadyAt'])
+      expect(Object.keys(deliveryEventService.writeWithEvent.mock.calls[0][2] as any)).toEqual(['foodReadyAt'])
       expectNoOtherWrites()
     })
 
@@ -507,24 +503,23 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
 
       expect(result).toBe(already)
       expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
-      expect(deliveryEventService.recordReadyEvent).not.toHaveBeenCalled()
+      expect(deliveryEventService.writeWithEvent).not.toHaveBeenCalled()
       expect(deliveryEventService.notifyReadyUpdated).not.toHaveBeenCalled()
     })
 
-    test('a write that lost the race to another food ready answers the delivery read again, with no event', async () => {
+    test('a write that lost the race to another food ready answers the delivery read again, with no notice', async () => {
       const reread = baseDelivery({ foodReadyAt: NOW })
-      deliveryRepository.updateIfMatches.mockResolvedValue(false)
+      deliveryEventService.writeWithEvent.mockResolvedValue(false)
       deliveryRepository.findByIdOrThrow.mockResolvedValueOnce(baseDelivery()).mockResolvedValueOnce(reread)
 
       const result = await service.markFoodReady('del-1')
 
       expect(result).toBe(reread)
-      expect(deliveryEventService.recordReadyEvent).not.toHaveBeenCalled()
       expect(deliveryEventService.notifyReadyUpdated).not.toHaveBeenCalled()
     })
 
     test('a write that missed because the rider picked up meanwhile is refused with the picked up sentence', async () => {
-      deliveryRepository.updateIfMatches.mockResolvedValue(false)
+      deliveryEventService.writeWithEvent.mockResolvedValue(false)
       deliveryRepository.findByIdOrThrow
         .mockResolvedValueOnce(baseDelivery())
         .mockResolvedValueOnce(baseDelivery({ status: EnumDeliveryStatus.ON_THE_WAY }))
@@ -532,7 +527,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
       await expect(service.markFoodReady('del-1')).rejects.toThrow(
         new ConflictException('The rider has already picked this order up.')
       )
-      expect(deliveryEventService.recordReadyEvent).not.toHaveBeenCalled()
+      expect(deliveryEventService.notifyReadyUpdated).not.toHaveBeenCalled()
     })
 
     test.each([
@@ -545,8 +540,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
       await expect(service.markFoodReady('del-1')).rejects.toThrow(
         new ConflictException('The rider has already picked this order up.')
       )
-      expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
-      expect(deliveryEventService.recordReadyEvent).not.toHaveBeenCalled()
+      expect(deliveryEventService.writeWithEvent).not.toHaveBeenCalled()
     })
 
     test.each([EnumDeliveryStatus.DROPPED_OFF, EnumDeliveryStatus.CANCELED, EnumDeliveryStatus.FAILED])(
@@ -555,8 +549,7 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
         deliveryRepository.findByIdOrThrow.mockResolvedValue(baseDelivery({ status }))
 
         await expect(service.markFoodReady('del-1')).rejects.toThrow(new ConflictException('This order has ended.'))
-        expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
-        expect(deliveryEventService.recordReadyEvent).not.toHaveBeenCalled()
+        expect(deliveryEventService.writeWithEvent).not.toHaveBeenCalled()
       }
     )
   })

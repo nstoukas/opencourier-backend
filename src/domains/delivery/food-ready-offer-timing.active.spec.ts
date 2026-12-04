@@ -1,6 +1,6 @@
 import { DeliveryDomainService } from './delivery.domain.service'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
-import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
+import { DeliveryEventService, unchangedStatusOutcome } from 'src/services/delivery-event/delivery-event.service'
 import {
   EnumDeliveryStatus,
   EnumDeliveryEventType,
@@ -25,7 +25,7 @@ describe('DeliveryDomainService.markFoodReady - Offer Timing (Spec 0031: AC-7)',
     }
 
     deliveryEventService = {
-      recordReadyEvent: jest.fn().mockResolvedValue(undefined),
+      writeWithEvent: jest.fn().mockResolvedValue(true),
       notifyReadyUpdated: jest.fn().mockResolvedValue(undefined),
       offerOrWait: jest.fn().mockResolvedValue(undefined),
     }
@@ -78,13 +78,17 @@ describe('DeliveryDomainService.markFoodReady - Offer Timing (Spec 0031: AC-7)',
 
       await service.markFoodReady('del-1')
 
-      // Record ready event and notify
-      expect(deliveryEventService.recordReadyEvent).toHaveBeenCalledWith(
+      // Record ready event in one transaction with the conditional write, then notify
+      expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      expect(deliveryEventService.writeWithEvent).toHaveBeenCalledWith(
+        'del-1',
+        { foodReadyAt: null, status: { in: expect.any(Array) } },
+        { foodReadyAt: NOW },
         expect.objectContaining({
           type: EnumDeliveryEventType.FOOD_READY,
           deliveryId: 'del-1',
         }),
-        EnumDeliveryStatus.ASSIGNING_COURIER
+        unchangedStatusOutcome(EnumDeliveryStatus.ASSIGNING_COURIER)
       )
       expect(deliveryEventService.notifyReadyUpdated).toHaveBeenCalledWith(updated, null)
 
