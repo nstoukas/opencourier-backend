@@ -1,10 +1,25 @@
-import { AuthMiddleware, BEARER_SCHEME, MIXED_CREDENTIALS_MESSAGE } from './AuthMiddleware'
+import {
+  AuthMiddleware,
+  BEARER_SCHEME,
+  MIXED_CREDENTIALS_MESSAGE,
+  REFRESH_TOKENS_METHOD,
+  REFRESH_TOKENS_PATH,
+} from './AuthMiddleware'
 import { CREDENTIALS_CHANGED_MESSAGE, accountDeactivatedMessage } from '../domains/auth/credentials-change'
 import { API_KEY_IN_URL_MESSAGE } from '../domains/auth/api-key'
 import { AccountDeactivatedException, CredentialsChangedException, ErrorCode, UnauthorizedException } from '../errors'
 import { EnumUserRole } from '@prisma/types'
 import { UserEntity } from '../domains/user/entities/user.entity'
 import { ExtractJwt } from 'passport-jwt'
+import 'reflect-metadata'
+import { Controller, INestApplication, MiddlewareConsumer, Module, NestModule, Get, Post } from '@nestjs/common'
+import { Test } from '@nestjs/testing'
+import { HttpAdapterHost } from '@nestjs/core'
+import request from 'supertest'
+import { HttpExceptionFilter } from '../filters/HttpExceptions.filter'
+import { AuthDomainService } from '../domains/auth/auth.domain.service'
+import { CourierDomainService } from '../domains/courier/courier.domain.service'
+import { PartnerDomainService } from '../domains/partner/partner.domain.service'
 
 describe('AuthMiddleware', () => {
   let middleware: AuthMiddleware
@@ -59,11 +74,7 @@ describe('AuthMiddleware', () => {
       getByUserId: jest.fn(),
     }
 
-    middleware = new AuthMiddleware(
-      mockAuthService,
-      mockCourierDomainService,
-      mockPartnerDomainService
-    )
+    middleware = new AuthMiddleware(mockAuthService, mockCourierDomainService, mockPartnerDomainService)
   })
 
   describe('Spec 0013 AC-5: passes 401 credentials changed on', () => {
@@ -105,6 +116,8 @@ describe('AuthMiddleware', () => {
           'x-refresh-token': 'revoked-refresh-token',
         },
         query: {},
+        method: 'POST',
+        originalUrl: REFRESH_TOKENS_PATH,
       }
       const res: any = {}
       const next = jest.fn()
@@ -188,7 +201,12 @@ describe('AuthMiddleware', () => {
     test('a refresh token of a deactivated rider: the same error reaches next', async () => {
       const err = deactivatedErr()
       mockAuthService.userForRefreshToken.mockRejectedValue(err)
-      const req: any = { headers: { 'x-refresh-token': 'deactivated-refresh-token' }, query: {} }
+      const req: any = {
+        headers: { 'x-refresh-token': 'deactivated-refresh-token' },
+        query: {},
+        method: 'POST',
+        originalUrl: REFRESH_TOKENS_PATH,
+      }
       const next = jest.fn()
 
       await middleware.use(req, {} as any, next)
@@ -937,7 +955,7 @@ describe('AuthMiddleware', () => {
       mockCourierDomainService.getByUserId.mockResolvedValue(mockCourierEntity)
       const headers: any = { 'x-refresh-token': 'rider-refresh' }
       if (authorization !== undefined) headers.authorization = authorization
-      const req: any = { headers, query: {} }
+      const req: any = { headers, query: {}, method: 'POST', originalUrl: REFRESH_TOKENS_PATH }
       const next = jest.fn()
 
       await middleware.use(req, {} as any, next)
@@ -971,5 +989,373 @@ describe('AuthMiddleware', () => {
       expect(next).toHaveBeenCalledTimes(1)
       expect(next).toHaveBeenCalledWith()
     })
+  })
+
+  describe('Scope row 212: a refresh token is accepted only on the refresh route', () => {
+    const refreshReq = (over: any = {}, headers: any = {}): any => ({
+      headers: { 'x-refresh-token': 'rider-refresh', ...headers },
+      query: {},
+      method: 'POST',
+      originalUrl: REFRESH_TOKENS_PATH,
+      ...over,
+    })
+
+    const expectNotSignedIn = (next: jest.Mock, req: any) => {
+      expect(next).toHaveBeenCalledTimes(1)
+      const passedError = next.mock.calls[0][0]
+      expect(passedError).toBeInstanceOf(UnauthorizedException)
+      expect(passedError.getStatus()).toBe(401)
+      expect(passedError.message).toBe('Unauthorized')
+      expect(mockAuthService.userForApiKey).not.toHaveBeenCalled()
+      expect(mockAuthService.userForAuthorizationHeader).not.toHaveBeenCalled()
+      expect(mockAuthService.userForRefreshToken).not.toHaveBeenCalled()
+      expect(mockPartnerDomainService.getByUserId).not.toHaveBeenCalled()
+      expect(mockCourierDomainService.getByUserId).not.toHaveBeenCalled()
+      expect(req.currentUser).toBeUndefined()
+      expect(req.currentPartner).toBeUndefined()
+      expect(req.currentCourier).toBeUndefined()
+    }
+
+    test('the constants are POST and the courier refresh address', () => {
+      expect(REFRESH_TOKENS_METHOD).toBe('POST')
+      expect(REFRESH_TOKENS_PATH).toBe('/api/courier/v1/auth/refresh-tokens')
+    })
+
+    test.each([
+      ['a partner API key route', 'POST', '/api/partner/v1/delivery-quotes/x'],
+      ['a partner API key route (GET)', 'GET', '/api/partner/v1/deliveries'],
+      ['a rider route', 'GET', '/api/courier/v1/deliveries'],
+      ['a rider route (POST)', 'POST', '/api/courier/v1/auth/change-password'],
+      ['a public route', 'GET', '/api/public/v1/metadata'],
+      ['the graphql route', 'POST', '/graphql'],
+      ['the root', 'GET', '/'],
+    ])('a refresh token alone on %s is refused as not signed in, before any lookup', async (_label, method, path) => {
+      mockAuthService.userForRefreshToken.mockResolvedValue(mockCourierUser)
+      const req = refreshReq({ method, originalUrl: path })
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expectNotSignedIn(next, req)
+    })
+
+    test.each([
+      ['a trailing slash', 'POST', `${REFRESH_TOKENS_PATH}/`],
+      ['a different letter case', 'POST', '/api/courier/v1/auth/Refresh-Tokens'],
+      ['a longer path', 'POST', `${REFRESH_TOKENS_PATH}/extra`],
+      ['a path only starting the same way', 'POST', `${REFRESH_TOKENS_PATH}x`],
+      ['GET on the refresh path', 'GET', REFRESH_TOKENS_PATH],
+      ['PUT on the refresh path', 'PUT', REFRESH_TOKENS_PATH],
+      ['a lower case method', 'post', REFRESH_TOKENS_PATH],
+      ['a query string on a wrong path', 'POST', '/api/partner/v1/deliveries?x=/api/courier/v1/auth/refresh-tokens'],
+    ])('near misses fail closed (%s)', async (_label, method, path) => {
+      const req = refreshReq({ method, originalUrl: path })
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expectNotSignedIn(next, req)
+    })
+
+    test('an empty originalUrl is refused, not thrown', async () => {
+      const req: any = { headers: { 'x-refresh-token': 'rider-refresh' }, query: {}, method: 'POST', originalUrl: '' }
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expectNotSignedIn(next, req)
+    })
+
+    test('the refresh route works with the refresh token alone: lookup made, user set', async () => {
+      mockAuthService.userForRefreshToken.mockResolvedValue(mockCourierUser)
+      mockCourierDomainService.getByUserId.mockResolvedValue(mockCourierEntity)
+      const req = refreshReq()
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expect(mockAuthService.userForRefreshToken).toHaveBeenCalledTimes(1)
+      expect(mockAuthService.userForRefreshToken).toHaveBeenCalledWith('rider-refresh')
+      expect(req.currentUser).toBe(mockCourierUser)
+      expect(req.currentCourier).toBe(mockCourierEntity)
+      expect(next).toHaveBeenCalledTimes(1)
+      expect(next).toHaveBeenCalledWith()
+    })
+
+    test.each([['?a=1'], ['?'], ['?x=/y?z']])('the refresh route works with a query string (%s)', async (qs) => {
+      mockAuthService.userForRefreshToken.mockResolvedValue(mockCourierUser)
+      mockCourierDomainService.getByUserId.mockResolvedValue(mockCourierEntity)
+      const req = refreshReq({ originalUrl: `${REFRESH_TOKENS_PATH}${qs}` })
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expect(mockAuthService.userForRefreshToken).toHaveBeenCalledTimes(1)
+      expect(req.currentUser).toBe(mockCourierUser)
+      expect(next).toHaveBeenCalledWith()
+    })
+
+    test('the refresh route is still found when req.path is cut by the mount point', async () => {
+      mockAuthService.userForRefreshToken.mockResolvedValue(mockCourierUser)
+      mockCourierDomainService.getByUserId.mockResolvedValue(mockCourierEntity)
+      const req = refreshReq({ path: '/', baseUrl: REFRESH_TOKENS_PATH })
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expect(mockAuthService.userForRefreshToken).toHaveBeenCalledTimes(1)
+      expect(req.currentUser).toBe(mockCourierUser)
+    })
+
+    describe('requests with no refresh token are untouched, whatever the path', () => {
+      const paths = [
+        ['a partner route', 'POST', '/api/partner/v1/delivery-quotes/x'],
+        ['a rider route', 'GET', '/api/courier/v1/deliveries'],
+        ['a public route', 'GET', '/api/public/v1/metadata'],
+        ['graphql', 'POST', '/graphql'],
+        ['the refresh route', 'POST', REFRESH_TOKENS_PATH],
+        ['a request with no method or url at all', undefined, undefined],
+      ] as const
+
+      test.each(paths)('a Bearer alone works (%s)', async (_label, method, path) => {
+        mockAuthService.userForAuthorizationHeader.mockResolvedValue(mockCourierUser)
+        mockCourierDomainService.getByUserId.mockResolvedValue(mockCourierEntity)
+        const req: any = { headers: { authorization: 'Bearer rider-jwt' }, query: {}, method, originalUrl: path }
+        const next = jest.fn()
+
+        await middleware.use(req, {} as any, next)
+
+        expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledWith('Bearer rider-jwt')
+        expect(req.currentUser).toBe(mockCourierUser)
+        expect(next).toHaveBeenCalledTimes(1)
+        expect(next).toHaveBeenCalledWith()
+      })
+
+      test.each(paths)('an API key alone works (%s)', async (_label, method, path) => {
+        mockAuthService.userForApiKey.mockResolvedValue(mockPartnerUser)
+        mockPartnerDomainService.getByUserId.mockResolvedValue(mockPartnerEntity)
+        const req: any = { headers: { 'x-api-key': 'key' }, query: {}, method, originalUrl: path }
+        const next = jest.fn()
+
+        await middleware.use(req, {} as any, next)
+
+        expect(mockAuthService.userForApiKey).toHaveBeenCalledWith('key')
+        expect(req.currentUser).toBe(mockPartnerUser)
+        expect(req.currentPartner).toBe(mockPartnerEntity)
+        expect(next).toHaveBeenCalledTimes(1)
+        expect(next).toHaveBeenCalledWith()
+      })
+
+      test('an empty x-refresh-token header off the refresh route is no refresh token: Bearer works', async () => {
+        mockAuthService.userForAuthorizationHeader.mockResolvedValue(mockCourierUser)
+        mockCourierDomainService.getByUserId.mockResolvedValue(mockCourierEntity)
+        const req: any = {
+          headers: { authorization: 'Bearer rider-jwt', 'x-refresh-token': '' },
+          query: {},
+          method: 'GET',
+          originalUrl: '/api/courier/v1/deliveries',
+        }
+        const next = jest.fn()
+
+        await middleware.use(req, {} as any, next)
+
+        expect(req.currentUser).toBe(mockCourierUser)
+        expect(next).toHaveBeenCalledWith()
+      })
+
+      test('no credentials at all passes straight through on any path', async () => {
+        const req: any = { headers: {}, query: {}, method: 'GET', originalUrl: '/api/public/v1/metadata' }
+        const next = jest.fn()
+
+        await middleware.use(req, {} as any, next)
+
+        expect(next).toHaveBeenCalledTimes(1)
+        expect(next).toHaveBeenCalledWith()
+        expect(req.currentUser).toBeUndefined()
+      })
+    })
+
+    describe('rows 113 and 211 refusals still come first, on every path including the refresh route', () => {
+      const paths = [
+        ['the refresh route', 'POST', REFRESH_TOKENS_PATH],
+        ['a partner route', 'POST', '/api/partner/v1/delivery-quotes/x'],
+        ['a rider route', 'GET', '/api/courier/v1/deliveries'],
+        ['graphql', 'POST', '/graphql'],
+      ] as const
+
+      const expectMixed = (next: jest.Mock, req: any) => {
+        expect(next).toHaveBeenCalledTimes(1)
+        const passedError = next.mock.calls[0][0]
+        expect(passedError).toBeInstanceOf(UnauthorizedException)
+        expect(passedError.message).toBe(MIXED_CREDENTIALS_MESSAGE)
+        expect(mockAuthService.userForRefreshToken).not.toHaveBeenCalled()
+        expect(mockAuthService.userForApiKey).not.toHaveBeenCalled()
+        expect(req.currentUser).toBeUndefined()
+      }
+
+      test.each(paths)('refresh token + API key: MIXED_CREDENTIALS_MESSAGE (%s)', async (_l, method, path) => {
+        const req = refreshReq({ method, originalUrl: path }, { 'x-api-key': 'key' })
+        const next = jest.fn()
+
+        await middleware.use(req, {} as any, next)
+
+        expectMixed(next, req)
+      })
+
+      test.each(paths)('refresh token + Bearer: MIXED_CREDENTIALS_MESSAGE (%s)', async (_l, method, path) => {
+        const req = refreshReq({ method, originalUrl: path }, { authorization: 'Bearer other-jwt' })
+        const next = jest.fn()
+
+        await middleware.use(req, {} as any, next)
+
+        expectMixed(next, req)
+      })
+
+      test.each(paths)(
+        'refresh token + non Bearer Authorization: MIXED_CREDENTIALS_MESSAGE (%s)',
+        async (_l, method, path) => {
+          const req = refreshReq({ method, originalUrl: path }, { authorization: 'Basic abc' })
+          const next = jest.fn()
+
+          await middleware.use(req, {} as any, next)
+
+          expectMixed(next, req)
+        }
+      )
+    })
+  })
+})
+
+// Row 212 over real HTTP: the comparison must work on the `originalUrl` Express really produces under Nest, not
+// only on hand built fakes. The real AuthMiddleware on every route, as app.module.ts does, with mocked services.
+@Controller('api/courier/v1/auth')
+class DummyRefreshController {
+  @Post('refresh-tokens')
+  refresh() {
+    return { ok: true }
+  }
+}
+
+@Controller('api/partner/v1')
+class DummyOtherController {
+  @Post('deliveries')
+  create() {
+    return { ok: true }
+  }
+
+  @Get('deliveries')
+  list() {
+    return { ok: true }
+  }
+}
+
+describe('Scope row 212 over real HTTP: a refresh token only on the refresh address', () => {
+  let app: INestApplication
+  const authService = {
+    userForRefreshToken: jest.fn(),
+    userForAuthorizationHeader: jest.fn(),
+    userForApiKey: jest.fn(),
+  }
+  const courierService = { getByUserId: jest.fn() }
+  const partnerService = { getByUserId: jest.fn() }
+  const courierUser = new UserEntity({
+    id: 'u1',
+    email: 'r@coop.gr',
+    password: 'hash',
+    role: [EnumUserRole.COURIER],
+    username: 'r',
+    apiKeyHash: null,
+    apiKeyCreatedAt: null,
+    apiKeyRemovedByResetAt: null,
+    credentialsChangedAt: null,
+    language: 'el',
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  })
+
+  @Module({
+    controllers: [DummyRefreshController, DummyOtherController],
+    providers: [
+      AuthMiddleware,
+      { provide: AuthDomainService, useValue: authService },
+      { provide: CourierDomainService, useValue: courierService },
+      { provide: PartnerDomainService, useValue: partnerService },
+    ],
+  })
+  class TestAuthModule implements NestModule {
+    configure(consumer: MiddlewareConsumer): void {
+      consumer.apply(AuthMiddleware).forRoutes('*')
+    }
+  }
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({ imports: [TestAuthModule] }).compile()
+    app = moduleRef.createNestApplication()
+    const { httpAdapter } = app.get(HttpAdapterHost)
+    app.useGlobalFilters(new HttpExceptionFilter(httpAdapter))
+    await app.init()
+  })
+
+  afterAll(async () => {
+    await app.close()
+  })
+
+  beforeEach(() => {
+    jest.clearAllMocks()
+    jest.spyOn(console, 'log').mockImplementation(() => {})
+    authService.userForRefreshToken.mockResolvedValue(courierUser)
+    courierService.getByUserId.mockResolvedValue({ id: 'c1' })
+  })
+
+  it('the real refresh address reaches the lookup and the route', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/courier/v1/auth/refresh-tokens')
+      .set('x-refresh-token', 'tok')
+
+    expect(res.status).toBe(201)
+    expect(authService.userForRefreshToken).toHaveBeenCalledWith('tok')
+  })
+
+  it('the real refresh address with a query string still reaches the lookup', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/courier/v1/auth/refresh-tokens?x=1')
+      .set('x-refresh-token', 'tok')
+
+    expect(res.status).toBe(201)
+    expect(authService.userForRefreshToken).toHaveBeenCalledWith('tok')
+  })
+
+  it('another route with a refresh token is refused 401 before any lookup', async () => {
+    const res = await request(app.getHttpServer()).post('/api/partner/v1/deliveries').set('x-refresh-token', 'tok')
+
+    expect(res.status).toBe(401)
+    expect(authService.userForRefreshToken).not.toHaveBeenCalled()
+  })
+
+  it('GET on the refresh address is refused 401 before any lookup', async () => {
+    const res = await request(app.getHttpServer())
+      .get('/api/courier/v1/auth/refresh-tokens')
+      .set('x-refresh-token', 'tok')
+
+    expect(res.status).toBe(401)
+    expect(authService.userForRefreshToken).not.toHaveBeenCalled()
+  })
+
+  it('a trailing slash on the refresh address is refused 401 before any lookup', async () => {
+    const res = await request(app.getHttpServer())
+      .post('/api/courier/v1/auth/refresh-tokens/')
+      .set('x-refresh-token', 'tok')
+
+    expect(res.status).toBe(401)
+    expect(authService.userForRefreshToken).not.toHaveBeenCalled()
+  })
+
+  it('a Bearer alone still works on another route', async () => {
+    authService.userForAuthorizationHeader.mockResolvedValue(courierUser)
+
+    const res = await request(app.getHttpServer()).get('/api/partner/v1/deliveries').set('authorization', 'Bearer jwt')
+
+    expect(res.status).toBe(200)
+    expect(authService.userForAuthorizationHeader).toHaveBeenCalledWith('Bearer jwt')
   })
 })

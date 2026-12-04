@@ -9,6 +9,9 @@ import { UserSessionCourierDto } from './dtos/user-session.courier.dto'
 import { ForbiddenException } from '../../../errors'
 import { IS_PRIVATE_WITH_REFRESH_TOKEN } from '../../../decorators/private-with-refresh-token.decorator'
 import { ROLES_KEY } from '../../../decorators/roles.decorator'
+import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants'
+import { RequestMethod } from '@nestjs/common'
+import { REFRESH_TOKENS_METHOD, REFRESH_TOKENS_PATH } from '../../../middleware/AuthMiddleware'
 
 describe('AuthCourierRestApiController', () => {
   let controller: AuthCourierRestApiController
@@ -236,5 +239,20 @@ describe('AuthCourierRestApiController', () => {
         ForbiddenException
       )
     })
+  })
+})
+
+// Row 212: the middleware accepts a refresh token only on REFRESH_TOKENS_PATH. Rename the route without the constant
+// and the courier app's refresh would be refused, so the constant is pinned to Nest's own route metadata here.
+describe('Row 212: REFRESH_TOKENS_PATH matches the real refresh route', () => {
+  it('the controller path plus the refreshTokens route path is REFRESH_TOKENS_PATH, and the method matches', () => {
+    const controllerPath = Reflect.getMetadata(PATH_METADATA, AuthCourierRestApiController)
+    const handler = AuthCourierRestApiController.prototype.refreshTokens
+    const routePath = Reflect.getMetadata(PATH_METADATA, handler)
+    const method = Reflect.getMetadata(METHOD_METADATA, handler)
+
+    expect(`/${controllerPath}/${routePath}`.replace(/\/+/g, '/')).toBe(REFRESH_TOKENS_PATH)
+    expect(method).toBe(RequestMethod.POST)
+    expect(RequestMethod[method]).toBe(REFRESH_TOKENS_METHOD)
   })
 })
