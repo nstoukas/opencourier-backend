@@ -2,12 +2,12 @@ import { Body, Controller, Get, HttpCode, Post } from '@nestjs/common'
 import { APP_GUARD } from '@nestjs/core'
 import { NestExpressApplication } from '@nestjs/platform-express'
 import { Test, TestingModule } from '@nestjs/testing'
-import { SkipThrottle, ThrottlerModule, ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler'
+import { SkipThrottle, Throttle, ThrottlerModule, ThrottlerStorage, ThrottlerStorageService } from '@nestjs/throttler'
 import { NextFunction, Request, Response } from 'express'
 import request from 'supertest'
-import { AUTH_ROUTE_THROTTLE, REQUEST_LIMIT } from 'src/constants'
+import { SEARCH_THROTTLE } from 'src/constants'
 import { CountByAccount } from 'src/decorators/count-by-account.decorator'
-import { ACCOUNT_THROTTLER, accountTracker, skipAccountCount } from './request-limit'
+import { REQUEST_LIMIT_THROTTLERS } from './request-limit'
 import { RequestLimitGuard } from './request-limit.guard'
 
 // A tiny controller exposing one route of each kind so tests exercise the real Nest guard + Express stack.
@@ -15,6 +15,12 @@ import { RequestLimitGuard } from './request-limit.guard'
 class RequestLimitTestController {
   @Get('ordinary')
   ordinary() {
+    return { ok: true }
+  }
+
+  @Get('search')
+  @Throttle(SEARCH_THROTTLE)
+  search() {
     return { ok: true }
   }
 
@@ -40,23 +46,13 @@ class RequestLimitTestController {
   }
 }
 
-// Builds a minimal Nest Express test app wired with the exact two throttlers and global guard from app.module.ts.
+// Builds a minimal Nest Express test app wired with the exact exported throttler list and global guard from app.module.ts.
 async function createTestApp(trustProxy: string | number = 'loopback'): Promise<{
   app: NestExpressApplication
   storage: ThrottlerStorageService
 }> {
   const moduleRef: TestingModule = await Test.createTestingModule({
-    imports: [
-      ThrottlerModule.forRoot([
-        { name: 'default', ...REQUEST_LIMIT },
-        {
-          name: ACCOUNT_THROTTLER,
-          ...AUTH_ROUTE_THROTTLE.account,
-          getTracker: accountTracker,
-          skipIf: skipAccountCount,
-        },
-      ]),
-    ],
+    imports: [ThrottlerModule.forRoot(REQUEST_LIMIT_THROTTLERS)],
     controllers: [RequestLimitTestController],
     providers: [
       {
@@ -136,6 +132,28 @@ describe('RequestLimitGuard HTTP integration (Spec 0065 AC-1, AC-2, AC-3, AC-4, 
         .get('/test/ordinary')
         .set('x-test-passport-user-id', 'passport-user-31')
       expect(thirtyFirst.status).toBe(429)
+    })
+
+    test('saved customer search (@Throttle(SEARCH_THROTTLE)) allows 120 requests per user, refuses 121st, and lets another user pass', async () => {
+      ;({ app, storage } = await createTestApp('loopback'))
+
+      for (let i = 1; i <= 120; i++) {
+        const res = await request(app.getHttpServer())
+          .get('/test/search')
+          .set('x-test-user-id', 'restaurant-A')
+        expect(res.status).toBe(200)
+      }
+
+      const oneHundredTwentyFirstA = await request(app.getHttpServer())
+        .get('/test/search')
+        .set('x-test-user-id', 'restaurant-A')
+      expect(oneHundredTwentyFirstA.status).toBe(429)
+
+      // Restaurant B shares the same loopback address (as behind request-web) and still gets its own 120/min bucket.
+      const firstB = await request(app.getHttpServer())
+        .get('/test/search')
+        .set('x-test-user-id', 'restaurant-B')
+      expect(firstB.status).toBe(200)
     })
   })
 

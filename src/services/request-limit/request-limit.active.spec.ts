@@ -1,11 +1,17 @@
-import { ExecutionContext } from '@nestjs/common'
+import { DynamicModule, ExecutionContext, ValueProvider } from '@nestjs/common'
+import { APP_GUARD } from '@nestjs/core'
+import { ThrottlerGuard, ThrottlerModule, getOptionsToken } from '@nestjs/throttler'
+import { AppModule } from 'src/app.module'
 import { AUTH_ROUTE_THROTTLE, REQUEST_LIMIT, SEARCH_THROTTLE } from 'src/constants'
 import { AuthAdminRestApiController } from 'src/rest-api/auth/admin/auth.admin.rest-api.controller'
 import { AuthCourierRestApiController } from 'src/rest-api/auth/courier/auth.courier.rest-api.controller'
 import { AuthPartnerRestApiController } from 'src/rest-api/auth/partner/auth.partner.rest-api.controller'
+import { CourierCourierRestApiController } from 'src/rest-api/courier/courier/courier.courier.rest-api.controller'
+import { SavedCustomerPartnerRestApiController } from 'src/rest-api/partner/partner/saved-customer.partner.rest-api.controller'
 import {
   ACCOUNT_THROTTLER,
   COUNT_BY_ACCOUNT,
+  REQUEST_LIMIT_THROTTLERS,
   accountEmail,
   accountTracker,
   addressOf,
@@ -13,6 +19,7 @@ import {
   skipAccountCount,
   userOrAddressTracker,
 } from './request-limit'
+import { RequestLimitGuard } from './request-limit.guard'
 
 // Builds a minimal Nest ExecutionContext with just the handler and HTTP request that skipAccountCount reads.
 const makeContext = (handler: Function, req: Record<string, unknown>): ExecutionContext =>
@@ -162,6 +169,116 @@ describe('Request limit helpers, constants, and auth route markers (Spec 0065 AC
       expect(Reflect.getMetadata('THROTTLER:LIMITdefault', handler)).toBe(30)
       expect(Reflect.getMetadata('THROTTLER:TTLdefault', handler)).toBe(60000)
       expect(Reflect.getMetadata('THROTTLER:TRACKERdefault', handler)).toBe(addressTracker)
+    })
+  })
+
+  describe('Neighbouring non-public auth routes carry no @CountByAccount() marker (AC-3, AC-7)', () => {
+    // Note: the backend has no dedicated /auth/logout endpoint; rider logout goes through courier status update.
+    const unmarkedRoutes: Array<[string, Function]> = [
+      ['courier refresh-tokens', AuthCourierRestApiController.prototype.refreshTokens],
+      ['courier me', AuthCourierRestApiController.prototype.getMe],
+      ['courier change-password', AuthCourierRestApiController.prototype.changePassword],
+      ['courier ably-token', AuthCourierRestApiController.prototype.getAblyToken],
+      ['courier status update (logout path)', CourierCourierRestApiController.prototype.updateStatus],
+      ['partner me', AuthPartnerRestApiController.prototype.getMe],
+      ['partner language', AuthPartnerRestApiController.prototype.setLanguage],
+      ['admin me', AuthAdminRestApiController.prototype.getMe],
+      ['admin language', AuthAdminRestApiController.prototype.setLanguage],
+    ]
+
+    test.each(unmarkedRoutes)('%s has no COUNT_BY_ACCOUNT metadata and does not force addressTracker', (_label, handler) => {
+      expect(Reflect.getMetadata(COUNT_BY_ACCOUNT, handler)).toBeUndefined()
+      expect(Reflect.getMetadata('THROTTLER:TRACKERdefault', handler)).toBeUndefined()
+    })
+
+    test('only the seven public sign in and reset handlers across the auth controllers carry COUNT_BY_ACCOUNT', () => {
+      const markedNames: string[] = []
+      const controllers: Array<[string, Function]> = [
+        ['courier', AuthCourierRestApiController],
+        ['partner', AuthPartnerRestApiController],
+        ['admin', AuthAdminRestApiController],
+      ]
+
+      for (const [namespace, controllerClass] of controllers) {
+        const proto = controllerClass.prototype as Record<string, unknown>
+        for (const name of Object.getOwnPropertyNames(proto)) {
+          if (name === 'constructor') continue
+          const handler = proto[name]
+          if (typeof handler === 'function' && Reflect.getMetadata(COUNT_BY_ACCOUNT, handler) === true) {
+            markedNames.push(`${namespace}.${name}`)
+          }
+        }
+      }
+
+      expect(markedNames.sort()).toEqual([
+        'admin.login',
+        'courier.forgotPassword',
+        'courier.login',
+        'courier.resetPassword',
+        'partner.forgotPassword',
+        'partner.login',
+        'partner.resetPassword',
+      ])
+    })
+  })
+
+  describe('Saved customer search route metadata (AC-1)', () => {
+    test('SavedCustomerPartnerRestApiController.list uses SEARCH_THROTTLE (120/60000) without overriding the per-user tracker', () => {
+      const handler = SavedCustomerPartnerRestApiController.prototype.list
+      expect(Reflect.getMetadata('THROTTLER:LIMITdefault', handler)).toBe(120)
+      expect(Reflect.getMetadata('THROTTLER:TTLdefault', handler)).toBe(60000)
+      // Leaving THROTTLER:TRACKERdefault undefined lets RequestLimitGuard count it per signed-in user.
+      expect(Reflect.getMetadata('THROTTLER:TRACKERdefault', handler)).toBeUndefined()
+      expect(Reflect.getMetadata(COUNT_BY_ACCOUNT, handler)).toBeUndefined()
+    })
+  })
+
+  describe('REQUEST_LIMIT_THROTTLERS and AppModule wiring (AC-1, AC-3, AC-7)', () => {
+    test('REQUEST_LIMIT_THROTTLERS lists default (30) before account (3) with equal ttls, accountTracker, and skipAccountCount', () => {
+      expect(REQUEST_LIMIT_THROTTLERS).toHaveLength(2)
+      const [defaultThrottler, accountThrottler] = REQUEST_LIMIT_THROTTLERS
+
+      expect(defaultThrottler).toEqual({
+        name: 'default',
+        limit: 30,
+        ttl: 60000,
+      })
+      expect(accountThrottler).toEqual({
+        name: ACCOUNT_THROTTLER,
+        limit: 3,
+        ttl: 60000,
+        getTracker: accountTracker,
+        skipIf: skipAccountCount,
+      })
+      // @nestjs/throttler sorts throttlers by ttl; equal ttls keep `default` (address) checked before `account`.
+      expect(defaultThrottler?.ttl).toBe(accountThrottler?.ttl)
+    })
+
+    test('AppModule registers ThrottlerModule with REQUEST_LIMIT_THROTTLERS and RequestLimitGuard as an APP_GUARD', () => {
+      // Reflect.getMetadata reads the @Module({ imports, providers }) arrays directly without booting the app.
+      const imports = Reflect.getMetadata('imports', AppModule) as Array<DynamicModule | Function>
+      const throttlerImport = imports.find(
+        (entry): entry is DynamicModule =>
+          typeof entry === 'object' && entry !== null && 'module' in entry && entry.module === ThrottlerModule
+      )
+
+      expect(throttlerImport).toBeDefined()
+      const optionsProvider = (throttlerImport?.providers ?? []).find(
+        (provider): provider is ValueProvider =>
+          typeof provider === 'object' &&
+          provider !== null &&
+          'provide' in provider &&
+          provider.provide === getOptionsToken()
+      )
+      expect(optionsProvider?.useValue).toBe(REQUEST_LIMIT_THROTTLERS)
+
+      const providers = Reflect.getMetadata('providers', AppModule) as Array<{ provide?: unknown; useClass?: unknown }>
+      const appGuards = providers
+        .filter((provider) => typeof provider === 'object' && provider !== null && provider.provide === APP_GUARD)
+        .map((provider) => provider.useClass)
+
+      expect(appGuards).toContain(RequestLimitGuard)
+      expect(appGuards).not.toContain(ThrottlerGuard)
     })
   })
 })
