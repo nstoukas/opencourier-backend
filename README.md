@@ -188,6 +188,7 @@ If you need to connect to the Cloud database directly, use Cloud SQL Proxy.
 | COMPOSE_PROJECT_NAME | Docker Compose project name              | amp\_{applicationId}                                       |
 | SERVER_PORT          | The port that the server is listening to | 3000                                                       |
 | JWT_SECRET_KEY       | JWT secret                               | Change_ME!!!                                               |
+| JWT_REFRESH_SECRET_KEY | Refresh token secret; must differ from JWT_SECRET_KEY or the server refuses to start | Change_ME_too!!! |
 | JWT_EXPIRATION       | JWT expiration in days                   | 2d                                                         |
 
 \*db-provider - the prisma DB provider (for example: for postgres is postgresql)
