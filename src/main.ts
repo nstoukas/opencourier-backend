@@ -9,6 +9,7 @@ import { AppModule } from './app.module'
 import { setupLegacyDocs, setupCourierDocs, setupAdminDocs, setupPartnerDocs } from './swagger'
 import { getLogger } from './services/logger'
 import { NestExpressApplication } from '@nestjs/platform-express'
+import { trustProxySetting } from './services/request-limit/trust-proxy'
 import { SentryInterceptor } from './integrations/sentry/sentry.interceptor'
 import rawBodyMiddleware from './middleware/RawBodyMiddleware'
 import { ErrorLoggingInterceptor } from './middleware/ErrorLoggingInterceptor'
@@ -30,6 +31,15 @@ async function main() {
       instance: logger,
     }),
   })
+
+  // Spec 0065 (row 206): believe X-Forwarded-For only from the hops TRUST_PROXY lists, so each caller is counted by their
+  // own address, never by request-web's or a proxy's, and never by an address a caller made up.
+  const trustProxy = trustProxySetting(process.env.TRUST_PROXY)
+  try {
+    app.set('trust proxy', trustProxy)
+  } catch (error) {
+    throw new Error(`TRUST_PROXY "${process.env.TRUST_PROXY}" is not a list Express can read: ${(error as Error).message}`)
+  }
 
   // Sentry
   if (process.env.SENTRY_DSN) {

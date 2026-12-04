@@ -1,12 +1,12 @@
 import * as common from '@nestjs/common'
 import { LanguageDto, LanguageInput } from 'src/rest-api/common/dtos/language.dto'
 import { Body, Get, Post } from '@nestjs/common'
-import { Throttle } from '@nestjs/throttler'
+import { CountByAccount } from 'src/decorators/count-by-account.decorator'
 import * as swagger from '@nestjs/swagger'
 import { EnumUserRole } from '@prisma/types'
 import { Public } from 'src/decorators/public.decorator'
 import { Roles } from 'src/decorators/roles.decorator'
-import { ADMIN_API_V1_PREFIX, PUBLIC_DEFAULT_THROTTLE } from '../../../constants'
+import { ADMIN_API_V1_PREFIX } from '../../../constants'
 import { CurrentUser } from '../../../decorators/currentUser.decorator'
 import { AuthDomainService } from '../../../domains/auth/auth.domain.service'
 import { UserEntity } from '../../../domains/user/entities/user.entity'
@@ -27,7 +27,7 @@ export class AuthAdminRestApiController {
   @swagger.ApiOkResponse({ type: UserInfoAdminDto })
   @swagger.ApiOperation({ summary: 'Login as admin' })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
-  @Throttle(PUBLIC_DEFAULT_THROTTLE)
+  @CountByAccount()
   async login(@Body() body: EmailLoginAdminInput): Promise<UserInfoAdminDto> {
     const result = await this.authDomainService.loginWithEmail(body)
     if (!result.user.role.includes(EnumUserRole.ADMIN)) {

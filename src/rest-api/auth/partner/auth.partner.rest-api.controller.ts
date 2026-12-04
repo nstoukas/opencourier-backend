@@ -15,8 +15,7 @@ import { ApiKeyAuth } from 'src/decorators/api-key-auth.decorator'
 import { Roles } from 'src/decorators/roles.decorator'
 import { UsernameLoginPartnerInput } from './queries/username-login.partner.input'
 import { Public } from 'src/decorators/public.decorator'
-import { Throttle } from '@nestjs/throttler'
-import { PUBLIC_DEFAULT_THROTTLE } from '../../../constants'
+import { CountByAccount } from 'src/decorators/count-by-account.decorator'
 import { ForgotPasswordPartnerInput, ResetPasswordPartnerInput } from './queries/password-reset.partner.input'
 import { PasswordResetPartnerRestApiService } from './password-reset.partner.rest-api.service'
 import { PasswordResetPartnerDto } from './dtos/password-reset.partner.dto'
@@ -40,7 +39,7 @@ export class AuthPartnerRestApiController {
   @swagger.ApiBody({ type: ForgotPasswordPartnerInput })
   @swagger.ApiAcceptedResponse({ description: 'Always, whether or not the email belongs to a restaurant' })
   @swagger.ApiServiceUnavailableResponse({ description: 'Mail is not set up on this instance' })
-  @Throttle(PUBLIC_DEFAULT_THROTTLE)
+  @CountByAccount()
   forgotPassword(@Body() body: ForgotPasswordPartnerInput): void {
     this.passwordResetPartnerRestApiService.forgotPassword(body.email)
   }
@@ -53,7 +52,7 @@ export class AuthPartnerRestApiController {
   @swagger.ApiBody({ type: ResetPasswordPartnerInput })
   @swagger.ApiOkResponse({ type: PasswordResetPartnerDto })
   @swagger.ApiBadRequestResponse({ type: errors.BadRequestException })
-  @Throttle(PUBLIC_DEFAULT_THROTTLE)
+  @CountByAccount()
   async resetPassword(@Body() body: ResetPasswordPartnerInput): Promise<PasswordResetPartnerDto> {
     const { apiKeyRemoved } = await this.passwordResetPartnerRestApiService.resetPassword(
       body.email,
@@ -64,6 +63,8 @@ export class AuthPartnerRestApiController {
   }
 
   @Post('login')
+  // Row 206: counted by address and account like the riders' and admins' sign in (it had only the shared 30 a minute).
+  @CountByAccount()
   @Public()
   @swagger.ApiOkResponse({ type: UserInfoPartnerDto })
   @swagger.ApiOperation({ summary: 'Sign in with partner username and password' })

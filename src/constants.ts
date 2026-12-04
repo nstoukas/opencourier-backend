@@ -349,11 +349,14 @@ export const DELIVERY_DURATION_MINUTES = 30
 
 export const CHAT_ADMIN_ID = 'NOSH_ADMIN'
 
-export const PUBLIC_DEFAULT_THROTTLE: Parameters<typeof Throttle>[0] = {
-  default: {
-    limit: 3,
-    ttl: 60000,
-  },
+// Spec 0065 (row 206): the ordinary limit, per signed in user (else per address), per route.
+export const REQUEST_LIMIT = { limit: 30, ttl: 60000 }
+
+// Spec 0065: the seven public sign in and reset routes (`@CountByAccount()`): per caller address, then per email from
+// that address. Replaces PUBLIC_DEFAULT_THROTTLE (3 per address), which let anyone block every restaurant's reset.
+export const AUTH_ROUTE_THROTTLE = {
+  default: { limit: 30, ttl: 60000 },
+  account: { limit: 3, ttl: 60000 },
 }
 
 export const SEARCH_THROTTLE: Parameters<typeof Throttle>[0] = {

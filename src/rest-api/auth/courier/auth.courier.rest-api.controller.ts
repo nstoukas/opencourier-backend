@@ -1,10 +1,10 @@
 import * as common from '@nestjs/common'
 import { Body, Get, Post } from '@nestjs/common'
-import { Throttle } from '@nestjs/throttler'
+import { CountByAccount } from 'src/decorators/count-by-account.decorator'
 import * as swagger from '@nestjs/swagger'
 import { EnumUserRole } from '@prisma/types'
 import { Public } from 'src/decorators/public.decorator'
-import { COURIER_API_V1_PREFIX, PUBLIC_DEFAULT_THROTTLE } from '../../../constants'
+import { COURIER_API_V1_PREFIX } from '../../../constants'
 import { CurrentUser } from '../../../decorators/currentUser.decorator'
 import { AuthDomainService } from '../../../domains/auth/auth.domain.service'
 import { UserEntity } from '../../../domains/user/entities/user.entity'
@@ -40,7 +40,7 @@ export class AuthCourierRestApiController {
   @swagger.ApiBody({ type: EmailLoginCourierInput })
   @swagger.ApiOkResponse({ type: UserInfoCourierDto })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
-  @Throttle(PUBLIC_DEFAULT_THROTTLE)
+  @CountByAccount()
   async login(@Body() body: EmailLoginCourierInput): Promise<UserInfoCourierDto> {
     const result = await this.authDomainService.loginWithEmail(body)
     if (!result.user.role.includes(EnumUserRole.COURIER)) {
@@ -73,7 +73,7 @@ export class AuthCourierRestApiController {
   @swagger.ApiBody({ type: ForgotPasswordCourierInput })
   @swagger.ApiAcceptedResponse({ description: 'Always, whether or not the email belongs to a rider' })
   @swagger.ApiServiceUnavailableResponse({ description: 'Mail is not set up on this instance' })
-  @Throttle(PUBLIC_DEFAULT_THROTTLE)
+  @CountByAccount()
   forgotPassword(@Body() body: ForgotPasswordCourierInput): void {
     this.passwordResetCourierRestApiService.forgotPassword(body.email)
   }
@@ -86,7 +86,7 @@ export class AuthCourierRestApiController {
   @swagger.ApiBody({ type: ResetPasswordCourierInput })
   @swagger.ApiOkResponse({ type: UserInfoCourierDto })
   @swagger.ApiBadRequestResponse({ type: errors.BadRequestException })
-  @Throttle(PUBLIC_DEFAULT_THROTTLE)
+  @CountByAccount()
   async resetPassword(@Body() body: ResetPasswordCourierInput): Promise<UserInfoCourierDto> {
     return this.passwordResetCourierRestApiService.resetPassword(body.email, body.code, body.password)
   }
