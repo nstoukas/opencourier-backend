@@ -15,7 +15,7 @@ import rawBodyMiddleware from './middleware/RawBodyMiddleware'
 import { ErrorLoggingInterceptor } from './middleware/ErrorLoggingInterceptor'
 import { SocketIOAdapter } from './services/socketio/socketio.adapter'
 import { ConfigService } from '@nestjs/config'
-import { describeErrorForLog, errorForConsole } from './utils/errorForLog'
+import { describeErrorForLog, errorForConsole, errorSummaryForLog } from './utils/errorForLog'
 
 const { PORT = 4000 } = process.env
 
@@ -31,7 +31,8 @@ async function main() {
   try {
     trustProxy = trustProxySetting(process.env.TRUST_PROXY)
   } catch (error) {
-    logger.error(`TRUST_PROXY "${process.env.TRUST_PROXY ?? ''}" cannot be used: ${(error as Error).message}`)
+    // errorSummaryForLog, as every log line here (row 132): the value itself is no secret, so it is named.
+    logger.error(`TRUST_PROXY "${process.env.TRUST_PROXY ?? ''}" cannot be used: ${errorSummaryForLog(error)}`)
     process.exit(1)
   }
 
