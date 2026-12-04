@@ -831,4 +831,145 @@ describe('AuthMiddleware', () => {
       })
     })
   })
+
+  describe('Scope row 211: a refresh token beside another login is refused', () => {
+    const expectRefused = (next: jest.Mock, req: any, message = MIXED_CREDENTIALS_MESSAGE) => {
+      expect(next).toHaveBeenCalledTimes(1)
+      const passedError = next.mock.calls[0][0]
+      expect(passedError).toBeInstanceOf(UnauthorizedException)
+      expect(passedError.getStatus()).toBe(401)
+      expect(passedError.message).toBe(message)
+      expect(mockAuthService.userForApiKey).not.toHaveBeenCalled()
+      expect(mockAuthService.userForAuthorizationHeader).not.toHaveBeenCalled()
+      expect(mockAuthService.userForRefreshToken).not.toHaveBeenCalled()
+      expect(mockPartnerDomainService.getByUserId).not.toHaveBeenCalled()
+      expect(mockCourierDomainService.getByUserId).not.toHaveBeenCalled()
+      expect(req.currentUser).toBeUndefined()
+      expect(req.currentPartner).toBeUndefined()
+      expect(req.currentCourier).toBeUndefined()
+    }
+
+    test('x-refresh-token + "Bearer <token>": refused with MIXED_CREDENTIALS_MESSAGE, no lookups, req.currentUser unset', async () => {
+      mockAuthService.userForRefreshToken.mockResolvedValue(mockCourierUser)
+      const req: any = {
+        headers: { 'x-refresh-token': 'rider-refresh', authorization: 'Bearer other-user-jwt' },
+        query: {},
+      }
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expectRefused(next, req)
+    })
+
+    test.each([
+      ['lower case bearer', 'bearer other-jwt'],
+      ['upper case BEARER', 'BEARER other-jwt'],
+      ['a tab after the scheme', 'Bearer\tother-jwt'],
+      ['a Basic header', 'Basic abc'],
+      ['a bare token with no scheme', 'other-jwt'],
+    ])('refresh token beside %s is refused', async (_label, authorization) => {
+      const req: any = { headers: { 'x-refresh-token': 'rider-refresh', authorization }, query: {} }
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expectRefused(next, req)
+    })
+
+    test('a repeated refresh header ("a, b") beside a Bearer is refused', async () => {
+      const req: any = { headers: { 'x-refresh-token': 'a, b', authorization: 'Bearer other-jwt' }, query: {} }
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expectRefused(next, req)
+    })
+
+    test.each([
+      ['the refresh route', '/api/courier/v1/auth/refresh'],
+      ['a public route', '/api/public/v1/metadata'],
+      ['an API key route', '/api/partner/v1/deliveries'],
+    ])('the refusal does not depend on the route (%s)', async (_label, path) => {
+      const req: any = {
+        headers: { 'x-refresh-token': 'rider-refresh', authorization: 'Bearer other-jwt' },
+        query: {},
+        originalUrl: path,
+        path,
+      }
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expectRefused(next, req)
+    })
+
+    test('all three credentials (API key + refresh token + Bearer): still MIXED_CREDENTIALS_MESSAGE, no lookups', async () => {
+      const req: any = {
+        headers: { 'x-api-key': 'key', 'x-refresh-token': 'rider-refresh', authorization: 'Bearer other-jwt' },
+        query: {},
+      }
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expectRefused(next, req)
+    })
+
+    test('?api_key= + refresh token + Bearer: API_KEY_IN_URL_MESSAGE wins', async () => {
+      const req: any = {
+        headers: { 'x-refresh-token': 'rider-refresh', authorization: 'Bearer other-jwt' },
+        query: { api_key: 'key' },
+      }
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expectRefused(next, req, API_KEY_IN_URL_MESSAGE)
+    })
+
+    test.each([
+      ['no authorization header', undefined],
+      ['an empty authorization header', ''],
+      ['a whitespace only authorization header', '   '],
+    ])('a refresh token alone still refreshes (%s)', async (_label, authorization) => {
+      mockAuthService.userForRefreshToken.mockResolvedValue(mockCourierUser)
+      mockCourierDomainService.getByUserId.mockResolvedValue(mockCourierEntity)
+      const headers: any = { 'x-refresh-token': 'rider-refresh' }
+      if (authorization !== undefined) headers.authorization = authorization
+      const req: any = { headers, query: {} }
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expect(mockAuthService.userForRefreshToken).toHaveBeenCalledTimes(1)
+      expect(mockAuthService.userForRefreshToken).toHaveBeenCalledWith('rider-refresh')
+      expect(mockAuthService.userForAuthorizationHeader).not.toHaveBeenCalled()
+      expect(req.currentUser).toBe(mockCourierUser)
+      expect(req.currentCourier).toBe(mockCourierEntity)
+      expect(next).toHaveBeenCalledTimes(1)
+      expect(next).toHaveBeenCalledWith()
+    })
+
+    test.each([
+      ['no x-refresh-token header', undefined],
+      ['an empty x-refresh-token header', ''],
+    ])('a Bearer alone still works (%s)', async (_label, refresh) => {
+      mockAuthService.userForAuthorizationHeader.mockResolvedValue(mockCourierUser)
+      mockCourierDomainService.getByUserId.mockResolvedValue(mockCourierEntity)
+      const headers: any = { authorization: 'Bearer rider-jwt' }
+      if (refresh !== undefined) headers['x-refresh-token'] = refresh
+      const req: any = { headers, query: {} }
+      const next = jest.fn()
+
+      await middleware.use(req, {} as any, next)
+
+      expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledTimes(1)
+      expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledWith('Bearer rider-jwt')
+      expect(mockAuthService.userForRefreshToken).not.toHaveBeenCalled()
+      expect(req.currentUser).toBe(mockCourierUser)
+      expect(next).toHaveBeenCalledTimes(1)
+      expect(next).toHaveBeenCalledWith()
+    })
+  })
 })
