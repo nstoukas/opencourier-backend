@@ -966,7 +966,7 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
         expect.any(String),
         deliveryId,
         newRiderId,
-        adminOfferReason(adminUserId)
+        { ...adminOfferReason(adminUserId), leftOutNoRecentPosition: 0 }
       )
       // No failed REASSIGNED row anywhere.
       const failedReassignRows = deliveryEventRepository.create.mock.calls.filter(

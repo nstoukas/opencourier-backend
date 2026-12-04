@@ -1971,11 +1971,13 @@ describe('InstanceConfigDomainService', () => {
           service.setInstanceConfigSettings({ offerExpirySeconds: 10 } as any)
         ).rejects.toThrow(/^offerExpirySeconds must be 20 or more$/)
 
-        // Verify only arrivalRadiusMetres has zeroSwitchesOff defined among rules
+        // Verify only arrivalRadiusMetres and positionMaxAgeMinutes have zeroSwitchesOff defined among rules
         const rulesWithZeroSwitchesOff = NUMERIC_SETTING_RULES.filter((r) => r.zeroSwitchesOff !== undefined)
-        expect(rulesWithZeroSwitchesOff).toHaveLength(1)
-        expect(rulesWithZeroSwitchesOff[0]?.key).toBe('arrivalRadiusMetres')
-        expect(rulesWithZeroSwitchesOff[0]?.zeroSwitchesOff).toBe('detection')
+        expect(rulesWithZeroSwitchesOff).toHaveLength(2)
+        expect(rulesWithZeroSwitchesOff.map((r) => [r.key, r.zeroSwitchesOff])).toEqual([
+          ['arrivalRadiusMetres', 'detection'],
+          ['positionMaxAgeMinutes', 'the position age check'],
+        ])
       })
     })
 

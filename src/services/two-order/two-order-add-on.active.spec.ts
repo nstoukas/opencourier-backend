@@ -216,6 +216,7 @@ describe('TwoOrderService add-on offers (spec 0048, row 81)', () => {
           excludeCourierIds: ['courier-skipped-1'],
           boxUnits: 45,
           siblingOfDeliveryId: 'del-to-match',
+          positionMaxAgeMinutes: 0,
         },
         5, // ADD_ON_CANDIDATE_LIMIT
         addOnJobStatuses(EnumAddOnMoment.BEFORE_PICKUP)

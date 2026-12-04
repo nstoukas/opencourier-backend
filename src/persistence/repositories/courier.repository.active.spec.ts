@@ -778,11 +778,13 @@ describe('CourierRepository - busy riders matching (scope row 62)', () => {
     }
 
     test('the first query locks the row with FOR UPDATE', async () => {
-      txMock.$queryRaw.mockResolvedValue([{ status: EnumCourierStatus.ONLINE }])
+      txMock.$queryRaw
+        .mockResolvedValueOnce([{ status: EnumCourierStatus.ONLINE }])
+        .mockResolvedValueOnce([{ createdAt: new Date('2026-12-04T01:00:00.000Z') }])
 
       await repository.changeStatus('courier-1', EnumCourierStatus.OFFLINE, EnumCourierStatusChangeCause.RIDER)
 
-      expect(txMock.$queryRaw).toHaveBeenCalledTimes(1)
+      expect(txMock.$queryRaw).toHaveBeenCalledTimes(2)
       const { sqlText } = getSqlAndValues(txMock.$queryRaw, 0)
       expect(sqlText).toContain('FOR UPDATE')
       expect(sqlText).toContain('SELECT "status"::text AS "status" FROM "Courier"')
@@ -826,7 +828,10 @@ describe('CourierRepository - busy riders matching (scope row 62)', () => {
     })
 
     test('a change writes one INSERT into "CourierStatusChange" with fromStatus, toStatus, cause and adminUserId as parameters and clock_timestamp() in the text', async () => {
-      txMock.$queryRaw.mockResolvedValue([{ status: EnumCourierStatus.ONLINE }])
+      const recordedAt = new Date('2026-12-04T01:05:00.000Z')
+      txMock.$queryRaw
+        .mockResolvedValueOnce([{ status: EnumCourierStatus.ONLINE }])
+        .mockResolvedValueOnce([{ createdAt: recordedAt }])
 
       const result = await repository.changeStatus(
         'courier-1',
@@ -835,13 +840,15 @@ describe('CourierRepository - busy riders matching (scope row 62)', () => {
         'admin-user-42'
       )
 
-      expect(result).toEqual({ changed: true, fromStatus: EnumCourierStatus.ONLINE })
-      // Called twice: 1) UPDATE "Courier" (offline erase), 2) INSERT INTO "CourierStatusChange"
-      expect(txMock.$executeRaw).toHaveBeenCalledTimes(2)
+      expect(result).toEqual({ changed: true, fromStatus: EnumCourierStatus.ONLINE, changedAt: recordedAt })
+      // Offline erase UPDATE runs via $executeRaw; lock + INSERT ... RETURNING run via $queryRaw
+      expect(txMock.$executeRaw).toHaveBeenCalledTimes(1)
+      expect(txMock.$queryRaw).toHaveBeenCalledTimes(2)
 
-      const { sqlText: insertSql, values: insertValues } = getSqlAndValues(txMock.$executeRaw, 1)
+      const { sqlText: insertSql, values: insertValues } = getSqlAndValues(txMock.$queryRaw, 1)
       expect(insertSql).toContain('INSERT INTO "CourierStatusChange"')
       expect(insertSql).toContain('clock_timestamp()')
+      expect(insertSql).toContain('RETURNING "createdAt"')
 
       expect(insertValues).toContain(EnumCourierStatus.ONLINE)
       expect(insertValues).toContain(EnumCourierStatus.OFFLINE)
@@ -850,7 +857,10 @@ describe('CourierRepository - busy riders matching (scope row 62)', () => {
     })
 
     test('non-offline status change updates courier and inserts CourierStatusChange', async () => {
-      txMock.$queryRaw.mockResolvedValue([{ status: EnumCourierStatus.ONLINE }])
+      const recordedAt = new Date('2026-12-04T01:10:00.000Z')
+      txMock.$queryRaw
+        .mockResolvedValueOnce([{ status: EnumCourierStatus.ONLINE }])
+        .mockResolvedValueOnce([{ createdAt: recordedAt }])
 
       const result = await repository.changeStatus(
         'courier-1',
@@ -858,15 +868,17 @@ describe('CourierRepository - busy riders matching (scope row 62)', () => {
         EnumCourierStatusChangeCause.RIDER
       )
 
-      expect(result).toEqual({ changed: true, fromStatus: EnumCourierStatus.ONLINE })
+      expect(result).toEqual({ changed: true, fromStatus: EnumCourierStatus.ONLINE, changedAt: recordedAt })
       expect(txMock.courier.update).toHaveBeenCalledWith({
         where: { id: 'courier-1' },
         data: { status: EnumCourierStatus.LAST_CALL },
       })
-      expect(txMock.$executeRaw).toHaveBeenCalledTimes(1)
-      const { sqlText: insertSql } = getSqlAndValues(txMock.$executeRaw, 0)
+      expect(txMock.$executeRaw).not.toHaveBeenCalled()
+      expect(txMock.$queryRaw).toHaveBeenCalledTimes(2)
+      const { sqlText: insertSql } = getSqlAndValues(txMock.$queryRaw, 1)
       expect(insertSql).toContain('INSERT INTO "CourierStatusChange"')
       expect(insertSql).toContain('clock_timestamp()')
+      expect(insertSql).toContain('RETURNING "createdAt"')
     })
 
     test('an unknown courier throws NotFound and writes nothing', async () => {

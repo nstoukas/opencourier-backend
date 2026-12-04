@@ -149,7 +149,10 @@ describe('Offer Reasons across matchers and admin offers (Spec 0044: AC-6)', () 
 
       await (service as any).offerToNextCourier(deliveryId)
 
-      expect(mockOfferReasonRepository.create).toHaveBeenCalledWith('evt-offered-1', deliveryId, courierId, matchReason)
+      expect(mockOfferReasonRepository.create).toHaveBeenCalledWith('evt-offered-1', deliveryId, courierId, {
+        ...matchReason,
+        leftOutNoRecentPosition: 0,
+      })
     })
 
     test('failure to write OfferReason is caught and logged, offer still completes without throwing', async () => {
@@ -185,6 +188,7 @@ describe('Offer Reasons across matchers and admin offers (Spec 0044: AC-6)', () 
       expect(mockOfferReasonRepository.create).toHaveBeenCalledWith('evt-admin-offered-1', deliveryId, courierId, {
         strategy: OFFER_REASON_ADMIN,
         values: { adminUserId: adminId },
+        leftOutNoRecentPosition: 0,
       })
     })
 
@@ -234,6 +238,7 @@ describe('Offer Reasons across matchers and admin offers (Spec 0044: AC-6)', () 
         {
           strategy: OFFER_REASON_ADMIN,
           values: { adminUserId: adminId },
+          leftOutNoRecentPosition: 0,
         }
       )
     })

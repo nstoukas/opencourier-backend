@@ -61,6 +61,7 @@ describe('NearestCourierMatcherService (Spec 0031: AC-1, AC-4, AC-5)', () => {
         location: { latitude: pickupLocation.latitude, longitude: pickupLocation.longitude },
         maxDistanceInKM: 20,
         excludeCourierIds: ['courier-rejected-1'],
+        positionMaxAgeMinutes: 0,
       })
       // Must NOT call candidates or OSRM
       expect(courierDomainService.getNearestAvailableCandidates).not.toHaveBeenCalled()
@@ -136,7 +137,7 @@ describe('NearestCourierMatcherService (Spec 0031: AC-1, AC-4, AC-5)', () => {
 
       expect(instanceConfig.getOfferTimingCandidates).toHaveBeenCalled()
       expect(courierDomainService.getNearestAvailableCandidates).toHaveBeenCalledWith(
-        { location: pickupLocation, maxDistanceInKM: 20, excludeCourierIds: [] },
+        { location: pickupLocation, maxDistanceInKM: 20, excludeCourierIds: [], positionMaxAgeMinutes: 0 },
         5
       )
 
