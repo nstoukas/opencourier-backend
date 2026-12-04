@@ -42,7 +42,7 @@ export class DeliveryMatchingService {
   async countLeftOutForPosition(deliveryId: string): Promise<number> {
     try {
       const config = this.configDomainService.instanceConfig
-      const positionMaxAgeMinutes = await positionMaxAgeOrOff(config)
+      const positionMaxAgeMinutes = await positionMaxAgeOrOff(config, this.logger)
       if (positionMaxAgeMinutes <= 0) return 0
       const delivery = await this.deliveryRepository.findByIdOrThrow(deliveryId)
       const pickupLocation = await this.locationDomainService.getByIdOrThrow(delivery.pickupLocationId)

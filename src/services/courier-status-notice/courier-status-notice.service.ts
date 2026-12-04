@@ -6,6 +6,7 @@ import { OfferPushService } from 'src/services/pushNotification/offer-push.servi
 import { WebsocketDispatcher } from 'src/services/websocket/models/WebsocketDispatcher'
 import { CourierStatusChangedMessage } from 'src/shared-types/notification'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
+import { COURIER_STATUS_NOTICE_WAIT_MS } from 'src/constants'
 
 // Spec 0066 (row 209, AC-6): the causes whose change the rider's phone did not make itself and can still receive. A cut
 // off and a deactivation end the rider's sessions and remove their devices first, so nothing would reach them; the
@@ -43,10 +44,25 @@ export class CourierStatusNoticeService {
         changedAt: (result.changedAt ?? new Date()).toISOString(),
       }
       // Both copies at once; one failing never stops the other (`allSettled` waits for both and never rejects).
-      const [live, push] = await Promise.allSettled([
+      const sends = Promise.allSettled([
         Promise.resolve().then(() => this.websocketDispatcher.sendCourierStatusChanged(courier.userId, message)),
         this.offerPushService.sendCourierStatusChanged(courierId, message),
       ])
+      // Bounded (row 209 review): callers, a rider's accept among them, never wait on a slow push longer than this. The
+      // copies carry on after the wait ends; their outcome is then not logged here.
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const outcome = await Promise.race([
+        sends,
+        new Promise<'TIMED_OUT'>((resolve) => {
+          timer = setTimeout(() => resolve('TIMED_OUT'), COURIER_STATUS_NOTICE_WAIT_MS)
+        }),
+      ])
+      clearTimeout(timer)
+      if (outcome === 'TIMED_OUT') {
+        this.logger.warn(`Status message for courier ${courierId} (${toStatus}) still sending after ${COURIER_STATUS_NOTICE_WAIT_MS} ms`)
+        return
+      }
+      const [live, push] = outcome
       // A copy that failed is logged by the courier's id and the status, never dropped silently (agy, row 209).
       if (live.status === 'rejected') {
         this.logger.warn(`Live status message for courier ${courierId} (${toStatus}) failed: ${errorSummaryForLog(live.reason)}`)

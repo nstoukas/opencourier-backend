@@ -115,9 +115,9 @@ export class CourierAccountService {
         EnumCourierStatusChangeCause.ADMIN,
         adminUserId
       )
-      await this.deliveryEventService.handleCourierStatusChanged(courierId, EnumCourierStatus.OFFLINE)
-      // Spec 0066 (AC-6): sent after the change committed; never throws.
+      // Spec 0066 (AC-6): sent right after the change committed, before work that may throw; never throws.
       await this.courierStatusNoticeService?.afterChange(courierId, EnumCourierStatus.OFFLINE, EnumCourierStatusChangeCause.ADMIN, changed)
+      await this.deliveryEventService.handleCourierStatusChanged(courierId, EnumCourierStatus.OFFLINE)
     } catch (error) {
       this.logger.error(
         `Could not set reactivated courier ${courierId} Offline: ${errorSummaryForLog(error)}`,
@@ -148,9 +148,9 @@ export class CourierAccountService {
         EnumCourierStatusChangeCause.ADMIN,
         adminUserId
       )
-      await this.deliveryEventService.handleCourierStatusChanged(courierId, input.status)
-      // Spec 0066 (AC-6): the rider's phone learns it at once, live and by push.
+      // Spec 0066 (AC-6): the rider's phone learns it at once, live and by push, before work that may throw.
       await this.courierStatusNoticeService?.afterChange(courierId, input.status, EnumCourierStatusChangeCause.ADMIN, changed)
+      await this.deliveryEventService.handleCourierStatusChanged(courierId, input.status)
     }
 
     const courierData: Record<string, string | null> = {}

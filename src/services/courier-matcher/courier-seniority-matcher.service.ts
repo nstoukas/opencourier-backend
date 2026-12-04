@@ -29,7 +29,7 @@ export class CourierSeniorityMatcherService implements ICourierMatcherService {
       boxUnits,
       siblingOfDeliveryId: deliveryId,
       // Spec 0066 (row 209): riders whose last position is too old are left out (0: no check).
-      positionMaxAgeMinutes: await positionMaxAgeOrOff(this.configDomainService.instanceConfig),
+      positionMaxAgeMinutes: await positionMaxAgeOrOff(this.configDomainService.instanceConfig, this.logger),
     })
 
     if (!result?.courier) {

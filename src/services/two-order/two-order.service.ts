@@ -206,7 +206,7 @@ export class TwoOrderService {
           boxUnits: delivery.boxUnits,
           siblingOfDeliveryId: delivery.id,
           // Spec 0066 (row 209): a rider whose last position is too old gets no add on either (0: no check).
-          positionMaxAgeMinutes: await positionMaxAgeOrOff(this.configDomainService.instanceConfig),
+          positionMaxAgeMinutes: await positionMaxAgeOrOff(this.configDomainService.instanceConfig, this.logger),
           // `undefined` (left out) for the other two moments, where any restaurant's job may qualify.
           sameRestaurantAs:
             sameRestaurant && delivery.partnerId

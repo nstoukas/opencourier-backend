@@ -1821,9 +1821,6 @@ export class InstanceConfigDomainService {
     return DEFAULT_STACK_PAIR_BLOCK_MINUTES
   }
 
-  // Spec 0021: metres from a stop that the rider's app counts as arrived (0 = detection off). Read by
-  // every rider's app with the dispatch number, so a missing row (an instance seeded before row 19, until
-  // a representative saves it) is read quietly as the default; a bad stored value still warns.
   // Spec 0066 (row 209): read on every automatic rider read (a hot path), so a missing row is read quietly as 0 (off);
   // a bad stored value warns and reads as 0 too, never as a stricter check than the co-op chose.
   async getPositionMaxAgeMinutes(): Promise<number> {
@@ -1849,6 +1846,9 @@ export class InstanceConfigDomainService {
     return DEFAULT_POSITION_MAX_AGE_MINUTES
   }
 
+  // Spec 0021: metres from a stop that the rider's app counts as arrived (0 = detection off). Read by
+  // every rider's app with the dispatch number, so a missing row (an instance seeded before row 19, until
+  // a representative saves it) is read quietly as the default; a bad stored value still warns.
   async getArrivalRadiusMetres(): Promise<number> {
     let value: string | number | boolean | null
     try {

@@ -308,6 +308,8 @@ export const ARRIVAL_RADIUS_METRES_MAX = 300
 export const DEFAULT_POSITION_MAX_AGE_MINUTES = 0
 export const POSITION_MAX_AGE_MINUTES_MIN = 5
 export const POSITION_MAX_AGE_MINUTES_MAX = 60
+// Spec 0066 (row 209 review): the longest a status change waits for its message to the rider's phone (live and push).
+export const COURIER_STATUS_NOTICE_WAIT_MS = 3000
 // Phones are read as Greek numbers unless they start with a country code: this instance serves Volos.
 export const DEFAULT_PHONE_REGION = 'GR'
 

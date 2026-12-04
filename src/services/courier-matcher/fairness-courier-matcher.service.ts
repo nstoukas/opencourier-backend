@@ -63,7 +63,7 @@ export class FairnessCourierMatcherService implements ICourierMatcherService {
         boxUnits,
         siblingOfDeliveryId: deliveryId,
         // Spec 0066 (row 209): riders whose last position is too old are left out (0: no check).
-        positionMaxAgeMinutes: await positionMaxAgeOrOff(config),
+        positionMaxAgeMinutes: await positionMaxAgeOrOff(config, this.logger),
       },
       RIDERS_IN_RANGE_READ_LIMIT
     )

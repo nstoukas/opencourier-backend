@@ -24,7 +24,7 @@ export class NearestCourierMatcherService implements ICourierMatcherService {
 
     const maxAssignmentDistance = await this.configDomainService.instanceConfig.getMaxAssignmentDistanceInKM()
     // Spec 0066 (row 209): riders whose last position is too old are left out (0: no check). Quotes use this matcher too.
-    const positionMaxAgeMinutes = await positionMaxAgeOrOff(this.configDomainService.instanceConfig)
+    const positionMaxAgeMinutes = await positionMaxAgeOrOff(this.configDomainService.instanceConfig, this.logger)
 
     // Spec 0031: with offers timed, compare the nearest few by road time to the pickup.
     if (await this.configDomainService.instanceConfig.getOfferTimingEnabled()) {

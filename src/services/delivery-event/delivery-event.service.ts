@@ -56,6 +56,7 @@ import {
   DeliveryRemovalRequest,
   Prisma,
 } from '@prisma/types'
+import { EnumCourierMatcherType } from 'src/shared-types/courier-matching'
 import {
   DeliveryAcceptedEvent,
   DeliveryConfirmedEvent,
@@ -2905,6 +2906,13 @@ export class DeliveryEventService {
     }
   }
 
+  // The no rider record's record only value: the count when above 0, nothing otherwise, so an instance that never turns
+  // the setting on stores the same params as before (row 209 review).
+  private async leftOutRecord(deliveryId: string): Promise<Record<string, number>> {
+    const count = await this.leftOutForPosition(deliveryId)
+    return count > 0 ? { leftOutNoRecentPosition: count } : {}
+  }
+
   // Matching found nobody (flow 4): one NO_COURIER_AVAILABLE per waiting spell, then the backstop.
   // A spell starts when nobody is found and ends when an offer goes out, so a new
   // NO_COURIER_AVAILABLE is written unless the newer of the two is already NO_COURIER_AVAILABLE.
@@ -2927,7 +2935,7 @@ export class DeliveryEventService {
         ...eventText(
           'NO_COURIER_AVAILABLE',
           {},
-          countLeftOut ? { leftOutNoRecentPosition: await this.leftOutForPosition(deliveryId) } : {}
+          countLeftOut ? await this.leftOutRecord(deliveryId) : {}
         ),
       }
       await this.saveDeliveryEvent(noCourierEvent, {
@@ -2981,8 +2989,9 @@ export class DeliveryEventService {
     try {
       if (!this.offerReasonRepository) throw new Error('OfferReasonRepository is not provided')
       // Spec 0066 (row 209, AC-3): an automatic offer counts the riders in range left out only for an old position.
-      const leftOutNoRecentPosition =
-        actor !== EnumEventActor.SYSTEM ? 0 : leftOutCount ?? (await this.leftOutForPosition(deliveryId))
+      // STATIC (the test matcher) leaves nobody out, so it records no count (row 209 review).
+      const counted = actor === EnumEventActor.SYSTEM && reason.strategy !== EnumCourierMatcherType.STATIC
+      const leftOutNoRecentPosition = !counted ? 0 : leftOutCount ?? (await this.leftOutForPosition(deliveryId))
       await this.offerReasonRepository.create(saved.id, deliveryId, courierId, { ...reason, leftOutNoRecentPosition })
     } catch (error) {
       this.logger.error(`Could not record the offer reason for delivery ${deliveryId}: ${errorSummaryForLog(error)}`)

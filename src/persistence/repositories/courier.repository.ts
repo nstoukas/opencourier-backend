@@ -617,20 +617,10 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
   }
 
   async findMostSeniorAvailableCourier(args: ICourierFindBySeniorityArgs) {
-    const { location, excludeCourierIds, maxDistanceInKM } = args
-
-    const courierActiveStatuses = [EnumCourierStatus.ONLINE, EnumCourierStatus.LAST_CALL]
-
-    const ongoingDeliveryRawSubQuery = busyCourierDeliverySubQuery()
-
-    const locationGeographyPointSql = Prisma.sql`ST_SetSRID(ST_MakePoint(${location.longitude}, ${location.latitude}), 4326)::geography`
-
-    const distanceRawSubQuery = Prisma.sql`ST_Distance(
-      "currentLocation"::geography,
-      ${locationGeographyPointSql}
-    )`
-
-    const maxDistanceInMeters = maxDistanceInKM ? maxDistanceInKM * 1000 : null
+    const { location } = args
+    // The same free rider filters as the nearest read and the left out count (row 209 review: one copy, so the three
+    // can never drift apart).
+    const { conditions, distanceRawSubQuery } = this.freeRiderConditions(args)
 
     // Order the courier by seniority
     // Currently seniority is based on the created date of the courier
@@ -642,34 +632,8 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
         "createdAt" as seniority
 
       FROM "Courier"
-      WHERE "currentLocation" IS NOT NULL
-      -- Add the condition to check if the courier is available
-      AND "status"::text in (${Prisma.join(courierActiveStatuses, ',')})
-      AND NOT EXISTS (${ongoingDeliveryRawSubQuery})
-      -- A rider in an active SOS is offered nothing (spec 0022, AC-7)
-      AND NOT EXISTS (${activeSosCourierSubQuery()})
-      -- A deactivated rider is never offered work (spec 0051, AC-2)
-      AND "deactivatedAt" IS NULL
-      ${boxRoomCondition(args.boxUnits)}
-      ${siblingLegCondition(args.siblingOfDeliveryId)}
+      WHERE ${conditions}
       ${freshPositionCondition(args.positionMaxAgeMinutes)}
-
-      -- Exclude courier ids
-      ${
-        excludeCourierIds && excludeCourierIds.length > 0
-          ? Prisma.sql`AND "id" NOT IN(${Prisma.join(excludeCourierIds, ',')})`
-          : Prisma.empty
-      }
-      
-      -- Max distance condition
-      ${maxDistanceInMeters ? Prisma.sql`AND ${distanceRawSubQuery} <= ${maxDistanceInMeters}` : Prisma.empty}
-
-      -- Add bounding box for performance
-      ${
-        maxDistanceInMeters
-          ? Prisma.sql`AND "currentLocation" && _ST_Expand(${locationGeographyPointSql}, ${maxDistanceInMeters})`
-          : Prisma.empty
-      }
 
       -- Order by seniority
       ORDER BY seniority ASC
