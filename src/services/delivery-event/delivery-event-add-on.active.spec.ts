@@ -574,7 +574,7 @@ describe('Mid job add on assignment, pay safety & lifecycle (spec 0048, row 81)'
 
       const result = await (deliveryEventService as any).offerToNextCourier('del-add-on')
 
-      expect(result).toBe('NO_COURIER')
+      expect(result).toBe('NOBODY_FOUND')
       expect(mockTwoOrderService.findAddOn).not.toHaveBeenCalled()
     })
   })
@@ -1305,7 +1305,7 @@ describe('Mid job add on assignment, pay safety & lifecycle (spec 0048, row 81)'
       const result = await (deliveryEventService as any).offerToNextCourier('del-add-on')
 
       // Did not offer as add on
-      expect(result).toBe('NO_COURIER')
+      expect(result).toBe('NOBODY_FOUND')
       expect(mockDeliveryEventRepo.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.OFFERED })
       )

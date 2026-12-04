@@ -166,6 +166,11 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
     let mockDeliveryMatchingService: any
     let mockCourierRepository: any
     let mockTwoOrderService: any
+    let mockBullMQService: {
+      addJob: jest.Mock
+      removeJob: jest.Mock
+      removeDelayedJobsWithIdPrefix: jest.Mock
+    }
 
     beforeEach(() => {
       mockOfferReasonRepository = {
@@ -175,6 +180,7 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
       const fakeTx = {} as any
       mockDeliveryRepository = {
         findById: jest.fn().mockResolvedValue(null),
+        findIdsWaitingForCourierOldestFirst: jest.fn().mockResolvedValue([]),
         findByIdOrThrow: jest.fn().mockImplementation((id: string) =>
           Promise.resolve({
             id,
@@ -234,6 +240,12 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
         findAddOn: jest.fn().mockResolvedValue(null),
       }
 
+      mockBullMQService = {
+        addJob: jest.fn().mockResolvedValue(undefined),
+        removeJob: jest.fn().mockResolvedValue(undefined),
+        removeDelayedJobsWithIdPrefix: jest.fn().mockResolvedValue(undefined),
+      }
+
       service = new DeliveryEventService(
         {} as any, // configService
         {
@@ -257,7 +269,7 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
             feePercentage: 10,
           }),
         } as any,
-        { addJob: jest.fn(), removeJob: jest.fn(), removeDelayedJobsWithIdPrefix: jest.fn() } as any,
+        mockBullMQService as any,
         {
           instanceConfig: {
             getOfferExpiryEnabled: jest.fn().mockResolvedValue(false),
@@ -496,6 +508,79 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
       const created = mockDeliveryEventRepository.create.mock.calls[0]?.[0]
       // Spec 0066 AC-4: "A NO_COURIER after a match was refused (SOS, full box, two held, sibling leg) carries no count."
       expect(created.messageParams?.leftOutNoRecentPosition).toBeUndefined()
+    })
+
+    test('matchWaitingDeliveries and handleNoCourierRetryJob stop and retry on NOBODY_FOUND just as on NO_COURIER', async () => {
+      // Waiting delivery helper: still unassigned, so handleNoCourierRetryJob attempts to match it.
+      const waitingDelivery = (id: string) => ({
+        id,
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        matchedCourierId: null,
+        courierId: null,
+      })
+
+      // 1. matchWaitingDeliveries stops at the first delivery on NOBODY_FOUND (matcher finds nobody).
+      mockDeliveryRepository.findIdsWaitingForCourierOldestFirst.mockResolvedValueOnce([deliveryId, secondDeliveryId])
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValueOnce(undefined)
+
+      await service.matchWaitingDeliveries()
+
+      expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
+
+      // 2. matchWaitingDeliveries also stops at the first delivery on NO_COURIER (refused match, e.g. BOX_FULL).
+      mockDeliveryMatchingService.findCourierForDelivery.mockClear()
+      mockDeliveryRepository.findIdsWaitingForCourierOldestFirst.mockResolvedValueOnce([deliveryId, secondDeliveryId])
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValueOnce({
+        courier: { id: courierId, userId: `user-${courierId}` },
+        distance: 200,
+        reason: { strategy: EnumCourierMatcherType.STATIC, values: {} },
+        delivery: { id: deliveryId, readyAt: null, foodReadyAt: null, undispatchedAt: null },
+        pickupLocation: { latitude: 39.36, longitude: 22.94 },
+      })
+      mockDeliveryRepository.claimOfferWithinBox.mockResolvedValueOnce('BOX_FULL')
+
+      await service.matchWaitingDeliveries()
+
+      expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
+
+      // 3. handleNoCourierRetryJob schedules the next backstop retry on NOBODY_FOUND (same waiting spell, no new event).
+      mockBullMQService.addJob.mockClear()
+      mockDeliveryEventRepository.create.mockClear()
+      mockDeliveryRepository.findById.mockResolvedValueOnce(waitingDelivery(deliveryId))
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValueOnce(undefined)
+
+      await service.handleNoCourierRetryJob({ deliveryId })
+
+      expect(mockBullMQService.addJob).toHaveBeenCalledTimes(1)
+      expect(mockBullMQService.addJob).toHaveBeenCalledWith(
+        'no-courier-retry',
+        { deliveryId },
+        expect.objectContaining({ delay: 30_000 })
+      )
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
+
+      // 4. handleNoCourierRetryJob also schedules the next backstop retry on NO_COURIER (refused match).
+      mockBullMQService.addJob.mockClear()
+      mockDeliveryRepository.findById.mockResolvedValueOnce(waitingDelivery(deliveryId))
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValueOnce({
+        courier: { id: courierId, userId: `user-${courierId}` },
+        distance: 200,
+        reason: { strategy: EnumCourierMatcherType.STATIC, values: {} },
+        delivery: { id: deliveryId, readyAt: null, foodReadyAt: null, undispatchedAt: null },
+        pickupLocation: { latitude: 39.36, longitude: 22.94 },
+      })
+      mockDeliveryRepository.claimOfferWithinBox.mockResolvedValueOnce('BOX_FULL')
+
+      await service.handleNoCourierRetryJob({ deliveryId })
+
+      expect(mockBullMQService.addJob).toHaveBeenCalledTimes(1)
+      expect(mockBullMQService.addJob).toHaveBeenCalledWith(
+        'no-courier-retry',
+        { deliveryId },
+        expect.objectContaining({ delay: 30_000 })
+      )
     })
   })
 })

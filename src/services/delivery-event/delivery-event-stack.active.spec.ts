@@ -1021,7 +1021,7 @@ describe('Stacked orders assignment & lifecycle (spec 0048, row 80)', () => {
       const result = await (deliveryEventService as any).offerStack(match, plan, 'Note 1')
 
       expect(result).toBe('OFFERED')
-      // Binding value 1: both deliveries must have their OFFERED DeliveryEvent saved
+      // Binding value 1: both deliveries must have their OFFERED DeliveryEvent saved (spec 0066 AC-3: shared leftOutCount last)
       expect(saveOfferedSpy).toHaveBeenCalledTimes(2)
       expect(saveOfferedSpy).toHaveBeenNthCalledWith(
         1,
@@ -1036,7 +1036,8 @@ describe('Stacked orders assignment & lifecycle (spec 0048, row 80)', () => {
             params: expect.objectContaining({ otherDeliveryId: 'del-2' }),
           }),
         ]),
-        expect.objectContaining({ kind: 'STACK', values: expect.objectContaining({ partnerDeliveryId: 'del-2' }) })
+        expect.objectContaining({ kind: 'STACK', values: expect.objectContaining({ partnerDeliveryId: 'del-2' }) }),
+        0
       )
       expect(saveOfferedSpy).toHaveBeenNthCalledWith(
         2,
@@ -1051,7 +1052,8 @@ describe('Stacked orders assignment & lifecycle (spec 0048, row 80)', () => {
             params: expect.objectContaining({ otherDeliveryId: 'del-1' }),
           }),
         ]),
-        expect.objectContaining({ kind: 'STACK', values: expect.objectContaining({ partnerDeliveryId: 'del-1' }) })
+        expect.objectContaining({ kind: 'STACK', values: expect.objectContaining({ partnerDeliveryId: 'del-1' }) }),
+        0
       )
       saveOfferedSpy.mockRestore()
     })
