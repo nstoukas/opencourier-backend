@@ -77,6 +77,10 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   `AuthMiddleware` (both branches) and the socket handshake. A new place that turns a token into a user must call
   `isIssuedBeforeCredentialsChange` too, and tokens must carry the stored email (spec 0013).
 - A restaurant's API key (spec 0037) is stored only as `User.apiKeyHash` (SHA-256) with `apiKeyCreatedAt`, and looked up in one place: `AuthMiddleware` → `AuthDomainService.userForApiKey` → `findByApiKeyHash` (an unknown key is 401). Only an admin makes one (`POST admin/v1/partner/:id/api-key`, shown once); login never makes or returns one, and an admin's password change replaces an existing key in the same transaction. A new place that makes a key must hash it with `hashApiKey` (`src/domains/auth/api-key.ts`) and return it once; `UserEntity` `declare`s both fields so they never leave the server. `api_key` in the query string is refused first on every route and its request logged without the query string. A query that loads a restaurant's `user` for a `PartnerEntity` must select `apiKeyCreatedAt` too (typecheck enforces it).
+- One credential per request (rows 113, 211): `AuthMiddleware` refuses an API key beside any `Authorization` header or a
+  refresh token, and a refresh token beside any non empty `Authorization` header, with 401 `MIXED_CREDENTIALS_MESSAGE`,
+  before any lookup. A new kind of credential gets the same check. The courier app's refresh is a plain axios call
+  with `x-refresh-token` alone (`session.test.ts` pins its headers), so it never trips this.
 - A dispatch stop (spec 0014) is a `DispatchStop` row; while one is on, `offerToNextCourier` answers `'STOPPED'` and
   makes no offer, and every other offer path (admin hand offer, reassign, accept, test routes) refuses with 409. A new
   way to start work must check `refuseIfDispatchStopped` too. Start and end work run from a repeatable minute tick
