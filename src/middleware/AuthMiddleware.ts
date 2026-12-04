@@ -61,8 +61,9 @@ export class AuthMiddleware implements NestMiddleware {
     }
 
     // Row 211: a refresh token beside any Authorization header is refused the same way. The refresh token would win
-    // below, so another user's login plus a refresh token acted as the refresh token's user. No client sends both
-    // (the courier app's refresh is a plain call with the refresh token alone), so this refuses only a mixed request.
+    // below, so another user's login plus a refresh token acted as the refresh token's user (not an escalation: the
+    // sender holds both). No client sends both (the courier app's refresh is a plain call with the refresh token alone),
+    // so this refuses only a mixed request.
     // The same sentence as row 113's: one credential per request (decision 211.2).
     if (refreshToken && authHeader.trim() !== '') {
       next(new UnauthorizedException(MIXED_CREDENTIALS_MESSAGE))
