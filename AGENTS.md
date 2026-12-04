@@ -59,6 +59,17 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
 - `tapAgeMs` and any other number a client sends needs `@RefuseIfNotSentAsNumber()`: the ValidationPipe turns `""`, `true` and `false` into numbers before `@IsInt()` runs (row 20).
 - The HTTP logger redacts any `search=` value on every route (row 96): a search can be a person's name. A Prisma `contains` does not escape LIKE wildcards; escape `%`, `_` and the backslash with `escapeLikeText` (`src/rest-api/common/search-fold.ts`).
 - Admin searches match `searchFold` (spec 0025): a folded copy of the searched fields (lower case, no accents, every sigma as σ, a rider's phone digits) that only the database triggers write, from `oc_search_fold`. Fold the typed text with `foldSearchText` and use a plain `contains`, never insensitive mode. Prisma code never writes the column (a grep test fails), and the entities `declare` it, so it never reaches a DTO or a webhook. A new searched field means a new migration that replaces the trigger function and refolds the rows.
+- Request limits (spec 0065, row 206): `RequestLimitGuard` counts a signed in request by `req.currentUser` (set by
+  `AuthMiddleware`; not `req.user`), else by address; the public sign in and reset routes carry `@CountByAccount()`
+  (per address 30, per email from that address 3; the two counts are `REQUEST_LIMIT_THROTTLERS`). A new public route
+  naming an account needs the decorator. The address is `req.ip` under `TRUST_PROXY` (default `loopback`; `true` refused).
+- An old position (spec 0066, row 209): every automatic rider read adds `freshPositionCondition` with the co-op's
+  `positionMaxAgeMinutes` (0 or a missing row = off, read through `positionMaxAgeOrOff`), and shares the free rider
+  filters through `freeRiderConditions`, so `countLeftOutForPosition` counts exactly the riders left out; a new
+  automatic read uses both. The count is stored only as a number (value 5): on `OfferReason` and as a record only value
+  of the no rider record (`eventText`'s third argument, which no sentence says). A status change by an admin or by Last
+  call's end goes to the phone through `CourierStatusNoticeService.afterChange`, called right after `changeStatus`; a
+  new caller with those causes calls it too (a guard test lists them).
 - Matching SQL is tested as text; no test here runs SQL against a database, so a wrong `AND`/`OR`
   inside it can pass the suite (decision 61.20).
 - Riders exist only through admin `POST /api/admin/v1/courier` (or seeds and dev scripts); there is no public sign up. A
