@@ -186,5 +186,51 @@ describe('DeliveryDomainService.markFoodReady - Offer Timing (Spec 0031: AC-7)',
       await expect(service.markFoodReady('del-1')).resolves.toEqual(updated)
       expect(deliveryEventService.offerOrWait).toHaveBeenCalledWith('del-1')
     })
+
+    // Row 210 (clause 3 and 5): the held delivery goes out only after the mark and its record have committed.
+    it('runs offerOrWait after the write has succeeded, not before it', async () => {
+      const initial = baseDelivery()
+      deliveryRepository.findByIdOrThrow
+        .mockResolvedValueOnce(initial)
+        .mockResolvedValueOnce({ ...initial, foodReadyAt: NOW })
+
+      await service.markFoodReady('del-1')
+
+      expect(deliveryEventService.writeWithEvent.mock.invocationCallOrder[0]).toBeLessThan(
+        deliveryEventService.offerOrWait.mock.invocationCallOrder[0]
+      )
+    })
+
+    it('does NOT run offerOrWait, notify the rider or read back when the event write throws', async () => {
+      const boom = new Error('event row failed')
+      deliveryRepository.findByIdOrThrow.mockResolvedValue(baseDelivery())
+      deliveryEventService.writeWithEvent.mockRejectedValue(boom)
+
+      await expect(service.markFoodReady('del-1')).rejects.toBe(boom)
+
+      expect(deliveryEventService.offerOrWait).not.toHaveBeenCalled()
+      expect(deliveryEventService.notifyReadyUpdated).not.toHaveBeenCalled()
+      expect(deliveryRepository.findByIdOrThrow).toHaveBeenCalledTimes(1)
+    })
+
+    it('does NOT run offerOrWait when the write did not match (a lost race)', async () => {
+      deliveryEventService.writeWithEvent.mockResolvedValue(false)
+      deliveryRepository.findByIdOrThrow
+        .mockResolvedValueOnce(baseDelivery())
+        .mockResolvedValueOnce(baseDelivery({ foodReadyAt: NOW }))
+
+      await service.markFoodReady('del-1')
+
+      expect(deliveryEventService.offerOrWait).not.toHaveBeenCalled()
+    })
+
+    it('an already ready delivery answers early: no write, no offerOrWait', async () => {
+      deliveryRepository.findByIdOrThrow.mockResolvedValue(baseDelivery({ foodReadyAt: NOW }))
+
+      await service.markFoodReady('del-1')
+
+      expect(deliveryEventService.writeWithEvent).not.toHaveBeenCalled()
+      expect(deliveryEventService.offerOrWait).not.toHaveBeenCalled()
+    })
   })
 })

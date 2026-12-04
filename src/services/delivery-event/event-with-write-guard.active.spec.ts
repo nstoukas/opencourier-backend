@@ -1,0 +1,68 @@
+import * as fs from 'fs'
+import * as path from 'path'
+
+// Row 210, read from the source: the restaurant's ready delay, food ready and tip change rows are saved only with their
+// conditional write (writeWithEvent / writeWithEvents), never by a function that saves a row after the write. A new
+// place that builds one of these events, or the old two step functions coming back, fails here and must be added
+// deliberately.
+describe('ready and tip events are saved with their write (row 210 guard)', () => {
+  const srcRoot = path.resolve(__dirname, '../../')
+
+  function sourceFiles(dir: string): string[] {
+    const out: string[] = []
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) out.push(...sourceFiles(full))
+      else if (entry.name.endsWith('.ts') && !entry.name.endsWith('.spec.ts')) out.push(full)
+    }
+    return out
+  }
+
+  const rel = (file: string) => path.relative(srcRoot, file).split(path.sep).join('/')
+  const files = sourceFiles(srcRoot)
+
+  test('the source tree was found (the guard reads something)', () => {
+    expect(files.length).toBeGreaterThan(100)
+    expect(files.map(rel)).toContain('services/delivery-event/delivery-event.service.ts')
+  })
+
+  test('recordReadyEvent and recordTipChangedEvent appear nowhere in the source', () => {
+    const hits = files.filter((file) => /\b(recordReadyEvent|recordTipChangedEvent)\b/.test(fs.readFileSync(file, 'utf8')))
+    expect(hits.map(rel)).toEqual([])
+  })
+
+  test('only the delay and food ready taps (domain service) and the partner edit (tip) build these three events', () => {
+    // `type: EnumDeliveryEventType.X` as an object property, or `type: 'X'`; a `typeof` declaration or a comparison does not match.
+    const BUILDS = /\btype:\s*(?:EnumDeliveryEventType\.|['"])(TIP_CHANGED|READY_DELAYED|FOOD_READY)\b/g
+    const builders: Record<string, string[]> = {}
+    for (const file of files) {
+      const found = [...fs.readFileSync(file, 'utf8').matchAll(BUILDS)].map((m) => m[1]!)
+      if (found.length) builders[rel(file)] = found.sort()
+    }
+    expect(builders).toEqual({
+      'domains/delivery/delivery.domain.service.ts': ['FOOD_READY', 'READY_DELAYED'],
+      'rest-api/delivery/partner/delivery.partner.rest-api.service.ts': ['TIP_CHANGED'],
+    })
+  })
+
+  test('each of those files saves its row through writeWithEvent(s) and no other saving call', () => {
+    const domain = fs.readFileSync(path.join(srcRoot, 'domains/delivery/delivery.domain.service.ts'), 'utf8')
+    const partner = fs.readFileSync(
+      path.join(srcRoot, 'rest-api/delivery/partner/delivery.partner.rest-api.service.ts'),
+      'utf8'
+    )
+    expect(domain).toMatch(/deliveryEventService\.writeWithEvent\(/)
+    expect(partner).toMatch(/deliveryEventService\.writeWithEvents\(/)
+    // The partner edit saves no row apart from its write: none of the record functions an edit once used.
+    for (const old of [
+      'recordTipChangedEvent',
+      'recordDropoffPointCorrectedEvent',
+      'recordBoxEvent',
+      'recordBoxSizeConfirmed',
+      'recordBoxSizeChanged',
+    ]) {
+      expect(partner).not.toContain(`.${old}(`)
+    }
+    expect(domain).not.toMatch(/deliveryEventService\.(recordReadyEvent|recordBoxEvent\(\s*(confirmed|changed)Event)/)
+  })
+})

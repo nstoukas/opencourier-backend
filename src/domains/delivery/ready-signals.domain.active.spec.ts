@@ -554,6 +554,46 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
     )
   })
 
+  // Row 210 (clause 3): a failed event write fails the act and nothing after the write runs.
+  describe('a failed event write (row 210, clause 3)', () => {
+    test('delayReady: the error reaches the caller; no read back, no rider notice, no other write', async () => {
+      const boom = new Error('event row failed')
+      deliveryRepository.findByIdOrThrow.mockResolvedValue(baseDelivery())
+      deliveryEventService.writeWithEvent.mockRejectedValue(boom)
+
+      await expect(service.delayReady('del-1', 10, new Date(at(8)))).rejects.toBe(boom)
+
+      // Only the first read, before the write.
+      expect(deliveryRepository.findByIdOrThrow).toHaveBeenCalledTimes(1)
+      expect(deliveryEventService.notifyReadyUpdated).not.toHaveBeenCalled()
+      expectNoOtherWrites()
+    })
+
+    test('markFoodReady: the error reaches the caller; no read back, no rider notice, no other write', async () => {
+      const boom = new Error('event row failed')
+      deliveryRepository.findByIdOrThrow.mockResolvedValue(baseDelivery())
+      deliveryEventService.writeWithEvent.mockRejectedValue(boom)
+
+      await expect(service.markFoodReady('del-1')).rejects.toBe(boom)
+
+      expect(deliveryRepository.findByIdOrThrow).toHaveBeenCalledTimes(1)
+      expect(deliveryEventService.notifyReadyUpdated).not.toHaveBeenCalled()
+      expectNoOtherWrites()
+    })
+
+    test('delayReady: the new time is built from the read and goes with exactly one record, the unchanged status outcome', async () => {
+      const delivery = baseDelivery({ readyAt: at(8), status: EnumDeliveryStatus.ACCEPTED })
+      deliveryRepository.findByIdOrThrow.mockResolvedValue(delivery)
+
+      await service.delayReady('del-1', 15, new Date(at(8)))
+
+      const [, , data, event, outcome] = deliveryEventService.writeWithEvent.mock.calls[0]
+      expect(data).toEqual({ readyAt: at(23) })
+      expect(event.messageParams.readyAt).toBe(at(23).toISOString())
+      expect(outcome).toEqual(unchangedStatusOutcome(EnumDeliveryStatus.ACCEPTED))
+    })
+  })
+
   // Spec 0023 & review fix: ended statuses live in the domain, not a route file.
   describe('PARTNER_ENDED_STATUSES (ready-signals.ts)', () => {
     test('contains exactly DROPPED_OFF, CANCELED, and FAILED in the domain', () => {
