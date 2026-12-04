@@ -73,7 +73,11 @@ import {
   DeliveryCantBeAcceptedException,
   OfferHasEndedException,
 } from 'src/errors'
-import { DeliveryEventService, offerEndedOutcome } from 'src/services/delivery-event/delivery-event.service'
+import {
+  DeliveryEventService,
+  offerEndedOutcome,
+  unchangedStatusOutcome,
+} from 'src/services/delivery-event/delivery-event.service'
 import {
   DeliveryCanceledEvent,
   DeliveryConfirmedEvent,
@@ -361,26 +365,21 @@ export class DeliveryDomainService {
     return { where: { boxSize: delivery.boxSize, boxSizeAssumed: true }, data: { boxSizeAssumed: false } }
   }
 
-  // Spec 0057 (AC-2): the confirmation on the record, written only after the edit's write has landed. Logged, never
-  // thrown, if it fails (review of 0057: the edit already landed, and a throw would skip the rider's edit notice).
-  async recordBoxSizeConfirmed(delivery: DeliveryEntity): Promise<void> {
-    const confirmedEvent: DeliveryBoxSizeConfirmedEvent = {
+  // Spec 0057 (AC-2): the confirmation's record. Row 210: only built here; the partner edit saves it with its own write,
+  // so it lands with the edit or not at all (it used to be saved after the write, and only logged if that failed).
+  boxSizeConfirmedEvent(delivery: DeliveryEntity): DeliveryBoxSizeConfirmedEvent {
+    return {
       deliveryId: delivery.id,
       type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
       actor: EnumEventActor.PARTNER,
       source: EnumDeliveryEventSource.PARTNER_APP,
       ...eventText('BOX_SIZE_CONFIRMED_BY_RESTAURANT', { size: delivery.boxSize, units: delivery.boxUnits }),
     }
-    try {
-      await this.deliveryEventService.recordBoxEvent(confirmedEvent, delivery.status)
-    } catch (error) {
-      this.logger.error(`Could not record BOX_SIZE_CONFIRMED for delivery ${delivery.id}: ${errorSummaryForLog(error)}`)
-    }
   }
 
-  // Row 167 (value 1): the size change on the record, written only after the edit's write has landed.
-  async recordBoxSizeChanged(delivery: DeliveryEntity, change: BoxSizeChange): Promise<void> {
-    const changedEvent: DeliveryBoxSizeChangedEvent = {
+  // Row 167 (value 1): the size change's record. Row 210: only built here; the partner edit saves it with its write.
+  boxSizeChangedEvent(delivery: DeliveryEntity, change: BoxSizeChange): DeliveryBoxSizeChangedEvent {
+    return {
       deliveryId: delivery.id,
       type: EnumDeliveryEventType.BOX_SIZE_CHANGED,
       actor: EnumEventActor.PARTNER,
@@ -392,7 +391,6 @@ export class DeliveryDomainService {
         toUnits: change.data.boxUnits,
       }),
     }
-    await this.deliveryEventService.recordBoxEvent(changedEvent, delivery.status)
   }
 
   // Spec 0023 (AC-3, AC-5): the restaurant moves the ready time later by 5, 10 or 15 minutes. One
@@ -409,16 +407,7 @@ export class DeliveryDomainService {
     if (pastReadyLimit(next, delivery.createdAt)) {
       throw new ConflictException(READY_SENTENCES.tooLate)
     }
-    const written = await this.deliveryRepository.updateIfMatches(
-      deliveryId,
-      { readyAt: delivery.readyAt, foodReadyAt: null, status: { in: READY_ACTION_STATUSES } },
-      { readyAt: next }
-    )
-    if (!written) {
-      // Something changed between the read and the write: say what, from a fresh read.
-      this.refuseReadyAction(await this.deliveryRepository.findByIdOrThrow(deliveryId), true)
-      throw new ConflictException(READY_SENTENCES.changed)
-    }
+    // No status change, so never through processDeliveryEvent (which would drop it). No courierId: the restaurant acted.
     const delayed: DeliveryReadyDelayedEvent = {
       deliveryId,
       type: EnumDeliveryEventType.READY_DELAYED,
@@ -426,7 +415,20 @@ export class DeliveryDomainService {
       source: EnumDeliveryEventSource.PARTNER_APP,
       ...eventText('READY_DELAYED', { minutes, readyAt: next.toISOString() }),
     }
-    await this.deliveryEventService.recordReadyEvent(delayed, delivery.status)
+    // Row 210 (spec 0062's rule): the new time and its record commit together, so a failed record leaves the time as it
+    // was and the restaurant's tap answers an error; a second tap then finds the time it read and adds once.
+    const written = await this.deliveryEventService.writeWithEvent(
+      deliveryId,
+      { readyAt: delivery.readyAt, foodReadyAt: null, status: { in: READY_ACTION_STATUSES } },
+      { readyAt: next },
+      delayed,
+      unchangedStatusOutcome(delivery.status)
+    )
+    if (!written) {
+      // Something changed between the read and the write: say what, from a fresh read.
+      this.refuseReadyAction(await this.deliveryRepository.findByIdOrThrow(deliveryId), true)
+      throw new ConflictException(READY_SENTENCES.changed)
+    }
     const updated = await this.deliveryRepository.findByIdOrThrow(deliveryId)
     await this.deliveryEventService.notifyReadyUpdated(updated, minutes)
     return updated
@@ -439,17 +441,6 @@ export class DeliveryDomainService {
     if (delivery.foodReadyAt) return delivery
     this.refuseReadyAction(delivery, false)
     const now = new Date()
-    const written = await this.deliveryRepository.updateIfMatches(
-      deliveryId,
-      { foodReadyAt: null, status: { in: READY_ACTION_STATUSES } },
-      { foodReadyAt: now }
-    )
-    if (!written) {
-      const again = await this.deliveryRepository.findByIdOrThrow(deliveryId)
-      if (again.foodReadyAt) return again
-      this.refuseReadyAction(again, false)
-      throw new ConflictException(READY_SENTENCES.changed)
-    }
     const ready: DeliveryFoodReadyEvent = {
       deliveryId,
       type: EnumDeliveryEventType.FOOD_READY,
@@ -457,7 +448,21 @@ export class DeliveryDomainService {
       source: EnumDeliveryEventSource.PARTNER_APP,
       ...eventText('FOOD_READY', { at: now.toISOString() }),
     }
-    await this.deliveryEventService.recordReadyEvent(ready, delivery.status)
+    // Row 210 (spec 0062's rule): the mark and its record commit together. A failed record leaves the food not ready,
+    // so a second tap can still mark it (and the held delivery below still goes out then).
+    const written = await this.deliveryEventService.writeWithEvent(
+      deliveryId,
+      { foodReadyAt: null, status: { in: READY_ACTION_STATUSES } },
+      { foodReadyAt: now },
+      ready,
+      unchangedStatusOutcome(delivery.status)
+    )
+    if (!written) {
+      const again = await this.deliveryRepository.findByIdOrThrow(deliveryId)
+      if (again.foodReadyAt) return again
+      this.refuseReadyAction(again, false)
+      throw new ConflictException(READY_SENTENCES.changed)
+    }
     const updated = await this.deliveryRepository.findByIdOrThrow(deliveryId)
     await this.deliveryEventService.notifyReadyUpdated(updated, null)
     // Spec 0031, AC-7: a held delivery goes out now. Only one still waiting with nobody offered. The

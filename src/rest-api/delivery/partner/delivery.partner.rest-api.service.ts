@@ -36,7 +36,12 @@ import {
   EnumEventActor,
 } from '@prisma/types'
 import { haversineDistanceInMetres } from 'src/core/utils/distance'
-import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
+import {
+  DeliveryEventService,
+  EventWithOutcome,
+  unchangedStatusOutcome,
+} from 'src/services/delivery-event/delivery-event.service'
+import type { DeliveryDropoffPointCorrectedEvent, DeliveryTipChangedEvent } from 'src/shared-types/delivery-events'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { partnerHistoryWhere, refuseIfNotVisibleToPartner } from './partner-history'
 import { DispatchStopRepository } from 'src/persistence/repositories/dispatch-stop.repository'
@@ -483,11 +488,65 @@ export class DeliveryPartnerRestApiService {
     // Row 152 review: a held order's tip (rider pay) is not changed by an edit.
     const newTips = tipAfterPartnerEdit(delivery, delivery.tips, input.tipByCustomer)
 
+    // Row 210 (spec 0062's rule): the edit's records, built before the write so they commit with it or not at all. Each
+    // has no status change, so none goes through processDeliveryEvent. Kept in the order they were always saved: the
+    // size confirmation, the tip, the size change, the point.
+    const records: EventWithOutcome[] = []
+    const saved = unchangedStatusOutcome(delivery.status)
+    // Spec 0057 (AC-2): the same size resent on an assumed order confirms it.
+    if (sizeConfirm) {
+      records.push({ event: this.deliveryDomainService.boxSizeConfirmedEvent(delivery), outcome: saved })
+    }
+    // Row 160 (value 1): the tip is rider pay, so a change is on the record, with both amounts. An edit that leaves it
+    // as it was records nothing.
+    if (newTips !== delivery.tips) {
+      const tipChanged: DeliveryTipChangedEvent = {
+        deliveryId: delivery.id,
+        type: EnumDeliveryEventType.TIP_CHANGED,
+        actor: EnumEventActor.PARTNER,
+        source: EnumDeliveryEventSource.PARTNER_APP,
+        ...eventText('TIP_CHANGED_BY_RESTAURANT', {
+          oldTip: delivery.tips,
+          newTip: newTips,
+          currency: delivery.currencyCode,
+        }),
+      }
+      records.push({ event: tipChanged, outcome: saved })
+    }
+    // Row 167 (value 1): the size is capacity the matcher reads, so its change is on the record.
+    if (sizeChange) {
+      records.push({ event: this.deliveryDomainService.boxSizeChangedEvent(delivery, sizeChange), outcome: saved })
+    }
+    // Row 102 (agy review, value 1): the point feeds the matcher and the rider's route, so a move is on the record, like
+    // a rider's own. The fee stays on the quote and does not move with it.
+    if (pointMoved) {
+      const oldPoint = `${dropoffLocation.latitude.toFixed(5)}, ${dropoffLocation.longitude.toFixed(5)}`
+      const newPoint = `${sentPoint.latitude.toFixed(5)}, ${sentPoint.longitude.toFixed(5)}`
+      const metres = Math.round(
+        haversineDistanceInMetres(
+          dropoffLocation.latitude,
+          dropoffLocation.longitude,
+          sentPoint.latitude,
+          sentPoint.longitude
+        )
+      )
+      const pointCorrected: DeliveryDropoffPointCorrectedEvent = {
+        deliveryId: delivery.id,
+        type: EnumDeliveryEventType.DROPOFF_POINT_CORRECTED,
+        actor: EnumEventActor.PARTNER,
+        source: EnumDeliveryEventSource.PARTNER_APP,
+        ...eventText('DROPOFF_MOVED_BY_RESTAURANT', { metres, from: oldPoint, to: newPoint }),
+      }
+      records.push({ event: pointCorrected, outcome: saved })
+    }
+
     // Row 161: a conditional write on what the decisions above were made from. The database checks and writes in
     // one step, so an accept (or another edit) that lands after the read makes this write nothing. Status, tips and
     // point are non null columns; never put a value here that can be undefined, or Prisma drops that condition
     // silently.
-    const written = await this.deliveryDomainService.updateIfMatches(
+    // Row 210: with the records above in the same transaction. A failed record fails the whole edit, so the order stays
+    // as it was and sending the edit again records it then.
+    const written = await this.deliveryEventService.writeWithEvents(
       delivery.id,
       // Row 167: with a new size, also still no rider offered or holding (`null` here is a real "is null" condition,
       // on purpose), and the size as read.
@@ -524,67 +583,12 @@ export class DeliveryPartnerRestApiService {
         orderReference: input.orderReference,
 
         tips: newTips,
-      }
+      },
+      records
     )
     if (!written) return null
     // Row 166: the delivery now points at the row this edit made, so it stays.
     if (pointMoved) madePoint.used = true
-
-    // Spec 0057 (AC-2): the confirmation on the record, once the write has landed. Before the tip event (review of row
-    // 184): it never throws, so a failing tip event in the same edit cannot cost it its line.
-    if (sizeConfirm) {
-      await this.deliveryDomainService.recordBoxSizeConfirmed(delivery)
-    }
-
-    // Row 160 (value 1): the tip is rider pay, so a change is on the record, with both amounts. An edit that
-    // leaves it as it was writes nothing. No status change, so never through processDeliveryEvent.
-    if (newTips !== delivery.tips) {
-      await this.deliveryEventService.recordTipChangedEvent(
-        {
-          deliveryId: delivery.id,
-          type: EnumDeliveryEventType.TIP_CHANGED,
-          actor: EnumEventActor.PARTNER,
-          source: EnumDeliveryEventSource.PARTNER_APP,
-          ...eventText('TIP_CHANGED_BY_RESTAURANT', {
-            oldTip: delivery.tips,
-            newTip: newTips,
-            currency: delivery.currencyCode,
-          }),
-        },
-        delivery.status
-      )
-    }
-
-    // Row 167 (value 1): the size is capacity the matcher reads, so its change is on the record, once it has landed.
-    if (sizeChange) {
-      await this.deliveryDomainService.recordBoxSizeChanged(delivery, sizeChange)
-    }
-
-    // Row 102 (agy review, value 1): the point feeds the matcher and the rider's route, so a move is
-    // on the record, like a rider's own. No status changes, so it never goes through
-    // processDeliveryEvent. The fee stays on the quote and does not move with it.
-    if (pointMoved) {
-      const oldPoint = `${dropoffLocation.latitude.toFixed(5)}, ${dropoffLocation.longitude.toFixed(5)}`
-      const newPoint = `${sentPoint.latitude.toFixed(5)}, ${sentPoint.longitude.toFixed(5)}`
-      const metres = Math.round(
-        haversineDistanceInMetres(
-          dropoffLocation.latitude,
-          dropoffLocation.longitude,
-          sentPoint.latitude,
-          sentPoint.longitude
-        )
-      )
-      await this.deliveryEventService.recordDropoffPointCorrectedEvent(
-        {
-          deliveryId: delivery.id,
-          type: EnumDeliveryEventType.DROPOFF_POINT_CORRECTED,
-          actor: EnumEventActor.PARTNER,
-          source: EnumDeliveryEventSource.PARTNER_APP,
-          ...eventText('DROPOFF_MOVED_BY_RESTAURANT', { metres, from: oldPoint, to: newPoint }),
-        },
-        delivery.status
-      )
-    }
 
     // Row 164: a rider holding the order is told at once that its notes or times changed. Decided from the order as
     // read, which the landed write proved is still how it was; nothing is sent before a rider holds it.

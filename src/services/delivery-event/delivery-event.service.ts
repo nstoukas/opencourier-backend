@@ -15,10 +15,8 @@ import { randomUUID } from 'crypto'
 import { OfferReasonInput, addOnOfferReason, adminOfferReason, stackOfferReason } from 'src/domains/matching/offer-reason'
 import { BoxOverCapacityException, OFFER_NOT_OPEN_SENTENCE } from 'src/errors'
 import type {
-  DeliveryFoodReadyEvent,
   DeliveryProductReportedEvent,
   DeliveryProductReportResolvedEvent,
-  DeliveryReadyDelayedEvent,
 } from 'src/shared-types/delivery-events'
 import type {
   DeliverySplitClosedEvent,
@@ -80,7 +78,6 @@ import {
   DeliveryFoodReturnedEvent,
   DeliveryAddOnJoinedEvent,
   DeliveryAddOnLeftEvent,
-  DeliveryTipChangedEvent,
   DeliveryDropoffPointCorrectedEvent,
   DeliveryBoxEvent,
   DeliveryFoodNotReturnedEvent,
@@ -258,6 +255,15 @@ export function offerEndedOutcome(type: EnumDeliveryEventType): EventOutcome {
     newStatus: STATE_MACHINE[EnumDeliveryStatus.ASSIGNING_COURIER].on[type] ?? EnumDeliveryStatus.ASSIGNING_COURIER,
   }
 }
+
+// Row 210: how a record with no status change saves its row (a ready signal, a restaurant's edit): a success, with the
+// delivery's status as both old and new, as the record functions for these events always saved them.
+export function unchangedStatusOutcome(status: EnumDeliveryStatus): EventOutcome {
+  return { transitionSuccessful: true, oldStatus: status, newStatus: status }
+}
+
+// Row 210: one event row an act saves with its write, and how it records its step.
+export type EventWithOutcome = { event: DeliveryEvent; outcome: EventOutcome }
 
 // What the timing check of one offer came to (spec 0031): how long to hold it, and the words the
 // OFFERED event adds. `note` is empty when the offer is not a timed one.
@@ -3364,12 +3370,6 @@ export class DeliveryEventService {
     await this.saveDeliveryEvent(event, { transitionSuccessful: true, oldStatus: status, newStatus: status })
   }
 
-  // Row 160: a restaurant's edit changed the tip (rider pay). No status change, so never through
-  // processDeliveryEvent; saved with the delivery's status as both old and new, like a moved drop off point.
-  async recordTipChangedEvent(event: DeliveryTipChangedEvent, status: EnumDeliveryStatus): Promise<void> {
-    await this.saveDeliveryEvent(event, { transitionSuccessful: true, oldStatus: status, newStatus: status })
-  }
-
   // Spec 0032: a product report and its resolution, with no status change.
   async recordProductReportEvent(
     event: DeliveryProductReportedEvent | DeliveryProductReportResolvedEvent,
@@ -3544,15 +3544,6 @@ export class DeliveryEventService {
       ...eventText('SPLIT_LEG_CHARGE_VOIDED', { amount: voided.amount, currency: voided.currencyCode }),
     }
     await this.recordSplitEvent(event, status)
-  }
-
-  // Spec 0023. Records the restaurant's delay or food ready: no status change, so never through
-  // processDeliveryEvent (which would drop it). No courierId: the restaurant acted, not a rider.
-  async recordReadyEvent(
-    event: DeliveryReadyDelayedEvent | DeliveryFoodReadyEvent,
-    status: EnumDeliveryStatus
-  ): Promise<void> {
-    await this.saveDeliveryEvent(event, { transitionSuccessful: true, oldStatus: status, newStatus: status })
   }
 
   // Spec 0035: a removal event with no status change (or, `successful` false, an approval that did
@@ -4227,29 +4218,50 @@ export class DeliveryEventService {
     event: DeliveryEvent,
     outcome: EventOutcome
   ): Promise<boolean> {
-    // Built before the transaction, so nothing but the two statements runs while it holds the delivery's row. Spec 0063:
-    // with its own id, chosen here (never in eventRow, which saveDeliveryEvent shares), so it can be looked up after an error.
-    const id = cuid()
-    const row = { ...this.eventRow(event, outcome), id }
+    return this.writeWithEvents(deliveryId, where, data, [{ event, outcome }])
+  }
+
+  // Row 210: writeWithEvent for an act whose one conditional write carries several records (a restaurant's edit can
+  // change the tip, the size and the drop off point at once). Every row commits with the write or none does, in the
+  // order given. With no records it is the plain conditional write, as before. The commit lookup after an error asks
+  // for the first row: the rows commit together, so one answers for all.
+  async writeWithEvents(
+    deliveryId: string,
+    where: Prisma.DeliveryWhereInput,
+    data: IDeliveryUpdate,
+    records: EventWithOutcome[]
+  ): Promise<boolean> {
+    if (records.length === 0) return this.deliveryRepository.updateIfMatches(deliveryId, where, data)
+    // Built before the transaction, so nothing but the statements runs while it holds the delivery's row. Spec 0063:
+    // each with its own id, chosen here (never in eventRow, which saveDeliveryEvent shares), so it can be looked up after
+    // an error. Row 210: made in order, so rows saved in the same instant keep their order on the trail (it sorts by
+    // time, then id).
+    const rows = records.map(({ event, outcome }) => ({ ...this.eventRow(event, outcome), id: cuid() }))
     let written: boolean
     try {
       // `async (tx) => …`: Prisma hands this function its transaction; every query made through `tx` commits together.
       written = await this.deliveryRepository.inTransaction(async (tx) => {
         const matched = await this.deliveryRepository.updateIfMatches(deliveryId, where, data, tx)
-        if (matched) await this.deliveryEventRepository.create(row, tx)
+        if (matched) {
+          for (const row of rows) await this.deliveryEventRepository.create(row, tx)
+        }
         return matched
       })
     } catch (error) {
-      // Spec 0063 (AC-2, AC-3): the row exists only if the transaction committed (and the write matched). Found: the
+      // Spec 0063 (AC-2, AC-3): the rows exist only if the transaction committed (and the write matched). Found: the
       // answer was lost after the commit, so the act goes on as after a success. Not found, or not answered: the error
       // goes on, and the act's catch runs as before.
-      if (!(await this.eventRowCommitted(id))) throw error
+      // `?.` and `?? ''` only for the type checker: rows is never empty here (the empty case returned above).
+      if (!(await this.eventRowCommitted(rows[0]?.id ?? ''))) throw error
+      const types = records.map(({ event }) => event.type).join(', ')
       this.logger.warn(
-        `The ${event.type} write on delivery ${deliveryId} committed though its answer was lost; the act goes on: ${errorSummaryForLog(error)}`
+        `The ${types} write on delivery ${deliveryId} committed though its answer was lost; the act goes on: ${errorSummaryForLog(error)}`
       )
       written = true
     }
-    if (written) await this.afterEventSaved(event, outcome)
+    if (written) {
+      for (const { event, outcome } of records) await this.afterEventSaved(event, outcome)
+    }
     return written
   }
 
