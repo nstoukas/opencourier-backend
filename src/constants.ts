@@ -306,6 +306,8 @@ export const ARRIVAL_RADIUS_METRES_MAX = 300
 // run the app that refreshes a still phone's position every 4 minutes must not pass them over. 5 is the floor because
 // the app refreshes every 4; 10 is the value the co-op is advised to set.
 export const DEFAULT_POSITION_MAX_AGE_MINUTES = 0
+// Row 221: keep this at or above DISPATCH_MAP_POSITION_MAX_AGE_MINUTES, or the board could draw a rider on its map
+// while its card says matching cannot reach them.
 export const POSITION_MAX_AGE_MINUTES_MIN = 5
 export const POSITION_MAX_AGE_MINUTES_MAX = 60
 // Spec 0066 (row 209 review): the longest a status change waits for its message to the rider's phone (live and push).
@@ -395,6 +397,7 @@ export const DISPATCH_STOP_NOTICE_WAIT_MS = 3000
 
 // The dispatch map leaves out a rider whose last position is older than this (spec 0034, AC-12).
 // A dead phone must not look like a rider standing still.
+// Row 221: at most POSITION_MAX_AGE_MINUTES_MIN, so every rider on the map is one matching can reach.
 export const DISPATCH_MAP_POSITION_MAX_AGE_MINUTES = 5
 
 // The most rows the board's Needs attention list sends, to protect the response (spec 0034).

@@ -82,8 +82,10 @@ export class DispatchBoardRepository extends EntityRepository {
         (EXISTS (${busyCourierDeliverySubQuery()}) OR EXISTS (${activeSosCourierSubQuery()})) AS "busy",
         CASE WHEN ${fresh} THEN ST_Y("currentLocation") END AS "latitude",
         CASE WHEN ${fresh} THEN ST_X("currentLocation") END AS "longitude",
-        ("currentLocation" IS NOT NULL ${freshPositionCondition(positionMaxAgeMinutes)}
-        ) AS "reachable"
+        -- COALESCE: a position with no time would make the age check NULL; it counts as not reachable (row 221 review).
+        -- A deactivated rider is never offered work (spec 0051), even before being set Offline.
+        COALESCE("currentLocation" IS NOT NULL AND "Courier"."deactivatedAt" IS NULL ${freshPositionCondition(positionMaxAgeMinutes)}
+        , false) AS "reachable"
       FROM "Courier"
       WHERE "Courier"."status"::text IN (${EnumCourierStatus.ONLINE}, ${EnumCourierStatus.LAST_CALL})
     `)
