@@ -334,9 +334,15 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
   // Spec 0069 (AC-4): whether the rider holds a job: an order of theirs in an ongoing status, or one they have just taken
   // (courierId written, still ASSIGNING_COURIER, the accept's first moment). An open offer is not a job. The same "holds"
   // as the first branch of liveDeliveriesWhere plus the accept's moment.
-  async riderHasJob(courierId: string): Promise<boolean> {
+  // `exceptDeliveryId` (review): the delivery being withdrawn itself never counts, so a rider who has just taken this very
+  // offer gets the withdraw's own "offer not open" answer.
+  async riderHasJob(courierId: string, exceptDeliveryId?: string): Promise<boolean> {
     const count = await this.prisma.delivery.count({
-      where: { courierId, status: { in: [...DELIVERY_ONGOING_STATUSES, EnumDeliveryStatus.ASSIGNING_COURIER] } },
+      where: {
+        courierId,
+        status: { in: [...DELIVERY_ONGOING_STATUSES, EnumDeliveryStatus.ASSIGNING_COURIER] },
+        ...(exceptDeliveryId ? { id: { not: exceptDeliveryId } } : {}),
+      },
     })
     return count > 0
   }
@@ -352,6 +358,7 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
         pickupBusinessName: true,
         pickupName: true,
         offeredAt: true,
+        offerExpiresAt: true,
         offerGroupId: true,
       },
       orderBy: [{ offeredAt: 'asc' }, { id: 'asc' }],

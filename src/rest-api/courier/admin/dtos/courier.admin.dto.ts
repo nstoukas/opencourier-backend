@@ -81,12 +81,15 @@ export class CourierOpenOfferAdminDto {
     pickupBusinessName: string | null
     pickupName: string
     offeredAt: Date | null
+    offerExpiresAt: Date | null
     offerGroupId: string | null
   }) {
     this.deliveryId = row.id
     this.orderReference = row.orderReference
     this.restaurantName = row.pickupBusinessName || row.pickupName
-    this.offeredAt = row.offeredAt
+    // Value 5, as on the board (spec 0034, AC-5): an offer with its deadline running sends no time (it ends by itself);
+    // only an offer that never expires shows how long it has waited.
+    this.offeredAt = row.offerExpiresAt === null ? row.offeredAt : null
     this.inStack = row.offerGroupId !== null
   }
 }

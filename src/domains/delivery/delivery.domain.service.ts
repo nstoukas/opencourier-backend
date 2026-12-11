@@ -1285,7 +1285,7 @@ export class DeliveryDomainService {
   ) {
     const trimmed = input.reason?.trim() ?? ''
     const note = trimmed.length > 0 ? trimmed : null
-    if (input.setRiderOffline && (await this.courierRepository.riderHasJob(input.courierId))) {
+    if (input.setRiderOffline && (await this.courierRepository.riderHasJob(input.courierId, deliveryId))) {
       throw new ConflictException(RIDER_HAS_JOB_SENTENCE)
     }
     let riderSetOffline = false
@@ -1312,10 +1312,12 @@ export class DeliveryDomainService {
   }
 
   // Spec 0069 (AC-4): the admin's existing Offline path, as finishForRider uses it (the record with cause ADMIN, the
-  // rider's phone told, any open offer to them ended). False when the rider was already Offline (nothing changed).
+  // rider's phone told, any open offer to them ended). True when the rider is Offline afterwards: an already Offline rider
+  // gets no second status change and counts as done (review). False only when there is no such rider.
   private async setRiderOfflineByAdmin(courierId: string, admin: AdminRef): Promise<boolean> {
     const courier = await this.courierRepository.findById(courierId)
-    if (!courier || courier.status === EnumCourierStatus.OFFLINE) return false
+    if (!courier) return false
+    if (courier.status === EnumCourierStatus.OFFLINE) return true
     const changed = await this.courierRepository.changeStatus(
       courierId,
       EnumCourierStatus.OFFLINE,
