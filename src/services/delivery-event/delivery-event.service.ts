@@ -789,7 +789,10 @@ export class DeliveryEventService {
         fee,
         feePercentage,
       },
-      confirmOverCapacity
+      confirmOverCapacity,
+      undefined,
+      // Row 219: an Offline rider is refused again under the rider's lock (the check before was a read).
+      true
     )
     if (claim.outcome === 'BOX_FULL') {
       throw new BoxOverCapacityException(claim.heldUnits, claim.deliveryUnits)
@@ -801,6 +804,10 @@ export class DeliveryEventService {
     // Spec 0051 (cross check 7): an admin cannot give work to a deactivated rider.
     if (claim.outcome === 'DEACTIVATED') {
       throw new ConflictException(RIDER_DEACTIVATED_SENTENCE)
+    }
+    // Row 219: the rider went Offline after the admin's check; measured under the lock.
+    if (claim.outcome === 'OFFLINE') {
+      throw new ConflictException(RIDER_OFFLINE_SENTENCE)
     }
     // Spec 0046 (AC-4): the rider holds another leg of this order, measured under the lock.
     if (claim.outcome === 'SIBLING_LEG') {
@@ -1574,19 +1581,21 @@ export class DeliveryEventService {
 
   // Row 219: an admin's reassign or hand offer to an Offline rider answers 409 before anything is written, since the
   // rider would never see the job (with offer expiry off it would wait on them for good). Last call riders may still
-  // take one, as matching allows.
+  // take one, as matching allows. The hand offer checks again under the rider's lock (claimForRiderWithinBox). Reassign
+  // does not: a rider going Offline between this read and its write (a few queries and a Redis write, up to about 2 s)
+  // can still get the offer; accepted (agy's review of row 219), since the offer then shows as unanswered on the board
+  // and an admin can withdraw it (row 220 makes that easier).
   async refuseIfCourierOffline(courierId: string): Promise<void> {
     const courier = await this.courierRepository.findById(courierId)
     if (courier?.status === EnumCourierStatus.OFFLINE) throw new ConflictException(RIDER_OFFLINE_SENTENCE)
   }
 
-  // `forAdmin` (row 219): an admin's reassign or hand offer answers 409 with the sentence's own code, COURIER_IN_SOS,
-  // so the admin reads it in their language. The rider's own accept keeps CantUpdateDeliveryStatusError, whose code
-  // the courier app reads as "nothing left to do" after an accept.
-  async refuseIfCourierInSos(courierId: string, forAdmin = false): Promise<void> {
+  // Row 219: a ConflictException, so the error filter adds the sentence's own code, COURIER_IN_SOS, and every app words
+  // it in its reader's language (the project's CantUpdateDeliveryStatusError kept its generic code instead). The courier
+  // app reads CANT_UPDATE_DELIVERY_STATUS only after the dispatched step, never on an accept (agy's review).
+  async refuseIfCourierInSos(courierId: string): Promise<void> {
     if (await this.courierRepository.hasActiveSos(courierId)) {
-      if (forAdmin) throw new ConflictException(SOS_SENTENCES.courierInSos)
-      throw new CantUpdateDeliveryStatusError(SOS_SENTENCES.courierInSos)
+      throw new ConflictException(SOS_SENTENCES.courierInSos)
     }
   }
 

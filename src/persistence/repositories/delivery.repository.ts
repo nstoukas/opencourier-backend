@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto'
 import {
   Delivery,
   EnumCancelledBy,
+  EnumCourierStatus,
   EnumCourierCompensationReason,
   EnumDeliveryEventType,
   EnumFoodOutcome,
@@ -40,7 +41,16 @@ export type PrismaDeliveryWithLocations = Delivery & {
 
 // What a locked claim came to. TWO_HELD (spec 0048): the rider already holds two deliveries. JOB_CHANGED
 // (row 81): an add on's claim found the rider's job no longer the one job they hold.
-export type ClaimOutcome = 'CLAIMED' | 'NOT_WAITING' | 'BOX_FULL' | 'DEACTIVATED' | 'SIBLING_LEG' | 'TWO_HELD' | 'JOB_CHANGED'
+export type ClaimOutcome =
+  | 'CLAIMED'
+  | 'NOT_WAITING'
+  | 'BOX_FULL'
+  | 'DEACTIVATED'
+  | 'SIBLING_LEG'
+  | 'TWO_HELD'
+  | 'JOB_CHANGED'
+  // Row 219: only when the caller asks (`refuseIfOffline`, the admin's hand offer).
+  | 'OFFLINE'
 
 // Spec 0048: one half of a stacked offer's claim, the delivery and what its offer writes.
 export interface StackClaimPart {
@@ -161,7 +171,10 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     data: IDeliveryUpdate,
     allowOverCapacity: boolean,
     // Row 81: set by an add on's claim only (claimAddOnWithinBox): the job and the statuses it may be in.
-    addOnTo?: { jobId: string; jobStatuses: EnumDeliveryStatus[] }
+    addOnTo?: { jobId: string; jobStatuses: EnumDeliveryStatus[] },
+    // Row 219 (agy's review): the admin's hand offer refuses an Offline rider under the same lock a status change takes,
+    // so a rider going Offline between the admin's check and this write never gets an offer nobody would see.
+    refuseIfOffline = false
   ): Promise<{
     outcome: ClaimOutcome
     heldUnits: number
@@ -170,10 +183,14 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     return this.prisma.$transaction(async (tx) => {
       // Spec 0051 (cross check 5 and 7): under the same lock a deactivation takes, so no offer or hand
       // offer reaches a rider whose account was deactivated, whichever matcher chose them (Static too).
-      const locked = await tx.$queryRaw<Array<{ deactivated: boolean }>>`
-        SELECT ("deactivatedAt" IS NOT NULL) AS "deactivated" FROM "Courier" WHERE "id" = ${courierId} FOR UPDATE
+      const locked = await tx.$queryRaw<Array<{ deactivated: boolean; status: string }>>`
+        SELECT ("deactivatedAt" IS NOT NULL) AS "deactivated", "status"::text AS "status"
+        FROM "Courier" WHERE "id" = ${courierId} FOR UPDATE
       `
       if (locked[0]?.deactivated) return { outcome: 'DEACTIVATED', heldUnits: 0, deliveryUnits: 0 }
+      if (refuseIfOffline && locked[0]?.status === EnumCourierStatus.OFFLINE) {
+        return { outcome: 'OFFLINE', heldUnits: 0, deliveryUnits: 0 }
+      }
       // Spec 0046 (AC-4, cross check 3): never two legs of one order to one rider at once, under the same
       // lock, so two legs offered to one rider in the same instant cannot both land. An admin's
       // confirmOverCapacity never bypasses it: one rider carrying the whole order is what legs exist to stop.

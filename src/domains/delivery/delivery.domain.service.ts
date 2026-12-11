@@ -1009,7 +1009,7 @@ export class DeliveryDomainService {
     await this.deliveryEventService.refuseIfCourierDeactivated(newCourierId)
     // Row 219: never to an Offline rider, who would not see it.
     await this.deliveryEventService.refuseIfCourierOffline(newCourierId)
-    await this.deliveryEventService.refuseIfCourierInSos(newCourierId, true)
+    await this.deliveryEventService.refuseIfCourierInSos(newCourierId)
     const delivery = await this.deliveryRepository.findByIdOrThrow(deliveryId)
 
     if (!DELIVERY_ONGOING_STATUSES.includes(delivery.status)) {
@@ -1406,7 +1406,7 @@ export class DeliveryDomainService {
         await this.deliveryEventService.refuseIfCourierDeactivated(event.courierId)
         // Row 219: nor to an Offline rider, who would not see it.
         await this.deliveryEventService.refuseIfCourierOffline(event.courierId)
-        await this.deliveryEventService.refuseIfCourierInSos(event.courierId, true)
+        await this.deliveryEventService.refuseIfCourierInSos(event.courierId)
         const delivery = await this.getByIdOrThrow(event.deliveryId)
         if (
           delivery.status === EnumDeliveryStatus.ASSIGNING_COURIER &&
