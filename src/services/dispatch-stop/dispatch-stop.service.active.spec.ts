@@ -89,7 +89,6 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       mockDispatchStopRepository,
       mockDeliveryRepository,
       mockDeliveryEventService,
-      mockCourierCompensationRepository,
       mockConfigDomainService,
       mockBullMQService,
       mockTaskBusService,

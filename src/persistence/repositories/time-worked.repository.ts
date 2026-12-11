@@ -216,6 +216,8 @@ export class TimeWorkedRepository extends EntityRepository {
         reason: true,
         waitMinutes: true,
         createdAt: true,
+        // Spec 0068: a settled payout counts 0 (countedCents).
+        settledAt: true,
       },
     })
 

@@ -336,7 +336,6 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
       dispatchStopRepository,
       deliveryRepository,
       eventService,
-      courierCompensationRepository,
       configDomainService,
       bullMQService,
       { registerTaskHandler: jest.fn() } as unknown as TaskBusService,

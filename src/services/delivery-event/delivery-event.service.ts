@@ -66,6 +66,9 @@ import {
   DeliveryOfferWithdrawnEvent,
   DeliveryReassignedEvent,
   DeliveryReturnedToWaitingEvent,
+  DeliveryCourierPaidForDispatchStopEvent,
+  DeliveryCourierPaidForReassignmentEvent,
+  DeliveryCourierPaySettledEvent,
   DeliveryHandedBackEvent,
   DeliveryCourierPaidForCancellationEvent,
   DeliveryCourierPaidForWaitEvent,
@@ -113,6 +116,7 @@ import { IDeliveryUpdate } from 'src/domains/delivery/interfaces/IDeliveryUpdate
 // `cuid` 3 (already a dependency): the id format Prisma makes for DeliveryEvent rows. Deprecated on npm for cuid2, kept
 // because it is the format this column holds.
 import cuid from 'cuid'
+import { resolveReassignmentPayout } from 'src/domains/delivery/utils/reassignment-payout.util'
 import { COMMIT_LOOKUP_GAP_MS, COMMIT_LOOKUP_TRIES, COMMIT_LOOKUP_WAIT_MS } from 'src/constants'
 import { IDeliveryEventCreateInput } from 'src/domains/delivery-event/interfaces/IDeliveryEventCreateInput'
 import { PartnerWebhookService } from '../partner-webhooks/partner-webhooks.service'
@@ -196,6 +200,14 @@ const REMOVAL_EVENT_TYPES: EnumDeliveryEventType[] = [
   EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL,
   EnumDeliveryEventType.PARTNER_CHARGED_FOR_REMOVAL,
   EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP,
+]
+
+// Spec 0068: the payout records for a job taken away and their settling are written only inside the act's own
+// transaction. An admin cannot post one through the event route.
+const TAKEN_AWAY_PAY_EVENT_TYPES: EnumDeliveryEventType[] = [
+  EnumDeliveryEventType.COURIER_PAID_FOR_DISPATCH_STOP,
+  EnumDeliveryEventType.COURIER_PAID_FOR_REASSIGNMENT,
+  EnumDeliveryEventType.COURIER_PAY_SETTLED,
 ]
 
 // Spec 0038: the review events are written by the review request's own transaction, with null
@@ -395,6 +407,9 @@ export class DeliveryEventService {
       if (SPLIT_EVENT_TYPES.includes(deliveryEvent.type)) {
         throw new CantUpdateDeliveryStatusError(`${deliveryEvent.type} is recorded by a split request only`)
       }
+      if (TAKEN_AWAY_PAY_EVENT_TYPES.includes(deliveryEvent.type)) {
+        throw new CantUpdateDeliveryStatusError(`${deliveryEvent.type} is recorded with the act that paid it only`)
+      }
 
       if (!newStatus) {
         this.logger.warn(
@@ -466,7 +481,30 @@ export class DeliveryEventService {
         // (writeWithEvent). Before it, the status went in a second write, so for a moment the delivery kept a rider's
         // status with no rider, and a rider's step could land in between.
         const now = new Date()
-        const moved = await this.writeWithEvent(
+        // Spec 0068 (AC-2): the dropped rider's award (written by reassignDelivery just before) gets its pay record in this
+        // same transaction, so a move that does not land leaves no record and the award is rolled back as before.
+        const payout = deliveryEvent.payout ?? null
+        const actor = deliveryEvent.actor
+        const payRecord = payout
+          ? async (tx: Prisma.TransactionClient) => {
+              const paidEvent: DeliveryCourierPaidForReassignmentEvent = {
+                deliveryId,
+                type: EnumDeliveryEventType.COURIER_PAID_FOR_REASSIGNMENT,
+                actor,
+                source: EnumDeliveryEventSource.OPENCOURIER,
+                courierId: droppedCourierId,
+                ...eventText('COURIER_PAID_FOR_REASSIGNMENT', {
+                  courierId: droppedCourierId,
+                  amount: payout.amount,
+                  currency: payout.currency,
+                  policy: payout.policy,
+                  awardId: payout.compensationId,
+                }),
+              }
+              await this.saveRecordInTransaction(paidEvent, newStatus ?? EnumDeliveryStatus.ASSIGNING_COURIER, tx)
+            }
+          : undefined
+        const moved = await this.writeWithEvents(
           deliveryId,
           { status: currentStatus, courierId: droppedCourierId },
           {
@@ -489,8 +527,8 @@ export class DeliveryEventService {
             // Spec 0035 (AC-19): pay is owed for the wait this move ended, marked in the same write.
             ...(waitPayOwed ? { waitPayOwedAt: now } : {}),
           },
-          deliveryEvent,
-          { transitionSuccessful: true, oldStatus: currentStatus, newStatus }
+          [{ event: deliveryEvent, outcome: { transitionSuccessful: true, oldStatus: currentStatus, newStatus } }],
+          payRecord
         )
         if (!moved) {
           throw new CantUpdateDeliveryStatusError(
@@ -666,9 +704,11 @@ export class DeliveryEventService {
           this.logger.log(`Delivery ${deliveryEvent.deliveryId} was dropped off by: ${deliveryEvent.actor}`)
 
           // The tap time when the step waited on the phone for signal (spec 0009, AC-12).
-          await this.updateDeliveryAndSendNotifications(deliveryEvent, newStatus, currentStatus, {
+          const droppedOff = await this.updateDeliveryAndSendNotifications(deliveryEvent, newStatus, currentStatus, {
             dropoffReadyAt: deliveryEvent.occurredAt ?? new Date(),
           })
+          // Spec 0068 (AC-3, AC-7): one delivery pays one rider once. Before matching, and never able to undo the drop off.
+          if (droppedOff.courierId) await this.settlePayoutsAtDropOffGuarded(deliveryEvent.deliveryId, droppedOff.courierId)
           // The rider is free again: offer them (or anyone) a delivery that is waiting (spec 0002, AC-7).
           await this.matchWaitingDeliveries()
           break
@@ -1905,12 +1945,20 @@ export class DeliveryEventService {
   // that were read, so a pickup (or any step) written first wins and nothing is returned; this is
   // the admin hand offer's pattern (row 29 review). Returns whether THIS call returned it, with the
   // amounts the rider is paid from, so the pay follows this write and never a later read.
+  // Spec 0068: `payout` carries the co-op's reassignment payout menu and default policy (null: they could not be read)
+  // and the payout row's message. The amount is worked out here from this read of the delivery, and the payout row and
+  // its COURIER_PAID_FOR_DISPATCH_STOP record commit with the return. If that cannot be done, the return is made anyway
+  // with no payout (the stop's safety comes first, AC-8) and `payoutFailed` tells the caller to log it.
   async returnToWaitingForDispatchStop(
     deliveryId: string,
     courierId: string,
     actor: EnumEventActor,
-    text: EventText
-  ): Promise<{ returned: false } | { returned: true; totalCompensation: number | null; currencyCode: string }> {
+    text: EventText,
+    payout: { menu: Record<string, number>; defaultPolicy: string; message: string } | null = null
+  ): Promise<
+    | { returned: false }
+    | { returned: true; payoutFailed: boolean; totalCompensation: number | null; currencyCode: string }
+  > {
     const delivery = await this.deliveryRepository.findById(deliveryId)
     const returnable: EnumDeliveryStatus[] = [
       EnumDeliveryStatus.ACCEPTED,
@@ -1933,25 +1981,88 @@ export class DeliveryEventService {
       occurredAt: endedAt,
       ...text,
     }
+    // Spec 0068 (AC-1, AC-8): the payout this return earns, from this read of the delivery. A broken payout setting
+    // throws here: the return still goes ahead, with no payout.
+    let award: { policy: string; amount: number } | null = null
+    let payoutFailed = payout === null
+    if (payout) {
+      try {
+        award = resolveReassignmentPayout(payout.menu, payout.defaultPolicy, undefined, delivery.totalCompensation)
+      } catch (error) {
+        payoutFailed = true
+        this.logger.error(`The dispatch stop payout for delivery ${deliveryId} could not be worked out: ${errorSummaryForLog(error)}`)
+      }
+    }
+    // Spec 0068: inside the return's transaction, after its RETURNED_TO_WAITING row (rowIds[0]): the payout row, named by
+    // the return it pays for (`stopReturnOf`), and its pay record naming the rider and the amount.
+    const payInTransaction = (paid: { policy: string; amount: number }, message: string) =>
+      async (tx: Prisma.TransactionClient, rowIds: string[]) => {
+        const compensationId = cuid()
+        await this.courierCompensationRepository.create(
+          {
+            id: compensationId,
+            amount: paid.amount,
+            currencyCode: delivery.currencyCode,
+            reason: EnumCourierCompensationReason.DISPATCH_STOP,
+            policy: paid.policy,
+            message,
+            courierId,
+            deliveryId,
+            stopReturnOf: rowIds[0],
+          },
+          tx
+        )
+        const paidEvent: DeliveryCourierPaidForDispatchStopEvent = {
+          deliveryId,
+          type: EnumDeliveryEventType.COURIER_PAID_FOR_DISPATCH_STOP,
+          actor,
+          source: EnumDeliveryEventSource.OPENCOURIER,
+          courierId,
+          ...eventText('COURIER_PAID_FOR_DISPATCH_STOP', {
+            courierId,
+            amount: paid.amount,
+            currency: delivery.currencyCode,
+            policy: paid.policy,
+            awardId: compensationId,
+          }),
+        }
+        await this.saveRecordInTransaction(paidEvent, EnumDeliveryStatus.ASSIGNING_COURIER, tx)
+      }
     // Spec 0062: the write (with its wait pay stamp) and its RETURNED_TO_WAITING row commit together, or neither does, so
     // the wait pay sweep always finds both. A throw goes on to the dispatch stop, which logs it and moves on.
-    const written = await this.writeWithEvent(
-      deliveryId,
-      { status: oldStatus, courierId },
-      {
-        status: EnumDeliveryStatus.ASSIGNING_COURIER,
-        courierId: null,
-        matchedCourierId: null,
-        offeredAt: null,
-        offerExpiresAt: null,
-        acceptedAt: null,
-        handBackUntil: null,
-        arrivedAtPickupAt: null,
-        ...(waitPayOwed ? { waitPayOwedAt: new Date() } : {}),
-      },
-      event,
-      { transitionSuccessful: true, oldStatus, newStatus: EnumDeliveryStatus.ASSIGNING_COURIER }
-    )
+    const returnWith = (inTransaction?: (tx: Prisma.TransactionClient, rowIds: string[]) => Promise<void>) =>
+      this.writeWithEvents(
+        deliveryId,
+        { status: oldStatus, courierId },
+        {
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          courierId: null,
+          matchedCourierId: null,
+          offeredAt: null,
+          offerExpiresAt: null,
+          acceptedAt: null,
+          handBackUntil: null,
+          arrivedAtPickupAt: null,
+          ...(waitPayOwed ? { waitPayOwedAt: new Date() } : {}),
+        },
+        [{ event, outcome: { transitionSuccessful: true, oldStatus, newStatus: EnumDeliveryStatus.ASSIGNING_COURIER } }],
+        inTransaction
+      )
+    let written: boolean
+    if (award && payout) {
+      try {
+        written = await returnWith(payInTransaction(award, payout.message))
+      } catch (error) {
+        // AC-8: the payout's row or record failed and took the return down with it. Return the job anyway, unpaid.
+        payoutFailed = true
+        this.logger.error(
+          `The dispatch stop payout for delivery ${deliveryId} failed to save; returning it without the payout: ${errorSummaryForLog(error)}`
+        )
+        written = await returnWith()
+      }
+    } else {
+      written = await returnWith()
+    }
     if (!written) return { returned: false }
 
     // From here the delivery is back to waiting, its record saved. Each step is guarded, so a failed notification
@@ -1972,7 +2083,12 @@ export class DeliveryEventService {
         )}`
       )
     }
-    return { returned: true, totalCompensation: delivery.totalCompensation, currencyCode: delivery.currencyCode }
+    return {
+      returned: true,
+      payoutFailed,
+      totalCompensation: delivery.totalCompensation,
+      currencyCode: delivery.currencyCode,
+    }
   }
 
   // Spec 0020 (AC-6): a rider gives back an order they accepted, inside the free window the caller
@@ -4247,11 +4363,16 @@ export class DeliveryEventService {
   // change the tip, the size and the drop off point at once). Every row commits with the write or none does, in the
   // order given. With no records it is the plain conditional write, as before. The commit lookup after an error asks
   // for the first row: the rows commit together, so one answers for all.
+  // Spec 0068: `alsoInTransaction` (optional) runs inside the same transaction after the event rows, only when the
+  // write matched, with the rows' ids in order; whatever it writes commits with them or not at all. A payout and its
+  // pay record go there, so they never land without the act that earned them, nor the act without them. Its rows
+  // never run through afterEventSaved (a pay record changes no status).
   async writeWithEvents(
     deliveryId: string,
     where: Prisma.DeliveryWhereInput,
     data: IDeliveryUpdate,
-    records: EventWithOutcome[]
+    records: EventWithOutcome[],
+    alsoInTransaction?: (tx: Prisma.TransactionClient, rowIds: string[]) => Promise<void>
   ): Promise<boolean> {
     if (records.length === 0) return this.deliveryRepository.updateIfMatches(deliveryId, where, data)
     // Built before the transaction, so nothing but the statements runs while it holds the delivery's row. Spec 0063:
@@ -4267,6 +4388,12 @@ export class DeliveryEventService {
         const matched = await this.deliveryRepository.updateIfMatches(deliveryId, where, data, tx)
         if (matched) {
           for (const row of rows) await this.deliveryEventRepository.create(row, tx)
+          if (alsoInTransaction) {
+            await alsoInTransaction(
+              tx,
+              rows.map((row) => row.id)
+            )
+          }
         }
         return matched
       })
@@ -4324,6 +4451,83 @@ export class DeliveryEventService {
     return saved
   }
 
+  // Spec 0068 (AC-3): the rider who dropped this delivery off may hold payouts for losing it earlier (a dispatch stop's
+  // return, an admin's Reassign). Each one not settled yet is marked settled with a COURIER_PAY_SETTLED record, in one
+  // transaction, so the delivery pays that rider once. Payouts to any other rider stay. A Reassign award counts only
+  // when its REASSIGNED landed. Safe to run again: a settled row is skipped. Returns how many it settled.
+  async settlePayoutsAtDropOff(deliveryId: string, courierId: string): Promise<number> {
+    const unsettled = await this.courierCompensationRepository.findUnsettledTakenAwayPayouts(deliveryId, courierId)
+    if (unsettled.length === 0) return 0
+    const hasReassign = unsettled.some((row) => row.reason === EnumCourierCompensationReason.REASSIGNMENT)
+    const standing = hasReassign
+      ? await this.deliveryEventRepository.findStandingReassignAwardIds(deliveryId)
+      : new Set<string>()
+    const eligible = unsettled.filter(
+      (row) => row.reason === EnumCourierCompensationReason.DISPATCH_STOP || standing.has(row.id)
+    )
+    if (eligible.length === 0) return 0
+    const now = new Date()
+    return this.deliveryRepository.inTransaction(async (tx) => {
+      let settled = 0
+      for (const row of eligible) {
+        // Conditional on settledAt still null: a second run, or the sweep at the same moment, settles nothing twice.
+        if (!(await this.courierCompensationRepository.markSettled(row.id, now, tx))) continue
+        const settledEvent: DeliveryCourierPaySettledEvent = {
+          deliveryId,
+          type: EnumDeliveryEventType.COURIER_PAY_SETTLED,
+          actor: EnumEventActor.SYSTEM,
+          source: EnumDeliveryEventSource.OPENCOURIER,
+          courierId,
+          ...eventText('COURIER_PAY_SETTLED', {
+            courierId,
+            amount: row.amount,
+            currency: row.currencyCode,
+            awardId: row.id,
+          }),
+        }
+        await this.saveRecordInTransaction(settledEvent, EnumDeliveryStatus.DROPPED_OFF, tx)
+        settled += 1
+      }
+      return settled
+    })
+  }
+
+  // Spec 0068 (AC-7): delivered orders whose rider still holds an unsettled stop or Reassign payout on them, for the
+  // minute sweep's retry.
+  async findDropOffsToSettle(since: Date): Promise<Array<{ deliveryId: string; courierId: string }>> {
+    return this.courierCompensationRepository.findDeliveredWithUnsettledTakenAwayPayouts(since)
+  }
+
+  // Spec 0068 (AC-7): settling never throws into the drop off. A failure is one grep-able line naming what to settle
+  // by hand; the minute sweep tries again for a day.
+  async settlePayoutsAtDropOffGuarded(deliveryId: string, courierId: string): Promise<void> {
+    try {
+      await this.settlePayoutsAtDropOff(deliveryId, courierId)
+    } catch (error) {
+      let unsettled = 'unknown'
+      try {
+        const rows = await this.courierCompensationRepository.findUnsettledTakenAwayPayouts(deliveryId, courierId)
+        unsettled = rows.map((row) => `${row.id}:${row.amount}`).join(',')
+      } catch {
+        // The line still names the delivery and the rider.
+      }
+      this.logger.error(
+        `PAY_SETTLE_FAILED deliveryId=${deliveryId} courierId=${courierId} unsettled=${unsettled}: ${errorSummaryForLog(error)}`
+      )
+    }
+  }
+
+  // Spec 0068: saves a record that changes no status (a pay record) inside a caller's transaction: old and new status
+  // both the delivery's status after the act, so afterEventSaved's rules never apply to it.
+  async saveRecordInTransaction(
+    event: DeliveryEvent,
+    status: EnumDeliveryStatus,
+    tx: Prisma.TransactionClient
+  ): Promise<void> {
+    const row = { ...this.eventRow(event, { transitionSuccessful: true, oldStatus: status, newStatus: status }), id: cuid() }
+    await this.deliveryEventRepository.create(row, tx)
+  }
+
   // Spec 0062: the DeliveryEvent row as saveDeliveryEvent has always written it, built without saving it.
   private eventRow(deliveryEvent: DeliveryEvent, outcome: EventOutcome): IDeliveryEventCreateInput {
     // Only OFFERED and OFFER_EXPIRED name a rider in the courierId column (spec 0002). Every
@@ -4354,6 +4558,10 @@ export class DeliveryEventService {
       deliveryEvent.type === EnumDeliveryEventType.REMOVAL_APPROVED ||
       deliveryEvent.type === EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL ||
       deliveryEvent.type === EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP ||
+      // Spec 0068: the rider paid for a job taken away, or whose payout was settled into the delivery's pay.
+      deliveryEvent.type === EnumDeliveryEventType.COURIER_PAID_FOR_DISPATCH_STOP ||
+      deliveryEvent.type === EnumDeliveryEventType.COURIER_PAID_FOR_REASSIGNMENT ||
+      deliveryEvent.type === EnumDeliveryEventType.COURIER_PAY_SETTLED ||
       // Spec 0038: the rider who asked for a review. These rows are normally written by the review
       // request's transaction; listed here so any path that saves one keeps the rider.
       deliveryEvent.type === EnumDeliveryEventType.REVIEW_REQUESTED ||

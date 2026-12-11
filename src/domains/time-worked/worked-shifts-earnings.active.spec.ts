@@ -658,6 +658,7 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           currencyCode,
           reason: EnumCourierCompensationReason.REVIEW,
           waitMinutes: null,
+          settledAt: null,
           createdAt: makeDate('2026-11-20T14:00:00.000Z'),
         },
       ]
@@ -925,6 +926,7 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           currencyCode,
           reason: EnumCourierCompensationReason.WAITING,
           waitMinutes: 10,
+          settledAt: null,
           createdAt: makeDate('2026-11-20T11:30:00.000Z'),
         },
         // Comp 2: written at 13:00 (> shift endedAt 12:00) -> addedLater = true
@@ -936,6 +938,7 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           currencyCode,
           reason: EnumCourierCompensationReason.REVIEW,
           waitMinutes: null,
+          settledAt: null,
           createdAt: makeDate('2026-11-20T13:00:00.000Z'),
         },
         // Comp 3: written while shift is open -> addedLater = false
@@ -947,6 +950,7 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           currencyCode,
           reason: EnumCourierCompensationReason.WAITING,
           waitMinutes: 15,
+          settledAt: null,
           createdAt: makeDate('2026-11-20T15:00:00.000Z'),
         },
         // Comp 4: for job in no shift -> addedLater = false
@@ -958,6 +962,7 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           currencyCode,
           reason: EnumCourierCompensationReason.REVIEW,
           waitMinutes: null,
+          settledAt: null,
           createdAt: makeDate('2026-11-20T16:00:00.000Z'),
         },
       ]

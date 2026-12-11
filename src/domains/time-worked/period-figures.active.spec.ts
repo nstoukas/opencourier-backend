@@ -105,7 +105,7 @@ describe('Period Figures (spec 0042 AC-1, AC-5, decision 75.34)', () => {
           droppedOff: true,
           deliveryMoneyCents: 600,
           compensations: [
-            {
+            { settledAmountCents: null,
               id: 'comp-1',
               reason: EnumCourierCompensationReason.WAITING,
               amountCents: 150,
@@ -131,7 +131,7 @@ describe('Period Figures (spec 0042 AC-1, AC-5, decision 75.34)', () => {
           endLabel: EnumJobEndLabel.CANCELLED,
           deliveryMoneyCents: 0,
           compensations: [
-            {
+            { settledAmountCents: null,
               id: 'comp-2',
               reason: EnumCourierCompensationReason.CANCELLATION,
               amountCents: 300,

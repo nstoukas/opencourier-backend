@@ -26,7 +26,24 @@ export interface StatementJobRow {
   otherCents: number
   // The compensation types summed into Other (cross check 8), for the note column.
   otherReasons: EnumCourierCompensationReason[]
+  // Spec 0068 (AC-5): the same, each with whether that line was settled into the delivery's pay (then it adds 0);
+  // a reason can appear twice, once settled and once not. The note column reads from this.
+  otherLines: Array<{ reason: EnumCourierCompensationReason; settled: boolean }>
   totalCents: number
+}
+
+// Spec 0068 (AC-5): the note for a job's Other column: each reason's label, as before, with "(settled into the
+// delivery)" after a settled one.
+export function otherNote(
+  job: Pick<StatementJobRow, 'otherLines' | 'otherReasons'>,
+  labels: { reasons: Record<EnumCourierCompensationReason, string>; settledIntoDelivery: string }
+): string {
+  // A row built without lines (older code) still names its reasons, none of them settled.
+  const lines =
+    job.otherLines.length > 0 ? job.otherLines : job.otherReasons.map((reason) => ({ reason, settled: false }))
+  return lines
+    .map((line) => (line.settled ? `${labels.reasons[line.reason]} (${labels.settledIntoDelivery})` : labels.reasons[line.reason]))
+    .join(', ')
 }
 
 export interface StatementTotals {
@@ -105,6 +122,7 @@ export function jobRow(job: WorkedJob, tipsCents: number, now: Date): StatementJ
     reviewCents: 0,
     otherCents: 0,
     otherReasons: [],
+    otherLines: [],
     totalCents: job.deliveryMoneyCents,
   }
   for (const compensation of job.compensations) {
@@ -112,8 +130,13 @@ export function jobRow(job: WorkedJob, tipsCents: number, now: Date): StatementJ
     if (column) {
       row[column] += compensation.amountCents
     } else {
+      // amountCents is the counted amount: 0 for a settled payout (spec 0068).
       row.otherCents += compensation.amountCents
       if (!row.otherReasons.includes(compensation.reason)) row.otherReasons.push(compensation.reason)
+      const settled = compensation.settledAmountCents !== null
+      if (!row.otherLines.some((line) => line.reason === compensation.reason && line.settled === settled)) {
+        row.otherLines.push({ reason: compensation.reason, settled })
+      }
     }
     row.totalCents += compensation.amountCents
   }

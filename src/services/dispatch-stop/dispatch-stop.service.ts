@@ -1,14 +1,12 @@
 import { ConflictException, Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import {
   DispatchStop,
-  EnumCourierCompensationReason,
   EnumDispatchStopReason,
   EnumEventActor,
 } from '@prisma/types'
 import * as errors from 'src/errors'
 import { DISPATCH_STOP_LOOKAHEAD_HOURS } from 'src/constants'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
-import { resolveReassignmentPayout } from 'src/domains/delivery/utils/reassignment-payout.util'
 import {
   LocalDateTime,
   athensToUtc,
@@ -18,7 +16,6 @@ import {
 } from 'src/domains/dispatch-stop/dispatch-stop-time'
 import { CodedSentence, SentenceParams } from 'src/localization/coded-sentence'
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
-import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { DispatchStopRepository } from 'src/persistence/repositories/dispatch-stop.repository'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
@@ -56,7 +53,6 @@ export class DispatchStopService implements OnModuleInit {
     private readonly dispatchStopRepository: DispatchStopRepository,
     private readonly deliveryRepository: DeliveryRepository,
     private readonly deliveryEventService: DeliveryEventService,
-    private readonly courierCompensationRepository: CourierCompensationRepository,
     private readonly configDomainService: ConfigDomainService,
     private readonly bullMQService: BullMQService,
     private readonly taskBusService: TaskBusService,
@@ -228,8 +224,9 @@ export class DispatchStopService implements OnModuleInit {
     this.logger.log(`Dispatch stop ${stop.id} ended: waiting deliveries matched again`)
   }
 
-  // Returns one delivery to waiting, then pays its rider (decision 29.5: after, so a pickup that
-  // wins the race is never paid as a return). Never throws; returns whether it was returned.
+  // Returns one delivery to waiting and pays its rider in the same transaction (spec 0068; decision 29.5 still holds: the
+  // payout lands only when this call's conditional write returned the delivery, so a pickup that wins is never paid).
+  // Never throws; returns whether it was returned.
   private async returnToWaiting(
     deliveryId: string,
     courierId: string | null,
@@ -238,40 +235,41 @@ export class DispatchStopService implements OnModuleInit {
     actor: EnumEventActor
   ): Promise<boolean> {
     if (!courierId) return false
+    const logContext = { deliveryId, droppedCourierId: courierId }
+    // The co-op's payout rules. Unreadable: the return still happens (AC-8), with no payout.
+    let payout: { menu: Record<string, number>; defaultPolicy: string; message: string } | null = null
+    try {
+      const menu = await this.configDomainService.instanceConfig.getReassignmentPayoutPolicies()
+      const defaultPolicy = await this.configDomainService.instanceConfig.getReassignmentPayoutDefaultPolicy()
+      payout = { menu, defaultPolicy, message: `Dispatch stopped (${why}): delivery returned to waiting` }
+    } catch (error) {
+      this.logger.error(
+        `DISPATCH_STOP_PAYOUT_FAILED ${JSON.stringify(logContext)}: ${errorSummaryForLog(error)}`,
+        describeErrorForLog(error).stack
+      )
+    }
     let outcome: Awaited<ReturnType<DeliveryEventService['returnToWaitingForDispatchStop']>>
     try {
       outcome = await this.deliveryEventService.returnToWaitingForDispatchStop(
         deliveryId,
         courierId,
         actor,
-        eventText('DISPATCH_STOP_RETURNED', { reason })
+        eventText('DISPATCH_STOP_RETURNED', { reason }),
+        payout
       )
     } catch (error) {
       this.logger.error(`Returning delivery ${deliveryId} to waiting failed: ${errorSummaryForLog(error)}`)
       return false
     }
-    // Paid only when THIS call's write returned it: a second run, or a pickup that won, pays nothing.
     if (!outcome.returned) return false
-
-    const logContext = { deliveryId, droppedCourierId: courierId }
-    try {
-      const menu = await this.configDomainService.instanceConfig.getReassignmentPayoutPolicies()
-      const defaultPolicy = await this.configDomainService.instanceConfig.getReassignmentPayoutDefaultPolicy()
-      const { policy, amount } = resolveReassignmentPayout(menu, defaultPolicy, undefined, outcome.totalCompensation)
-      await this.courierCompensationRepository.create({
-        amount,
-        currencyCode: outcome.currencyCode,
-        reason: EnumCourierCompensationReason.REASSIGNMENT,
-        policy,
-        message: `Dispatch stopped (${why}): delivery returned to waiting`,
-        courierId,
-        deliveryId,
-      })
-    } catch (error) {
+    if (outcome.payoutFailed && payout) {
       // Logged with what is needed to pay the rider by hand; the return itself stands.
       this.logger.error(
-        `DISPATCH_STOP_PAYOUT_FAILED ${JSON.stringify(logContext)}: ${errorSummaryForLog(error)}`,
-        describeErrorForLog(error).stack
+        `DISPATCH_STOP_PAYOUT_FAILED ${JSON.stringify({
+          ...logContext,
+          totalCompensation: outcome.totalCompensation,
+          currencyCode: outcome.currencyCode,
+        })}: the delivery was returned to waiting without its payout`
       )
     }
     return true

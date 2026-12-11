@@ -180,6 +180,7 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
           currencyCode: 'EUR',
           reason: EnumCourierCompensationReason.REVIEW,
           waitMinutes: null,
+          settledAt: null,
           createdAt: new Date('2026-11-19T09:15:00+02:00'),
         },
       ],

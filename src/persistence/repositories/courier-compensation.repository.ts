@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { CourierCompensation } from '@prisma/types'
+import { CourierCompensation, EnumCourierCompensationReason, Prisma } from '@prisma/types'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 import { isUniqueConstraintError } from 'src/prisma.util'
@@ -14,10 +14,59 @@ export class CourierCompensationRepository extends EntityRepository implements I
     super(prisma)
   }
 
-  async create(input: ICourierCompensationCreateInput): Promise<CourierCompensation> {
-    return this.prisma.courierCompensation.create({
+  // `tx` (spec 0068): a caller's transaction, so a payout and its pay event commit together.
+  async create(input: ICourierCompensationCreateInput, tx: Prisma.TransactionClient = this.prisma): Promise<CourierCompensation> {
+    return tx.courierCompensation.create({
       data: input,
     })
+  }
+
+  // Spec 0068 (AC-3): a rider's payouts for this delivery that a drop off by that same rider may settle: stop and
+  // Reassign payouts not settled yet, oldest first. Which Reassign rows really stand is the caller's check.
+  async findUnsettledTakenAwayPayouts(
+    deliveryId: string,
+    courierId: string,
+    tx: Prisma.TransactionClient = this.prisma
+  ): Promise<CourierCompensation[]> {
+    return tx.courierCompensation.findMany({
+      where: {
+        deliveryId,
+        courierId,
+        settledAt: null,
+        reason: { in: [EnumCourierCompensationReason.DISPATCH_STOP, EnumCourierCompensationReason.REASSIGNMENT] },
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    })
+  }
+
+  // Spec 0068 (AC-3, AC-7): marks one payout settled, only if nobody settled it first. True when this call did.
+  async markSettled(id: string, at: Date, tx: Prisma.TransactionClient = this.prisma): Promise<boolean> {
+    const { count } = await tx.courierCompensation.updateMany({ where: { id, settledAt: null }, data: { settledAt: at } })
+    return count === 1
+  }
+
+  // Spec 0068 (AC-7): delivered orders of the last day whose rider still has an unsettled stop or Reassign payout on
+  // them, for the minute sweep's retry. Ids and riders only.
+  async findDeliveredWithUnsettledTakenAwayPayouts(since: Date): Promise<Array<{ deliveryId: string; courierId: string }>> {
+    const rows = await this.prisma.courierCompensation.findMany({
+      where: {
+        settledAt: null,
+        reason: { in: [EnumCourierCompensationReason.DISPATCH_STOP, EnumCourierCompensationReason.REASSIGNMENT] },
+        delivery: { status: 'DROPPED_OFF', updatedAt: { gte: since } },
+      },
+      select: { deliveryId: true, courierId: true, delivery: { select: { courierId: true } } },
+    })
+    // Only the rider who delivered it: another rider's payout on the same order is never settled.
+    const pairs = rows.filter((row) => row.delivery.courierId === row.courierId)
+    const seen = new Set<string>()
+    return pairs
+      .filter((row) => {
+        const key = `${row.deliveryId}|${row.courierId}`
+        if (seen.has(key)) return false
+        seen.add(key)
+        return true
+      })
+      .map((row) => ({ deliveryId: row.deliveryId, courierId: row.courierId }))
   }
 
   // The award for a delivery's cancellation, or null (spec 0015).

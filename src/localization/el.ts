@@ -117,6 +117,12 @@ export const el: Translations = {
         'Χρέωση καταστήματος {{amount, money}}: {{labelEl}}· αποδέσμευση {{requestId}}',
       COURIER_PAID_FOR_RETURN_TRIP:
         'Ο διανομέας {{courierId}} πληρώθηκε {{amount, money}} για τη διαδρομή επιστροφής στο κατάστημα',
+      COURIER_PAID_FOR_DISPATCH_STOP:
+        'Ο διανομέας {{courierId}} πληρώθηκε {{amount, money}} με τον κανόνα {{policy}} για διανομή που επέστρεψε σε αναμονή λόγω παύσης διανομών (αποζημίωση {{awardId}})',
+      COURIER_PAID_FOR_REASSIGNMENT:
+        'Ο διανομέας {{courierId}} πληρώθηκε {{amount, money}} με τον κανόνα {{policy}} για διανομή που μεταφέρθηκε σε άλλον διανομέα (αποζημίωση {{awardId}})',
+      COURIER_PAY_SETTLED:
+        'Η αποζημίωση {{awardId}} ({{amount, money}}) του διανομέα {{courierId}} συμψηφίστηκε: παρέδωσε ο ίδιος την παραγγελία, άρα μετράει στην αμοιβή της',
 
       SPLIT_REQUESTED:
         'Ο διανομέας ζήτησε διαχωρισμό της παραγγελίας: {{count}} κουτιά: {{sizes, list}} (διαχωρισμός {{splitId}})',

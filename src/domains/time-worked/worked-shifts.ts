@@ -58,6 +58,15 @@ export interface CompensationRow {
   reason: EnumCourierCompensationReason
   waitMinutes: number | null
   createdAt: Date
+  // Spec 0068: set when this payout was settled into the same rider's pay for the delivery; it then counts 0.
+  settledAt: Date | null
+}
+
+// Spec 0068 (AC-4): what a payout adds to any total. A settled payout (the same rider later delivered the order) counts
+// 0, so one delivery pays once. Every sum of payouts goes through this, never through `amount` itself.
+export function countedCents(row: { amount: number; settledAt: Date | null }): number {
+  // Only a set date settles a row: a row read without the column counts in full, never silently as 0.
+  return row.settledAt ? 0 : row.amount
 }
 
 export interface WorkedShiftsInput {
@@ -123,7 +132,10 @@ export interface WorkedJob {
 export interface WorkedCompensation {
   id: string
   reason: EnumCourierCompensationReason
+  // The counted amount (spec 0068): 0 once settled, so every sum over it stays right.
   amountCents: number
+  // Spec 0068 (AC-5): the amount paid, when this payout was settled into the delivery's pay; null otherwise.
+  settledAmountCents: number | null
   // On a WAITING payment, the minutes it paid for (spec 0042 AC-10); null otherwise.
   waitMinutes: number | null
   createdAt: Date
@@ -421,7 +433,8 @@ function toWorkedJob(
     compensations: comps.map((c) => ({
       id: c.id,
       reason: c.reason,
-      amountCents: c.amount,
+      amountCents: countedCents(c),
+      settledAmountCents: c.settledAt ? c.amount : null,
       waitMinutes: c.waitMinutes,
       createdAt: c.createdAt,
       addedLater: shiftEndedAt !== null && c.createdAt.getTime() > shiftEndedAt,
@@ -664,7 +677,7 @@ export function buildWorkedShifts(input: WorkedShiftsInput): WorkedShiftsResult 
     const acceptDay = dayOf(j.start, timezone)
     const delivery = deliveryById.get(j.deliveryId)
     if (j.droppedOff && delivery) add(moneyByDay, acceptDay, (delivery.totalCompensation ?? 0) + delivery.tips)
-    for (const c of compensationsByJob.get(j) ?? []) add(moneyByDay, acceptDay, c.amount)
+    for (const c of compensationsByJob.get(j) ?? []) add(moneyByDay, acceptDay, countedCents(c))
   }
   // A zero length job (clamped, AC-4) makes no work period, so when the rider was Offline at that
   // instant it sits in no shift. Its money still counts, as money not in a recorded shift, on its
@@ -676,7 +689,7 @@ export function buildWorkedShifts(input: WorkedShiftsInput): WorkedShiftsResult 
     const delivery = deliveryById.get(j.deliveryId)
     const comps = (compensationsByJob.get(j) ?? []).sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
     if (j.droppedOff && delivery) add(unlinkedByDay, acceptDay, (delivery.totalCompensation ?? 0) + delivery.tips)
-    for (const c of comps) add(unlinkedByDay, acceptDay, c.amount)
+    for (const c of comps) add(unlinkedByDay, acceptDay, countedCents(c))
     jobsInNoShift.push(toWorkedJob(j, delivery, comps, 0, null))
   }
   const noJobByDay = new Map<string, number>()
@@ -685,8 +698,8 @@ export function buildWorkedShifts(input: WorkedShiftsInput): WorkedShiftsResult 
     for (const c of list) {
       const written = c.createdAt.getTime()
       if (written >= rangeStart && written < rangeEnd) {
-        add(unlinkedByDay, dayOf(written, timezone), c.amount)
-        add(noJobByDay, dayOf(written, timezone), c.amount)
+        add(unlinkedByDay, dayOf(written, timezone), countedCents(c))
+        add(noJobByDay, dayOf(written, timezone), countedCents(c))
       }
     }
   }

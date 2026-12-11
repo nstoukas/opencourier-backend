@@ -116,7 +116,7 @@ describe('Earnings Privacy (spec 0042 AC-11, AC-12)', () => {
               deliveryMoneyCents: 1300,
               paidWaitSeconds: 120,
               compensations: [
-                {
+                { settledAmountCents: null,
                   id: 'comp-1',
                   reason: EnumCourierCompensationReason.WAITING,
                   amountCents: 200,
@@ -192,7 +192,7 @@ describe('Earnings Privacy (spec 0042 AC-11, AC-12)', () => {
         deliveryPayCents: 650,
         tipsCents: 50,
         compensations: [
-          {
+          { settledAmountCents: null,
             reason: EnumCourierCompensationReason.WAITING,
             amountCents: 100,
             waitMinutes: 10,

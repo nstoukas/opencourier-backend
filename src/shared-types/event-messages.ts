@@ -122,6 +122,11 @@ export const EVENT_MESSAGE_CODES = {
   PARTNER_CHARGED_FOR_REMOVAL: ['amount', 'currency', 'label', 'labelEl', 'requestId'],
   COURIER_PAID_FOR_RETURN_TRIP: ['courierId', 'amount', 'currency'],
 
+  // Payouts for a job taken away, and their settling (spec 0068)
+  COURIER_PAID_FOR_DISPATCH_STOP: ['courierId', 'amount', 'currency', 'policy', 'awardId'],
+  COURIER_PAID_FOR_REASSIGNMENT: ['courierId', 'amount', 'currency', 'policy', 'awardId'],
+  COURIER_PAY_SETTLED: ['courierId', 'amount', 'currency', 'awardId'],
+
   // Splits (spec 0047)
   SPLIT_REQUESTED: ['count', 'sizes', 'splitId'],
   SPLIT_LEFT: ['minutes', 'splitId'],

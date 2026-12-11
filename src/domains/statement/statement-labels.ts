@@ -52,6 +52,8 @@ export interface StatementLabels {
   footer: string
   // Cross check 8: a compensation type's label, for the Other column's note.
   reasons: Record<EnumCourierCompensationReason, string>
+  // Spec 0068 (AC-5): beside a payout settled into the delivery's pay (it adds 0).
+  settledIntoDelivery: string
   // How a job ended; DELIVERED when it ended in the rider's drop off (no end label).
   ends: Record<EnumJobEndLabel | 'DELIVERED', string>
 }
@@ -100,8 +102,10 @@ export const STATEMENT_LABELS: Record<StatementLang, StatementLabels> = {
       'Η εργασία δεν καταγραφόταν ακόμη για όλο τον μήνα: οι διανομές και οι ώρες πριν από την έναρξη της καταγραφής δεν εμφανίζονται.',
     addedLater: (monthEnd, amount) => `Προστέθηκε μετά τις ${monthEnd}: ${amount}`,
     footer: 'Το αρχείο της εργασίας σας. Δεν είναι τιμολόγιο.',
+    settledIntoDelivery: 'συμψηφίστηκε στη διανομή',
     reasons: {
       REASSIGNMENT: 'Αλλαγή διανομέα',
+      DISPATCH_STOP: 'Παύση διανομών',
       CANCELLATION: 'Ακύρωση',
       WAITING: 'Αναμονή',
       REMOVAL: 'Αφαίρεση',
@@ -163,8 +167,10 @@ export const STATEMENT_LABELS: Record<StatementLang, StatementLabels> = {
       'Work was not yet recorded for the whole month: jobs and hours from before the record began are not shown.',
     addedLater: (monthEnd, amount) => `Added after ${monthEnd}: ${amount}`,
     footer: 'Your record of work. It is not an invoice.',
+    settledIntoDelivery: 'settled into the delivery',
     reasons: {
       REASSIGNMENT: 'Reassignment',
+      DISPATCH_STOP: 'Dispatch stop',
       CANCELLATION: 'Cancellation',
       WAITING: 'Waiting',
       REMOVAL: 'Removal',

@@ -93,7 +93,10 @@ export class EarningsJobOnDeliveryDto {
 
 export class EarningsCompensationLineDto {
   @ApiProperty({ enum: EnumCourierCompensationReason }) reason: EnumCourierCompensationReason
+  // Spec 0068 (AC-4): the counted amount, 0 once settled, so a sum over it is right in every app version.
   @ApiProperty({ type: Number }) amountCents: number
+  // Spec 0068 (AC-5): the amount paid, when it was settled into the delivery's pay; null otherwise.
+  @ApiProperty({ type: Number, nullable: true }) settledAmountCents: number | null
   @ApiProperty({ type: Number, nullable: true }) waitMinutes: number | null
   @ApiProperty({ type: Date }) createdAt: Date
   @ApiProperty({ type: Boolean }) addedLater: boolean
@@ -181,6 +184,7 @@ export function toEarningsJobDto(job: WorkedJob): EarningsJobDto {
       id: c.id,
       reason: c.reason,
       amountCents: c.amountCents,
+      settledAmountCents: c.settledAmountCents,
       createdAt: c.createdAt,
       addedLater: c.addedLater,
     })),
@@ -246,6 +250,7 @@ export function toEarningsDeliveryDto(detail: EarningsDeliveryDetail): EarningsD
       compensations: detail.breakdown.compensations.map((c) => ({
         reason: c.reason,
         amountCents: c.amountCents,
+        settledAmountCents: c.settledAmountCents,
         waitMinutes: c.waitMinutes,
         createdAt: c.createdAt,
         addedLater: c.addedLater,

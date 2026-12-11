@@ -1,7 +1,7 @@
 import { INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
 import { STATEMENT_LABELS, formatAmount } from './statement-labels'
-import { StatementModel } from './statement-model'
+import { otherNote, StatementModel } from './statement-model'
 
 // Spec 0050 (AC-5, cross checks 8 and 11): the statement as CSV in adminweb's restaurant statement form.
 // UTF-8 with a byte order mark (so spreadsheet programs read Greek), semicolons, euros with the language's
@@ -74,7 +74,7 @@ export function statementCsv(model: StatementModel): string {
         formatAmount(job.reviewCents, model.lang),
         formatAmount(job.otherCents, model.lang),
         formatAmount(job.totalCents, model.lang),
-        job.otherReasons.map((reason) => labels.reasons[reason]).join(', '),
+        otherNote(job, labels),
       ])
     )
   }

@@ -114,6 +114,27 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
     return row !== null
   }
 
+  // Spec 0068 (AC-3): the award ids named by this delivery's successful REASSIGNED rows, so only an award whose move
+  // really landed is ever settled (one being rolled back has no successful row). Read from the message's values, or,
+  // on a row from before spec 0054, from the "(award <id>)" its English message ends with.
+  async findStandingReassignAwardIds(deliveryId: string): Promise<Set<string>> {
+    const rows = await this.prisma.deliveryEvent.findMany({
+      where: { deliveryId, type: EnumDeliveryEventType.REASSIGNED, transitionSuccessful: true },
+      select: { messageParams: true, message: true },
+    })
+    const ids = new Set<string>()
+    for (const row of rows) {
+      const params = row.messageParams as { awardId?: unknown } | null
+      if (params && typeof params.awardId === 'string') {
+        ids.add(params.awardId)
+        continue
+      }
+      const match = /\(award ([^)\s]+)\)$/.exec(row.message ?? '')
+      if (match?.[1]) ids.add(match[1])
+    }
+    return ids
+  }
+
   // When the latest successful job step of this delivery happened (its occurredAt), or null if it has
   // none yet. The floor of the next step's tap time (spec 0009, AC-7). Ordered by occurredAt, not
   // createdAt: a step that waited on the phone arrives after events that happened later.

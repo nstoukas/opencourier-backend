@@ -16,6 +16,7 @@ export function compensation(
     id: `comp-${reason}-${amountCents}-${createdAt}`,
     reason,
     amountCents,
+    settledAmountCents: null,
     waitMinutes: null,
     createdAt: new Date(createdAt),
     addedLater: false,
@@ -83,6 +84,7 @@ export function statementRow(overrides: Partial<StatementJobRow> = {}): Statemen
     reviewCents: 0,
     otherCents: 0,
     otherReasons: [],
+    otherLines: [],
     totalCents: 530,
     ...overrides,
   }

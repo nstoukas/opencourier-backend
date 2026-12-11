@@ -172,7 +172,6 @@ describe('DispatchStopNoticeService (Scope row 207, follow up of Spec 0014)', ()
         {} as any,
         {} as any,
         {} as any,
-        {} as any,
         { registerTaskHandler: jest.fn() } as any,
         service
       )
@@ -487,7 +486,6 @@ describe('DispatchStopNoticeService (Scope row 207, follow up of Spec 0014)', ()
         mockDispatchStopRepository,
         mockDeliveryRepository,
         mockDeliveryEventService,
-        { create: jest.fn() } as any,
         {
           instanceConfig: {
             getReassignmentPayoutPolicies: jest.fn().mockResolvedValue({ FULL_COMPENSATION: 100 }),

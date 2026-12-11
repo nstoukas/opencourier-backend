@@ -61,6 +61,22 @@ export class CancellationSweepService implements OnModuleInit {
     await this.settleReturnTrips(now)
     await this.startSplitLegs(now)
     await this.completeTakenAccepts(now)
+    await this.settleTakenAwayPayouts(now)
+  }
+
+  // Spec 0068 (AC-7): a drop off whose settling failed is settled here, for a day. Settling skips rows already settled,
+  // so racing the drop off's own step settles nothing twice.
+  private async settleTakenAwayPayouts(now: Date): Promise<void> {
+    let pairs: Array<{ deliveryId: string; courierId: string }>
+    try {
+      pairs = await this.deliveryEventService.findDropOffsToSettle(new Date(now.getTime() - ONE_DAY_MS))
+    } catch (error) {
+      this.logger.error(`The payout settling sweep could not read: ${errorSummaryForLog(error)}`)
+      return
+    }
+    for (const { deliveryId, courierId } of pairs) {
+      await this.deliveryEventService.settlePayoutsAtDropOffGuarded(deliveryId, courierId)
+    }
   }
 
   // Spec 0048 (cross check 8), and row 172 for a single order: an accept whose ACCEPTED did not land is

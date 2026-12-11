@@ -3,7 +3,7 @@ import PDFDocument from 'pdfkit'
 import { INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
 import { STATEMENT_LABELS, formatMoney } from './statement-labels'
-import { StatementModel } from './statement-model'
+import { otherNote, StatementModel } from './statement-model'
 
 // Spec 0050 (AC-4): the statement as a PDF. pdfkit, with Noto Sans (OFL, in `assets/fonts` with its licence)
 // embedded so Greek prints; A4 landscape so the fixed columns fit; the job table runs across pages with its
@@ -148,7 +148,7 @@ export function statementPdf(model: StatementModel): Promise<Buffer> {
       .font(REGULAR)
       .fontSize(SIZE)
       .text(
-        `* ${clock(job.acceptedAt)} ${job.pickupName}: ${job.otherReasons.map((r) => labels.reasons[r]).join(', ')}`,
+        `* ${clock(job.acceptedAt)} ${job.pickupName}: ${otherNote(job, labels)}`,
         MARGIN,
         y
       )

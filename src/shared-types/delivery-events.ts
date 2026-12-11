@@ -83,6 +83,10 @@ export interface DeliveryReassignedEvent extends BaseDeliveryEvent {
   droppedCourierId?: string | null
   // Spec 0044 (AC-6): the admin who moved it, for the new offer's reason. Not stored on the event row.
   adminUserId?: string | null
+  // Spec 0068 (AC-2): the award reassignDelivery wrote for the dropped rider, so the REASSIGNED write can save its
+  // COURIER_PAID_FOR_REASSIGNMENT record in the same transaction. Not stored on the event row (the message names
+  // the award). Absent on a REASSIGNED built elsewhere (tests), which then saves no pay record.
+  payout?: { compensationId: string; amount: number; currency: string; policy: string } | null
 }
 // Spec 0014. Dispatch stopped while `courierId` held this delivery, not yet picked up: it goes back
 // to waiting with nobody, and that rider is paid by the co-op's reassignment payout setting.
@@ -189,6 +193,23 @@ export interface DeliveryPartnerChargedForRemovalEvent extends BaseDeliveryEvent
 }
 export interface DeliveryCourierPaidForReturnTripEvent extends BaseDeliveryEvent {
   type: typeof EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP
+  courierId: string
+}
+
+// Spec 0068: the payout for a job taken away, saved with the act that earned it, and its settling when the
+// same rider later delivers that order (one delivery pays once). `courierId` is the rider paid or settled.
+// Saved straight into the act's transaction with equal old and new statuses, never through
+// processDeliveryEvent, and never in STATE_MACHINE.
+export interface DeliveryCourierPaidForDispatchStopEvent extends BaseDeliveryEvent {
+  type: typeof EnumDeliveryEventType.COURIER_PAID_FOR_DISPATCH_STOP
+  courierId: string
+}
+export interface DeliveryCourierPaidForReassignmentEvent extends BaseDeliveryEvent {
+  type: typeof EnumDeliveryEventType.COURIER_PAID_FOR_REASSIGNMENT
+  courierId: string
+}
+export interface DeliveryCourierPaySettledEvent extends BaseDeliveryEvent {
+  type: typeof EnumDeliveryEventType.COURIER_PAY_SETTLED
   courierId: string
 }
 
@@ -327,6 +348,9 @@ export type DeliveryEvent =
   | DeliveryFailedEvent
   | DeliveryReassignedEvent
   | DeliveryReturnedToWaitingEvent
+  | DeliveryCourierPaidForDispatchStopEvent
+  | DeliveryCourierPaidForReassignmentEvent
+  | DeliveryCourierPaySettledEvent
   | DeliveryHandedBackEvent
   | DeliveryOfferedEvent
   | DeliveryOfferExpiredEvent

@@ -83,7 +83,9 @@ export interface EarningsDeliveryDetail {
     tipsCents: number
     compensations: Array<{
       reason: EnumCourierCompensationReason
+      // Spec 0068: the counted amount (0 once settled) and, when settled, the amount that was paid.
       amountCents: number
+      settledAmountCents: number | null
       waitMinutes: number | null
       createdAt: Date
       addedLater: boolean
@@ -456,6 +458,7 @@ export class TimeWorkedService {
       .map((c) => ({
         reason: c.reason,
         amountCents: c.amountCents,
+        settledAmountCents: c.settledAmountCents,
         waitMinutes: c.waitMinutes,
         createdAt: c.createdAt,
         addedLater: c.addedLater,

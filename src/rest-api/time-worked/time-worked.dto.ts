@@ -45,7 +45,10 @@ export class WorkedStatusChangeDto {
 export class WorkedCompensationDto {
   @ApiProperty({ type: String }) id: string
   @ApiProperty({ enum: EnumCourierCompensationReason }) reason: EnumCourierCompensationReason
+  // Spec 0068 (AC-4): the counted amount, 0 once settled, so a sum over it is right in every app version.
   @ApiProperty({ type: Number }) amountCents: number
+  // Spec 0068 (AC-5): the amount paid, when it was settled into the delivery's pay; null otherwise.
+  @ApiProperty({ type: Number, nullable: true }) settledAmountCents: number | null
   @ApiProperty({ type: Date }) createdAt: Date
   @ApiProperty({ type: Boolean }) addedLater: boolean
 }
@@ -174,6 +177,7 @@ export function toShiftDto(shift: WorkedShift, withAdminLabels: boolean): Worked
         id: c.id,
         reason: c.reason,
         amountCents: c.amountCents,
+        settledAmountCents: c.settledAmountCents,
         createdAt: c.createdAt,
         addedLater: c.addedLater,
       })),

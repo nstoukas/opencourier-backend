@@ -114,6 +114,12 @@ export const en = {
         'Restaurant charged {{amount}} {{currency}} (cents): {{label}}; removal {{requestId}}',
       COURIER_PAID_FOR_RETURN_TRIP:
         'Courier {{courierId}} paid {{amount}} {{currency}} (cents) for the trip back to the restaurant',
+      COURIER_PAID_FOR_DISPATCH_STOP:
+        'Courier {{courierId}} paid {{amount}} {{currency}} (cents) under {{policy}} for a job a dispatch stop returned to waiting (award {{awardId}})',
+      COURIER_PAID_FOR_REASSIGNMENT:
+        'Courier {{courierId}} paid {{amount}} {{currency}} (cents) under {{policy}} for a job reassigned to another rider (award {{awardId}})',
+      COURIER_PAY_SETTLED:
+        'Award {{awardId}} of {{amount}} {{currency}} (cents) to courier {{courierId}} settled: they delivered this order, so it is counted in its pay',
 
       SPLIT_REQUESTED: 'Rider asked to split the order: {{count}} boxes: {{sizes, list}} (split {{splitId}})',
       SPLIT_LEFT:

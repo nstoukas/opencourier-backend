@@ -1121,6 +1121,8 @@ export class DeliveryDomainService {
       droppedCourierId,
       // Spec 0044 (AC-6): named in the new offer's reason.
       adminUserId: box.admin?.id ?? null,
+      // Spec 0068 (AC-2): the award above, so the move saves its COURIER_PAID_FOR_REASSIGNMENT record with it.
+      payout: { compensationId, amount, currency: currencyCode, policy },
       ...reassignedText,
     }
 

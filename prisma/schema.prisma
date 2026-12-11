@@ -943,6 +943,12 @@ enum EnumDeliveryEventType {
   // Row 160: a restaurant's edit changed the tip (rider pay), with the old and new amounts. Only before a
   // rider holds the order (decision 152.4). No status change, never in STATE_MACHINE.
   TIP_CHANGED
+  // Spec 0068: a payout for a job taken away, saved with the act that earned it (a dispatch stop's return, an
+  // admin's Reassign), and its settling when the same rider later delivers that order (one delivery pays once).
+  // No status change, never in STATE_MACHINE.
+  COURIER_PAID_FOR_DISPATCH_STOP
+  COURIER_PAID_FOR_REASSIGNMENT
+  COURIER_PAY_SETTLED
 }
 
 // Spec 0043: the size of an order's bag, picked by the restaurant. Co-op settings map each size to
@@ -1017,6 +1023,8 @@ model ProductReport {
 
 enum EnumCourierCompensationReason {
   REASSIGNMENT
+  // Paid to the rider whose accepted job a dispatch stop returned to waiting before pickup (specs 0014, 0068).
+  DISPATCH_STOP
   // Paid to the rider who held a delivery cancelled after they accepted it (spec 0015).
   CANCELLATION
   // Paid for waiting at a restaurant past its promised time (spec 0033).
@@ -1272,6 +1280,12 @@ model CourierCompensation {
   // On a WAITING row: the minutes paid for (spec 0036). Null otherwise, and on an old row whose
   // message could not be read.
   waitMinutes    Int?
+  // Spec 0068: on a DISPATCH_STOP row, the id of the RETURNED_TO_WAITING event that earned it; null otherwise.
+  stopReturnOf   String?                       @unique
+  // Spec 0068: null, the payout counts; a time, it was settled into the same rider's pay for this delivery when
+  // they dropped it off (only DISPATCH_STOP and REASSIGNMENT rows). Every sum counts a settled row as 0
+  // (`countedCents`).
+  settledAt      DateTime?
   createdAt      DateTime                      @default(now())
 
   // Earnings queries filter by courier + date range; DeliveryEvent's missing

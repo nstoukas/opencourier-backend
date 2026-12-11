@@ -105,7 +105,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
 
       // 5 min paid waiting (300 s) with 200 cents compensation
       const compensations: CompensationRow[] = [
-        {
+        { settledAt: null,
           id: 'comp-1',
           deliveryId: 'del-1',
           amount: 200,
@@ -696,7 +696,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
       // Wait on del-2 claims 20 minutes (1200 s). Together 1800 + 1200 = 3000 s > jobUnion 2400 s.
       // So total paidWaitSeconds must be capped at 2400 s!
       const compensations: CompensationRow[] = [
-        {
+        { settledAt: null,
           id: 'comp-1',
           deliveryId: 'del-1',
           amount: 500,
@@ -705,7 +705,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
           waitMinutes: 40,
           createdAt: makeDate('2026-11-19T18:30:00+02:00'),
         },
-        {
+        { settledAt: null,
           id: 'comp-2',
           deliveryId: 'del-2',
           amount: 300,
@@ -852,7 +852,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
 
       const compensations: CompensationRow[] = [
         // c-early: written at 17:55 before any accept -> belongs to earliest job (Job 1)
-        {
+        { settledAt: null,
           id: 'c-early',
           deliveryId: 'del-hb',
           amount: 50,
@@ -862,7 +862,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
           createdAt: makeDate('2026-11-19T17:55:00+02:00'),
         },
         // c-mid: written at 18:20 (after 1st accept 18:00, before 2nd 18:30) -> belongs to Job 1
-        {
+        { settledAt: null,
           id: 'c-mid',
           deliveryId: 'del-hb',
           amount: 100,
@@ -872,7 +872,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
           createdAt: makeDate('2026-11-19T18:20:00+02:00'),
         },
         // c-late: written at 18:40 (after 2nd accept 18:30) -> belongs to Job 2
-        {
+        { settledAt: null,
           id: 'c-late',
           deliveryId: 'del-hb',
           amount: 200,
@@ -958,7 +958,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
 
       // Review correction compensation written 2 days later: 2026-11-19
       const compensations: CompensationRow[] = [
-        {
+        { settledAt: null,
           id: 'comp-rev-1',
           deliveryId: 'del-rev',
           amount: 300,
@@ -1060,7 +1060,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
 
       // Compensation for del-unlinked written on Nov 19. Rider never accepted del-unlinked (not in deliveriesWithAnyJob).
       const compensations: CompensationRow[] = [
-        {
+        { settledAt: null,
           id: 'comp-unlinked-1',
           deliveryId: 'del-unlinked',
           amount: 400,
@@ -1129,7 +1129,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
       ]
 
       const compensations: CompensationRow[] = [
-        {
+        { settledAt: null,
           id: 'comp-zero-1',
           deliveryId: 'del-zero-shiftless',
           amount: 100,
@@ -1219,7 +1219,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
       ]
 
       const compensations: CompensationRow[] = [
-        {
+        { settledAt: null,
           id: 'comp-wait-1',
           deliveryId: 'del-wait-cross',
           amount: 300,
@@ -1360,7 +1360,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
       ]
 
       const compensations: CompensationRow[] = [
-        {
+        { settledAt: null,
           id: 'comp-wait-carry',
           deliveryId: 'del-wait-carry',
           amount: 300,
@@ -1409,7 +1409,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
   describe('Other currency compensations (AC-6)', () => {
     test('a compensation in another currency is left out and its id returned in otherCurrencyCompensationIds', () => {
       const compensations: CompensationRow[] = [
-        {
+        { settledAt: null,
           id: 'comp-usd-1',
           deliveryId: 'del-1',
           amount: 500,
@@ -1852,7 +1852,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
             },
           ],
           compensations: [
-            {
+            { settledAt: null,
               id: 'comp-p1',
               deliveryId: 'del-prop-1',
               amount: 200,
@@ -1962,7 +1962,7 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
             },
           ],
           compensations: [
-            {
+            { settledAt: null,
               id: 'comp-o1',
               deliveryId: 'del-o1',
               amount: 150,
