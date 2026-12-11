@@ -396,11 +396,11 @@ export const en = {
         '{{rider}} asks to come off this order: {{label}} (Not paid). Food already picked up: approving cancels the order.',
     },
 
-    // Mails (cross check 8), in the reader's User.language.
     // Row 251: lines the server writes into a chat thread, in the thread owner's language.
     chat: {
       REPORT_LINE: 'Reported: $t(server.enum.deliveryIssueReason.{{reason}})',
     },
+    // Mails (cross check 8), in the reader's User.language.
     mail: {
       resetSubject: 'Password reset code for {{coop}}',
       resetBody:
