@@ -21,6 +21,26 @@ export class CourierCompensationRepository extends EntityRepository implements I
     })
   }
 
+  // Spec 0070 (AC-2): the payouts behind the jobs taken from this rider: Reassign awards by id, stop payouts by the return
+  // that earned them. Only this rider's rows, whatever their settled mark (the card shows what was paid).
+  async findTakenAwayPayouts(courierId: string, awardIds: string[], stopReturnIds: string[]) {
+    if (awardIds.length === 0 && stopReturnIds.length === 0) return []
+    return this.prisma.courierCompensation.findMany({
+      where: {
+        courierId,
+        OR: [
+          ...(awardIds.length > 0
+            ? [{ id: { in: awardIds }, reason: EnumCourierCompensationReason.REASSIGNMENT }]
+            : []),
+          ...(stopReturnIds.length > 0
+            ? [{ stopReturnOf: { in: stopReturnIds }, reason: EnumCourierCompensationReason.DISPATCH_STOP }]
+            : []),
+        ],
+      },
+      select: { id: true, amount: true, stopReturnOf: true },
+    })
+  }
+
   // Spec 0068 (AC-3): a rider's payouts for this delivery that a drop off by that same rider may settle: stop and
   // Reassign payouts not settled yet, oldest first. Which Reassign rows really stand is the caller's check.
   async findUnsettledTakenAwayPayouts(

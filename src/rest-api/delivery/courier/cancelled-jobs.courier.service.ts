@@ -8,6 +8,9 @@ import {
   EnumFoodOutcome,
 } from '@prisma/types'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
+import { TakenAwayJobCourierDto } from './dtos/taken-away-job.courier.dto'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { DELIVERY_ONGOING_STATUSES, DELIVERY_PICKED_UP_STATUSES } from 'src/shared-types'
 import { DeliveryNotFoundException } from 'src/errors'
@@ -24,8 +27,49 @@ export class CancelledJobsCourierService {
 
   constructor(
     private readonly deliveryRepository: DeliveryRepository,
-    private readonly deliveryEventService: DeliveryEventService
+    private readonly deliveryEventService: DeliveryEventService,
+    // Spec 0070: the acts that took a job away, and their payouts.
+    private readonly deliveryEventRepository: DeliveryEventRepository,
+    private readonly courierCompensationRepository: CourierCompensationRepository
   ) {}
+
+  // Spec 0070 (AC-1, AC-2, AC-6, AC-7): this rider's jobs taken away in the last 24 hours (a Reassign, or a dispatch
+  // stop's return), newest first, with what they were paid: the payout row as paid, or null when there is none.
+  async getMyTakenAwayJobs(courierId: string, now: Date = new Date()): Promise<TakenAwayJobCourierDto[]> {
+    const acts = await this.deliveryEventRepository.findTakenAwayFromCourier(
+      courierId,
+      new Date(now.getTime() - ONE_DAY_MS)
+    )
+    const awardIds: string[] = []
+    const stopReturnIds: string[] = []
+    for (const act of acts) {
+      if (act.type === EnumDeliveryEventType.REASSIGNED) {
+        const awardId = (act.messageParams as { awardId?: unknown } | null)?.awardId
+        if (typeof awardId === 'string') awardIds.push(awardId)
+      } else {
+        stopReturnIds.push(act.id)
+      }
+    }
+    const payouts = await this.courierCompensationRepository.findTakenAwayPayouts(courierId, awardIds, stopReturnIds)
+    return acts.map((act) => {
+      const reassigned = act.type === EnumDeliveryEventType.REASSIGNED
+      const awardId = reassigned ? (act.messageParams as { awardId?: unknown } | null)?.awardId : undefined
+      const payout = reassigned
+        ? payouts.find((row) => row.id === awardId)
+        : payouts.find((row) => row.stopReturnOf === act.id)
+      return new TakenAwayJobCourierDto({
+        id: act.id,
+        deliveryId: act.deliveryId,
+        orderReference: act.delivery.orderReference,
+        restaurantName: act.delivery.pickupBusinessName || act.delivery.pickupName,
+        kind: reassigned ? 'REASSIGNED' : 'DISPATCH_STOP',
+        takenAt: act.occurredAt,
+        pickedUp: act.oldStatus !== null && DELIVERY_PICKED_UP_STATUSES.includes(act.oldStatus),
+        payAmount: payout ? payout.amount : null,
+        currencyCode: act.delivery.currencyCode,
+      })
+    })
+  }
 
   // This rider's jobs cancelled in the last 24 hours after they accepted them (AC-7, AC-12).
   async getMyCancelledJobs(courierId: string, now: Date = new Date()): Promise<CancelledJobCourierDto[]> {

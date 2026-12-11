@@ -1389,6 +1389,8 @@ export class DeliveryEventService {
       if (delivery.partnerId) await this.notifyPartner(delivery.partnerId, move.newStatus, move.oldStatus, event)
       await this.notifyCourier(move.droppedCourierId, delivery, move.newStatus, move.oldStatus, event)
     }
+    // Spec 0070 (AC-1): the dropped rider's phone shows the taken away card, also when the app is closed. Never throws.
+    this.offerPushService.jobTakenAway(move.droppedCourierId, deliveryId, 'REASSIGNED')
 
     // The new rider's offer record, with the admin's reason (spec 0044). The REASSIGNED row already names the new rider,
     // so a failure here loses the reason, not who was offered.
@@ -2093,6 +2095,8 @@ export class DeliveryEventService {
       // The delivery no longer carries the rider's id, so tell them explicitly. No skip list: the
       // rider did nothing wrong.
       await this.notifyCourier(courierId, updated, EnumDeliveryStatus.ASSIGNING_COURIER, oldStatus, event)
+      // Spec 0070 (AC-1): the taken away card, also on a closed app (it makes no sound for a stop, AC-9). Never throws.
+      this.offerPushService.jobTakenAway(courierId, deliveryId, 'DISPATCH_STOP')
     } catch (error) {
       this.logger.error(
         `Could not tell the restaurant or rider that delivery ${deliveryId} went back to waiting: ${errorSummaryForLog(

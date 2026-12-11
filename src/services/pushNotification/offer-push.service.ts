@@ -106,6 +106,28 @@ export class OfferPushService {
     )
   }
 
+  // Spec 0070 (AC-1, AC-9): a job this rider held was taken away. Ids and a kind code only (no names); the app words
+  // its own notice (none for a stop, whose notice already rang) and reads the card from its route. Fire and forget.
+  jobTakenAway(courierId: string, deliveryId: string, kind: 'REASSIGNED' | 'DISPATCH_STOP'): void {
+    if (!this.pushNotificationService.isEnabled()) return
+    void this.sendJobTakenAway(courierId, deliveryId, kind).catch((error) =>
+      this.logger.error(`Job taken away push for delivery ${deliveryId} failed: ${errorSummaryForLog(error)}`)
+    )
+  }
+
+  async sendJobTakenAway(courierId: string, deliveryId: string, kind: 'REASSIGNED' | 'DISPATCH_STOP'): Promise<void> {
+    if (!this.pushNotificationService.isEnabled()) return
+    try {
+      const tokens = await this.courierDeviceRepository.findTokensForCourier(courierId)
+      if (tokens.length === 0) return
+      const data: Record<string, string> = { type: NotificationEventType.JOB_TAKEN_AWAY, deliveryId, kind }
+      const result = await this.pushNotificationService.sendData(tokens, data, PUSH_DEFAULT_TTL_SECONDS)
+      await this.handleSendResult(deliveryId, NotificationEventType.JOB_TAKEN_AWAY, result)
+    } catch (error) {
+      this.logger.error(`Job taken away push for delivery ${deliveryId} failed: ${errorSummaryForLog(error)}`)
+    }
+  }
+
   // The ready time of a job this rider holds moved, or the food is ready (spec 0023, AC-6). The same
   // fields as the live message, as strings ('' for unknown), so a locked phone can word its notice.
   // Fire and forget, never throws.

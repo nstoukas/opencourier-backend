@@ -58,7 +58,8 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
       settleReturnTrip: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<DeliveryEventService>
 
-    service = new CancelledJobsCourierService(mockDeliveryRepository, mockDeliveryEventService)
+    // Spec 0070: the taken away list's two repositories, not what this file tests.
+    service = new CancelledJobsCourierService(mockDeliveryRepository, mockDeliveryEventService, {} as any, {} as any)
   })
 
   describe('getMyCancelledJobs (AC-7, AC-11, AC-12)', () => {

@@ -8,6 +8,7 @@ import { CurrentUserCourier } from 'src/decorators/currentUserCourier.decorator'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { CancelledJobsCourierService } from './cancelled-jobs.courier.service'
 import { CancelledJobCourierDto } from './dtos/cancelled-job.courier.dto'
+import { TakenAwayJobCourierDto } from './dtos/taken-away-job.courier.dto'
 import { FoodOutcomeCourierInput } from './queries/food-outcome.courier.input'
 
 // Spec 0015. Its own controller on the same path as the delivery routes, registered before them in
@@ -28,6 +29,18 @@ export class CancelledJobsCourierRestApiController {
   @Roles(EnumUserRole.COURIER)
   async getMyCancelledJobs(@CurrentUserCourier() courier: CourierEntity): Promise<{ data: CancelledJobCourierDto[] }> {
     return { data: await this.cancelledJobsCourierService.getMyCancelledJobs(courier.id) }
+  }
+
+  // Spec 0070: before any `:deliveryId` route, like `cancelled-jobs`.
+  @common.Get('taken-away')
+  @swagger.ApiOkResponse({
+    schema: { type: 'object', properties: { data: { type: 'array', items: { $ref: swagger.getSchemaPath(TakenAwayJobCourierDto) } } } },
+  })
+  @swagger.ApiExtraModels(TakenAwayJobCourierDto)
+  @swagger.ApiOperation({ summary: 'My jobs taken away in the last 24 hours (a Reassign or a dispatch stop), with my pay' })
+  @Roles(EnumUserRole.COURIER)
+  async getMyTakenAwayJobs(@CurrentUserCourier() courier: CourierEntity): Promise<{ data: TakenAwayJobCourierDto[] }> {
+    return { data: await this.cancelledJobsCourierService.getMyTakenAwayJobs(courier.id) }
   }
 
   @common.Post(':deliveryId/food-outcome')

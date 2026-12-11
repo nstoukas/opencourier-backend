@@ -17,6 +17,9 @@ export enum NotificationEventType {
   OFFER_ENDED = 'OFFER_ENDED',
   // A job this rider held was cancelled (spec 0015): the app raises its own alert and shows the card.
   JOB_CANCELLED = 'JOB_CANCELLED',
+  // Spec 0070: a job this rider held was taken away (a Reassign, or a dispatch stop's return). Carries the delivery id and
+  // `kind` (REASSIGNED or DISPATCH_STOP) only; the app reads the rest from its own route and shows the card.
+  JOB_TAKEN_AWAY = 'JOB_TAKEN_AWAY',
   // The restaurant moved the ready time of a job this rider holds, or marked the food ready (spec 0023).
   JOB_READY_UPDATED = 'JOB_READY_UPDATED',
   // Row 164: the restaurant changed the notes or the times of a job this rider holds.

@@ -114,6 +114,31 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
     return row !== null
   }
 
+  // Spec 0070 (AC-1, AC-6): the acts that took a job from this rider since `since`: their successful REASSIGNED rows (the
+  // row stores the rider it was taken from in courierId) and RETURNED_TO_WAITING rows, newest first, at most 20, with
+  // the delivery's names. A refused reassign (saved as failed) is never one.
+  async findTakenAwayFromCourier(courierId: string, since: Date) {
+    return this.prisma.deliveryEvent.findMany({
+      where: {
+        courierId,
+        transitionSuccessful: true,
+        type: { in: [EnumDeliveryEventType.REASSIGNED, EnumDeliveryEventType.RETURNED_TO_WAITING] },
+        occurredAt: { gte: since },
+      },
+      select: {
+        id: true,
+        type: true,
+        occurredAt: true,
+        oldStatus: true,
+        messageParams: true,
+        deliveryId: true,
+        delivery: { select: { orderReference: true, pickupBusinessName: true, pickupName: true, currencyCode: true } },
+      },
+      orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }],
+      take: 20,
+    })
+  }
+
   // Spec 0069 (AC-1): every rider an admin withdrew an offer of this delivery from (successful OFFER_WITHDRAWN rows), so
   // automatic matching never offers it to them again. Read from the trail, so it survives Redis losing its data.
   async findWithdrawnCourierIds(deliveryId: string): Promise<string[]> {
