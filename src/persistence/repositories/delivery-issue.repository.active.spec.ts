@@ -54,7 +54,8 @@ describe('DeliveryIssueRepository (clause 4)', () => {
         data: input,
         include: {
           courier: {
-            select: { firstName: true, lastName: true },
+            // Row 251: the rider's language too, so the report's chat line is written in it.
+            select: { firstName: true, lastName: true, user: { select: { language: true } } },
           },
         },
       })

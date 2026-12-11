@@ -2,6 +2,9 @@ import { NotFoundException } from '@nestjs/common'
 import { EnumDeliveryIssueReason, Prisma } from '@prisma/types'
 import { DeliveryIssueDomainService } from './delivery-issue.domain.service'
 import { ChatDomainService } from 'src/domains/chat/chat.domain.service'
+import { el } from 'src/localization/el'
+import { en } from 'src/localization/en'
+import { PrismaService } from 'src/services/prisma/prisma.service'
 import {
   DeliveryIssueForAdmin,
   DeliveryIssueRepository,
@@ -90,7 +93,7 @@ describe('DeliveryIssueDomainService (clause 3)', () => {
       expect(result).toBe(mockCreatedIssue)
     })
 
-    test('AC-16: adds a SYSTEM line "Reported: <reason words>" with note on its own line', async () => {
+    test('AC-16 / Row 251: adds a Greek SYSTEM line with note on its own line when rider has no user', async () => {
       await service.report({
         deliveryId: 'del-101',
         courierId: 'courier-202',
@@ -101,11 +104,11 @@ describe('DeliveryIssueDomainService (clause 3)', () => {
       expect(mockChatDomainService.addSystemLine).toHaveBeenCalledWith(
         'courier-202',
         'del-101',
-        'Reported: Wrong address\nCustomer is at second entrance'
+        'Αναφορά: Λάθος διεύθυνση\nCustomer is at second entrance'
       )
     })
 
-    test('AC-16: adds a SYSTEM line without note when note is null or empty', async () => {
+    test('AC-16 / Row 251: adds a Greek SYSTEM line without note when note is null or empty', async () => {
       mockRepository.create.mockResolvedValueOnce({
         ...mockCreatedIssue,
         reason: EnumDeliveryIssueReason.FOOD_NOT_READY,
@@ -121,8 +124,153 @@ describe('DeliveryIssueDomainService (clause 3)', () => {
       expect(mockChatDomainService.addSystemLine).toHaveBeenCalledWith(
         'courier-202',
         'del-101',
-        'Reported: Marked ready but not ready'
+        'Αναφορά: Δηλώθηκε έτοιμη αλλά δεν ήταν'
       )
+    })
+
+    test('Row 251: writes Greek chat line ("Αναφορά: ...") for a Greek rider across all reasons', async () => {
+      for (const reason of Object.values(EnumDeliveryIssueReason)) {
+        mockChatDomainService.addSystemLine.mockClear()
+        mockRepository.create.mockResolvedValueOnce({
+          ...mockCreatedIssue,
+          reason,
+          note: null,
+          courier: { firstName: 'Dimitris', lastName: 'Nikolaou', user: { language: 'el' } },
+        })
+
+        await service.report({
+          deliveryId: 'del-101',
+          courierId: 'courier-202',
+          reason,
+        })
+
+        expect(mockChatDomainService.addSystemLine).toHaveBeenCalledWith(
+          'courier-202',
+          'del-101',
+          `Αναφορά: ${el.server.enum.deliveryIssueReason[reason]}`
+        )
+      }
+    })
+
+    test('Row 251: writes Greek chat line with rider note on a second line for a Greek rider', async () => {
+      mockRepository.create.mockResolvedValueOnce({
+        ...mockCreatedIssue,
+        reason: EnumDeliveryIssueReason.OTHER,
+        note: 'Κλειστό κατάστημα',
+        courier: { firstName: 'Dimitris', lastName: 'Nikolaou', user: { language: 'el' } },
+      })
+
+      await service.report({
+        deliveryId: 'del-101',
+        courierId: 'courier-202',
+        reason: EnumDeliveryIssueReason.OTHER,
+        note: 'Κλειστό κατάστημα',
+      })
+
+      expect(mockChatDomainService.addSystemLine).toHaveBeenCalledWith(
+        'courier-202',
+        'del-101',
+        'Αναφορά: Άλλο\nΚλειστό κατάστημα'
+      )
+    })
+
+    test('Row 251: writes English chat line ("Reported: ...") for an English rider across all reasons', async () => {
+      for (const reason of Object.values(EnumDeliveryIssueReason)) {
+        mockChatDomainService.addSystemLine.mockClear()
+        mockRepository.create.mockResolvedValueOnce({
+          ...mockCreatedIssue,
+          reason,
+          note: null,
+          courier: { firstName: 'Alex', lastName: 'Smith', user: { language: 'en' } },
+        })
+
+        await service.report({
+          deliveryId: 'del-101',
+          courierId: 'courier-202',
+          reason,
+        })
+
+        expect(mockChatDomainService.addSystemLine).toHaveBeenCalledWith(
+          'courier-202',
+          'del-101',
+          `Reported: ${en.server.enum.deliveryIssueReason[reason]}`
+        )
+      }
+    })
+
+    test('Row 251: writes English chat line with note on a second line for an English rider', async () => {
+      mockRepository.create.mockResolvedValueOnce({
+        ...mockCreatedIssue,
+        reason: EnumDeliveryIssueReason.WRONG_ADDRESS,
+        note: 'Customer is at second entrance',
+        courier: { firstName: 'Alex', lastName: 'Smith', user: { language: 'en' } },
+      })
+
+      await service.report({
+        deliveryId: 'del-101',
+        courierId: 'courier-202',
+        reason: EnumDeliveryIssueReason.WRONG_ADDRESS,
+        note: 'Customer is at second entrance',
+      })
+
+      expect(mockChatDomainService.addSystemLine).toHaveBeenCalledWith(
+        'courier-202',
+        'del-101',
+        'Reported: Wrong address\nCustomer is at second entrance'
+      )
+    })
+
+    test.each([
+      ['missing user property', { firstName: 'Dimitris', lastName: 'Nikolaou' }],
+      ['null user', { firstName: 'Dimitris', lastName: 'Nikolaou', user: null }],
+      ['unknown language ("fr")', { firstName: 'Dimitris', lastName: 'Nikolaou', user: { language: 'fr' } }],
+      ['empty language ("")', { firstName: 'Dimitris', lastName: 'Nikolaou', user: { language: '' } }],
+    ])('Row 251: falls back to Greek chat line when rider has %s', async (_desc, courier) => {
+      mockRepository.create.mockResolvedValueOnce({
+        ...mockCreatedIssue,
+        reason: EnumDeliveryIssueReason.OTHER,
+        note: null,
+        courier,
+      })
+
+      await service.report({
+        deliveryId: 'del-101',
+        courierId: 'courier-202',
+        reason: EnumDeliveryIssueReason.OTHER,
+      })
+
+      expect(mockChatDomainService.addSystemLine).toHaveBeenCalledWith('courier-202', 'del-101', 'Αναφορά: Άλλο')
+    })
+
+    test('Row 251: DeliveryIssueRepository.create selects courier.user.language', async () => {
+      const prismaCreate = jest.fn().mockResolvedValue(mockCreatedIssue)
+      const mockPrisma = { deliveryIssue: { create: prismaCreate } } as unknown as PrismaService
+      const repo = new DeliveryIssueRepository(mockPrisma)
+
+      await repo.create({
+        deliveryId: 'del-101',
+        courierId: 'courier-202',
+        reason: EnumDeliveryIssueReason.OTHER,
+        note: null,
+      })
+
+      expect(prismaCreate).toHaveBeenCalledWith({
+        data: {
+          deliveryId: 'del-101',
+          courierId: 'courier-202',
+          reason: EnumDeliveryIssueReason.OTHER,
+          note: null,
+        },
+        include: {
+          courier: {
+            select: {
+              firstName: true,
+              lastName: true,
+              user: { select: { language: true } },
+            },
+          },
+        },
+      })
     })
 
     test('AC-16: if addSystemLine throws, the report still succeeds', async () => {
