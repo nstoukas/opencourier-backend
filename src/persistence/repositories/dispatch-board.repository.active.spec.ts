@@ -258,7 +258,8 @@ describe('DispatchBoardRepository (spec 0034)', () => {
       expect(reachableExpr).toContain('::int)')
       expect(sqlObj.values).toContain(maxAgeMinutes)
       // Because freshPositionCondition begins with a `--` SQL comment, a newline must precede the closing `)`.
-      expect(reachableExpr).toMatch(/::int\)\s*\n\s*\)$/)
+      // Row 221 review: the expression now closes with COALESCE's `, false)`, still on its own line.
+      expect(reachableExpr).toMatch(/::int\)\s*\n\s*,\s*false\)$/)
     })
 
     test('when positionMaxAgeMinutes is negative, treats it as off with no age condition in reachable', async () => {
