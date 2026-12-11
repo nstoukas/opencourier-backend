@@ -459,4 +459,31 @@ describe('Value 5 Guard (AC-12: Never count or score missed offers against couri
       }
     })
   })
+
+  describe('Spec 0069 / Value 5: CourierOpenOfferAdminDto never grows a per-rider count, timing, or history field', () => {
+    it('CourierOpenOfferAdminDto properties equal the strict explicit allow list', () => {
+      const { CourierOpenOfferAdminDto } = require('src/rest-api/courier/admin/dtos/courier.admin.dto')
+      const openOffer = new CourierOpenOfferAdminDto({
+        id: 'del-1',
+        orderReference: 'ORD-1',
+        pickupBusinessName: 'Taverna Volos',
+        pickupName: 'Nikos',
+        offeredAt: new Date('2026-12-12T10:00:00.000Z'),
+        offerExpiresAt: null,
+        offerGroupId: null,
+      })
+
+      // Spec 0069 (AC-5, value 5): one open offer on a rider's admin page; only order identity, restaurant,
+      // untimed offer timestamp, and stack flag — never a count, rate, ranking, or response duration.
+      const ALLOWED_OPEN_OFFER_PROPERTIES = [
+        'deliveryId',
+        'orderReference',
+        'restaurantName',
+        'offeredAt',
+        'inStack',
+      ].sort()
+
+      expect(Object.keys(openOffer).sort()).toEqual(ALLOWED_OPEN_OFFER_PROPERTIES)
+    })
+  })
 })

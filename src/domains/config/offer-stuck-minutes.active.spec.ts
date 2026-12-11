@@ -1,7 +1,8 @@
-import { BadRequestException, ValidationPipe } from '@nestjs/common'
+import { ArgumentsHost, BadRequestException, ValidationPipe } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { PrismaClient } from '@prisma/types'
 import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library'
+import { Response } from 'express'
 import {
   DEFAULT_OFFER_STUCK_MINUTES,
   OFFER_STUCK_MINUTES_MAX,
@@ -10,6 +11,7 @@ import {
 import { PRISMA_RECORD_NOT_FOUND_ERROR } from 'src/prisma.util'
 import { seedInitialInstanceConfig } from 'src/db-seeds/instance-config'
 import { RIDER_HAS_JOB_SENTENCE } from 'src/domains/courier/account-upkeep'
+import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { el } from 'src/localization/el'
 import { en } from 'src/localization/en'
 import { ERROR_SENTENCE_CODES } from 'src/localization/error-sentences'
@@ -81,27 +83,69 @@ describe('offerStuckMinutes setting and Spec 0069 copy (AC-6 & AC-7)', () => {
       expect(rule?.zeroSwitchesOff).toBe('the stuck offer mark')
     })
 
-    it('refuses 1441 (above max) with the coded refusal and writes nothing', async () => {
-      await expect(service.setInstanceConfigSettings({ offerStuckMinutes: 1441 })).rejects.toThrow(BadRequestException)
-      await expect(service.setInstanceConfigSettings({ offerStuckMinutes: 1441 })).rejects.toThrow(
-        'offerStuckMinutes must be 1440 or less'
-      )
+    // Runs a thrown settings refusal through the real HttpExceptionFilter to prove the HTTP wire body
+    // carries statusCode, code, params, and message (AC-6, row 251).
+    const catchThroughHttpFilter = async (offerStuckMinutes: number) => {
+      let caught: unknown
+      try {
+        await service.setInstanceConfigSettings({ offerStuckMinutes })
+      } catch (error) {
+        caught = error
+      }
+      expect(caught).toBeInstanceOf(BadRequestException)
+      const mockResponse = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() }
+      const mockHost = {
+        getType: () => 'http',
+        switchToHttp: () => ({
+          getResponse: () => mockResponse as unknown as Response,
+          getRequest: () => ({}),
+          getNext: () => ({}),
+        }),
+      } as unknown as ArgumentsHost
+
+      new HttpExceptionFilter().catch(caught as BadRequestException, mockHost)
+      return {
+        status: mockResponse.status.mock.calls[0]?.[0],
+        body: mockResponse.json.mock.calls[0]?.[0],
+      }
+    }
+
+    it('refuses 1441 (above max) with coded SETTING_MAX payload through the real HttpExceptionFilter and writes nothing', async () => {
+      const response = await catchThroughHttpFilter(1441)
+
+      expect(response.status).toBe(400)
+      expect(response.body).toEqual({
+        statusCode: 400,
+        code: 'SETTING_MAX',
+        params: { setting: 'offerStuckMinutes', max: 1440 },
+        message: 'offerStuckMinutes must be 1440 or less',
+      })
       expect(configRepository.saveByKey).not.toHaveBeenCalled()
     })
 
-    it('refuses -1 (negative) with the coded refusal and writes nothing', async () => {
-      await expect(service.setInstanceConfigSettings({ offerStuckMinutes: -1 })).rejects.toThrow(BadRequestException)
-      await expect(service.setInstanceConfigSettings({ offerStuckMinutes: -1 })).rejects.toThrow(
-        'offerStuckMinutes cannot be negative'
-      )
+    it('refuses -1 (negative) with coded SETTING_NEGATIVE payload through the real HttpExceptionFilter and writes nothing', async () => {
+      const response = await catchThroughHttpFilter(-1)
+
+      expect(response.status).toBe(400)
+      expect(response.body).toEqual({
+        statusCode: 400,
+        code: 'SETTING_NEGATIVE',
+        params: { setting: 'offerStuckMinutes' },
+        message: 'offerStuckMinutes cannot be negative',
+      })
       expect(configRepository.saveByKey).not.toHaveBeenCalled()
     })
 
-    it('refuses fractional values (2.5) with the coded refusal and writes nothing', async () => {
-      await expect(service.setInstanceConfigSettings({ offerStuckMinutes: 2.5 })).rejects.toThrow(BadRequestException)
-      await expect(service.setInstanceConfigSettings({ offerStuckMinutes: 2.5 })).rejects.toThrow(
-        'offerStuckMinutes must be a whole number'
-      )
+    it('refuses fractional values (2.5) with coded SETTING_WHOLE_NUMBER payload through the real HttpExceptionFilter and writes nothing', async () => {
+      const response = await catchThroughHttpFilter(2.5)
+
+      expect(response.status).toBe(400)
+      expect(response.body).toEqual({
+        statusCode: 400,
+        code: 'SETTING_WHOLE_NUMBER',
+        params: { setting: 'offerStuckMinutes' },
+        message: 'offerStuckMinutes must be a whole number',
+      })
       expect(configRepository.saveByKey).not.toHaveBeenCalled()
     })
 

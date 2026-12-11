@@ -350,6 +350,26 @@ describe('Spec 0069 AC-2 & AC-3: Stuck offer board mark, fields, and attention o
       expect(attentionMore).toBe(4)
     })
 
+    it('NEVER cuts SOS rows even when there are more SOS rows than DISPATCH_ATTENTION_ROW_LIMIT, and keeps stuck rows right after them', () => {
+      const sosCount = DISPATCH_ATTENTION_ROW_LIMIT + 3
+      const sosRows = Array.from({ length: sosCount }, (_, i) =>
+        makeRow(`sos-${String(i).padStart(3, '0')}`, ATTENTION_KIND.SOS, minutesAgo(200 - i))
+      )
+      const stuck1 = makeRow('stuck-1', ATTENTION_KIND.OFFER_UNANSWERED, minutesAgo(40), { stuck: true })
+      const stuck2 = makeRow('stuck-2', ATTENTION_KIND.OFFER_UNANSWERED, minutesAgo(25), { stuck: true })
+      const ordinaryRows = Array.from({ length: 4 }, (_, i) =>
+        makeRow(`wait-${i}`, ATTENTION_KIND.WAITING_FOR_RIDER, minutesAgo(60 - i))
+      )
+
+      const { attention, attentionMore } = orderAttentionRows([...ordinaryRows, stuck2, ...sosRows, stuck1])
+
+      // Value 3 keeps every single SOS row on top, followed by every stuck row; only ordinary rows are cut.
+      expect(attention).toHaveLength(sosCount + 2)
+      expect(attention.slice(0, sosCount).map((r) => r.id)).toEqual(sosRows.map((r) => r.id))
+      expect(attention.slice(sosCount).map((r) => r.id)).toEqual(['stuck-1', 'stuck-2'])
+      expect(attentionMore).toBe(4)
+    })
+
     it('fills remaining room under DISPATCH_ATTENTION_ROW_LIMIT with ordinary rows after SOS and stuck rows', () => {
       const sos = makeRow('sos-1', ATTENTION_KIND.SOS, minutesAgo(1))
       const stuck1 = makeRow('stuck-1', ATTENTION_KIND.OFFER_UNANSWERED, minutesAgo(30), { stuck: true })

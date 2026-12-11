@@ -8,7 +8,7 @@ import {
   EnumEventActor,
 } from '@prisma/types'
 import { RIDER_HAS_JOB_SENTENCE } from 'src/domains/courier/account-upkeep'
-import { OFFER_NOT_OPEN_SENTENCE } from 'src/errors'
+import { DeliveryNotFoundException, OFFER_NOT_OPEN_SENTENCE } from 'src/errors'
 import { DeliveryAdminRestApiController } from 'src/rest-api/delivery/admin/delivery.admin.rest-api.controller'
 import { DeliveryWithdrawOfferAdminDto } from 'src/rest-api/delivery/admin/dtos/delivery.admin.dto'
 import { DeliveryWithdrawOfferAdminInput } from 'src/rest-api/delivery/admin/queries/delivery-withdraw-offer.admin.input'
@@ -17,13 +17,15 @@ import { DeliveryDomainService } from './delivery.domain.service'
 
 // Spec 0069 (row 220), AC-4:
 // - Withdraw with setRiderOffline runs in strict order:
-//   1. riderHasJob(courierId, deliveryId) check -> 409 RIDER_HAS_JOB, nothing written
-//   2. withdraw conditional write + OFFER_WITHDRAWN event
-//   3. admin Offline path (changeStatus OFFLINE/ADMIN, statusNotice, handleCourierStatusChanged)
-//   4. matching (offerOrWait)
+//   1. delivery exists (404) and open-offer pre-check (409 OFFER_NOT_OPEN)
+//   2. riderHasJob(courierId, deliveryId) check -> 409 RIDER_HAS_JOB, nothing written
+//   3. withdraw conditional write + OFFER_WITHDRAWN event (and releaseStackPartners if paired)
+//   4. admin Offline path (changeStatus OFFLINE/ADMIN, statusNotice, handleCourierStatusChanged) BEFORE sendOfferEndedToRider
+//   5. rider's phone notice (sendOfferEndedToRider) and matching (offerOrWait)
 // - Withdraw 409 never sets the rider Offline.
 // - Offline failure after withdraw still succeeds with riderSetOffline: false and runs matching.
-// - Already Offline rider gets no second status change and answers riderSetOffline: true (review ruling).
+// - Already Offline rider still runs changeStatus (no second record -> changed: false), afterChange(..., false),
+//   and handleCourierStatusChanged (so stack partner offers end and stored position is cleared), answering riderSetOffline: true.
 // - Input validation refuses non-boolean setRiderOffline; controller & DTO carry riderSetOffline and offeredRiderHasJob.
 describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
   const deliveryId = 'del-withdraw-offline-1'
@@ -34,25 +36,29 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
   // Wires a real DeliveryDomainService.withdrawOffer to a real DeliveryEventService.withdrawOfferAsAdmin
   // with lightweight repository/side-effect doubles so we prove exact execution order and DeliveryEvent emission.
   const buildWiredServices = (opts?: {
-    delivery?: Record<string, unknown>
+    delivery?: Record<string, unknown> | null
     riderHasJob?: boolean
     writeSucceeds?: boolean
     courier?: { id: string; status: EnumCourierStatus } | null
+    changeStatusResult?: boolean
     changeStatusThrows?: Error
   }) => {
     const callOrder: string[] = []
     const savedEvents: Record<string, unknown>[] = []
 
-    const deliveryRow = {
-      id: deliveryId,
-      status: EnumDeliveryStatus.ASSIGNING_COURIER,
-      courierId: null,
-      matchedCourierId: courierId,
-      offeredAt,
-      offerExpiresAt: null,
-      offerGroupId: null,
-      ...opts?.delivery,
-    }
+    const deliveryRow =
+      opts && 'delivery' in opts && opts.delivery === null
+        ? null
+        : {
+            id: deliveryId,
+            status: EnumDeliveryStatus.ASSIGNING_COURIER,
+            courierId: null,
+            matchedCourierId: courierId,
+            offeredAt,
+            offerExpiresAt: null,
+            offerGroupId: null,
+            ...opts?.delivery,
+          }
 
     const courierRow =
       opts && 'courier' in opts ? opts.courier : { id: courierId, status: EnumCourierStatus.ONLINE }
@@ -66,7 +72,7 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
       changeStatus: jest.fn().mockImplementation(async () => {
         callOrder.push('changeStatus')
         if (opts?.changeStatusThrows) throw opts.changeStatusThrows
-        return true
+        return opts?.changeStatusResult ?? true
       }),
     }
 
@@ -78,11 +84,15 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
 
     const deliveryRepository = {
       findById: jest.fn().mockResolvedValue(deliveryRow),
-      findByIdOrThrow: jest.fn().mockResolvedValue({
-        ...deliveryRow,
-        matchedCourierId: null,
-        offeredAt: null,
-      }),
+      findByIdOrThrow: jest.fn().mockResolvedValue(
+        deliveryRow
+          ? {
+              ...deliveryRow,
+              matchedCourierId: null,
+              offeredAt: null,
+            }
+          : null
+      ),
     }
 
     const eventService = Object.create(DeliveryEventService.prototype)
@@ -97,8 +107,12 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
         savedEvents.push(event)
         return true
       })
-    eventService.releaseStackPartners = jest.fn().mockResolvedValue(undefined)
-    eventService.sendOfferEndedToRider = jest.fn().mockResolvedValue(undefined)
+    eventService.releaseStackPartners = jest.fn().mockImplementation(async () => {
+      callOrder.push('releaseStackPartners')
+    })
+    eventService.sendOfferEndedToRider = jest.fn().mockImplementation(async () => {
+      callOrder.push('sendOfferEndedToRider')
+    })
     eventService.handleCourierStatusChanged = jest.fn().mockImplementation(async () => {
       callOrder.push('handleCourierStatusChanged')
     })
@@ -112,11 +126,15 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
     domainService.courierRepository = courierRepository
     domainService.courierStatusNoticeService = courierStatusNoticeService
     domainService.deliveryEventService = eventService
-    domainService.getByIdOrThrow = jest.fn().mockResolvedValue({
-      ...deliveryRow,
-      matchedCourierId: null,
-      offeredAt: null,
-    })
+    domainService.getByIdOrThrow = jest.fn().mockResolvedValue(
+      deliveryRow
+        ? {
+            ...deliveryRow,
+            matchedCourierId: null,
+            offeredAt: null,
+          }
+        : null
+    )
 
     return {
       domainService: domainService as DeliveryDomainService,
@@ -129,7 +147,7 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
   }
 
   describe('call order, DeliveryEvent emission, and Offline outcomes', () => {
-    it('runs job check -> withdraw write (OFFER_WITHDRAWN) -> Offline (ADMIN) -> notice -> handleStatusChanged -> matching, and answers riderSetOffline: true', async () => {
+    it('runs job check -> withdraw write (OFFER_WITHDRAWN) -> Offline (ADMIN) -> notice -> handleStatusChanged -> sendOfferEndedToRider -> matching, and answers riderSetOffline: true', async () => {
       const { domainService, courierRepository, courierStatusNoticeService, eventService, callOrder, savedEvents } =
         buildWiredServices()
 
@@ -142,13 +160,15 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
       expect(result.riderSetOffline).toBe(true)
       expect(result.delivery.id).toBe(deliveryId)
 
-      // Exact order required by AC-4: check first, withdraw write before Offline, Offline before matching.
+      // Exact order required by AC-4: check before write, Offline right after the write BEFORE sendOfferEndedToRider
+      // (so the dead phone is never free and Online while network I/O runs), then matching.
       expect(callOrder).toEqual([
         'riderHasJob',
         'withdrawWrite',
         'changeStatus',
         'statusNotice',
         'handleCourierStatusChanged',
+        'sendOfferEndedToRider',
         'offerOrWait',
       ])
 
@@ -198,6 +218,60 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
       expect(eventService.offerOrWait).not.toHaveBeenCalled()
     })
 
+    it('answers 404 on a missing delivery with setRiderOffline: true, even when the rider holds another job', async () => {
+      const { domainService, courierRepository, eventService, callOrder, savedEvents } = buildWiredServices({
+        delivery: null,
+        riderHasJob: true,
+      })
+
+      let caught: unknown
+      try {
+        await domainService.withdrawOffer(deliveryId, { courierId, offeredAt, setRiderOffline: true }, admin)
+      } catch (error) {
+        caught = error
+      }
+
+      expect(caught).toBeInstanceOf(DeliveryNotFoundException)
+      expect((caught as DeliveryNotFoundException).getStatus()).toBe(404)
+      expect(callOrder).toEqual([])
+      expect(courierRepository.riderHasJob).not.toHaveBeenCalled()
+      expect(eventService.endOneOffer).not.toHaveBeenCalled()
+      expect(savedEvents).toHaveLength(0)
+      expect(courierRepository.changeStatus).not.toHaveBeenCalled()
+      expect(eventService.offerOrWait).not.toHaveBeenCalled()
+    })
+
+    it('answers 409 OFFER_NOT_OPEN (not RIDER_HAS_JOB) when the offer is already gone, even when the rider holds another job', async () => {
+      // Delivery already moved on to another rider while the originally offered rider now holds a different job.
+      const movedOn = buildWiredServices({
+        delivery: { matchedCourierId: 'other-rider', status: EnumDeliveryStatus.ASSIGNING_COURIER },
+        riderHasJob: true,
+      })
+
+      await expect(
+        movedOn.domainService.withdrawOffer(deliveryId, { courierId, offeredAt, setRiderOffline: true }, admin)
+      ).rejects.toThrow(new ConflictException(OFFER_NOT_OPEN_SENTENCE))
+      expect(movedOn.callOrder).toEqual([])
+      expect(movedOn.courierRepository.riderHasJob).not.toHaveBeenCalled()
+      expect(movedOn.eventService.endOneOffer).not.toHaveBeenCalled()
+      expect(movedOn.courierRepository.changeStatus).not.toHaveBeenCalled()
+      expect(movedOn.eventService.offerOrWait).not.toHaveBeenCalled()
+
+      // Delivery was already accepted while the rider also holds another job.
+      const accepted = buildWiredServices({
+        delivery: { courierId, status: EnumDeliveryStatus.ACCEPTED },
+        riderHasJob: true,
+      })
+
+      await expect(
+        accepted.domainService.withdrawOffer(deliveryId, { courierId, offeredAt, setRiderOffline: true }, admin)
+      ).rejects.toThrow(new ConflictException(OFFER_NOT_OPEN_SENTENCE))
+      expect(accepted.callOrder).toEqual([])
+      expect(accepted.courierRepository.riderHasJob).not.toHaveBeenCalled()
+      expect(accepted.eventService.endOneOffer).not.toHaveBeenCalled()
+      expect(accepted.courierRepository.changeStatus).not.toHaveBeenCalled()
+    })
+
     it('never sets the rider Offline when the withdraw fails with 409 OFFER_NOT_OPEN (offer already gone or race lost)', async () => {
       // Pre-check 409: delivery was already taken by the rider (no other job, so riderHasJob(courier, deliveryId) is false).
       const taken = buildWiredServices({
@@ -234,7 +308,7 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
       expect(result.riderSetOffline).toBe(false)
       expect(result.delivery.id).toBe(deliveryId)
       expect(savedEvents).toHaveLength(1)
-      expect(callOrder).toEqual(['riderHasJob', 'withdrawWrite', 'changeStatus', 'offerOrWait'])
+      expect(callOrder).toEqual(['riderHasJob', 'withdrawWrite', 'changeStatus', 'sendOfferEndedToRider', 'offerOrWait'])
       expect(eventService.offerOrWait).toHaveBeenCalledWith(deliveryId)
     })
 
@@ -252,10 +326,15 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
       expect(eventService.offerOrWait).toHaveBeenCalledWith(deliveryId)
     })
 
-    it('answers riderSetOffline: true with NO second status change when the rider is already Offline (review ruling)', async () => {
-      const { domainService, courierRepository, courierStatusNoticeService, eventService } = buildWiredServices({
-        courier: { id: courierId, status: EnumCourierStatus.OFFLINE },
-      })
+    it('for an already Offline rider, still runs changeStatus (no second record -> changed: false), afterChange(false), and handleCourierStatusChanged, answering riderSetOffline: true', async () => {
+      // CourierRepository.changeStatus returns false when the rider is already OFFLINE (no second CourierStatusChange row,
+      // while still clearing stored location if free), and handleCourierStatusChanged ends any remaining stack partner offer.
+      const { domainService, courierRepository, courierStatusNoticeService, eventService, callOrder } =
+        buildWiredServices({
+          delivery: { offerGroupId: 'stack-group-1' },
+          courier: { id: courierId, status: EnumCourierStatus.OFFLINE },
+          changeStatusResult: false,
+        })
 
       const result = await domainService.withdrawOffer(
         deliveryId,
@@ -264,9 +343,30 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
       )
 
       expect(result.riderSetOffline).toBe(true)
-      expect(courierRepository.changeStatus).not.toHaveBeenCalled()
-      expect(courierStatusNoticeService.afterChange).not.toHaveBeenCalled()
+      expect(courierRepository.changeStatus).toHaveBeenCalledWith(
+        courierId,
+        EnumCourierStatus.OFFLINE,
+        EnumCourierStatusChangeCause.ADMIN,
+        admin.id
+      )
+      expect(courierStatusNoticeService.afterChange).toHaveBeenCalledWith(
+        courierId,
+        EnumCourierStatus.OFFLINE,
+        EnumCourierStatusChangeCause.ADMIN,
+        false
+      )
+      expect(eventService.handleCourierStatusChanged).toHaveBeenCalledWith(courierId, EnumCourierStatus.OFFLINE)
       expect(eventService.offerOrWait).toHaveBeenCalledWith(deliveryId)
+      expect(callOrder).toEqual([
+        'riderHasJob',
+        'withdrawWrite',
+        'releaseStackPartners',
+        'changeStatus',
+        'statusNotice',
+        'handleCourierStatusChanged',
+        'sendOfferEndedToRider',
+        'offerOrWait',
+      ])
     })
 
     it('does not check riderHasJob or set Offline when setRiderOffline is false or omitted', async () => {
@@ -277,7 +377,7 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
       expect(result.riderSetOffline).toBe(false)
       expect(courierRepository.riderHasJob).not.toHaveBeenCalled()
       expect(courierRepository.changeStatus).not.toHaveBeenCalled()
-      expect(callOrder).toEqual(['withdrawWrite', 'offerOrWait'])
+      expect(callOrder).toEqual(['withdrawWrite', 'sendOfferEndedToRider', 'offerOrWait'])
     })
   })
 
