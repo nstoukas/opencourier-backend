@@ -2095,8 +2095,6 @@ export class DeliveryEventService {
       // The delivery no longer carries the rider's id, so tell them explicitly. No skip list: the
       // rider did nothing wrong.
       await this.notifyCourier(courierId, updated, EnumDeliveryStatus.ASSIGNING_COURIER, oldStatus, event)
-      // Spec 0070 (AC-1): the taken away card, also on a closed app (it makes no sound for a stop, AC-9). Never throws.
-      this.offerPushService.jobTakenAway(courierId, deliveryId, 'DISPATCH_STOP')
     } catch (error) {
       this.logger.error(
         `Could not tell the restaurant or rider that delivery ${deliveryId} went back to waiting: ${errorSummaryForLog(
@@ -2104,6 +2102,9 @@ export class DeliveryEventService {
         )}`
       )
     }
+    // Spec 0070 (AC-1): the taken away card, also on a closed app (it makes no sound for a stop, AC-9). Outside the try
+    // above, so a failed read never skips it (review). Never throws.
+    this.offerPushService.jobTakenAway(courierId, deliveryId, 'DISPATCH_STOP')
     return {
       returned: true,
       payoutFailed,
