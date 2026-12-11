@@ -2,6 +2,7 @@ import { EnumCourierStatus, EnumDeliveryStatus, Prisma } from '@prisma/types'
 import { DISPATCH_MAP_POSITION_MAX_AGE_MINUTES } from 'src/constants'
 import { DELIVERY_ONGOING_STATUSES } from 'src/shared-types'
 import { PrismaService } from '../../services/prisma/prisma.service'
+import { freshPositionCondition } from './courier.repository'
 import { DispatchBoardRepository } from './dispatch-board.repository'
 
 describe('DispatchBoardRepository (spec 0034)', () => {
@@ -104,10 +105,11 @@ describe('DispatchBoardRepository (spec 0034)', () => {
           busy: true,
           latitude: 39.362,
           longitude: 22.942,
+          reachable: true,
         },
       ])
 
-      const result = await repository.findWorkingCouriers()
+      const result = await repository.findWorkingCouriers(0)
 
       expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1)
       const sqlObj = mockPrisma.$queryRaw.mock.calls[0]?.[0] as Prisma.Sql
@@ -155,10 +157,11 @@ describe('DispatchBoardRepository (spec 0034)', () => {
           busy: false,
           latitude: null,
           longitude: null,
+          reachable: false,
         },
       ])
 
-      const result = await repository.findWorkingCouriers()
+      const result = await repository.findWorkingCouriers(0)
 
       expect(result[0]?.latitude).toBeNull()
       expect(result[0]?.longitude).toBeNull()
@@ -167,7 +170,7 @@ describe('DispatchBoardRepository (spec 0034)', () => {
     test('a rider in an active SOS is busy: SQL text combines delivery and active SOS subqueries with OR (spec 0022 AC-7, decision 90.3)', async () => {
       mockPrisma.$queryRaw.mockResolvedValue([])
 
-      await repository.findWorkingCouriers()
+      await repository.findWorkingCouriers(0)
 
       expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1)
       const sqlObj = mockPrisma.$queryRaw.mock.calls[0]?.[0] as Prisma.Sql
@@ -201,6 +204,105 @@ describe('DispatchBoardRepository (spec 0034)', () => {
       // What a mock cannot prove is that the raw SQL syntax (such as PostgreSQL's correlated EXISTS subqueries,
       // PostGIS ST_X/ST_Y functions, and make_interval) executes without error against a live PostGIS database,
       // and that PostgreSQL actually returns busy: true when an active SOS incident exists for that courier.
+    })
+  })
+
+  // Row 221: The Dispatch board counts only riders matching can reach
+  describe('findWorkingCouriers - reachable column and positionMaxAgeMinutes (row 221)', () => {
+    // Extracts only the `reachable` SELECT expression so assertions do not accidentally match the map's
+    // separate 5-minute `latitude`/`longitude` freshness check earlier in the same query.
+    const extractReachableExpr = (sql: string): string => {
+      const match = sql.match(/AS\s+"longitude",\s*([\s\S]*?)\s*AS\s+"reachable"/)
+      expect(match).not.toBeNull()
+      return match![1]!
+    }
+
+    test('when positionMaxAgeMinutes is 0 (off), selects reachable using currentLocation IS NOT NULL with no age condition', async () => {
+      mockPrisma.$queryRaw.mockResolvedValue([])
+
+      await repository.findWorkingCouriers(0)
+
+      expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1)
+      const sqlObj = mockPrisma.$queryRaw.mock.calls[0]?.[0] as Prisma.Sql
+      const sqlText = sqlObj.strings.join(' ? ')
+
+      expect(sqlText).toContain('AS "reachable"')
+      const reachableExpr = extractReachableExpr(sqlText)
+      expect(reachableExpr).toContain('"currentLocation" IS NOT NULL')
+      // Setting is off: freshPositionCondition(0) returns Prisma.empty, so no age check appears in reachable.
+      expect(reachableExpr).not.toContain('currentLocationAt')
+      expect(reachableExpr).not.toContain('make_interval')
+      expect(sqlObj.values).not.toContain(0)
+    })
+
+    test('when positionMaxAgeMinutes is positive, embeds freshPositionCondition(age) into the reachable column', async () => {
+      mockPrisma.$queryRaw.mockResolvedValue([])
+      // Use 15 (distinct from DISPATCH_MAP_POSITION_MAX_AGE_MINUTES = 5) so we prove the setting itself is bound.
+      const maxAgeMinutes = 15
+
+      await repository.findWorkingCouriers(maxAgeMinutes)
+
+      expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(1)
+      const sqlObj = mockPrisma.$queryRaw.mock.calls[0]?.[0] as Prisma.Sql
+      const sqlText = sqlObj.strings.join(' ? ')
+
+      const reachableExpr = extractReachableExpr(sqlText)
+      const expectedCondition = freshPositionCondition(maxAgeMinutes).strings.join(' ? ')
+
+      expect(reachableExpr).toContain('"currentLocation" IS NOT NULL')
+      // Must embed the exact same SQL fragment every automatic rider read uses (row 209).
+      expect(reachableExpr).toContain(expectedCondition)
+      expect(reachableExpr).toContain(
+        'AND "currentLocationAt" >= (NOW() AT TIME ZONE \'UTC\') - make_interval(mins =>'
+      )
+      expect(reachableExpr).toContain('::int)')
+      expect(sqlObj.values).toContain(maxAgeMinutes)
+      // Because freshPositionCondition begins with a `--` SQL comment, a newline must precede the closing `)`.
+      expect(reachableExpr).toMatch(/::int\)\s*\n\s*\)$/)
+    })
+
+    test('when positionMaxAgeMinutes is negative, treats it as off with no age condition in reachable', async () => {
+      mockPrisma.$queryRaw.mockResolvedValue([])
+
+      await repository.findWorkingCouriers(-10)
+
+      const sqlObj = mockPrisma.$queryRaw.mock.calls[0]?.[0] as Prisma.Sql
+      const sqlText = sqlObj.strings.join(' ? ')
+      const reachableExpr = extractReachableExpr(sqlText)
+
+      expect(reachableExpr).toContain('"currentLocation" IS NOT NULL')
+      expect(reachableExpr).not.toContain('currentLocationAt')
+      expect(reachableExpr).not.toContain('make_interval')
+      expect(sqlObj.values).not.toContain(-10)
+    })
+
+    test('returns the reachable flag from PostgreSQL rows intact for both reachable and unreachable riders', async () => {
+      mockPrisma.$queryRaw.mockResolvedValue([
+        {
+          id: 'c-reachable',
+          name: 'Nikos P',
+          status: EnumCourierStatus.ONLINE,
+          busy: false,
+          latitude: 39.362,
+          longitude: 22.942,
+          reachable: true,
+        },
+        {
+          id: 'c-unreachable',
+          name: 'Kostas M',
+          status: EnumCourierStatus.ONLINE,
+          busy: false,
+          latitude: null,
+          longitude: null,
+          reachable: false,
+        },
+      ])
+
+      const result = await repository.findWorkingCouriers(10)
+
+      expect(result).toHaveLength(2)
+      expect(result[0]?.reachable).toBe(true)
+      expect(result[1]?.reachable).toBe(false)
     })
   })
 })

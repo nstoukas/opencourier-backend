@@ -47,6 +47,7 @@ describe('DispatchBoardService (spec 0034)', () => {
     mockConfigDomainService = {
       instanceConfig: {
         getOfferTimingEnabled: jest.fn().mockResolvedValue(false),
+        getPositionMaxAgeMinutes: jest.fn().mockResolvedValue(0),
       },
     } as unknown as jest.Mocked<ConfigDomainService>
 
@@ -145,6 +146,7 @@ describe('DispatchBoardService (spec 0034)', () => {
           busy: false,
           latitude: 39.36,
           longitude: 22.94,
+          reachable: true,
         },
       ]
 
@@ -186,6 +188,8 @@ describe('DispatchBoardService (spec 0034)', () => {
       expect(board.generatedAt).toEqual(NOW)
       expect(board.cards.waiting.total).toBe(1)
       expect(board.cards.couriers.total).toBe(1)
+      expect(board.cards.couriers.free).toBe(1)
+      expect(board.cards.couriers.noPosition).toBe(0)
       expect(board.cards.deliveredToday.total).toBe(1)
       expect(board.cards.deliveredToday.medianMinutes).toBe(20)
 
@@ -429,6 +433,93 @@ describe('DispatchBoardService (spec 0034)', () => {
       expect(removalRow).toBeDefined()
       expect(removalRow?.removalRequestId).toBe('req-rem-1')
       expect(removalRow?.riderName).toBe('Vasilis Papageorgiou')
+    })
+  })
+
+  // Row 221: The Dispatch board counts only riders matching can reach
+  describe('positionMaxAgeMinutes and reachable rider counts (row 221)', () => {
+    test('reads positionMaxAgeMinutes from instanceConfig and passes it to findWorkingCouriers', async () => {
+      ;(mockConfigDomainService.instanceConfig.getPositionMaxAgeMinutes as jest.Mock).mockResolvedValue(12)
+
+      await service.getBoard(NOW)
+
+      expect(mockConfigDomainService.instanceConfig.getPositionMaxAgeMinutes).toHaveBeenCalledTimes(1)
+      expect(mockDispatchBoardRepo.findWorkingCouriers).toHaveBeenCalledWith(12)
+    })
+
+    test('passes 0 to findWorkingCouriers when positionMaxAgeMinutes is off (0)', async () => {
+      ;(mockConfigDomainService.instanceConfig.getPositionMaxAgeMinutes as jest.Mock).mockResolvedValue(0)
+
+      await service.getBoard(NOW)
+
+      expect(mockConfigDomainService.instanceConfig.getPositionMaxAgeMinutes).toHaveBeenCalledTimes(1)
+      expect(mockDispatchBoardRepo.findWorkingCouriers).toHaveBeenCalledWith(0)
+    })
+
+    test('treats an unreadable positionMaxAgeMinutes setting as off (0) via positionMaxAgeOrOff without failing the board', async () => {
+      // Simulate a failing config read; positionMaxAgeOrOff catches it and returns 0 so the board still loads.
+      ;(mockConfigDomainService.instanceConfig.getPositionMaxAgeMinutes as jest.Mock).mockRejectedValue(
+        new Error('Config database unavailable')
+      )
+
+      const board = await service.getBoard(NOW)
+
+      expect(mockConfigDomainService.instanceConfig.getPositionMaxAgeMinutes).toHaveBeenCalledTimes(1)
+      expect(mockDispatchBoardRepo.findWorkingCouriers).toHaveBeenCalledWith(0)
+      expect(board.generatedAt).toEqual(NOW)
+    })
+
+    test('reports free and noPosition counts on cards.couriers from findWorkingCouriers reachable flags', async () => {
+      ;(mockConfigDomainService.instanceConfig.getPositionMaxAgeMinutes as jest.Mock).mockResolvedValue(10)
+      mockDispatchBoardRepo.findWorkingCouriers.mockResolvedValue([
+        {
+          id: 'c-free',
+          name: 'Nikos P',
+          status: EnumCourierStatus.ONLINE,
+          busy: false,
+          latitude: 39.36,
+          longitude: 22.94,
+          reachable: true,
+        },
+        {
+          id: 'c-no-pos',
+          name: 'Elena K',
+          status: EnumCourierStatus.ONLINE,
+          busy: false,
+          latitude: null,
+          longitude: null,
+          reachable: false,
+        },
+        {
+          id: 'c-busy-no-pos',
+          name: 'Kostas M',
+          status: EnumCourierStatus.ONLINE,
+          busy: true,
+          latitude: null,
+          longitude: null,
+          reachable: false,
+        },
+        {
+          id: 'c-last-call',
+          name: 'Maria T',
+          status: EnumCourierStatus.LAST_CALL,
+          busy: false,
+          latitude: null,
+          longitude: null,
+          reachable: false,
+        },
+      ])
+
+      const board = await service.getBoard(NOW)
+
+      expect(mockDispatchBoardRepo.findWorkingCouriers).toHaveBeenCalledWith(10)
+      expect(board.cards.couriers).toEqual({
+        total: 4,
+        busy: 1,
+        free: 1,
+        lastCall: 1,
+        noPosition: 1,
+      })
     })
   })
 })

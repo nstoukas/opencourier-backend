@@ -63,6 +63,7 @@ describe('Dispatch Board pure functions (spec 0034)', () => {
       busy: false,
       latitude: 39.361,
       longitude: 22.941,
+      reachable: true,
       ...overrides,
     }
   }
@@ -190,6 +191,152 @@ describe('Dispatch Board pure functions (spec 0034)', () => {
       expect(cards.couriers.free).toBe(2)
       // lastCall: total LAST_CALL = 2
       expect(cards.couriers.lastCall).toBe(2)
+      // All idle ONLINE riders in this fixture are reachable, so none have noPosition
+      expect(cards.couriers.noPosition).toBe(0)
+    })
+
+    // Row 221: The Dispatch board counts only riders matching can reach
+    describe('couriers card: free and noPosition from busy and reachable (row 221)', () => {
+      test('counts only reachable idle ONLINE riders as free, and unreachable idle ONLINE riders as noPosition', () => {
+        // Mirrors the motivating bug: 11 Online riders where 4 are busy and 7 have no position -> 0 free, 7 noPosition.
+        const couriers: WorkingCourier[] = [
+          createWorkingCourier({ id: 'b-1', status: EnumCourierStatus.ONLINE, busy: true, reachable: true }),
+          createWorkingCourier({ id: 'b-2', status: EnumCourierStatus.ONLINE, busy: true, reachable: true }),
+          createWorkingCourier({ id: 'b-3', status: EnumCourierStatus.ONLINE, busy: true, reachable: true }),
+          createWorkingCourier({ id: 'b-4', status: EnumCourierStatus.ONLINE, busy: true, reachable: true }),
+          createWorkingCourier({ id: 'np-1', status: EnumCourierStatus.ONLINE, busy: false, reachable: false, latitude: null, longitude: null }),
+          createWorkingCourier({ id: 'np-2', status: EnumCourierStatus.ONLINE, busy: false, reachable: false, latitude: null, longitude: null }),
+          createWorkingCourier({ id: 'np-3', status: EnumCourierStatus.ONLINE, busy: false, reachable: false, latitude: null, longitude: null }),
+          createWorkingCourier({ id: 'np-4', status: EnumCourierStatus.ONLINE, busy: false, reachable: false, latitude: null, longitude: null }),
+          createWorkingCourier({ id: 'np-5', status: EnumCourierStatus.ONLINE, busy: false, reachable: false, latitude: null, longitude: null }),
+          createWorkingCourier({ id: 'np-6', status: EnumCourierStatus.ONLINE, busy: false, reachable: false, latitude: null, longitude: null }),
+          createWorkingCourier({ id: 'np-7', status: EnumCourierStatus.ONLINE, busy: false, reachable: false, latitude: null, longitude: null }),
+        ]
+
+        const cards = buildCards([], couriers, [], BASE_NOW)
+
+        expect(cards.couriers).toEqual({
+          total: 11,
+          busy: 4,
+          free: 0,
+          lastCall: 0,
+          noPosition: 7,
+        })
+      })
+
+      test('splits a mixed fleet into busy, free, noPosition, and lastCall without double-counting', () => {
+        const couriers: WorkingCourier[] = [
+          // ONLINE + busy + reachable -> busy
+          createWorkingCourier({ id: 'c-1', status: EnumCourierStatus.ONLINE, busy: true, reachable: true }),
+          // ONLINE + idle + reachable -> free
+          createWorkingCourier({ id: 'c-2', status: EnumCourierStatus.ONLINE, busy: false, reachable: true }),
+          createWorkingCourier({ id: 'c-3', status: EnumCourierStatus.ONLINE, busy: false, reachable: true }),
+          // ONLINE + idle + unreachable -> noPosition
+          createWorkingCourier({ id: 'c-4', status: EnumCourierStatus.ONLINE, busy: false, reachable: false }),
+          createWorkingCourier({ id: 'c-5', status: EnumCourierStatus.ONLINE, busy: false, reachable: false }),
+          createWorkingCourier({ id: 'c-6', status: EnumCourierStatus.ONLINE, busy: false, reachable: false }),
+          // LAST_CALL riders (regardless of busy or reachable) -> lastCall only
+          createWorkingCourier({ id: 'c-7', status: EnumCourierStatus.LAST_CALL, busy: false, reachable: true }),
+          createWorkingCourier({ id: 'c-8', status: EnumCourierStatus.LAST_CALL, busy: false, reachable: false }),
+          createWorkingCourier({ id: 'c-9', status: EnumCourierStatus.LAST_CALL, busy: true, reachable: false }),
+        ]
+
+        const cards = buildCards([], couriers, [], BASE_NOW)
+
+        expect(cards.couriers).toEqual({
+          total: 9,
+          busy: 1,
+          free: 2,
+          lastCall: 3,
+          noPosition: 3,
+        })
+      })
+
+      test('a busy ONLINE rider with no position counts as busy, never as noPosition or free', () => {
+        const couriers: WorkingCourier[] = [
+          createWorkingCourier({
+            id: 'c-busy-no-pos',
+            status: EnumCourierStatus.ONLINE,
+            busy: true,
+            reachable: false,
+            latitude: null,
+            longitude: null,
+          }),
+        ]
+
+        const cards = buildCards([], couriers, [], BASE_NOW)
+
+        expect(cards.couriers).toEqual({
+          total: 1,
+          busy: 1,
+          free: 0,
+          lastCall: 0,
+          noPosition: 0,
+        })
+      })
+
+      test('LAST_CALL riders with no position count only in lastCall and total, never in free or noPosition', () => {
+        const couriers: WorkingCourier[] = [
+          createWorkingCourier({ id: 'lc-1', status: EnumCourierStatus.LAST_CALL, busy: false, reachable: false }),
+          createWorkingCourier({ id: 'lc-2', status: EnumCourierStatus.LAST_CALL, busy: true, reachable: false }),
+          createWorkingCourier({ id: 'lc-3', status: EnumCourierStatus.LAST_CALL, busy: false, reachable: true }),
+        ]
+
+        const cards = buildCards([], couriers, [], BASE_NOW)
+
+        expect(cards.couriers).toEqual({
+          total: 3,
+          busy: 0,
+          free: 0,
+          lastCall: 3,
+          noPosition: 0,
+        })
+      })
+
+      test('uses reachable rather than map latitude/longitude (e.g. position older than map 5 min limit but still reachable for matching)', () => {
+        const couriers: WorkingCourier[] = [
+          // Map hides coordinates after 5 min (null lat/lon), yet matching still considers the rider reachable.
+          createWorkingCourier({
+            id: 'c-reachable-off-map',
+            status: EnumCourierStatus.ONLINE,
+            busy: false,
+            latitude: null,
+            longitude: null,
+            reachable: true,
+          }),
+          // Conversely, a rider marked unreachable is noPosition even if coordinates are present.
+          createWorkingCourier({
+            id: 'c-unreachable-with-coords',
+            status: EnumCourierStatus.ONLINE,
+            busy: false,
+            latitude: 39.361,
+            longitude: 22.941,
+            reachable: false,
+          }),
+        ]
+
+        const cards = buildCards([], couriers, [], BASE_NOW)
+
+        expect(cards.couriers).toEqual({
+          total: 2,
+          busy: 0,
+          free: 1,
+          lastCall: 0,
+          noPosition: 1,
+        })
+      })
+
+      test('empty couriers list returns all zeros including noPosition', () => {
+        const cards = buildCards([], [], [], BASE_NOW)
+
+        expect(cards.couriers).toEqual({
+          total: 0,
+          busy: 0,
+          free: 0,
+          lastCall: 0,
+          noPosition: 0,
+        })
+      })
     })
 
     test('delivered today: median from Delivery.createdAt to DROPPED_OFF occurredAt, none when count is 0', () => {
