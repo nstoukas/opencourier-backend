@@ -381,7 +381,7 @@ describe('Box Model: Delivery Domain & Partner/Admin Lifecycle (AC-1, AC-3, AC-6
       expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
     })
 
-    test('recordBoxSizeChanged records BOX_SIZE_CHANGED naming old and new size and units with actor PARTNER and status', async () => {
+    test('boxSizeChangedEvent builds BOX_SIZE_CHANGED naming old and new size and units with actor PARTNER and writes nothing', () => {
       const existingDelivery = new DeliveryEntity({
         id: 'del-update-1',
         status: EnumDeliveryStatus.CREATED,
@@ -405,26 +405,24 @@ describe('Box Model: Delivery Domain & Partner/Admin Lifecycle (AC-1, AC-3, AC-6
         },
       }
 
-      await service.recordBoxSizeChanged(existingDelivery, change)
+      const event = service.boxSizeChangedEvent(existingDelivery, change)
 
-      // Records BOX_SIZE_CHANGED naming old and new
-      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledWith(
-        {
-          deliveryId: 'del-update-1',
-          type: EnumDeliveryEventType.BOX_SIZE_CHANGED,
-          actor: EnumEventActor.PARTNER,
-          source: EnumDeliveryEventSource.PARTNER_APP,
-          message: 'Box size changed by the restaurant from Medium (50 units) to Large (100 units)',
-          messageCode: 'BOX_SIZE_CHANGED_BY_RESTAURANT',
-          messageParams: {
-            fromSize: 'MEDIUM',
-            fromUnits: 50,
-            toSize: 'LARGE',
-            toUnits: 100,
-          },
+      // Builds BOX_SIZE_CHANGED naming old and new; the partner edit saves it with its write.
+      expect(event).toEqual({
+        deliveryId: 'del-update-1',
+        type: EnumDeliveryEventType.BOX_SIZE_CHANGED,
+        actor: EnumEventActor.PARTNER,
+        source: EnumDeliveryEventSource.PARTNER_APP,
+        message: 'Box size changed by the restaurant from Medium (50 units) to Large (100 units)',
+        messageCode: 'BOX_SIZE_CHANGED_BY_RESTAURANT',
+        messageParams: {
+          fromSize: 'MEDIUM',
+          fromUnits: 50,
+          toSize: 'LARGE',
+          toUnits: 100,
         },
-        EnumDeliveryStatus.CREATED
-      )
+      })
+      expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
     })
 
     test('boxSizeConfirmFor returns where/data clearing only boxSizeAssumed for an assumed delivery (even when offered or held) and null otherwise', () => {
@@ -469,7 +467,7 @@ describe('Box Model: Delivery Domain & Partner/Admin Lifecycle (AC-1, AC-3, AC-6
       expect(service.boxSizeConfirmFor(nonAssumed, BoxSize.MEDIUM)).toBeNull()
     })
 
-    test('recordBoxSizeConfirmed records BOX_SIZE_CONFIRMED with stored size/units and logs instead of throwing on failure', async () => {
+    test('boxSizeConfirmedEvent builds BOX_SIZE_CONFIRMED with stored size/units and writes nothing itself', () => {
       const assumedDelivery = new DeliveryEntity({
         id: 'del-confirm-2',
         status: EnumDeliveryStatus.ASSIGNING_COURIER,
@@ -478,34 +476,22 @@ describe('Box Model: Delivery Domain & Partner/Admin Lifecycle (AC-1, AC-3, AC-6
         boxSizeAssumed: true,
       } as any)
 
-      await service.recordBoxSizeConfirmed(assumedDelivery)
+      const event = service.boxSizeConfirmedEvent(assumedDelivery)
 
-      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledWith(
-        {
-          deliveryId: 'del-confirm-2',
-          type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
-          actor: EnumEventActor.PARTNER,
-          source: EnumDeliveryEventSource.PARTNER_APP,
-          message: 'Box size confirmed by the restaurant: Medium (50 units)',
-          messageCode: 'BOX_SIZE_CONFIRMED_BY_RESTAURANT',
-          messageParams: {
-            size: BoxSize.MEDIUM,
-            units: 50,
-          },
+      // Built here; the partner edit saves it in the same transaction as its write (decision 210.2).
+      expect(event).toEqual({
+        deliveryId: 'del-confirm-2',
+        type: EnumDeliveryEventType.BOX_SIZE_CONFIRMED,
+        actor: EnumEventActor.PARTNER,
+        source: EnumDeliveryEventSource.PARTNER_APP,
+        message: 'Box size confirmed by the restaurant: Medium (50 units)',
+        messageCode: 'BOX_SIZE_CONFIRMED_BY_RESTAURANT',
+        messageParams: {
+          size: BoxSize.MEDIUM,
+          units: 50,
         },
-        EnumDeliveryStatus.ASSIGNING_COURIER
-      )
-
-      // Failure is logged, never thrown.
-      const loggerErrorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
-      mockDeliveryEventService.recordBoxEvent.mockRejectedValueOnce(new Error('DB failure'))
-
-      await expect(service.recordBoxSizeConfirmed(assumedDelivery)).resolves.toBeUndefined()
-      expect(loggerErrorSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Could not record BOX_SIZE_CONFIRMED for delivery del-confirm-2: Error: DB failure')
-      )
-
-      loggerErrorSpy.mockRestore()
+      })
+      expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
     })
 
     test('processDeliveryEvent refuses each of the box event types (including BOX_SIZE_CONFIRMED) and records a failed row', async () => {

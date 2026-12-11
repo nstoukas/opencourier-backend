@@ -22,6 +22,7 @@ import { PARTNER_EDIT_SENTENCES } from 'src/domains/delivery/partner-edit'
 import { DELIVERY_ONGOING_STATUSES } from 'src/shared-types/stateMachine'
 import { PARTNER_ENDED_STATUSES } from 'src/domains/delivery/ready-signals'
 import { LEG_LABELS_LOCKED_SENTENCE } from 'src/domains/delivery/legs'
+import { EventWithOutcome, unchangedStatusOutcome } from 'src/services/delivery-event/delivery-event.service'
 
 describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
   let service: DeliveryPartnerRestApiService
@@ -48,10 +49,6 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
       getById: jest.fn(),
       getByIdOrThrow: jest.fn(),
       update: jest.fn(),
-      updateIfMatches: jest.fn().mockImplementation((id: string, where: any, data: any) => {
-        mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue({ id, ...data })
-        return Promise.resolve(true)
-      }),
       cancelDelivery: jest.fn(),
       boxSizeChangeFor: jest.fn().mockImplementation(async (delivery: any, newSize: BoxSize) => {
         if (delivery.matchedCourierId !== null || delivery.courierId !== null) {
@@ -67,11 +64,15 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           data: { boxSize: newSize, boxUnits: unitsMap[newSize], boxSizeAssumed: false },
         }
       }),
-      recordBoxSizeChanged: jest.fn().mockResolvedValue(undefined),
+      boxSizeChangedEvent: jest.fn((delivery: any, change: any) =>
+        DeliveryDomainService.prototype.boxSizeChangedEvent(delivery, change)
+      ),
       boxSizeConfirmFor: jest.fn((delivery: any, sentSize: BoxSize | null | undefined) =>
         DeliveryDomainService.prototype.boxSizeConfirmFor(delivery, sentSize)
       ),
-      recordBoxSizeConfirmed: jest.fn().mockResolvedValue(undefined),
+      boxSizeConfirmedEvent: jest.fn((delivery: any) =>
+        DeliveryDomainService.prototype.boxSizeConfirmedEvent(delivery)
+      ),
     }
     mockPartnerDomainService = {}
     mockLocationDomainService = {
@@ -95,8 +96,11 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
       },
     }
     mockDeliveryEventService = {
+      writeWithEvents: jest.fn().mockImplementation((id: string, where: any, data: any) => {
+        mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue({ id, ...data })
+        return Promise.resolve(true)
+      }),
       recordDropoffPointCorrectedEvent: jest.fn().mockResolvedValue(undefined),
-      recordTipChangedEvent: jest.fn().mockResolvedValue(undefined),
       recordBoxEvent: jest.fn().mockResolvedValue(undefined),
       notifyJobEdited: jest.fn().mockResolvedValue(undefined),
       processDeliveryEvent: jest.fn().mockResolvedValue(undefined),
@@ -325,7 +329,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           latitude: 39.36,
           longitude: 22.94,
         })
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValue(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValue(true)
 
         await service.update('del-update-null-size', partnerId, {
           boxSize: null,
@@ -334,11 +338,12 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         } as any)
 
         expect(mockDeliveryDomainService.boxSizeChangeFor).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-update-null-size',
           expect.anything(),
-          expect.anything()
+          expect.anything(),
+          []
         )
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
       })
@@ -375,7 +380,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         expect(mockQuoteToDeliveryConversionService.isValidDeliveryLocationDrift).toHaveBeenCalled()
         expect(mockDeliveryDomainService.boxSizeChangeFor).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
       })
     })
@@ -505,7 +511,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
     beforeEach(() => {
       mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue(ownDelivery())
-      mockDeliveryDomainService.updateIfMatches = jest
+      mockDeliveryEventService.writeWithEvents = jest
         .fn()
         .mockImplementation((id: string, where: any, data: Record<string, unknown>) => {
           mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue({ id, ...data })
@@ -548,8 +554,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
       it('points the delivery at the new row in the same update as its other fields', async () => {
         const result = await service.update('del-own', partnerId, moved())
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-own',
           { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 150, dropoffLocationId: 'loc-shared', courierId: null },
           {
@@ -557,7 +563,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
             dropoffCorrectedLatitude: null,
             dropoffCorrectedLongitude: null,
             ...otherUpdateFields,
-          }
+          },
+          expect.any(Array)
         )
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
         expect(result).toEqual({
@@ -580,16 +587,17 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         await service.update('del-own', partnerId, moved())
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-own',
           expect.anything(),
           expect.objectContaining({
             dropoffLocationId: 'loc-new',
             dropoffCorrectedLatitude: null,
             dropoffCorrectedLongitude: null,
-          })
+          }),
+          expect.any(Array)
         )
-        const updatePayload = mockDeliveryDomainService.updateIfMatches.mock.calls[0][2]
+        const updatePayload = mockDeliveryEventService.writeWithEvents.mock.calls[0][2]
         // dropoffPointCorrectedAt must NOT be overwritten or nulled (spec 0016 once-only mark stays)
         expect(updatePayload).not.toHaveProperty('dropoffPointCorrectedAt')
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
@@ -603,10 +611,11 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockLocationDomainService.create).toHaveBeenCalledWith(
           expect.objectContaining({ latitude: 39.3625, longitude: sharedLocation.longitude })
         )
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-own',
           expect.anything(),
-          expect.objectContaining({ dropoffLocationId: 'loc-new' })
+          expect.objectContaining({ dropoffLocationId: 'loc-new' }),
+          expect.any(Array)
         )
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
       })
@@ -619,10 +628,11 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockLocationDomainService.create).toHaveBeenCalledWith(
           expect.objectContaining({ latitude: sharedLocation.latitude, longitude: 22.943 })
         )
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-own',
           expect.anything(),
-          expect.objectContaining({ dropoffLocationId: 'loc-new' })
+          expect.objectContaining({ dropoffLocationId: 'loc-new' }),
+          expect.any(Array)
         )
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
       })
@@ -630,24 +640,28 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
       it('records one DROPOFF_POINT_CORRECTED event with actor PARTNER, source PARTNER_APP, no courierId, delivery status, and metres in message', async () => {
         await service.update('del-own', partnerId, moved())
 
-        expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).toHaveBeenCalledWith(
+        expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const records: EventWithOutcome[] = mockDeliveryEventService.writeWithEvents.mock.calls[0][3]
+        expect(records).toEqual([
           {
-            deliveryId: 'del-own',
-            type: EnumDeliveryEventType.DROPOFF_POINT_CORRECTED,
-            actor: EnumEventActor.PARTNER,
-            source: EnumDeliveryEventSource.PARTNER_APP,
-            message: 'Drop off pin moved 62 m by the restaurant, from 39.36210, 22.94250 to 39.36250, 22.94300',
-            messageCode: 'DROPOFF_MOVED_BY_RESTAURANT',
-            messageParams: {
-              from: '39.36210, 22.94250',
-              metres: 62,
-              to: '39.36250, 22.94300',
+            event: {
+              deliveryId: 'del-own',
+              type: EnumDeliveryEventType.DROPOFF_POINT_CORRECTED,
+              actor: EnumEventActor.PARTNER,
+              source: EnumDeliveryEventSource.PARTNER_APP,
+              message: 'Drop off pin moved 62 m by the restaurant, from 39.36210, 22.94250 to 39.36250, 22.94300',
+              messageCode: 'DROPOFF_MOVED_BY_RESTAURANT',
+              messageParams: {
+                from: '39.36210, 22.94250',
+                metres: 62,
+                to: '39.36250, 22.94300',
+              },
             },
+            outcome: unchangedStatusOutcome(EnumDeliveryStatus.ASSIGNING_COURIER),
           },
-          EnumDeliveryStatus.ASSIGNING_COURIER
-        )
-        const [recordedEvent] = mockDeliveryEventService.recordDropoffPointCorrectedEvent.mock.calls[0]
+        ])
+        const recordedEvent = records[0]!.event as any
         expect(recordedEvent.courierId).toBeUndefined()
         expect('courierId' in recordedEvent).toBe(false)
       })
@@ -659,18 +673,19 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
         expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-own',
           { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 150, dropoffLocationId: 'loc-shared', courierId: null },
           {
             dropoffLocationId: 'loc-shared',
             ...otherUpdateFields,
-          }
+          },
+          []
         )
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
         // Unmoved point does NOT pass dropoffCorrectedLatitude or dropoffCorrectedLongitude
-        const updatePayload = mockDeliveryDomainService.updateIfMatches.mock.calls[0][2]
+        const updatePayload = mockDeliveryEventService.writeWithEvents.mock.calls[0][2]
         expect(updatePayload).not.toHaveProperty('dropoffCorrectedLatitude')
         expect(updatePayload).not.toHaveProperty('dropoffCorrectedLongitude')
       })
@@ -709,10 +724,15 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
         expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith('del-own', expect.anything(), {
-          dropoffLocationId: 'loc-current-far',
-          ...otherUpdateFields,
-        })
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
+          'del-own',
+          expect.anything(),
+          {
+            dropoffLocationId: 'loc-current-far',
+            ...otherUpdateFields,
+          },
+          []
+        )
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
       })
     })
@@ -732,7 +752,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
         expect(mockLocationDomainService.update).not.toHaveBeenCalled()
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
       })
 
@@ -755,7 +775,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
         expect(mockLocationDomainService.update).not.toHaveBeenCalled()
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
       })
 
@@ -771,7 +791,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
         expect(mockLocationDomainService.update).not.toHaveBeenCalled()
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
       })
 
       it('reads the history period (visibility) before the drop off Location on an own delivery', async () => {
@@ -829,7 +849,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         const locationStore = new Map<string, any>([['loc-quote', { ...quoteLocation }]])
 
         mockDeliveryDomainService.getByIdOrThrow.mockImplementation(() => Promise.resolve({ ...currentDelivery }))
-        mockDeliveryDomainService.updateIfMatches = jest.fn((id: string, where: any, data: any) => {
+        mockDeliveryEventService.writeWithEvents = jest.fn((id: string, where: any, data: any) => {
           currentDelivery = { ...currentDelivery, ...data }
           return Promise.resolve(true)
         })
@@ -922,7 +942,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         mockDeliveryDomainService.getByIdOrThrow.mockImplementation((id: string) =>
           Promise.resolve({ ...rowOrThrow(deliveries, id) })
         )
-        mockDeliveryDomainService.updateIfMatches = jest.fn((id: string, where: any, data: Partial<FakeDelivery>) => {
+        mockDeliveryEventService.writeWithEvents = jest.fn((id: string, where: any, data: Partial<FakeDelivery>) => {
           const updated = { ...rowOrThrow(deliveries, id), ...data }
           deliveries.set(id, updated)
           return Promise.resolve(true)
@@ -1024,7 +1044,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
       mockLocationDomainService.create = jest.fn().mockResolvedValue({ id: 'loc-new' })
       mockLocationDomainService.deleteIfUnused = jest.fn().mockResolvedValue(true)
       mockLocationDomainService.update = jest.fn()
-      mockDeliveryDomainService.updateIfMatches = jest
+      mockDeliveryEventService.writeWithEvents = jest
         .fn()
         .mockImplementation((id: string, where: any, data: Record<string, unknown>) => {
           mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue({ id, ...data })
@@ -1032,7 +1052,6 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         })
       mockQuoteToDeliveryConversionService.isValidDeliveryLocationDrift = jest.fn().mockResolvedValue(true)
       mockDeliveryEventService.recordDropoffPointCorrectedEvent = jest.fn().mockResolvedValue(undefined)
-      mockDeliveryEventService.recordTipChangedEvent = jest.fn().mockResolvedValue(undefined)
     })
 
     describe('clause 1: POST partner deliveries/:id on an ended delivery (DROPPED_OFF, CANCELED, FAILED) is refused 409', () => {
@@ -1056,9 +1075,9 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           expect(mockLocationDomainService.create).not.toHaveBeenCalled()
           expect(mockLocationDomainService.update).not.toHaveBeenCalled()
           expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-          expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+          expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
           expect(mockDeliveryDomainService.boxSizeChangeFor).not.toHaveBeenCalled()
-          expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+          expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
           expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
         }
       )
@@ -1078,9 +1097,9 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           expect(mockDeliveryQuoteDomainService.getByIdOrThrow).not.toHaveBeenCalled()
           expect(mockLocationDomainService.create).not.toHaveBeenCalled()
           expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-          expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+          expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
           expect(mockDeliveryDomainService.boxSizeChangeFor).not.toHaveBeenCalled()
-          expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+          expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
           expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
         }
       )
@@ -1097,7 +1116,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
             updateInput({ notes: 'Updated notes', pickupReadyAt: newTime, tipByCustomer: 0 })
           )
 
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
           expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
           expect(result.pickupNotes).toBe('Updated notes')
           expect(result.dropoffNotes).toBe('Updated notes')
@@ -1121,24 +1140,26 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           )
 
           expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
             'del-152',
             expect.anything(),
             expect.objectContaining({
               dropoffLocationId: 'loc-new',
               pickupNotes: 'New notes',
-            })
+            }),
+            [
+              {
+                event: expect.objectContaining({
+                  type: EnumDeliveryEventType.DROPOFF_POINT_CORRECTED,
+                  actor: EnumEventActor.PARTNER,
+                  source: EnumDeliveryEventSource.PARTNER_APP,
+                }),
+                outcome: unchangedStatusOutcome(status),
+              },
+            ]
           )
           expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-          expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).toHaveBeenCalledTimes(1)
-          expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).toHaveBeenCalledWith(
-            expect.objectContaining({
-              type: EnumDeliveryEventType.DROPOFF_POINT_CORRECTED,
-              actor: EnumEventActor.PARTNER,
-              source: EnumDeliveryEventSource.PARTNER_APP,
-            }),
-            status
-          )
+          expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
         }
       )
 
@@ -1150,13 +1171,14 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           await service.update('del-152', partnerId, updateInput({ notes: 'Only note edit' }))
 
           expect(mockLocationDomainService.create).not.toHaveBeenCalled()
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
             'del-152',
             expect.anything(),
             expect.objectContaining({
               dropoffLocationId: 'loc-shared',
               pickupNotes: 'Only note edit',
-            })
+            }),
+            []
           )
           expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
           expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
@@ -1172,13 +1194,13 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
           await service.update('del-152', partnerId, updateInput({ tipByCustomer: 0 }))
 
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
             'del-152',
             expect.anything(),
-            expect.objectContaining({ tips: 250 })
+            expect.objectContaining({ tips: 250 }),
+            []
           )
           expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-          expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
         }
       )
 
@@ -1189,13 +1211,13 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
           await service.update('del-152', partnerId, updateInput({ tipByCustomer: 500 }))
 
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
             'del-152',
             expect.anything(),
-            expect.objectContaining({ tips: 150 })
+            expect.objectContaining({ tips: 150 }),
+            []
           )
           expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-          expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
         }
       )
 
@@ -1206,10 +1228,11 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
           await service.update('del-152', partnerId, updateInput({ tipByCustomer: 300 }))
 
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
             'del-152',
             expect.anything(),
-            expect.objectContaining({ tips: 300 })
+            expect.objectContaining({ tips: 300 }),
+            expect.any(Array)
           )
           expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
         }
@@ -1222,10 +1245,11 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
           await service.update('del-152', partnerId, updateInput({ tipByCustomer: 0 }))
 
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
             'del-152',
             expect.anything(),
-            expect.objectContaining({ tips: 0 })
+            expect.objectContaining({ tips: 0 }),
+            expect.any(Array)
           )
           expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
         }
@@ -1241,24 +1265,27 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
             await service.update('del-152', partnerId, updateInput({ tipByCustomer: 0 }))
 
-            expect(mockDeliveryEventService.recordTipChangedEvent).toHaveBeenCalledTimes(1)
-            expect(mockDeliveryEventService.recordTipChangedEvent).toHaveBeenCalledWith(
+            expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+            const records: EventWithOutcome[] = mockDeliveryEventService.writeWithEvents.mock.calls[0][3]
+            expect(records).toEqual([
               {
-                deliveryId: 'del-152',
-                type: EnumDeliveryEventType.TIP_CHANGED,
-                actor: EnumEventActor.PARTNER,
-                source: EnumDeliveryEventSource.PARTNER_APP,
-                message: 'Tip changed by the restaurant from 150 to 0 EUR (cents)',
-                messageCode: 'TIP_CHANGED_BY_RESTAURANT',
-                messageParams: {
-                  oldTip: 150,
-                  newTip: 0,
-                  currency: 'EUR',
+                event: {
+                  deliveryId: 'del-152',
+                  type: EnumDeliveryEventType.TIP_CHANGED,
+                  actor: EnumEventActor.PARTNER,
+                  source: EnumDeliveryEventSource.PARTNER_APP,
+                  message: 'Tip changed by the restaurant from 150 to 0 EUR (cents)',
+                  messageCode: 'TIP_CHANGED_BY_RESTAURANT',
+                  messageParams: {
+                    oldTip: 150,
+                    newTip: 0,
+                    currency: 'EUR',
+                  },
                 },
+                outcome: unchangedStatusOutcome(status),
               },
-              status
-            )
-            const [recordedEvent] = mockDeliveryEventService.recordTipChangedEvent.mock.calls[0]
+            ])
+            const recordedEvent = records[0]!.event as any
             expect(recordedEvent.courierId).toBeUndefined()
             expect('courierId' in recordedEvent).toBe(false)
           }
@@ -1271,24 +1298,27 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
             await service.update('del-152', partnerId, updateInput({ tipByCustomer: 300 }))
 
-            expect(mockDeliveryEventService.recordTipChangedEvent).toHaveBeenCalledTimes(1)
-            expect(mockDeliveryEventService.recordTipChangedEvent).toHaveBeenCalledWith(
+            expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+            const records: EventWithOutcome[] = mockDeliveryEventService.writeWithEvents.mock.calls[0][3]
+            expect(records).toEqual([
               {
-                deliveryId: 'del-152',
-                type: EnumDeliveryEventType.TIP_CHANGED,
-                actor: EnumEventActor.PARTNER,
-                source: EnumDeliveryEventSource.PARTNER_APP,
-                message: 'Tip changed by the restaurant from 0 to 300 EUR (cents)',
-                messageCode: 'TIP_CHANGED_BY_RESTAURANT',
-                messageParams: {
-                  oldTip: 0,
-                  newTip: 300,
-                  currency: 'EUR',
+                event: {
+                  deliveryId: 'del-152',
+                  type: EnumDeliveryEventType.TIP_CHANGED,
+                  actor: EnumEventActor.PARTNER,
+                  source: EnumDeliveryEventSource.PARTNER_APP,
+                  message: 'Tip changed by the restaurant from 0 to 300 EUR (cents)',
+                  messageCode: 'TIP_CHANGED_BY_RESTAURANT',
+                  messageParams: {
+                    oldTip: 0,
+                    newTip: 300,
+                    currency: 'EUR',
+                  },
                 },
+                outcome: unchangedStatusOutcome(status),
               },
-              status
-            )
-            const [recordedEvent] = mockDeliveryEventService.recordTipChangedEvent.mock.calls[0]
+            ])
+            const recordedEvent = records[0]!.event as any
             expect(recordedEvent.courierId).toBeUndefined()
             expect('courierId' in recordedEvent).toBe(false)
           }
@@ -1301,24 +1331,27 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
             await service.update('del-152', partnerId, updateInput({ tipByCustomer: 250 }))
 
-            expect(mockDeliveryEventService.recordTipChangedEvent).toHaveBeenCalledTimes(1)
-            expect(mockDeliveryEventService.recordTipChangedEvent).toHaveBeenCalledWith(
+            expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+            const records: EventWithOutcome[] = mockDeliveryEventService.writeWithEvents.mock.calls[0][3]
+            expect(records).toEqual([
               {
-                deliveryId: 'del-152',
-                type: EnumDeliveryEventType.TIP_CHANGED,
-                actor: EnumEventActor.PARTNER,
-                source: EnumDeliveryEventSource.PARTNER_APP,
-                message: 'Tip changed by the restaurant from 100 to 250 EUR (cents)',
-                messageCode: 'TIP_CHANGED_BY_RESTAURANT',
-                messageParams: {
-                  oldTip: 100,
-                  newTip: 250,
-                  currency: 'EUR',
+                event: {
+                  deliveryId: 'del-152',
+                  type: EnumDeliveryEventType.TIP_CHANGED,
+                  actor: EnumEventActor.PARTNER,
+                  source: EnumDeliveryEventSource.PARTNER_APP,
+                  message: 'Tip changed by the restaurant from 100 to 250 EUR (cents)',
+                  messageCode: 'TIP_CHANGED_BY_RESTAURANT',
+                  messageParams: {
+                    oldTip: 100,
+                    newTip: 250,
+                    currency: 'EUR',
+                  },
                 },
+                outcome: unchangedStatusOutcome(status),
               },
-              status
-            )
-            const [recordedEvent] = mockDeliveryEventService.recordTipChangedEvent.mock.calls[0]
+            ])
+            const recordedEvent = records[0]!.event as any
             expect(recordedEvent.courierId).toBeUndefined()
             expect('courierId' in recordedEvent).toBe(false)
           }
@@ -1333,7 +1366,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
             await service.update('del-152', partnerId, updateInput({ tipByCustomer: 150 }))
 
-            expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
+            expect(mockDeliveryEventService.writeWithEvents.mock.calls[0][3]).toEqual([])
           }
         )
 
@@ -1344,43 +1377,43 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
             await service.update('del-152', partnerId, updateInput({ tipByCustomer: 0 }))
 
-            expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
+            expect(mockDeliveryEventService.writeWithEvents.mock.calls[0][3]).toEqual([])
           }
         )
       })
 
       describe('clause 3: on an order a rider holds (DELIVERY_ONGOING_STATUSES), tip is kept and no event is written even with different tip', () => {
         test.each(DELIVERY_ONGOING_STATUSES)(
-          'status %s preserves tip and calls no recordTipChangedEvent when restaurant sends 0',
+          'status %s preserves tip and passes no TIP_CHANGED record when restaurant sends 0',
           async (status) => {
             mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue(testDelivery(status, 250))
 
             await service.update('del-152', partnerId, updateInput({ tipByCustomer: 0 }))
 
-            expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+            expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
               'del-152',
               expect.anything(),
-              expect.objectContaining({ tips: 250 })
+              expect.objectContaining({ tips: 250 }),
+              []
             )
             expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-            expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
           }
         )
 
         test.each(DELIVERY_ONGOING_STATUSES)(
-          'status %s preserves tip and calls no recordTipChangedEvent when restaurant sends different tip (500)',
+          'status %s preserves tip and passes no TIP_CHANGED record when restaurant sends different tip (500)',
           async (status) => {
             mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue(testDelivery(status, 150))
 
             await service.update('del-152', partnerId, updateInput({ tipByCustomer: 500 }))
 
-            expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+            expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
               'del-152',
               expect.anything(),
-              expect.objectContaining({ tips: 150 })
+              expect.objectContaining({ tips: 150 }),
+              []
             )
             expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-            expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
           }
         )
       })
@@ -1445,7 +1478,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
       mockLocationDomainService.create = jest.fn().mockResolvedValue({ id: 'loc-new' })
       mockLocationDomainService.deleteIfUnused = jest.fn().mockResolvedValue(true)
       mockLocationDomainService.update = jest.fn()
-      mockDeliveryDomainService.updateIfMatches = jest
+      mockDeliveryEventService.writeWithEvents = jest
         .fn()
         .mockImplementation((id: string, where: any, data: Record<string, unknown>) => {
           mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue({ id, ...data })
@@ -1453,7 +1486,6 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         })
       mockQuoteToDeliveryConversionService.isValidDeliveryLocationDrift = jest.fn().mockResolvedValue(true)
       mockDeliveryEventService.recordDropoffPointCorrectedEvent = jest.fn().mockResolvedValue(undefined)
-      mockDeliveryEventService.recordTipChangedEvent = jest.fn().mockResolvedValue(undefined)
     })
 
     describe('clause 1: status changed between read and write writes nothing and gets row 152 refusal for new status', () => {
@@ -1467,7 +1499,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
             .mockResolvedValueOnce(testDelivery(endedStatus, 100))
 
           // First write attempt loses because status moved
-          mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false)
+          mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false)
 
           await expect(service.update('del-161', partnerId, updateInput({ notes: 'Should not save' }))).rejects.toThrow(
             new ConflictException(PARTNER_EDIT_SENTENCES.ended)
@@ -1476,8 +1508,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           // Exactly two reads were made
           expect(mockDeliveryDomainService.getByIdOrThrow).toHaveBeenCalledTimes(2)
           // Exactly one write attempt was made (which failed)
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
             'del-161',
             {
               status: EnumDeliveryStatus.ASSIGNING_COURIER,
@@ -1485,12 +1517,12 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
               dropoffLocationId: 'loc-shared',
               courierId: null,
             },
-            expect.anything()
+            expect.anything(),
+            []
           )
           // Nothing written unconditionally, and no event recorded
           expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
           expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
-          expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
         }
       )
 
@@ -1503,7 +1535,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
             .mockResolvedValueOnce(testDelivery(EnumDeliveryStatus.ASSIGNING_COURIER, 100))
             .mockResolvedValueOnce(testDelivery(heldStatus, 100))
 
-          mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false)
+          mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false)
 
           const inputWithMovedPoint = updateInput({
             dropoffLatitude: 39.3625,
@@ -1516,10 +1548,9 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           )
 
           expect(mockDeliveryDomainService.getByIdOrThrow).toHaveBeenCalledTimes(2)
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
           expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
           expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
-          expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
         }
       )
 
@@ -1537,7 +1568,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
           // Write 1 loses (status moved from ASSIGNING_COURIER to heldStatus)
           // Write 2 succeeds
-          mockDeliveryDomainService.updateIfMatches
+          mockDeliveryEventService.writeWithEvents
             .mockResolvedValueOnce(false)
             .mockImplementationOnce((id: string, where: any, data: any) => {
               mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce({ ...heldDelivery, ...data })
@@ -1551,10 +1582,10 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
           // 3 reads: attempt 1 initial read, attempt 2 re-read, attempt 2 post-write read
           expect(mockDeliveryDomainService.getByIdOrThrow).toHaveBeenCalledTimes(3)
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(2)
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
 
           // Attempt 1 checked initial status
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenNthCalledWith(
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
             1,
             'del-161',
             {
@@ -1563,11 +1594,12 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
               dropoffLocationId: 'loc-shared',
               courierId: null,
             },
-            expect.anything()
+            expect.anything(),
+            expect.any(Array)
           )
 
-          // Attempt 2 checked heldStatus and kept original tip 150 (decision 152.4)
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenNthCalledWith(
+          // Attempt 2 checked heldStatus, kept original tip 150 (decision 152.4), and carried no events
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
             2,
             'del-161',
             { status: heldStatus, tips: 150, dropoffLocationId: 'loc-shared', courierId: null },
@@ -1575,11 +1607,11 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
               tips: 150,
               pickupNotes: 'Safe notes update',
               dropoffNotes: 'Safe notes update',
-            })
+            }),
+            []
           )
 
           expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-          expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
           expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
           expect(result.tips).toBe(150)
           expect(result.pickupNotes).toBe('Safe notes update')
@@ -1603,8 +1635,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         // Exactly 2 reads: one before write, one after write to return saved delivery
         expect(mockDeliveryDomainService.getByIdOrThrow).toHaveBeenCalledTimes(2)
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-161',
           { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 100, dropoffLocationId: 'loc-shared', courierId: null },
           expect.objectContaining({
@@ -1614,11 +1646,19 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
             tips: 300,
             pickupNotes: 'Fresh notes',
             dropoffNotes: 'Fresh notes',
-          })
+          }),
+          [
+            {
+              event: expect.objectContaining({ type: EnumDeliveryEventType.TIP_CHANGED }),
+              outcome: unchangedStatusOutcome(EnumDeliveryStatus.ASSIGNING_COURIER),
+            },
+            {
+              event: expect.objectContaining({ type: EnumDeliveryEventType.DROPOFF_POINT_CORRECTED }),
+              outcome: unchangedStatusOutcome(EnumDeliveryStatus.ASSIGNING_COURIER),
+            },
+          ]
         )
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryEventService.recordTipChangedEvent).toHaveBeenCalledTimes(1)
         expect(result.tips).toBe(300)
         expect(result.dropoffLocationId).toBe('loc-new')
       })
@@ -1633,8 +1673,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         await service.update('del-161', partnerId, updateInput({ notes: 'Note edit' }))
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [calledId, calledWhere, calledInput] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [calledId, calledWhere, calledInput] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
 
         expect(calledId).toBe('del-161')
         // Where condition must carry all three fields matching exactly what was read
@@ -1666,7 +1706,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(initialDelivery)
           .mockResolvedValueOnce(updatedDeliveryAfterFirstEdit)
 
-        mockDeliveryDomainService.updateIfMatches
+        mockDeliveryEventService.writeWithEvents
           .mockResolvedValueOnce(false) // First write loses (tips moved)
           .mockImplementationOnce((id: string, where: any, data: any) => {
             mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce({
@@ -1680,24 +1720,24 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         const result = await service.update('del-161', partnerId, edit2Input)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(2)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
         // 1st attempt tried where tips: 100
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenNthCalledWith(
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
           1,
           'del-161',
           { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 100, dropoffLocationId: 'loc-shared', courierId: null },
-          expect.anything()
+          expect.anything(),
+          expect.any(Array)
         )
-        // 2nd attempt matched where tips: 200
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenNthCalledWith(
+        // 2nd attempt matched where tips: 200 and carried NO TIP_CHANGED record
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
           2,
           'del-161',
           { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 200, dropoffLocationId: 'loc-shared', courierId: null },
-          expect.anything()
+          expect.anything(),
+          []
         )
 
-        // Crucial assertion: no TIP_CHANGED event was written by Edit 2
-        expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
         expect(result.tips).toBe(200)
       })
     })
@@ -1708,7 +1748,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           testDelivery(EnumDeliveryStatus.ASSIGNING_COURIER, 150)
         )
         // Every write attempt loses (returns false)
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValue(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValue(false)
 
         await expect(service.update('del-161', partnerId, updateInput({ notes: 'Attempt' }))).rejects.toThrow(
           new ConflictException(PARTNER_EDIT_SENTENCES.changed)
@@ -1716,10 +1756,9 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         // Exactly three reads and three write attempts
         expect(mockDeliveryDomainService.getByIdOrThrow).toHaveBeenCalledTimes(3)
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(3)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(3)
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
-        expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
       })
     })
 
@@ -1759,7 +1798,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         // Write 1 loses (returns false, e.g. someone moved point A to B)
         // Write 2 succeeds
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
         const input = updateInput({
           dropoffLatitude: destLat,
@@ -1769,18 +1808,19 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         const result = await service.update('del-161', partnerId, input)
 
         // Two write attempts
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(2)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
 
         // First write matched on point A
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenNthCalledWith(
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
           1,
           'del-161',
           { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 150, dropoffLocationId: 'loc-A', courierId: null },
-          expect.anything()
+          expect.anything(),
+          expect.any(Array)
         )
 
-        // Second write carried point B's dropoffLocationId in where
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenNthCalledWith(
+        // Second write carried point B's dropoffLocationId in where, and DROPOFF_POINT_CORRECTED measured from point B
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
           2,
           'del-161',
           { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 150, dropoffLocationId: 'loc-B', courierId: null },
@@ -1788,33 +1828,32 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
             dropoffLocationId: 'loc-C',
             dropoffCorrectedLatitude: null,
             dropoffCorrectedLongitude: null,
-          })
-        )
-
-        // Exactly one DROPOFF_POINT_CORRECTED event recorded (not two!)
-        expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).toHaveBeenCalledWith(
-          expect.objectContaining({
-            deliveryId: 'del-161',
-            type: EnumDeliveryEventType.DROPOFF_POINT_CORRECTED,
-            messageParams: expect.objectContaining({
-              from: '39.36300, 22.94300',
-              to: '39.36500, 22.94500',
-            }),
           }),
-          EnumDeliveryStatus.ASSIGNING_COURIER
+          [
+            {
+              event: expect.objectContaining({
+                deliveryId: 'del-161',
+                type: EnumDeliveryEventType.DROPOFF_POINT_CORRECTED,
+                messageParams: expect.objectContaining({
+                  from: '39.36300, 22.94300',
+                  to: '39.36500, 22.94500',
+                }),
+              }),
+              outcome: unchangedStatusOutcome(EnumDeliveryStatus.ASSIGNING_COURIER),
+            },
+          ]
         )
 
-        // Event message explicitly names point B as the old point
-        const [recordedEvent] = mockDeliveryEventService.recordDropoffPointCorrectedEvent.mock.calls[0]
-        expect(recordedEvent.message).toContain('39.36300, 22.94300')
+        // Event message on the landed attempt explicitly names point B as the old point
+        const landedRecords: EventWithOutcome[] = mockDeliveryEventService.writeWithEvents.mock.calls[1][3]
+        expect(landedRecords[0]!.event.message).toContain('39.36300, 22.94300')
 
         expect(result.dropoffLocationId).toBe('loc-C')
       })
     })
 
     describe('size change then lost write (Row 167)', () => {
-      it('calls boxSizeChangeFor on each try and recordBoxSizeChanged once when updateIfMatches loses once and lands on try 2', async () => {
+      it('calls boxSizeChangeFor on each try and passes BOX_SIZE_CHANGED on the landed try 2 when try 1 loses', async () => {
         const initialDelivery = {
           ...testDelivery(EnumDeliveryStatus.ASSIGNING_COURIER, 150),
           matchedCourierId: null,
@@ -1840,7 +1879,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         // Write 1 loses (returns false)
         // Write 2 succeeds
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
         const input = {
           ...updateInput({ notes: 'Updated notes' }),
@@ -1853,11 +1892,15 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockDeliveryDomainService.boxSizeChangeFor).toHaveBeenCalledTimes(2)
         expect(mockDeliveryDomainService.boxSizeChangeFor).toHaveBeenCalledWith(initialDelivery, BoxSize.LARGE)
 
-        // recordBoxSizeChanged was called exactly once after the write landed
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).toHaveBeenCalledTimes(1)
-
-        // updateIfMatches was attempted twice
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(2)
+        // writeWithEvents was attempted twice, carrying BOX_SIZE_CHANGED on the landed try 2
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
+        const landedRecords: EventWithOutcome[] = mockDeliveryEventService.writeWithEvents.mock.calls[1][3]
+        expect(landedRecords).toEqual([
+          {
+            event: expect.objectContaining({ type: EnumDeliveryEventType.BOX_SIZE_CHANGED }),
+            outcome: unchangedStatusOutcome(EnumDeliveryStatus.ASSIGNING_COURIER),
+          },
+        ])
 
         // The edit succeeds
         expect(result).toBeDefined()
@@ -1879,23 +1922,23 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(invisibleDelivery)
 
         // First write attempt loses
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false)
 
         await expect(
           service.update('del-161', partnerId, updateInput({ notes: 'Will fail on retry' }))
         ).rejects.toThrow(new DeliveryNotFoundException('Delivery not found'))
 
-        // Second updateIfMatches was never called
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+        // Second writeWithEvents was never called
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-161',
           { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 150, dropoffLocationId: 'loc-shared', courierId: null },
-          expect.anything()
+          expect.anything(),
+          []
         )
 
         // No event recorded
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
-        expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
       })
 
       it('refuses with 404 period sentence when the second read after a lost write is an own old ended delivery past the history cutoff', async () => {
@@ -1911,7 +1954,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(initialDelivery)
           .mockResolvedValueOnce(oldEndedDelivery)
 
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false)
 
         await expect(
           service.update('del-161', partnerId, updateInput({ notes: 'Will fail on retry' }))
@@ -1919,9 +1962,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           new DeliveryNotFoundException('This order is older than 30 days. The co-op can look it up for you.')
         )
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
-        expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
       })
     })
   })
@@ -1994,7 +2036,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
       })
       mockLocationDomainService.create = jest.fn().mockResolvedValue({ id: 'loc-new-1' })
       mockLocationDomainService.deleteIfUnused = jest.fn().mockResolvedValue(true)
-      mockDeliveryDomainService.updateIfMatches = jest
+      mockDeliveryEventService.writeWithEvents = jest
         .fn()
         .mockImplementation((id: string, where: any, data: Record<string, unknown>) => {
           mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue({ id, ...data })
@@ -2002,7 +2044,6 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         })
       mockQuoteToDeliveryConversionService.isValidDeliveryLocationDrift = jest.fn().mockResolvedValue(true)
       mockDeliveryEventService.recordDropoffPointCorrectedEvent = jest.fn().mockResolvedValue(undefined)
-      mockDeliveryEventService.recordTipChangedEvent = jest.fn().mockResolvedValue(undefined)
     })
 
     describe('clause 1: point move losing conditional write and refused on next try leaves no new Location row', () => {
@@ -2014,7 +2055,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(testDelivery(EnumDeliveryStatus.ACCEPTED))
 
         // Write 1 loses race
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false)
 
         await expect(service.update('del-166', partnerId, newPointInput)).rejects.toThrow(
           new ConflictException(PARTNER_EDIT_SENTENCES.pointHeld)
@@ -2034,7 +2075,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(testDelivery(EnumDeliveryStatus.ASSIGNING_COURIER))
           .mockResolvedValueOnce(testDelivery(EnumDeliveryStatus.DROPPED_OFF))
 
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false)
 
         await expect(service.update('del-166', partnerId, newPointInput)).rejects.toThrow(
           new ConflictException(PARTNER_EDIT_SENTENCES.ended)
@@ -2061,20 +2102,21 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         // Write 1 loses race (tips mismatch)
         // Write 2 succeeds
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
         const result = await service.update('del-166', partnerId, newPointInput)
 
         // Location was created only once across both tries (reused on try 2)
         expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
         // Two write attempts
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(2)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
         // Second write used the created location id
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenNthCalledWith(
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
           2,
           'del-166',
           expect.anything(),
-          expect.objectContaining({ dropoffLocationId: 'loc-new-1' })
+          expect.objectContaining({ dropoffLocationId: 'loc-new-1' }),
+          expect.any(Array)
         )
         // Delete was never called because landed write used the row
         expect(mockLocationDomainService.deleteIfUnused).not.toHaveBeenCalled()
@@ -2091,7 +2133,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(delivery)
 
         // Three lost writes in a row
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValue(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValue(false)
 
         await expect(service.update('del-166', partnerId, newPointInput)).rejects.toThrow(
           new ConflictException(PARTNER_EDIT_SENTENCES.changed)
@@ -2099,7 +2141,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         // Created once on try 1 and reused on tries 2 and 3
         expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(3)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(3)
         // Deleted in finally
         expect(mockLocationDomainService.deleteIfUnused).toHaveBeenCalledTimes(1)
         expect(mockLocationDomainService.deleteIfUnused).toHaveBeenCalledWith('loc-new-1')
@@ -2109,7 +2151,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         const delivery = testDelivery(EnumDeliveryStatus.ASSIGNING_COURIER)
         mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce(delivery).mockResolvedValueOnce(delivery)
 
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false)
         // On try 1, drift check passes; on try 2, drift check fails unexpectedly
         mockQuoteToDeliveryConversionService.isValidDeliveryLocationDrift
           .mockResolvedValueOnce(true)
@@ -2124,12 +2166,12 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockLocationDomainService.deleteIfUnused).toHaveBeenCalledWith('loc-new-1')
       })
 
-      it('deletes the created Location row in finally when updateIfMatches throws an unexpected error on try 1', async () => {
+      it('deletes the created Location row in finally when writeWithEvents throws an unexpected error on try 1', async () => {
         const delivery = testDelivery(EnumDeliveryStatus.ASSIGNING_COURIER)
         mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce(delivery)
 
-        // updateIfMatches throws an unexpected database error
-        mockDeliveryDomainService.updateIfMatches.mockRejectedValueOnce(new Error('Database disk error'))
+        // writeWithEvents throws an unexpected database error
+        mockDeliveryEventService.writeWithEvents.mockRejectedValueOnce(new Error('Database disk error'))
 
         await expect(service.update('del-166', partnerId, newPointInput)).rejects.toThrow('Database disk error')
 
@@ -2144,7 +2186,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce(delivery).mockResolvedValueOnce(otherDelivery)
 
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false)
 
         await expect(service.update('del-166', partnerId, newPointInput)).rejects.toThrow(
           new DeliveryNotFoundException('Delivery not found')
@@ -2186,7 +2228,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         // Write 1 loses race
         // Write 2 succeeds
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
         const result = await service.update('del-166', partnerId, newPointInput)
 
@@ -2196,11 +2238,12 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockLocationDomainService.deleteIfUnused).toHaveBeenCalledTimes(1)
         expect(mockLocationDomainService.deleteIfUnused).toHaveBeenCalledWith('loc-copy-A')
         // Landed write used loc-copy-B
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenNthCalledWith(
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
           2,
           'del-166',
           expect.anything(),
-          expect.objectContaining({ dropoffLocationId: 'loc-copy-B' })
+          expect.objectContaining({ dropoffLocationId: 'loc-copy-B' }),
+          expect.any(Array)
         )
         // loc-copy-B was not deleted in finally because it was used
         expect(result.dropoffLocationId).toBe('loc-copy-B')
@@ -2251,7 +2294,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         // Write 1 loses
         // Write 2 succeeds
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
         const input = updateInput({
           dropoffLatitude: targetLat,
@@ -2266,12 +2309,13 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         // On try 2 pointMoved was false, so madePoint.used remained false, causing finally to delete loc-unused-try1
         expect(mockLocationDomainService.deleteIfUnused).toHaveBeenCalledTimes(1)
         expect(mockLocationDomainService.deleteIfUnused).toHaveBeenCalledWith('loc-unused-try1')
-        // Landed write kept loc-target
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenNthCalledWith(
+        // Landed write kept loc-target and carried no events
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
           2,
           'del-166',
           expect.anything(),
-          expect.objectContaining({ dropoffLocationId: 'loc-target' })
+          expect.objectContaining({ dropoffLocationId: 'loc-target' }),
+          []
         )
         expect(result.dropoffLocationId).toBe('loc-target')
       })
@@ -2305,7 +2349,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(deliveryB)
           .mockResolvedValueOnce({ ...deliveryB, dropoffLocationId: 'loc-copy-B' })
 
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
         const result = await service.update('del-166', partnerId, newPointInput)
 
@@ -2327,7 +2371,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(testDelivery(EnumDeliveryStatus.ASSIGNING_COURIER))
           .mockResolvedValueOnce(testDelivery(EnumDeliveryStatus.ACCEPTED))
 
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false)
         mockLocationDomainService.deleteIfUnused.mockRejectedValueOnce(new Error('Connection failure'))
 
         await expect(service.update('del-166', partnerId, newPointInput)).rejects.toThrow(
@@ -2368,7 +2412,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(deliveryB)
           .mockResolvedValueOnce({ ...deliveryB, dropoffLocationId: 'loc-copy-B' })
 
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
         const result = await service.update('del-166', partnerId, newPointInput)
 
@@ -2388,7 +2432,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(testDelivery(EnumDeliveryStatus.ASSIGNING_COURIER))
           .mockResolvedValueOnce(testDelivery(EnumDeliveryStatus.ACCEPTED))
 
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false)
         // deleteIfUnused answers false: loc-new-1 is in use
         mockLocationDomainService.deleteIfUnused.mockResolvedValueOnce(false)
 
@@ -2410,7 +2454,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(delivery)
           .mockResolvedValueOnce({ ...delivery, dropoffLocationId: 'loc-new-1' })
 
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(true)
 
         const result = await service.update('del-166', partnerId, newPointInput)
 
@@ -2419,11 +2463,12 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         // Never deleted
         expect(mockLocationDomainService.deleteIfUnused).not.toHaveBeenCalled()
         // Single write landed
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-166',
           expect.anything(),
-          expect.objectContaining({ dropoffLocationId: 'loc-new-1' })
+          expect.objectContaining({ dropoffLocationId: 'loc-new-1' }),
+          expect.any(Array)
         )
         expect(result.dropoffLocationId).toBe('loc-new-1')
       })
@@ -2455,7 +2500,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
     })
 
     describe('clause 1: an edit refused after a lost write leaves the size and its events as they were', () => {
-      it('refuses with BOX_SIZE_LOCKED when updateIfMatches loses and next try sees a rider offered/holding: records no event and attempts no write other than the conditional one', async () => {
+      it('refuses with BOX_SIZE_LOCKED when writeWithEvents loses and next try sees a rider offered/holding: records no event and attempts no write other than the conditional one', async () => {
         const initial = row167Delivery({ boxSize: BoxSize.SMALL })
         const offeredOnRetry = row167Delivery({
           boxSize: BoxSize.SMALL,
@@ -2465,22 +2510,21 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce(initial).mockResolvedValueOnce(offeredOnRetry)
 
         // Try 1 loses write race
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false)
 
         await expect(
           service.update('del-167', partnerId, { boxSize: BoxSize.LARGE, pickupNotes: 'Updated' } as any)
         ).rejects.toThrow(new ConflictException(BOX_SIZE_LOCKED_MESSAGE))
 
-        // No BOX_SIZE_CHANGED event recorded
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        // No extra event call outside writeWithEvents
         expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
 
         // No write other than the one conditional attempt was made
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
       })
 
-      it('refuses with ended sentence when updateIfMatches loses and next try sees order ended: records no event and attempts no other write with the size', async () => {
+      it('refuses with ended sentence when writeWithEvents loses and next try sees order ended: records no event and attempts no other write with the size', async () => {
         const initial = row167Delivery({ boxSize: BoxSize.SMALL })
         const endedOnRetry = row167Delivery({
           boxSize: BoxSize.SMALL,
@@ -2490,24 +2534,23 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce(initial).mockResolvedValueOnce(endedOnRetry)
 
         // Try 1 loses write race
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false)
 
         await expect(service.update('del-167', partnerId, { boxSize: BoxSize.LARGE } as any)).rejects.toThrow(
           new ConflictException(PARTNER_EDIT_SENTENCES.ended)
         )
 
-        // No BOX_SIZE_CHANGED event recorded
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        // No extra event call outside writeWithEvents
         expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
 
         // No other write
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
       })
     })
 
     describe('clause 2: an edit that lands changes the size once with one BOX_SIZE_CHANGED', () => {
-      it('includes size fields in same updateIfMatches data as edit, adds matchedCourierId null, courierId null and boxSize to where, and records event once after write landed', async () => {
+      it('includes size fields in same writeWithEvents data as edit, adds matchedCourierId null, courierId null and boxSize to where, and passes BOX_SIZE_CHANGED record', async () => {
         const initial = row167Delivery({
           boxSize: BoxSize.SMALL,
           boxUnits: 30,
@@ -2523,16 +2566,16 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved)
 
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(true)
 
         const result = await service.update('del-167', partnerId, {
           boxSize: BoxSize.LARGE,
           pickupNotes: 'New notes',
         } as any)
 
-        // updateIfMatches where adds matchedCourierId null, courierId null and old boxSize
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledWith(
+        // writeWithEvents where adds matchedCourierId null, courierId null and old boxSize
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-167',
           expect.objectContaining({
             status: EnumDeliveryStatus.ASSIGNING_COURIER,
@@ -2547,12 +2590,27 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
             boxUnits: 100,
             boxSizeAssumed: false,
             pickupNotes: 'New notes',
-          })
+          }),
+          [
+            {
+              event: expect.objectContaining({
+                deliveryId: 'del-167',
+                type: EnumDeliveryEventType.BOX_SIZE_CHANGED,
+                messageParams: {
+                  fromSize: BoxSize.SMALL,
+                  fromUnits: 30,
+                  toSize: BoxSize.LARGE,
+                  toUnits: 100,
+                },
+              }),
+              outcome: unchangedStatusOutcome(EnumDeliveryStatus.ASSIGNING_COURIER),
+            },
+          ]
         )
 
-        // recordBoxSizeChanged runs once, after the write landed, with old delivery and change
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).toHaveBeenCalledWith(
+        // boxSizeChangedEvent builds the record from old delivery and change
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).toHaveBeenCalledWith(
           initial,
           expect.objectContaining({
             where: { matchedCourierId: null, courierId: null, boxSize: BoxSize.SMALL },
@@ -2564,7 +2622,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(result.pickupNotes).toBe('New notes')
       })
 
-      it('records BOX_SIZE_CHANGED once after write lands on retry when try 1 loses race', async () => {
+      it('passes BOX_SIZE_CHANGED on retry when try 1 loses race and try 2 lands', async () => {
         const initial = row167Delivery({ boxSize: BoxSize.SMALL, boxUnits: 30 })
         const saved = { ...initial, boxSize: BoxSize.LARGE, boxUnits: 100, boxSizeAssumed: false }
 
@@ -2573,12 +2631,14 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(initial)
           .mockResolvedValueOnce(saved)
 
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
         const result = await service.update('del-167', partnerId, { boxSize: BoxSize.LARGE } as any)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(2)
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
+        const landedRecords: EventWithOutcome[] = mockDeliveryEventService.writeWithEvents.mock.calls[1][3]
+        expect(landedRecords).toHaveLength(1)
+        expect(landedRecords[0]!.event.type).toBe(EnumDeliveryEventType.BOX_SIZE_CHANGED)
         expect(result.boxSize).toBe(BoxSize.LARGE)
       })
 
@@ -2595,17 +2655,17 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(saved)
 
         // Try 1 loses write race; Try 2 lands
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
         const result = await service.update('del-167', partnerId, {
           boxSize: BoxSize.LARGE,
           pickupNotes: 'Updated notes',
         } as any)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(2)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
 
         // Try 1 had the size change fields in where and data
-        const [, try1Where, try1Data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        const [, try1Where, try1Data] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(try1Where.boxSize).toBe(BoxSize.SMALL)
         expect(try1Where.matchedCourierId).toBeNull()
         expect(try1Where.courierId).toBeNull()
@@ -2613,8 +2673,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(try1Data.boxUnits).toBe(100)
         expect(try1Data.boxSizeAssumed).toBe(false)
 
-        // Try 2 landed with NO size fields in where or data (courierId remains the rider as read)
-        const [, try2Where, try2Data] = mockDeliveryDomainService.updateIfMatches.mock.calls[1]
+        // Try 2 landed with NO size fields in where or data, and NO BOX_SIZE_CHANGED record
+        const [, try2Where, try2Data, try2Records] = mockDeliveryEventService.writeWithEvents.mock.calls[1]
         expect(try2Where.boxSize).toBeUndefined()
         expect(try2Where.matchedCourierId).toBeUndefined()
         expect(try2Where.courierId).toBeNull()
@@ -2622,13 +2682,11 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(try2Data.boxUnits).toBeUndefined()
         expect(try2Data.boxSizeAssumed).toBeUndefined()
         expect(try2Data.pickupNotes).toBe('Updated notes')
+        expect(try2Records).toEqual([])
 
         // boxSizeChangeFor was called only on try 1 (try 2 already had asked size)
         expect(mockDeliveryDomainService.boxSizeChangeFor).toHaveBeenCalledTimes(1)
         expect(mockDeliveryDomainService.boxSizeChangeFor).toHaveBeenCalledWith(try1Delivery, BoxSize.LARGE)
-
-        // No BOX_SIZE_CHANGED event recorded because size did not change on the landed try
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
 
         expect(result.boxSize).toBe(BoxSize.LARGE)
         expect(result.pickupNotes).toBe('Updated notes')
@@ -2647,33 +2705,35 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(saved)
 
         // Try 1 loses race; Try 2 lands
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
         const result = await service.update('del-167', partnerId, {
           boxSize: BoxSize.LARGE,
         } as any)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(2)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
 
-        // Try 2 write where and data used the second read's values
-        const [, try2Where, try2Data] = mockDeliveryDomainService.updateIfMatches.mock.calls[1]
+        // Try 2 write where, data, and record used the second read's values (MEDIUM, 50 units), NOT the first (SMALL, 30 units)
+        const [, try2Where, try2Data, try2Records] = mockDeliveryEventService.writeWithEvents.mock.calls[1]
         expect(try2Where.boxSize).toBe(BoxSize.MEDIUM)
         expect(try2Where.matchedCourierId).toBeNull()
         expect(try2Where.courierId).toBeNull()
         expect(try2Data.boxSize).toBe(BoxSize.LARGE)
         expect(try2Data.boxUnits).toBe(100)
-
-        // Event recorded exactly once
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).toHaveBeenCalledTimes(1)
-        // Pinned: the event receives the second read's delivery (MEDIUM, 50 units), NOT the first (SMALL, 30 units)
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).toHaveBeenCalledWith(
-          try2Delivery,
-          expect.objectContaining({
-            where: { matchedCourierId: null, courierId: null, boxSize: BoxSize.MEDIUM },
-            data: { boxSize: BoxSize.LARGE, boxUnits: 100, boxSizeAssumed: false },
-          })
-        )
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalledWith(try1Delivery, expect.anything())
+        expect(try2Records).toEqual([
+          {
+            event: expect.objectContaining({
+              type: EnumDeliveryEventType.BOX_SIZE_CHANGED,
+              messageParams: {
+                fromSize: BoxSize.MEDIUM,
+                fromUnits: 50,
+                toSize: BoxSize.LARGE,
+                toUnits: 100,
+              },
+            }),
+            outcome: unchangedStatusOutcome(try2Delivery.status),
+          },
+        ])
 
         expect(result.boxSize).toBe(BoxSize.LARGE)
       })
@@ -2695,9 +2755,9 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         // Answered before anything is made: no Location created, no write
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
       })
 
       it('refuses with BOX_SIZE_LOCKED for a size change alone when rider is offered (matchedCourierId set), writing nothing', async () => {
@@ -2711,9 +2771,9 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         ).rejects.toThrow(new ConflictException(BOX_SIZE_LOCKED_MESSAGE))
 
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
       })
 
       it('refuses with BOX_SIZE_LOCKED for a size change alone when rider holds order (courierId set), answered before anything is made (no Location created, no write)', async () => {
@@ -2733,9 +2793,9 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         ).rejects.toThrow(new ConflictException(BOX_SIZE_LOCKED_MESSAGE))
 
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
       })
 
       it('the same size adds nothing to where or data and calls no boxSizeChangeFor', async () => {
@@ -2743,7 +2803,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         mockDeliveryDomainService.getByIdOrThrow
           .mockResolvedValueOnce(initial)
           .mockResolvedValueOnce({ ...initial, pickupNotes: 'Same size' })
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(true)
 
         await service.update('del-167', partnerId, {
           boxSize: BoxSize.MEDIUM,
@@ -2751,15 +2811,16 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         } as any)
 
         expect(mockDeliveryDomainService.boxSizeChangeFor).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
 
-        const [, where, data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(where.matchedCourierId).toBeUndefined()
         expect(where.courierId).toBeNull()
         expect(where.boxSize).toBeUndefined()
         expect(data.boxSize).toBeUndefined()
         expect(data.boxUnits).toBeUndefined()
         expect(data.boxSizeAssumed).toBeUndefined()
+        expect(records).toEqual([])
       })
 
       it('no boxSize (undefined) adds nothing to where or data and calls no boxSizeChangeFor', async () => {
@@ -2767,19 +2828,20 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         mockDeliveryDomainService.getByIdOrThrow
           .mockResolvedValueOnce(initial)
           .mockResolvedValueOnce({ ...initial, pickupNotes: 'No size' })
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(true)
 
         await service.update('del-167', partnerId, { pickupNotes: 'No size' } as any)
 
         expect(mockDeliveryDomainService.boxSizeChangeFor).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
 
-        const [, where, data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(where.matchedCourierId).toBeUndefined()
         expect(where.courierId).toBeNull()
         expect(where.boxSize).toBeUndefined()
         expect(data.boxSize).toBeUndefined()
         expect(data.boxUnits).toBeUndefined()
+        expect(records).toEqual([])
       })
 
       it('JSON null boxSize adds nothing to where or data and calls no boxSizeChangeFor', async () => {
@@ -2787,57 +2849,59 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         mockDeliveryDomainService.getByIdOrThrow
           .mockResolvedValueOnce(initial)
           .mockResolvedValueOnce({ ...initial, pickupNotes: 'Null size' })
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(true)
 
         await service.update('del-167', partnerId, { boxSize: null, pickupNotes: 'Null size' } as any)
 
         expect(mockDeliveryDomainService.boxSizeChangeFor).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
 
-        const [, where, data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(where.matchedCourierId).toBeUndefined()
         expect(where.courierId).toBeNull()
         expect(where.boxSize).toBeUndefined()
         expect(data.boxSize).toBeUndefined()
         expect(data.boxUnits).toBeUndefined()
+        expect(records).toEqual([])
       })
     })
 
     describe('clause 4: size is written only when edit is known to land', () => {
-      it('fails if size or event is written before updateIfMatches lands: calls recordBoxSizeChanged strictly after landed write', async () => {
+      it('sends size and BOX_SIZE_CHANGED together in one writeWithEvents call before notifyJobEdited', async () => {
         const initial = row167Delivery({ boxSize: BoxSize.SMALL, boxUnits: 30 })
         const saved = { ...initial, boxSize: BoxSize.LARGE, boxUnits: 100, boxSizeAssumed: false }
 
         mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce(initial).mockResolvedValueOnce(saved)
 
         const callSequence: string[] = []
-        mockDeliveryDomainService.updateIfMatches.mockImplementation(async () => {
-          callSequence.push('updateIfMatches')
-          // Verify event has not been recorded before write completes
-          expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        mockDeliveryEventService.writeWithEvents.mockImplementation(async () => {
+          callSequence.push('writeWithEvents')
+          expect(mockDeliveryEventService.notifyJobEdited).not.toHaveBeenCalled()
           return true
         })
-        mockDeliveryDomainService.recordBoxSizeChanged.mockImplementation(async () => {
-          callSequence.push('recordBoxSizeChanged')
+        mockDeliveryEventService.notifyJobEdited.mockImplementation(async () => {
+          callSequence.push('notifyJobEdited')
         })
 
         await service.update('del-167', partnerId, { boxSize: BoxSize.LARGE } as any)
 
-        // updateIfMatches ran first, recordBoxSizeChanged ran strictly after
-        expect(callSequence).toEqual(['updateIfMatches', 'recordBoxSizeChanged'])
+        // writeWithEvents ran first, notifyJobEdited strictly after, no separate recordBoxEvent call
+        expect(callSequence).toEqual(['writeWithEvents', 'notifyJobEdited'])
+        expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
       })
 
-      it('does not write size or record event when updateIfMatches throws an error', async () => {
+      it('does not notify or write separately when writeWithEvents throws an error', async () => {
         const initial = row167Delivery({ boxSize: BoxSize.SMALL, boxUnits: 30 })
         mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce(initial)
 
-        mockDeliveryDomainService.updateIfMatches.mockRejectedValueOnce(new Error('DB failure'))
+        mockDeliveryEventService.writeWithEvents.mockRejectedValueOnce(new Error('DB failure'))
 
         await expect(service.update('del-167', partnerId, { boxSize: BoxSize.LARGE } as any)).rejects.toThrow(
           'DB failure'
         )
 
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.notifyJobEdited).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
       })
     })
@@ -2905,7 +2969,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         dropoffLocationId: 'loc-shared',
       })
       mockLocationDomainService.getById = jest.fn().mockResolvedValue(sharedDropoffLocation)
-      mockDeliveryDomainService.updateIfMatches = jest.fn().mockResolvedValue(true)
+      mockDeliveryEventService.writeWithEvents = jest.fn().mockResolvedValue(true)
       mockDeliveryEventService.notifyJobEdited = jest.fn().mockResolvedValue(undefined)
     })
 
@@ -3003,11 +3067,11 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         await service.update('del-164', partnerId, updateInput({ pickupNotes: 'New' }) as any)
 
-        // Only notifyJobEdited is called; no ready/tip/box/dropoff events are recorded
+        // Only notifyJobEdited is called; writeWithEvents receives an empty records list (no event rows)
+        expect(mockDeliveryEventService.writeWithEvents.mock.calls[0][3]).toEqual([])
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
-        expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.recordBoxEvent).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
       })
     })
 
@@ -3023,20 +3087,20 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           .mockResolvedValueOnce(saved)
 
         // First attempt loses race (returns false), second attempt lands (returns true)
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
         await service.update('del-164', partnerId, updateInput({ pickupNotes: 'New' }) as any)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(2)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
         expect(mockDeliveryEventService.notifyJobEdited).toHaveBeenCalledTimes(1)
         expect(mockDeliveryEventService.notifyJobEdited).toHaveBeenCalledWith(retryDelivery, ['NOTES'])
       })
 
-      it('never calls notifyJobEdited when all updateIfMatches attempts fail', async () => {
+      it('never calls notifyJobEdited when all writeWithEvents attempts fail', async () => {
         const initial = row164Delivery({ pickupNotes: 'Old' })
 
         mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue(initial)
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValue(false)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValue(false)
 
         await expect(service.update('del-164', partnerId, updateInput({ pickupNotes: 'New' }) as any)).rejects.toThrow(
           new ConflictException(PARTNER_EDIT_SENTENCES.changed)
@@ -3047,17 +3111,17 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
     })
 
     describe('clause 5: Minor 1 - courierId matched as read, and reassignment sends notice only to new rider on landed try', () => {
-      it('includes courierId matching the courier as read in updateIfMatches where (null when no rider)', async () => {
+      it('includes courierId matching the courier as read in writeWithEvents where (null when no rider)', async () => {
         // Case A: held delivery has courierId 'courier-1'
         const held = row164Delivery({ courierId: 'courier-1', pickupNotes: 'Old' })
         mockDeliveryDomainService.getByIdOrThrow
           .mockResolvedValueOnce(held)
           .mockResolvedValueOnce({ ...held, pickupNotes: 'New' })
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(true)
 
         await service.update('del-164', partnerId, updateInput({ pickupNotes: 'New' }) as any)
 
-        const [, whereHeld] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        const [, whereHeld] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(whereHeld.courierId).toBe('courier-1')
 
         // Case B: unheld delivery has courierId null
@@ -3065,15 +3129,15 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         mockDeliveryDomainService.getByIdOrThrow
           .mockResolvedValueOnce(unheld)
           .mockResolvedValueOnce({ ...unheld, pickupNotes: 'New' })
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(true)
 
         await service.update('del-164', partnerId, updateInput({ pickupNotes: 'New' }) as any)
 
-        const [, whereUnheld] = mockDeliveryDomainService.updateIfMatches.mock.calls[1]
+        const [, whereUnheld] = mockDeliveryEventService.writeWithEvents.mock.calls[1]
         expect(whereUnheld.courierId).toBeNull()
       })
 
-      it('reassignment between read and write (updateIfMatches false, fresh read has another courierId) sends JOB_EDITED once to new courier, never old one', async () => {
+      it('reassignment between read and write (writeWithEvents false, fresh read has another courierId) sends JOB_EDITED once to new courier, never old one', async () => {
         const initial = row164Delivery({ courierId: 'courier-old', pickupNotes: 'Old' })
         const reassigned = row164Delivery({ courierId: 'courier-new', pickupNotes: 'Old' })
         const saved = { ...reassigned, pickupNotes: 'New' }
@@ -3088,18 +3152,18 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         // Try 1 loses (courier changed in DB, where.courierId: 'courier-old' doesn't match)
         // Try 2 lands (where.courierId: 'courier-new')
-        mockDeliveryDomainService.updateIfMatches.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        mockDeliveryEventService.writeWithEvents.mockResolvedValueOnce(false).mockResolvedValueOnce(true)
 
         await service.update('del-164', partnerId, updateInput({ pickupNotes: 'New' }) as any)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(2)
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
 
         // Try 1 matched courier-old
-        const [, where1] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        const [, where1] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(where1.courierId).toBe('courier-old')
 
         // Try 2 matched courier-new
-        const [, where2] = mockDeliveryDomainService.updateIfMatches.mock.calls[1]
+        const [, where2] = mockDeliveryEventService.writeWithEvents.mock.calls[1]
         expect(where2.courierId).toBe('courier-new')
 
         // Exactly one notification sent: to the new courier, NEVER to the old one
@@ -3207,7 +3271,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         dropoffLocationId: 'loc-shared',
       })
       mockLocationDomainService.getById = jest.fn().mockResolvedValue(sharedDropoffLocation)
-      mockDeliveryDomainService.updateIfMatches = jest.fn().mockResolvedValue(true)
+      mockDeliveryEventService.writeWithEvents = jest.fn().mockResolvedValue(true)
       mockDeliveryEventService.notifyJobEdited = jest.fn().mockResolvedValue(undefined)
     })
 
@@ -3220,8 +3284,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         await service.update('del-168', partnerId, updateInput({ [field]: null }) as any)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, , data] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(data[field]).toBeNull()
       })
 
@@ -3246,8 +3310,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           }) as any
         )
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, , data] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(data.pickupReadyAt).toBeNull()
         expect(data.pickupDeadlineAt).toBeNull()
         expect(data.dropoffReadyAt).toBeNull()
@@ -3267,8 +3331,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
           await service.update('del-168', partnerId, input as any)
 
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-          const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+          const [, , data] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
           expect(data[field]).toBeUndefined()
         }
       )
@@ -3284,8 +3348,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         await service.update('del-168', partnerId, input as any)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, , data] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(data.pickupReadyAt).toBeUndefined()
         expect(data.pickupDeadlineAt).toBeUndefined()
         expect(data.dropoffReadyAt).toBeUndefined()
@@ -3440,8 +3504,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         dropoffLocationId: 'loc-shared',
       })
       mockLocationDomainService.getById = jest.fn().mockResolvedValue(sharedDropoffLocation)
-      mockDeliveryDomainService.updateIfMatches = jest.fn().mockResolvedValue(true)
-      mockDeliveryEventService.recordTipChangedEvent = jest.fn().mockResolvedValue(undefined)
+      mockDeliveryEventService.writeWithEvents = jest.fn().mockResolvedValue(true)
       mockDeliveryEventService.notifyJobEdited = jest.fn().mockResolvedValue(undefined)
     })
 
@@ -3457,11 +3520,11 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
           await service.update('del-169', partnerId, input)
 
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-          const [, where, data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+          const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
           expect(where.tips).toBe(300)
           expect(data.tips).toBe(300)
-          expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
+          expect(records).toEqual([])
         }
       )
     })
@@ -3478,11 +3541,11 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
           await service.update('del-169', partnerId, input)
 
-          expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-          const [, where, data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+          expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+          const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
           expect(where.tips).toBe(300)
           expect(data.tips).toBe(300)
-          expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
+          expect(records).toEqual([])
         }
       )
     })
@@ -3503,11 +3566,11 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         await service.update('del-169', partnerId, input)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, where, data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(where.tips).toBe(300)
         expect(data.tips).toBe(300)
-        expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
+        expect(records).toEqual([])
       })
 
       it('delivery read as ASSIGNING_COURIER with courierId set: dropoff point move is refused with 409 and nothing written', async () => {
@@ -3529,7 +3592,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
       })
     })
@@ -3602,11 +3665,12 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
         expect(mockQuoteToDeliveryConversionService.isValidDeliveryLocationDrift).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, , data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(data.dropoffLocationId).toBe('loc-dropoff')
         expect(data.dropoffCorrectedLatitude).toBeUndefined()
         expect(data.dropoffCorrectedLongitude).toBeUndefined()
+        expect(records).toEqual([])
       })
 
       it('an edit that leaves both coordinates out on a held order (status ACCEPTED, courierId set) is NOT refused with pointHeld 409', async () => {
@@ -3621,10 +3685,11 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
         expect(mockQuoteToDeliveryConversionService.isValidDeliveryLocationDrift).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, , data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(data.dropoffLocationId).toBe('loc-dropoff')
         expect(data.pickupNotes).toBe('Updated pickup notes while held')
+        expect(records).toEqual([])
       })
 
       it('an edit that leaves both coordinates out does not clear existing dropoffCorrectedLatitude / dropoffCorrectedLongitude', async () => {
@@ -3637,8 +3702,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         await service.update('del-178', partnerId, { pickupNotes: 'Updated notes' } as any)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, , data] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(data.dropoffCorrectedLatitude).toBeUndefined()
         expect(data.dropoffCorrectedLongitude).toBeUndefined()
       })
@@ -3652,7 +3717,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         ).rejects.toThrow(new BadRequestException('Send dropoffLatitude and dropoffLongitude together, or leave both out.'))
 
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
       })
 
       it('refuses an edit with dropoffLongitude alone with 400 BadRequestException and writes nothing', async () => {
@@ -3664,7 +3729,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         ).rejects.toThrow(new BadRequestException('Send dropoffLatitude and dropoffLongitude together, or leave both out.'))
 
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
       })
 
       it('refuses an edit with dropoffLatitude: null and dropoffLongitude: 22.948 with 400 BadRequestException and writes nothing', async () => {
@@ -3676,7 +3741,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         ).rejects.toThrow(new BadRequestException('Send dropoffLatitude and dropoffLongitude together, or leave both out.'))
 
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
       })
 
@@ -3689,7 +3754,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         ).rejects.toThrow(new BadRequestException('Send dropoffLatitude and dropoffLongitude together, or leave both out.'))
 
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
       })
 
@@ -3705,12 +3770,17 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
         expect(mockQuoteToDeliveryConversionService.isValidDeliveryLocationDrift).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).toHaveBeenCalledTimes(1)
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, , data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(data.dropoffLocationId).toBe('loc-new-point')
         expect(data.dropoffCorrectedLatitude).toBeNull()
         expect(data.dropoffCorrectedLongitude).toBeNull()
+        expect(records).toEqual([
+          {
+            event: expect.objectContaining({ type: EnumDeliveryEventType.DROPOFF_POINT_CORRECTED }),
+            outcome: unchangedStatusOutcome(initial.status),
+          },
+        ])
       })
 
       it('sending both coordinates with the same values as stored does NOT move point (no new Location, no event)', async () => {
@@ -3726,9 +3796,10 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
         expect(mockQuoteToDeliveryConversionService.isValidDeliveryLocationDrift).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, , data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(data.dropoffLocationId).toBe('loc-dropoff')
+        expect(records).toEqual([])
       })
     })
 
@@ -3743,8 +3814,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         await service.update('del-178', partnerId, { pickupNotes: 'Kitchen door' } as any)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, , data] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(data.orderReference).toBeUndefined()
         expect(data.pickupNotes).toBe('Kitchen door')
       })
@@ -3761,7 +3832,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           service.update('del-178', partnerId, { orderReference: 'LEG-REF-DIFF' } as any)
         ).rejects.toThrow(new ConflictException(LEG_LABELS_LOCKED_SENTENCE))
 
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents).not.toHaveBeenCalled()
       })
 
       it('on a leg (legCount set), an edit that sends the same orderReference passes and writes it', async () => {
@@ -3774,23 +3845,23 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         await service.update('del-178', partnerId, { orderReference: 'LEG-REF-100', pickupNotes: 'Updated' } as any)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, , data] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(data.orderReference).toBe('LEG-REF-100')
         expect(data.pickupNotes).toBe('Updated')
       })
     })
 
     describe('Clause 4: left out fields keep stored values', () => {
-      it('data passed to updateIfMatches has undefined for left out fields among pickupNotes, dropoffNotes, orderReference, pickupVerification, dropoffVerification', async () => {
+      it('data passed to writeWithEvents has undefined for left out fields among pickupNotes, dropoffNotes, orderReference, pickupVerification, dropoffVerification', async () => {
         const initial = row178Delivery()
         mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce(initial).mockResolvedValueOnce(initial)
 
         // Empty input: no fields sent
         await service.update('del-178', partnerId, {} as any)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, , data] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(data.pickupNotes).toBeUndefined()
         expect(data.dropoffNotes).toBeUndefined()
         expect(data.orderReference).toBeUndefined()
@@ -3798,7 +3869,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(data.dropoffVerification).toBeUndefined()
       })
 
-      it('sent fields are passed through to updateIfMatches data', async () => {
+      it('sent fields are passed through to writeWithEvents data', async () => {
         const initial = row178Delivery()
         mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce(initial).mockResolvedValueOnce(initial)
 
@@ -3811,8 +3882,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           dropoffVerification: sentVerification,
         } as any)
 
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [, , data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [, , data] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(data.pickupNotes).toBe('New pickup note')
         expect(data.dropoffNotes).toBe('New dropoff note')
         expect(data.orderReference).toBe('NEW-REF-77')
@@ -3826,8 +3897,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         await service.update('del-178', partnerId, { pickupNotes: 'Only note edit' } as any)
 
-        expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.writeWithEvents.mock.calls[0][3]).toEqual([])
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
       })
 
@@ -3883,9 +3954,9 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
 
         await service.update('del-x', partnerId, portalEditInput as any)
 
-        // Verify updateIfMatches call
-        expect(mockDeliveryDomainService.updateIfMatches).toHaveBeenCalledTimes(1)
-        const [targetId, where, data] = mockDeliveryDomainService.updateIfMatches.mock.calls[0]
+        // Verify writeWithEvents call
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        const [targetId, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
         expect(targetId).toBe('del-x')
         expect(where.status).toBe(storedX.status)
         expect(where.tips).toBe(450)
@@ -3901,13 +3972,13 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(data.dropoffCorrectedLatitude).toBeUndefined()
         expect(data.dropoffCorrectedLongitude).toBeUndefined()
         expect(data.tips).toBe(450)
+        expect(records).toEqual([])
 
         // No side effects triggered for untouched fields
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
         expect(mockQuoteToDeliveryConversionService.isValidDeliveryLocationDrift).not.toHaveBeenCalled()
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
-        expect(mockDeliveryEventService.recordTipChangedEvent).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.recordBoxSizeChanged).not.toHaveBeenCalled()
+        expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
       })
     })
   })

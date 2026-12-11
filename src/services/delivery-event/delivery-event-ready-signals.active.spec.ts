@@ -1,6 +1,6 @@
 import { ConfigService } from '@nestjs/config'
 import { EnumDeliveryEventSource, EnumDeliveryEventType, EnumDeliveryStatus, EnumEventActor } from '@prisma/types'
-import { DeliveryEventService } from './delivery-event.service'
+import { DeliveryEventService, unchangedStatusOutcome } from './delivery-event.service'
 import { WebsocketDispatcher } from '../websocket/models/WebsocketDispatcher'
 import { OfferPushService } from '../pushNotification/offer-push.service'
 import { TaskBusScheduler } from '../taskBus/models/TaskBusScheduler'
@@ -9,9 +9,9 @@ import { PartnerWebhookService } from '../partner-webhooks/partner-webhooks.serv
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 
-// Spec 0023: the restaurant's delay and food ready are recorded outside the state machine
-// (recordReadyEvent), and the rider holding the job is told over the live connection and by push
-// (notifyReadyUpdated, AC-6).
+// Spec 0023 & row 210: the restaurant's delay and food ready are recorded outside the state machine
+// in one transaction with their conditional write (writeWithEvent + unchangedStatusOutcome), and the
+// rider holding the job is told over the live connection and by push (notifyReadyUpdated, AC-6).
 describe('DeliveryEventService ready signals (spec 0023)', () => {
   let service: DeliveryEventService
   let websocketDispatcher: any
@@ -55,10 +55,12 @@ describe('DeliveryEventService ready signals (spec 0023)', () => {
     }
     deliveryRepository = {
       update: jest.fn(),
-      updateIfMatches: jest.fn(),
+      updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: (tx: unknown) => Promise<unknown>) => work({ txName: 'ready-tx' })),
     }
     deliveryEventRepository = {
       create: jest.fn().mockResolvedValue({ id: 'evt-1' }),
+      existsById: jest.fn().mockResolvedValue(false),
     }
 
     service = new DeliveryEventService(
@@ -84,43 +86,57 @@ describe('DeliveryEventService ready signals (spec 0023)', () => {
     )
   })
 
-  describe('recordReadyEvent', () => {
+  describe('writeWithEvent with unchangedStatusOutcome (ready signals)', () => {
     test.each([
       [EnumDeliveryEventType.READY_DELAYED, '+10 min, ready at 14:18'],
       [EnumDeliveryEventType.FOOD_READY, 'Food ready at 14:10'],
-    ])('saves a %s row with the status unchanged, actor PARTNER, source PARTNER_APP and no courierId', async (type, message) => {
-      await service.recordReadyEvent(
-        {
-          deliveryId: 'del-1',
-          type: type as any,
-          actor: EnumEventActor.PARTNER,
-          source: EnumDeliveryEventSource.PARTNER_APP,
-          message,
-        },
-        EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION
-      )
+    ])(
+      'saves a %s row inside the transaction with the status unchanged, actor PARTNER, source PARTNER_APP and no courierId',
+      async (type, message) => {
+        const tx = { txName: 'ready-tx' }
+        deliveryRepository.inTransaction.mockImplementationOnce(async (work: (t: unknown) => Promise<unknown>) =>
+          work(tx)
+        )
 
-      expect(deliveryEventRepository.create).toHaveBeenCalledTimes(1)
-      const row = deliveryEventRepository.create.mock.calls[0][0]
-      expect(row).toEqual(
-        expect.objectContaining({
-          deliveryId: 'del-1',
-          type,
-          actor: EnumEventActor.PARTNER,
-          eventSource: EnumDeliveryEventSource.PARTNER_APP,
-          message,
-          oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
-          newStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
-          transitionSuccessful: true,
-        })
-      )
-      expect(row).not.toHaveProperty('courierId')
-      // occurredAt is left to the column default (the server's now).
-      expect(row).not.toHaveProperty('occurredAt')
-      // No status write: the event only records.
-      expect(deliveryRepository.update).not.toHaveBeenCalled()
-      expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
-    })
+        const written = await service.writeWithEvent(
+          'del-1',
+          { foodReadyAt: null },
+          { foodReadyAt },
+          {
+            deliveryId: 'del-1',
+            type: type as any,
+            actor: EnumEventActor.PARTNER,
+            source: EnumDeliveryEventSource.PARTNER_APP,
+            message,
+          },
+          unchangedStatusOutcome(EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION)
+        )
+
+        expect(written).toBe(true)
+        expect(deliveryRepository.inTransaction).toHaveBeenCalledTimes(1)
+        expect(deliveryRepository.updateIfMatches).toHaveBeenCalledWith('del-1', { foodReadyAt: null }, { foodReadyAt }, tx)
+        expect(deliveryEventRepository.create).toHaveBeenCalledTimes(1)
+        const [row, createTx] = deliveryEventRepository.create.mock.calls[0]
+        expect(createTx).toBe(tx)
+        expect(row).toEqual(
+          expect.objectContaining({
+            deliveryId: 'del-1',
+            type,
+            actor: EnumEventActor.PARTNER,
+            eventSource: EnumDeliveryEventSource.PARTNER_APP,
+            message,
+            oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
+            newStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
+            transitionSuccessful: true,
+          })
+        )
+        expect(row).not.toHaveProperty('courierId')
+        // occurredAt is left to the column default (the server's now).
+        expect(row).not.toHaveProperty('occurredAt')
+        // Plain unconditional update is never used.
+        expect(deliveryRepository.update).not.toHaveBeenCalled()
+      }
+    )
   })
 
   describe('notifyReadyUpdated (AC-6)', () => {

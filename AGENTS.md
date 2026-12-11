@@ -302,8 +302,9 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   (row 160); any new code that writes `tips` must record it the same way.
   Its write is conditional (`updateIfMatches`, row 161) on `status`, `tips`, `dropoffLocationId` and `courierId` as read (row 164); a
   lost write reads and decides again, up to three tries, then answers `PARTNER_EDIT_CHANGED`. A field the edit starts deciding from
-  joins that `where`, never as `undefined` (Prisma drops the condition). A new size joins the same write (`boxSizeChangeFor`, then
-  `recordBoxSizeChanged` after it lands; row 167), and every event is written only after the write lands. A landed edit that changes a
+  joins that `where`, never as `undefined` (Prisma drops the condition). A new size joins the same write (`boxSizeChangeFor`; row 167),
+  and the edit's records (`BOX_SIZE_CONFIRMED`, `TIP_CHANGED`, `BOX_SIZE_CHANGED`, `DROPOFF_POINT_CORRECTED`) commit with it in one
+  transaction through `writeWithEvents` (row 210): a failed record leaves the order as it was. A landed edit that changes a
   held order's notes or times sends `JOB_EDITED` to that rider (`riderVisibleEdits`, `notifyJobEdited`; row 164), kinds only, never the
   notes. Its four times: left out keeps the stored one, `null` clears it (row 168).
   Its tip, and the create route's (row 171): a JSON number in whole cents, from 0 to `TIP_CENTS_CEILING` (the column's
