@@ -88,7 +88,9 @@ function codedDetail(code: string | null, params: SentenceParams): Pick<Attentio
 export type DispatchBoardCards = {
   active: { total: number; toPickup: number; toDropoff: number }
   waiting: { total: number; oldestWaitingMinutes: number | null }
-  couriers: { total: number; busy: number; free: number; lastCall: number }
+  // Row 221: `free` counts only riders matching could reach; `noPosition` the free ones it cannot (no position,
+  // or one older than the co-op's limit), so the board says why waiting orders find nobody.
+  couriers: { total: number; busy: number; free: number; lastCall: number; noPosition: number }
   deliveredToday: { total: number; medianMinutes: number | null }
 }
 
@@ -163,6 +165,8 @@ export function buildCards(
   )
   const online = couriers.filter((c) => c.status === EnumCourierStatus.ONLINE)
   const busy = online.filter((c) => c.busy).length
+  const idle = online.filter((c) => !c.busy)
+  const free = idle.filter((c) => c.reachable).length
   const lastCall = couriers.filter((c) => c.status === EnumCourierStatus.LAST_CALL).length
   const doorToDoor = delivered.map((d) => (d.occurredAt.getTime() - d.createdAt.getTime()) / MINUTE_MS)
 
@@ -172,7 +176,7 @@ export function buildCards(
       total: waiting.length,
       oldestWaitingMinutes: oldest === null ? null : Math.floor((now.getTime() - oldest.getTime()) / MINUTE_MS),
     },
-    couriers: { total: online.length + lastCall, busy, free: online.length - busy, lastCall },
+    couriers: { total: online.length + lastCall, busy, free, lastCall, noPosition: idle.length - free },
     deliveredToday: {
       total: delivered.length,
       medianMinutes: doorToDoor.length === 0 ? null : Math.round(median(doorToDoor)),

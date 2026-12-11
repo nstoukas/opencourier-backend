@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { positionMaxAgeOrOff } from 'src/domains/config/position-max-age'
 import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
 import { DeliveryIssueRepository } from 'src/persistence/repositories/delivery-issue.repository'
 import { DispatchBoardRepository } from 'src/persistence/repositories/dispatch-board.repository'
@@ -50,9 +51,11 @@ export class DispatchBoardService {
 
   async getBoard(now: Date = new Date()): Promise<DispatchBoard> {
     const { start, end } = todayBounds(now)
+    // Row 221: read the way matching reads it, so the board's free count follows the same rule.
+    const positionMaxAgeMinutes = await positionMaxAgeOrOff(this.configDomainService.instanceConfig)
     const [live, couriers, delivered, issues, incidents, stop, offerTimingEnabled, removalRequests, unreadThreads] = await Promise.all([
       this.dispatchBoardRepository.findLiveDeliveries(),
-      this.dispatchBoardRepository.findWorkingCouriers(),
+      this.dispatchBoardRepository.findWorkingCouriers(positionMaxAgeMinutes),
       this.dispatchBoardRepository.findDroppedOffBetween(start, end),
       this.deliveryIssueRepository.findOpen(),
       this.sosService.listCurrent(),

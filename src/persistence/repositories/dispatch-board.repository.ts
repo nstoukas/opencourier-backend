@@ -4,7 +4,7 @@ import { DISPATCH_MAP_POSITION_MAX_AGE_MINUTES } from 'src/constants'
 import { DELIVERY_ONGOING_STATUSES } from 'src/shared-types'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
-import { activeSosCourierSubQuery, busyCourierDeliverySubQuery } from './courier.repository'
+import { activeSosCourierSubQuery, busyCourierDeliverySubQuery, freshPositionCondition } from './courier.repository'
 
 // Every field the board reads from a live delivery, and no more. `satisfies` checks the object
 // against Prisma's type without widening it, so Prisma still knows exactly which fields come back.
@@ -45,6 +45,9 @@ export type WorkingCourier = {
   busy: boolean
   latitude: number | null
   longitude: number | null
+  // Row 221: whether matching could offer this rider work now: a position, recent enough for the co-op's
+  // positionMaxAgeMinutes when that is on (the same condition every automatic rider read uses).
+  reachable: boolean
 }
 
 export type DeliveredToday = { deliveryId: string; occurredAt: Date; createdAt: Date }
@@ -67,7 +70,8 @@ export class DispatchBoardRepository extends EntityRepository {
   // One query for the card and the map, using the matcher's own busy rule (AC-2): a job, an open
   // offer, or an active SOS, so a rider asking for help never reads as free (decision 90.3). The
   // time is compared in the database, where it was written, so an age never has to leave this statement.
-  async findWorkingCouriers(): Promise<WorkingCourier[]> {
+  // `positionMaxAgeMinutes` is the co-op's setting as matching reads it (0 = off).
+  async findWorkingCouriers(positionMaxAgeMinutes: number): Promise<WorkingCourier[]> {
     const fresh = Prisma.sql`"currentLocation" IS NOT NULL
       AND "currentLocationAt" >= (NOW() AT TIME ZONE 'UTC') - make_interval(mins => ${DISPATCH_MAP_POSITION_MAX_AGE_MINUTES}::int)`
     return this.prisma.$queryRaw<WorkingCourier[]>(Prisma.sql`
@@ -77,7 +81,9 @@ export class DispatchBoardRepository extends EntityRepository {
         "Courier"."status"::text AS "status",
         (EXISTS (${busyCourierDeliverySubQuery()}) OR EXISTS (${activeSosCourierSubQuery()})) AS "busy",
         CASE WHEN ${fresh} THEN ST_Y("currentLocation") END AS "latitude",
-        CASE WHEN ${fresh} THEN ST_X("currentLocation") END AS "longitude"
+        CASE WHEN ${fresh} THEN ST_X("currentLocation") END AS "longitude",
+        ("currentLocation" IS NOT NULL ${freshPositionCondition(positionMaxAgeMinutes)}
+        ) AS "reachable"
       FROM "Courier"
       WHERE "Courier"."status"::text IN (${EnumCourierStatus.ONLINE}, ${EnumCourierStatus.LAST_CALL})
     `)
