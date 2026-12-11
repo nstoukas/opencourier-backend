@@ -32,6 +32,12 @@ export class DispatchAttentionRowAdminDto {
   @ApiProperty({ type: String, nullable: true }) pairedOrderReference: string | null
   // Row 81 (AC-12): true on the row of an add on offer (the paired fields then name the rider's job), else false.
   @ApiProperty({ type: Boolean }) addOn: boolean
+  // Spec 0069, only on an OFFER_UNANSWERED row (null otherwise): the rider it is offered to (`courierId` stays the holder),
+  // whether that rider holds a job, and whether the offer is stuck (no deadline, past the co-op's offerStuckMinutes).
+  // About the offer, never a measure of the rider (value 5). Found missing by row 220's live check (run7.14).
+  @ApiProperty({ type: String, nullable: true }) offeredCourierId: string | null
+  @ApiProperty({ type: Boolean, nullable: true }) offeredRiderHasJob: boolean | null
+  @ApiProperty({ type: Boolean }) stuck: boolean
 
   constructor(row: AttentionRow) {
     this.id = row.id
@@ -56,6 +62,9 @@ export class DispatchAttentionRowAdminDto {
     this.pairedDeliveryId = row.pairedDeliveryId ?? null
     this.pairedOrderReference = row.pairedOrderReference ?? null
     this.addOn = row.addOn === true
+    this.offeredCourierId = row.offeredCourierId ?? null
+    this.offeredRiderHasJob = row.offeredRiderHasJob ?? null
+    this.stuck = row.stuck === true
   }
 }
 
