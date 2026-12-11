@@ -6,7 +6,7 @@ import {
   DeliveryIssueWithCourier,
 } from 'src/persistence/repositories/delivery-issue.repository'
 import { ChatDomainService } from 'src/domains/chat/chat.domain.service'
-import { DELIVERY_ISSUE_REASON_TO_HUMAN } from 'src/shared-types/delivery-issue'
+import { languageOf, translate } from 'src/localization/translate'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
 
 // Riders' reports about a delivery (decision 66.11). Not a DeliveryEvent: a report changes no
@@ -37,7 +37,9 @@ export class DeliveryIssueDomainService {
   // delivery, in the same words the board uses. The report is already saved: if this fails, the report
   // still succeeds and the failure is logged by id.
   private async addChatLine(issue: DeliveryIssueWithCourier): Promise<void> {
-    const words = `Reported: ${DELIVERY_ISSUE_REASON_TO_HUMAN[issue.reason]}`
+    // Row 251: written in the rider's own language (it is their thread; a chat line is stored as text), from the same
+    // reason words the board uses (`server.enum.deliveryIssueReason`).
+    const words = translate(languageOf(issue.courier.user?.language), 'server.chat.REPORT_LINE', { reason: issue.reason })
     try {
       await this.chatDomainService.addSystemLine(issue.courierId, issue.deliveryId, issue.note ? `${words}\n${issue.note}` : words)
     } catch (error) {

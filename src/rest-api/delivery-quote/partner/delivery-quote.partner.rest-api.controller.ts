@@ -14,6 +14,7 @@ import { CurrentUserPartner } from 'src/decorators/currentUserPartner.decorator'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { ApiKeyAuth } from 'src/decorators/api-key-auth.decorator'
 import { ConflictException, HttpStatus, ServiceUnavailableException } from '@nestjs/common'
+import { QUOTE_NO_COURIER_SENTENCE, QUOTE_OUTSIDE_AREA_SENTENCE } from 'src/domains/delivery-quote/quote-refusals'
 import { refusalBody } from 'src/localization/coded-sentence'
 
 @swagger.ApiBearerAuth()
@@ -77,12 +78,12 @@ export class DeliveryQuotePartnerRestApiController {
         )
       }
       if (creationResult.failureReason === DeliveryQuoteCreationFailureReason.OUTSIDE_SERVICE_AREA) {
-        throw new ServiceUnavailableException(
-          'Pickup or dropoff location is beyond the geo area this instance serves.'
-        )
+        // Row 251: a fixed sentence, so the answer carries its code (QUOTE_OUTSIDE_AREA).
+        throw new ServiceUnavailableException(QUOTE_OUTSIDE_AREA_SENTENCE)
       }
 
-      throw new ServiceUnavailableException('No couriers are currently available to fulfill this delivery quote.')
+      // Row 251: a fixed sentence, so the answer carries its code (QUOTE_NO_COURIER).
+      throw new ServiceUnavailableException(QUOTE_NO_COURIER_SENTENCE)
     }
 
     return new DeliveryQuotePartnerDto(creationResult.deliveryQuote)

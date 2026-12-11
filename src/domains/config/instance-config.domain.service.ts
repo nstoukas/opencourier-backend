@@ -1,4 +1,5 @@
-import { Injectable, Logger, BadRequestException } from '@nestjs/common'
+import { Injectable, Logger, BadRequestException, HttpStatus } from '@nestjs/common'
+import { refusalBody } from 'src/localization/coded-sentence'
 import { ChatPreset } from 'src/shared-types/config'
 import { ConfigRepository } from '../../persistence/repositories/config.repository'
 import { isRecordNotFoundError } from 'src/prisma.util'
@@ -150,6 +151,12 @@ import { writeSettingChange } from 'src/persistence/repositories/setting-change.
 import { BoxSize } from '@prisma/types'
 import { boxUnitsOrderRefusal } from 'src/domains/delivery/box'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
+
+// Row 251: a number setting's refusal as a coded sentence (code and values), so the admin's page says it in the reader's
+// language; `message` stays the English sentence the server always sent. The setting is named by its key.
+function settingRefusal(code: string, params: Record<string, string | number | null>, message: string) {
+  return new BadRequestException(refusalBody(HttpStatus.BAD_REQUEST, { code, params, message }))
+}
 
 // Every numeric setting admin can save. `whyZeroIsRefused: null` means 0 is a valid value.
 // Adding a numeric setting to InstanceConfigSettingsInput? Add it here too, and save it
@@ -784,30 +791,40 @@ export class InstanceConfigDomainService {
       }
       // typeof also catches null: the ValidationPipe's @IsOptional lets a JSON null through.
       if (typeof value !== 'number' || !Number.isFinite(value)) {
-        throw new BadRequestException(`${rule.key} must be a number`)
+        throw settingRefusal('SETTING_NOT_NUMBER', { setting: rule.key }, `${rule.key} must be a number`)
       }
       if (value < 0) {
-        throw new BadRequestException(`${rule.key} cannot be negative`)
+        throw settingRefusal('SETTING_NEGATIVE', { setting: rule.key }, `${rule.key} cannot be negative`)
       }
       if (rule.mustBeWholeCents && !Number.isInteger(value)) {
-        throw new BadRequestException(`${rule.key} must be a whole number of cents`)
+        throw settingRefusal('SETTING_WHOLE_CENTS', { setting: rule.key }, `${rule.key} must be a whole number of cents`)
       }
       if (rule.mustBeInteger && !Number.isInteger(value)) {
-        throw new BadRequestException(`${rule.key} must be a whole number`)
+        throw settingRefusal('SETTING_WHOLE_NUMBER', { setting: rule.key }, `${rule.key} must be a whole number`)
       }
       if (value === 0 && rule.whyZeroIsRefused !== null) {
-        throw new BadRequestException(`${rule.key} cannot be 0: ${rule.whyZeroIsRefused}`)
+        throw settingRefusal(
+          'SETTING_ZERO_REFUSED',
+          { setting: rule.key, why: rule.whyZeroIsRefused },
+          `${rule.key} cannot be 0: ${rule.whyZeroIsRefused}`
+        )
       }
       // 0 is the off switch for this setting: the range below is for the "on" values only.
       if (value === 0 && rule.zeroSwitchesOff !== undefined) {
         continue
       }
       if (rule.min !== undefined && value < rule.min) {
-        const orOff = rule.zeroSwitchesOff !== undefined ? `, or 0 to switch ${rule.zeroSwitchesOff} off` : ''
-        throw new BadRequestException(`${rule.key} must be ${rule.min} or more${orOff}`)
+        if (rule.zeroSwitchesOff !== undefined) {
+          throw settingRefusal(
+            'SETTING_MIN_OR_OFF',
+            { setting: rule.key, min: rule.min, off: rule.zeroSwitchesOff },
+            `${rule.key} must be ${rule.min} or more, or 0 to switch ${rule.zeroSwitchesOff} off`
+          )
+        }
+        throw settingRefusal('SETTING_MIN', { setting: rule.key, min: rule.min }, `${rule.key} must be ${rule.min} or more`)
       }
       if (rule.max !== undefined && value > rule.max) {
-        throw new BadRequestException(`${rule.key} must be ${rule.max} or less`)
+        throw settingRefusal('SETTING_MAX', { setting: rule.key, max: rule.max }, `${rule.key} must be ${rule.max} or less`)
       }
     }
 

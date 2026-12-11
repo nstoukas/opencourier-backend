@@ -252,6 +252,16 @@ export const el: Translations = {
       ACCOUNT_TOO_MANY_TRIES: 'Πάρα πολλές λάθος προσπάθειες. Δοκιμάστε ξανά σε μία ώρα.',
       RIDER_DEACTIVATED: 'Ο λογαριασμός του διανομέα είναι απενεργοποιημένος.',
       RIDER_OFFLINE: 'Ο διανομέας είναι εκτός σύνδεσης, οπότε δεν μπορεί να πάρει δουλειά.',
+      QUOTE_OUTSIDE_AREA: 'Η παραλαβή ή η παράδοση είναι έξω από την περιοχή που εξυπηρετεί ο συνεταιρισμός.',
+      QUOTE_NO_COURIER: 'Δεν υπάρχει διαθέσιμος διανομέας αυτή τη στιγμή.',
+      SETTING_NOT_NUMBER: 'Η ρύθμιση {{setting}} πρέπει να είναι αριθμός.',
+      SETTING_NEGATIVE: 'Η ρύθμιση {{setting}} δεν μπορεί να είναι αρνητική.',
+      SETTING_WHOLE_CENTS: 'Η ρύθμιση {{setting}} πρέπει να είναι ακέραια λεπτά του ευρώ.',
+      SETTING_WHOLE_NUMBER: 'Η ρύθμιση {{setting}} πρέπει να είναι ακέραιος αριθμός.',
+      SETTING_ZERO_REFUSED: 'Η ρύθμιση {{setting}} δεν μπορεί να είναι 0.',
+      SETTING_MIN: 'Η ρύθμιση {{setting}} πρέπει να είναι {{min}} ή περισσότερο.',
+      SETTING_MIN_OR_OFF: 'Η ρύθμιση {{setting}} πρέπει να είναι {{min}} ή περισσότερο, ή 0 για απενεργοποίηση.',
+      SETTING_MAX: 'Η ρύθμιση {{setting}} πρέπει να είναι {{max}} ή λιγότερο.',
       OFFLINE_POSITION_REFUSED: 'Είστε εκτός σύνδεσης, οπότε δεν αποθηκεύεται θέση',
       ADD_ON_NOT_AUTOMATIC:
         'Μια επιπλέον παραγγελία στον δρόμο δεν γίνεται ποτέ αποδεκτή αυτόματα. Ανοίξτε την και επιλέξτε.',
@@ -400,6 +410,10 @@ export const el: Translations = {
         '{{rider}}: ζητά αποδέσμευση από αυτή την παραγγελία, {{labelEl}} (χωρίς αμοιβή). Το φαγητό έχει ήδη παραληφθεί: η έγκριση ακυρώνει την παραγγελία.',
     },
 
+    // Row 251: lines the server writes into a chat thread, in the thread owner's language.
+    chat: {
+      REPORT_LINE: 'Αναφορά: $t(server.enum.deliveryIssueReason.{{reason}})',
+    },
     mail: {
       resetSubject: 'Κωδικός επαναφοράς για {{coop}}',
       resetBody:

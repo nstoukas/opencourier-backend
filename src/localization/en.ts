@@ -240,6 +240,16 @@ export const en = {
       ACCOUNT_TOO_MANY_TRIES: 'Too many wrong passwords. Try again in an hour.',
       RIDER_DEACTIVATED: "This rider's account is deactivated.",
       RIDER_OFFLINE: 'This rider is Offline, so they cannot be given a job.',
+      QUOTE_OUTSIDE_AREA: 'Pickup or dropoff location is beyond the geo area this instance serves.',
+      QUOTE_NO_COURIER: 'No couriers are currently available to fulfill this delivery quote.',
+      SETTING_NOT_NUMBER: '{{setting}} must be a number',
+      SETTING_NEGATIVE: '{{setting}} cannot be negative',
+      SETTING_WHOLE_CENTS: '{{setting}} must be a whole number of cents',
+      SETTING_WHOLE_NUMBER: '{{setting}} must be a whole number',
+      SETTING_ZERO_REFUSED: '{{setting}} cannot be 0',
+      SETTING_MIN: '{{setting}} must be {{min}} or more',
+      SETTING_MIN_OR_OFF: '{{setting}} must be {{min}} or more, or 0 to switch it off',
+      SETTING_MAX: '{{setting}} must be {{max}} or less',
       OFFLINE_POSITION_REFUSED: 'You are Offline, so no position is stored',
       ADD_ON_NOT_AUTOMATIC: 'One more order on the way is never accepted automatically. Open it and choose.',
       LEG_LABELS_LOCKED: 'This delivery is one leg of an order: its order reference and leg numbers cannot change.',
@@ -387,6 +397,10 @@ export const en = {
     },
 
     // Mails (cross check 8), in the reader's User.language.
+    // Row 251: lines the server writes into a chat thread, in the thread owner's language.
+    chat: {
+      REPORT_LINE: 'Reported: $t(server.enum.deliveryIssueReason.{{reason}})',
+    },
     mail: {
       resetSubject: 'Password reset code for {{coop}}',
       resetBody:

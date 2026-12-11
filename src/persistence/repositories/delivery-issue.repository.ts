@@ -12,7 +12,8 @@ export type DeliveryIssueWithCourier = {
   reason: EnumDeliveryIssueReason
   note: string | null
   createdAt: Date
-  courier: { firstName: string; lastName: string }
+  // Row 251: the rider's language, so the report's line in their chat is written in it.
+  courier: { firstName: string; lastName: string; user?: { language: string } | null }
 }
 
 // What the admin's report list reads besides the report: the rider's name and who marked it handled
@@ -57,7 +58,7 @@ export class DeliveryIssueRepository extends EntityRepository {
   }): Promise<DeliveryIssueWithCourier> {
     return this.prisma.deliveryIssue.create({
       data: input,
-      include: { courier: { select: { firstName: true, lastName: true } } },
+      include: { courier: { select: { firstName: true, lastName: true, user: { select: { language: true } } } } },
     })
   }
 
