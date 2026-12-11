@@ -255,7 +255,7 @@ describe('Stale position age across matchers, add-ons, quotes, and left-out coun
       const service = new TwoOrderService(
         mockConfig as any,
         mockDeliveryRepo as any,
-        { findLatestOfTypes: jest.fn() } as any,
+        { findLatestOfTypes: jest.fn(), findWithdrawnCourierIds: jest.fn().mockResolvedValue([]) } as any,
         mockCourierRepo as any,
         { membersStillCounting: jest.fn().mockResolvedValue(['c-skip']) } as any,
         { getTable: jest.fn() } as any

@@ -66,6 +66,7 @@ describe('TwoOrderService (spec 0048, row 80)', () => {
 
     mockDeliveryEventRepo = {
       findLatestOfTypes: jest.fn().mockResolvedValue({ type: EnumDeliveryEventType.NO_COURIER_AVAILABLE }),
+      findWithdrawnCourierIds: jest.fn().mockResolvedValue([]),
     }
 
     mockCourierRepo = {

@@ -51,6 +51,7 @@ describe('Delivery Offer Reasons & Privacy (Spec 0044: AC-8, Security model)', (
       getOfferReasons: jest.fn().mockResolvedValue([mockOfferReasonRow as any]),
       // Spec 0046: the delivery page also asks for the order's legs; none for a single delivery.
       getOrderLegs: jest.fn().mockResolvedValue({ legs: [], missingLegNumbers: [] }),
+      offeredRiderHasJob: jest.fn().mockResolvedValue(null),
     } as any
 
     mockDeliveryEventDomainService = {} as any

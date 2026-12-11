@@ -88,7 +88,9 @@ describe('TwoOrderService add-on offers (spec 0048, row 81)', () => {
       }),
     }
 
-    mockDeliveryEventRepo = {}
+    mockDeliveryEventRepo = {
+      findWithdrawnCourierIds: jest.fn().mockResolvedValue([]),
+    }
 
     mockCourierRepo = {
       findAddOnCandidates: jest.fn().mockResolvedValue([

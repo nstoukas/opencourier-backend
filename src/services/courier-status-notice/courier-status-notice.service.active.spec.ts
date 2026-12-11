@@ -819,6 +819,13 @@ describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spe
         causeText: 'EnumCourierStatusChangeCause.ADMIN',
         callsAfterChangeInBlock: true,
       },
+      // Spec 0069 (AC-4): a withdraw's 'also set this rider Offline' calls afterChange too.
+      {
+        file: path.join('src', 'domains', 'delivery', 'delivery.domain.service.ts'),
+        enclosingMethod: 'setRiderOfflineByAdmin',
+        causeText: 'EnumCourierStatusChangeCause.ADMIN',
+        callsAfterChangeInBlock: true,
+      },
       {
         file: path.join('src', 'rest-api', 'courier', 'courier', 'courier.courier.rest-api.controller.ts'),
         enclosingMethod: 'updateStatus',

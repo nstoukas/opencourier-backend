@@ -811,15 +811,17 @@ describe('InstanceConfigDomainService', () => {
 
     describe('minimum numeric settings boundary rejection', () => {
       NUMERIC_SETTING_RULES.filter((rule) => rule.min !== undefined).forEach((rule) => {
-        it(`rejects value below min for ${rule.key} (${rule.min! - 1}) naming setting`, async () => {
-          const promise = service.setInstanceConfigSettings({ [rule.key]: rule.min! - 1 })
+        // When min is 1 and 0 switches the feature off (e.g. offerStuckMinutes), 0 is valid so the first rejected value below min is -1.
+        const belowMin = rule.min! - 1 === 0 && rule.zeroSwitchesOff !== undefined ? -1 : rule.min! - 1
+        it(`rejects value below min for ${rule.key} (${belowMin}) naming setting`, async () => {
+          const promise = service.setInstanceConfigSettings({ [rule.key]: belowMin })
           await expect(promise).rejects.toThrow(BadRequestException)
           // A minimum of 1 puts min - 1 at 0, which the zero rule refuses first, with its own reason.
-          // A minimum of 0 puts min - 1 at -1, which the negative check refuses as cannot be negative.
+          // A minimum of 0 (or min 1 with zeroSwitchesOff) puts belowMin at -1, which the negative check refuses as cannot be negative.
           const expected =
-            rule.min! - 1 === 0 && rule.whyZeroIsRefused !== null
+            belowMin === 0 && rule.whyZeroIsRefused !== null
               ? `${rule.key} cannot be 0`
-              : rule.min === 0
+              : belowMin < 0
                 ? `${rule.key} cannot be negative`
                 : `${rule.key} must be ${rule.min} or more`
           await expect(promise).rejects.toThrow(expected)
@@ -1971,12 +1973,13 @@ describe('InstanceConfigDomainService', () => {
           service.setInstanceConfigSettings({ offerExpirySeconds: 10 } as any)
         ).rejects.toThrow(/^offerExpirySeconds must be 20 or more$/)
 
-        // Verify only arrivalRadiusMetres and positionMaxAgeMinutes have zeroSwitchesOff defined among rules
+        // Verify only arrivalRadiusMetres, positionMaxAgeMinutes and offerStuckMinutes have zeroSwitchesOff defined among rules
         const rulesWithZeroSwitchesOff = NUMERIC_SETTING_RULES.filter((r) => r.zeroSwitchesOff !== undefined)
-        expect(rulesWithZeroSwitchesOff).toHaveLength(2)
+        expect(rulesWithZeroSwitchesOff).toHaveLength(3)
         expect(rulesWithZeroSwitchesOff.map((r) => [r.key, r.zeroSwitchesOff])).toEqual([
           ['arrivalRadiusMetres', 'detection'],
           ['positionMaxAgeMinutes', 'the position age check'],
+          ['offerStuckMinutes', 'the stuck offer mark'],
         ])
       })
     })

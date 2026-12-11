@@ -95,6 +95,7 @@ describe('DeliveryAdminRestApiController', () => {
       getOfferReasons: jest.fn().mockResolvedValue([]),
       // Spec 0046: the delivery page also asks for the order's legs; none for a single delivery.
       getOrderLegs: jest.fn().mockResolvedValue({ legs: [], missingLegNumbers: [] }),
+      offeredRiderHasJob: jest.fn().mockResolvedValue(null),
       getMany: jest.fn(),
       update: jest.fn(),
       submitDeliveryEvent: jest.fn(),
@@ -669,7 +670,10 @@ describe('DeliveryAdminRestApiController', () => {
         matchedCourierId: null,
         offeredAt: null,
       }
-      mockDeliveryDomainService.withdrawOffer.mockResolvedValue(afterWithdraw as any)
+      mockDeliveryDomainService.withdrawOffer.mockResolvedValue({
+        delivery: afterWithdraw as any,
+        riderSetOffline: false,
+      })
 
       const dto = await controller.withdrawOffer(
         mockDeliveryId,
@@ -688,16 +692,21 @@ describe('DeliveryAdminRestApiController', () => {
       expect(calledInput.offeredAt).toBeInstanceOf(Date)
       expect(calledInput.offeredAt?.toISOString()).toBe('2026-12-01T18:30:00.000Z')
       expect(calledInput.reason).toBe('Phone died')
+      expect(calledInput.setRiderOffline).toBe(false)
       expect(calledAdmin).toBe(mockAdmin)
       expect(dto.id).toBe(mockDeliveryId)
       expect(dto.status).toBe(EnumDeliveryStatus.ASSIGNING_COURIER)
+      expect(dto.riderSetOffline).toBe(false)
     })
 
     test('passes explicit null offeredAt through as null (never coerced to epoch Date)', async () => {
       mockDeliveryDomainService.withdrawOffer.mockResolvedValue({
-        id: mockDeliveryId,
-        status: EnumDeliveryStatus.ASSIGNING_COURIER,
-      } as any)
+        delivery: {
+          id: mockDeliveryId,
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        } as any,
+        riderSetOffline: false,
+      })
 
       await controller.withdrawOffer(
         mockDeliveryId,

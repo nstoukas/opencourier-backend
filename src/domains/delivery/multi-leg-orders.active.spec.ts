@@ -1225,6 +1225,7 @@ describe('Multi leg orders (spec 0046)', () => {
           getWaitCharges: jest.fn().mockResolvedValue([]),
           getOfferReasons: jest.fn().mockResolvedValue([]),
           getOrderLegs: jest.fn().mockResolvedValue(order),
+          offeredRiderHasJob: jest.fn().mockResolvedValue(null),
         }
         return { domain, controller: new DeliveryAdminRestApiController(domain, {} as any, {} as any, {} as any), delivery }
       }

@@ -48,6 +48,7 @@ describe('DispatchBoardService (spec 0034)', () => {
       instanceConfig: {
         getOfferTimingEnabled: jest.fn().mockResolvedValue(false),
         getPositionMaxAgeMinutes: jest.fn().mockResolvedValue(0),
+        getOfferStuckMinutes: jest.fn().mockResolvedValue(10),
       },
     } as unknown as jest.Mocked<ConfigDomainService>
 
