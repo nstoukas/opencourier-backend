@@ -243,10 +243,8 @@ export class DispatchStopService implements OnModuleInit {
       const defaultPolicy = await this.configDomainService.instanceConfig.getReassignmentPayoutDefaultPolicy()
       payout = { menu, defaultPolicy, message: `Dispatch stopped (${why}): delivery returned to waiting` }
     } catch (error) {
-      this.logger.error(
-        `DISPATCH_STOP_PAYOUT_FAILED ${JSON.stringify(logContext)}: ${errorSummaryForLog(error)}`,
-        describeErrorForLog(error).stack
-      )
+      // Logged as DISPATCH_STOP_PAYOUT_FAILED below, only if the job is then really returned (spec 0068 review).
+      this.logger.warn(`The payout rules could not be read for delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
     }
     let outcome: Awaited<ReturnType<DeliveryEventService['returnToWaitingForDispatchStop']>>
     try {
@@ -262,7 +260,7 @@ export class DispatchStopService implements OnModuleInit {
       return false
     }
     if (!outcome.returned) return false
-    if (outcome.payoutFailed && payout) {
+    if (outcome.payoutFailed) {
       // Logged with what is needed to pay the rider by hand; the return itself stands.
       this.logger.error(
         `DISPATCH_STOP_PAYOUT_FAILED ${JSON.stringify({

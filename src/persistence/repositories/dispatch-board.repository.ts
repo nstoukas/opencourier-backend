@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { EnumCourierStatus, EnumDeliveryStatus, Prisma } from '@prisma/types'
+import { EnumCourierStatus, EnumDeliveryEventType, EnumDeliveryStatus, Prisma } from '@prisma/types'
 import { DISPATCH_MAP_POSITION_MAX_AGE_MINUTES } from 'src/constants'
 import { DELIVERY_ONGOING_STATUSES } from 'src/shared-types'
 import { PrismaService } from '../../services/prisma/prisma.service'
@@ -95,6 +95,9 @@ export class DispatchBoardRepository extends EntityRepository {
   async findDroppedOffBetween(start: Date, end: Date): Promise<DeliveredToday[]> {
     const events = await this.prisma.deliveryEvent.findMany({
       where: {
+        // Spec 0068 review: the drop off itself, never a record saved after it with the same status (a payout's settling,
+        // COURIER_PAY_SETTLED, carries DROPPED_OFF as old and new status and its own time).
+        type: EnumDeliveryEventType.DROPPED_OFF,
         newStatus: EnumDeliveryStatus.DROPPED_OFF,
         transitionSuccessful: true,
         occurredAt: { gte: start, lt: end },

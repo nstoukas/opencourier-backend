@@ -1995,8 +1995,12 @@ export class DeliveryEventService {
     }
     // Spec 0068: inside the return's transaction, after its RETURNED_TO_WAITING row (rowIds[0]): the payout row, named by
     // the return it pays for (`stopReturnOf`), and its pay record naming the rider and the amount.
+    // Spec 0068 review: set once the transaction reached the payout step, so only a failure there (not a failed return
+    // write before it) sends the job back without its payout.
+    let payoutStepReached = false
     const payInTransaction = (paid: { policy: string; amount: number }, message: string) =>
       async (tx: Prisma.TransactionClient, rowIds: string[]) => {
+        payoutStepReached = true
         const compensationId = cuid()
         await this.courierCompensationRepository.create(
           {
@@ -2053,6 +2057,8 @@ export class DeliveryEventService {
       try {
         written = await returnWith(payInTransaction(award, payout.message))
       } catch (error) {
+        // Not the payout: the return's own write failed. Thrown on, so the stop's next tick tries the paid return again.
+        if (!payoutStepReached) throw error
         // AC-8: the payout's row or record failed and took the return down with it. Return the job anyway, unpaid.
         payoutFailed = true
         this.logger.error(
@@ -4374,7 +4380,11 @@ export class DeliveryEventService {
     records: EventWithOutcome[],
     alsoInTransaction?: (tx: Prisma.TransactionClient, rowIds: string[]) => Promise<void>
   ): Promise<boolean> {
-    if (records.length === 0) return this.deliveryRepository.updateIfMatches(deliveryId, where, data)
+    if (records.length === 0) {
+      // Spec 0068 review: the in transaction step runs only after event rows; a caller passing one with none is a mistake.
+      if (alsoInTransaction) throw new Error('writeWithEvents: an in transaction step needs at least one event record')
+      return this.deliveryRepository.updateIfMatches(deliveryId, where, data)
+    }
     // Built before the transaction, so nothing but the statements runs while it holds the delivery's row. Spec 0063:
     // each with its own id, chosen here (never in eventRow, which saveDeliveryEvent shares), so it can be looked up after
     // an error. Row 210: made in order, so rows saved in the same instant keep their order on the trail (it sorts by

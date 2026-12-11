@@ -133,7 +133,8 @@ export function statementPdf(model: StatementModel): Promise<Buffer> {
         money(job.removalCents),
         money(job.returnTripCents),
         money(job.reviewCents),
-        job.otherCents === 0 ? money(0) : `${money(job.otherCents)}*`,
+        // Starred whenever the row has an Other note below (spec 0068 review: a settled payout adds 0 but keeps its note).
+        job.otherReasons.length > 0 ? `${money(job.otherCents)}*` : money(job.otherCents),
         money(job.totalCents),
       ],
       y

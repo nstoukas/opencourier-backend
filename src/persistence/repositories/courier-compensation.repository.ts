@@ -45,16 +45,24 @@ export class CourierCompensationRepository extends EntityRepository implements I
     return count === 1
   }
 
-  // Spec 0068 (AC-7): delivered orders of the last day whose rider still has an unsettled stop or Reassign payout on
-  // them, for the minute sweep's retry. Ids and riders only.
+  // Spec 0068 (AC-7): orders dropped off in the last day (their drop off time, `dropoffReadyAt`, so an old order touched
+  // later is not swept) with a successful DROPPED_OFF on the trail (a half written drop off pays nothing, so nothing is
+  // settled against it), whose rider still has an unsettled stop or Reassign payout on them. Ids and riders only, at most
+  // 200 a minute, oldest first, like the other sweeps.
   async findDeliveredWithUnsettledTakenAwayPayouts(since: Date): Promise<Array<{ deliveryId: string; courierId: string }>> {
     const rows = await this.prisma.courierCompensation.findMany({
       where: {
         settledAt: null,
         reason: { in: [EnumCourierCompensationReason.DISPATCH_STOP, EnumCourierCompensationReason.REASSIGNMENT] },
-        delivery: { status: 'DROPPED_OFF', updatedAt: { gte: since } },
+        delivery: {
+          status: 'DROPPED_OFF',
+          dropoffReadyAt: { gte: since },
+          deliveryEvent: { some: { type: 'DROPPED_OFF', transitionSuccessful: true } },
+        },
       },
       select: { deliveryId: true, courierId: true, delivery: { select: { courierId: true } } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      take: 200,
     })
     // Only the rider who delivered it: another rider's payout on the same order is never settled.
     const pairs = rows.filter((row) => row.delivery.courierId === row.courierId)
