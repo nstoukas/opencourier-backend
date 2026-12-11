@@ -722,6 +722,8 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         'c-1',
         expect.anything(),
         expect.anything(),
+        true,
+        undefined,
         true
       )
     })

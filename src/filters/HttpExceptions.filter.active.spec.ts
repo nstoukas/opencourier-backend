@@ -453,7 +453,7 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         })
       })
 
-      // Row 219: admin reassign / hand offer throws ConflictException for an SOS rider so the filter maps it to COURIER_IN_SOS.
+      // Row 219: every SOS refusal (reassign, hand offer and rider's own accept) throws ConflictException so the filter maps it to COURIER_IN_SOS.
       it('answers HTTP 409 with code COURIER_IN_SOS for ConflictException carrying SOS_SENTENCES.courierInSos (Row 219)', () => {
         filter.catch(new ConflictException(SOS_SENTENCES.courierInSos), mockHost)
         expect(mockResponse.status).toHaveBeenLastCalledWith(409)
@@ -462,17 +462,6 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
           error: 'Conflict',
           message: SOS_SENTENCES.courierInSos,
           code: 'COURIER_IN_SOS',
-        })
-      })
-
-      // Row 219: rider's own accept keeps CantUpdateDeliveryStatusError so the courier app still sees CANT_UPDATE_DELIVERY_STATUS.
-      it('still answers HTTP 409 with code CANT_UPDATE_DELIVERY_STATUS for CantUpdateDeliveryStatusError carrying SOS_SENTENCES.courierInSos (Row 219)', () => {
-        filter.catch(new CantUpdateDeliveryStatusError(SOS_SENTENCES.courierInSos), mockHost)
-        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
-        expect(mockResponse.json).toHaveBeenLastCalledWith({
-          statusCode: 409,
-          message: SOS_SENTENCES.courierInSos,
-          code: 'CANT_UPDATE_DELIVERY_STATUS',
         })
       })
 

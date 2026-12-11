@@ -503,7 +503,9 @@ describe('DeliveryEventService', () => {
           matchedCourierId: 'courier-1',
           offerExpiresAt: null,
         }),
-        false
+        false,
+        undefined,
+        true
       )
 
       // Assert CONFIRMED and OFFERED events are created (spec 0002: admin offer writes CONFIRMED and OFFERED)
@@ -535,6 +537,64 @@ describe('DeliveryEventService', () => {
           message: 'Offered to courier courier-1, no deadline',
         })
       )
+    })
+
+    // Row 219 (review fix): admin hand offer passes refuseIfOffline = true to claimForRiderWithinBox
+    // and answers 409 RIDER_OFFLINE with no events or notifications if the locked claim reports OFFLINE.
+    test('throws ConflictException (409 RIDER_OFFLINE) and writes nothing when claimForRiderWithinBox returns OFFLINE (Row 219)', async () => {
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce({
+        id: 'del-offline-race',
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        partnerId: 'partner-1',
+        courierId: null,
+        matchedCourierId: null,
+        offeredAt: null,
+      } as any)
+
+      mockCourierRepository.findByIdOrThrow.mockResolvedValueOnce({
+        id: 'courier-offline-race',
+        userId: 'user-courier-offline',
+      } as any)
+
+      mockDeliveryCalculationService.calculateDeliveryAmountsForMatchedCourier.mockResolvedValueOnce({
+        totalCost: 1000,
+        totalCompensation: 800,
+        fee: 200,
+        feePercentage: 20,
+      } as any)
+
+      mockDeliveryRepository.claimForRiderWithinBox.mockResolvedValueOnce({
+        outcome: 'OFFLINE',
+        heldUnits: 0,
+        deliveryUnits: 0,
+      })
+
+      const call = service.offerDeliveryToCourierAsAdmin('del-offline-race', 'courier-offline-race')
+      await expect(call).rejects.toBeInstanceOf(ConflictException)
+      await expect(call).rejects.toMatchObject({
+        status: 409,
+        message: RIDER_OFFLINE_SENTENCE,
+      })
+
+      expect(mockDeliveryRepository.claimForRiderWithinBox).toHaveBeenCalledWith(
+        'del-offline-race',
+        'courier-offline-race',
+        expect.objectContaining({
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          courierId: null,
+          matchedCourierId: null,
+        }),
+        expect.objectContaining({
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          matchedCourierId: 'courier-offline-race',
+          offerExpiresAt: null,
+        }),
+        false,
+        undefined,
+        true
+      )
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
+      expect(mockWebsocketDispatcher.sendOfferToCourier).not.toHaveBeenCalled()
     })
   })
 
@@ -1081,47 +1141,26 @@ describe('DeliveryEventService', () => {
   })
 
   describe('refuseIfCourierInSos (Pin 7, Spec 0022 AC-7, Row 219)', () => {
-    test('throws CantUpdateDeliveryStatusError (409) with fixed sentence by default when courier has an active SOS', async () => {
+    // Row 219 (review fix): always throws ConflictException (409 COURIER_IN_SOS), never CantUpdateDeliveryStatusError,
+    // on every path including the rider's own accept.
+    test('throws ConflictException (409) with SOS_SENTENCES.courierInSos when courier has an active SOS', async () => {
       mockCourierRepository.hasActiveSos.mockResolvedValueOnce(true)
 
       const refused = service.refuseIfCourierInSos('courier-sos-1')
-      await expect(refused).rejects.toBeInstanceOf(CantUpdateDeliveryStatusError)
-      await expect(refused).rejects.toThrow(new CantUpdateDeliveryStatusError(SOS_SENTENCES.courierInSos))
+      await expect(refused).rejects.toBeInstanceOf(ConflictException)
+      await expect(refused).rejects.not.toBeInstanceOf(CantUpdateDeliveryStatusError)
+      await expect(refused).rejects.toMatchObject({
+        status: 409,
+        message: SOS_SENTENCES.courierInSos,
+      })
       expect(mockCourierRepository.hasActiveSos).toHaveBeenCalledWith('courier-sos-1')
     })
 
-    // Row 219: admin paths pass forAdmin = true so HttpExceptionFilter maps the sentence to COURIER_IN_SOS.
-    test('throws ConflictException (409) with fixed sentence when forAdmin is true and courier has an active SOS', async () => {
-      mockCourierRepository.hasActiveSos.mockResolvedValueOnce(true)
-
-      const refused = service.refuseIfCourierInSos('courier-sos-admin', true)
-      await expect(refused).rejects.toBeInstanceOf(ConflictException)
-      await expect(refused).rejects.toMatchObject({
-        status: 409,
-        message: SOS_SENTENCES.courierInSos,
-      })
-      expect(mockCourierRepository.hasActiveSos).toHaveBeenCalledWith('courier-sos-admin')
-    })
-
-    test('throws CantUpdateDeliveryStatusError (409) when forAdmin is explicitly false and courier has an active SOS', async () => {
-      mockCourierRepository.hasActiveSos.mockResolvedValueOnce(true)
-
-      const refused = service.refuseIfCourierInSos('courier-sos-rider', false)
-      await expect(refused).rejects.toBeInstanceOf(CantUpdateDeliveryStatusError)
-      await expect(refused).rejects.toMatchObject({
-        status: 409,
-        message: SOS_SENTENCES.courierInSos,
-      })
-      expect(mockCourierRepository.hasActiveSos).toHaveBeenCalledWith('courier-sos-rider')
-    })
-
-    test('resolves without error when courier has no active SOS (default and forAdmin=true)', async () => {
-      mockCourierRepository.hasActiveSos.mockResolvedValueOnce(false).mockResolvedValueOnce(false)
+    test('resolves without error when courier has no active SOS', async () => {
+      mockCourierRepository.hasActiveSos.mockResolvedValueOnce(false)
 
       await expect(service.refuseIfCourierInSos('courier-free-1')).resolves.toBeUndefined()
-      await expect(service.refuseIfCourierInSos('courier-free-2', true)).resolves.toBeUndefined()
       expect(mockCourierRepository.hasActiveSos).toHaveBeenCalledWith('courier-free-1')
-      expect(mockCourierRepository.hasActiveSos).toHaveBeenCalledWith('courier-free-2')
     })
   })
 

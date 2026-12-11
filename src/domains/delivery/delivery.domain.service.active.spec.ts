@@ -179,7 +179,7 @@ describe('DeliveryDomainService', () => {
       await expect(call).rejects.toThrow(
         'This rider has an active SOS and cannot be given a delivery until it ends.'
       )
-      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-in-sos', true)
+      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-in-sos')
       expect(mockDeliveryRepository.findByIdOrThrow).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
       expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
@@ -1364,7 +1364,7 @@ describe('DeliveryDomainService', () => {
       await expect(call).rejects.toBeInstanceOf(ConflictException)
       await expect(call).rejects.toThrow('This rider has an active SOS and cannot be given a delivery until it ends.')
 
-      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-sos', true)
+      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-sos')
       expect(mockDeliveryRepository.findByIdOrThrow).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.offerDeliveryToCourierAsAdmin).not.toHaveBeenCalled()
     })
@@ -1432,7 +1432,7 @@ describe('DeliveryDomainService', () => {
       })
 
       expect(mockDeliveryEventService.refuseIfCourierOffline).toHaveBeenCalledWith('courier-matched')
-      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-matched', true)
+      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-matched')
       expect(acceptSpy).toHaveBeenCalledWith('del-1', 'courier-matched', false, true)
       expect(mockDeliveryEventService.offerDeliveryToCourierAsAdmin).not.toHaveBeenCalled()
       acceptSpy.mockRestore()
@@ -1490,7 +1490,7 @@ describe('DeliveryDomainService', () => {
       )
 
       expect(mockDeliveryEventService.refuseIfCourierOffline).toHaveBeenCalledWith('courier-target')
-      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-target', true)
+      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-target')
       expect(mockDeliveryEventService.offerDeliveryToCourierAsAdmin).toHaveBeenCalledWith(
         'del-1',
         'courier-target',

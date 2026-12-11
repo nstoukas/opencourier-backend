@@ -8,6 +8,7 @@ import {
   EnumDeliveryEventType,
   EnumDeliveryStatus,
   EnumEventActor,
+  Prisma,
 } from '@prisma/types'
 import { DeliveryDomainService } from './delivery.domain.service'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
@@ -109,6 +110,7 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
       hasActiveSos: jest.fn().mockResolvedValue(false),
       liveDeliveryCount: jest.fn().mockResolvedValue(0),
       heldBoxUnits: jest.fn().mockResolvedValue(0),
+      isDeactivatedWaitingForLock: jest.fn().mockResolvedValue(false),
       clearLocationIfOfflineAndFree: jest.fn().mockResolvedValue(undefined),
     }
 
@@ -144,6 +146,7 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
         getOfferSkipMinutes: jest.fn().mockResolvedValue(20),
         getOfferExpiryEnabled: jest.fn().mockResolvedValue(false),
         getOfferExpirySeconds: jest.fn().mockResolvedValue(60),
+        getHandBackSeconds: jest.fn().mockResolvedValue(60),
       },
     }
 
@@ -230,10 +233,11 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
       expect(mockCacheService.addWithOwnExpiry).not.toHaveBeenCalled()
     })
 
-    test('still refuses a deactivated new rider with 409 RIDER_DEACTIVATED and writes nothing', async () => {
+    // In production a deactivated rider has status OFFLINE; RIDER_DEACTIVATED must still win over RIDER_OFFLINE.
+    test('still refuses a deactivated (and OFFLINE) new rider with 409 RIDER_DEACTIVATED before RIDER_OFFLINE and writes nothing', async () => {
       mockCourierRepo.findById.mockResolvedValue({
         id: 'courier-deactivated',
-        status: EnumCourierStatus.ONLINE,
+        status: EnumCourierStatus.OFFLINE,
         deactivatedAt: new Date('2026-12-01T10:00:00Z'),
       })
 
@@ -337,6 +341,37 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
         )
       }
     )
+
+    // Unknown courier ids must pass the availability guards and reach the existing 404 lookup (never 409).
+    test('answers 404 (not 409) when the target courier id does not exist', async () => {
+      mockCourierRepo.findById.mockResolvedValue(null)
+      mockDeliveryRepo.findByIdOrThrow.mockResolvedValue(ongoingDelivery())
+      mockCourierRepo.findByIdOrThrow.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('No Courier found', {
+          code: 'P2025',
+          clientVersion: '5.3.1',
+        })
+      )
+
+      let thrown: unknown
+      try {
+        await domainService.reassignDelivery('del-219', 'courier-missing')
+      } catch (err) {
+        thrown = err
+      }
+
+      expect(thrown).not.toBeInstanceOf(ConflictException)
+      const http = formatThroughHttpFilter(thrown)
+      expect(http.status).toBe(404)
+      expect(http.body).toEqual({
+        statusCode: 404,
+        code: 'NOT_FOUND',
+        message: 'Not found',
+      })
+
+      expect(mockCompensationRepo.create).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).not.toHaveBeenCalled()
+    })
   })
 
   describe('submitDeliveryEvent (admin ACCEPTED / hand offer)', () => {
@@ -376,10 +411,11 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
       expect(mockWebsocketDispatcher.sendOfferToCourier).not.toHaveBeenCalled()
     })
 
-    test('still refuses a deactivated rider with 409 RIDER_DEACTIVATED and writes nothing', async () => {
+    // In production a deactivated rider has status OFFLINE; RIDER_DEACTIVATED must still win over RIDER_OFFLINE.
+    test('still refuses a deactivated (and OFFLINE) rider with 409 RIDER_DEACTIVATED before RIDER_OFFLINE and writes nothing', async () => {
       mockCourierRepo.findById.mockResolvedValue({
         id: 'courier-deactivated',
-        status: EnumCourierStatus.ONLINE,
+        status: EnumCourierStatus.OFFLINE,
         deactivatedAt: new Date('2026-12-01T10:00:00Z'),
       })
 
@@ -467,7 +503,15 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
           courierId: 'courier-able',
         })
 
-        expect(mockDeliveryRepo.claimForRiderWithinBox).toHaveBeenCalled()
+        expect(mockDeliveryRepo.claimForRiderWithinBox).toHaveBeenCalledWith(
+          'del-219-wait',
+          'courier-able',
+          expect.anything(),
+          expect.anything(),
+          false,
+          undefined,
+          true
+        )
         expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
           expect.objectContaining({
             deliveryId: 'del-219-wait',
@@ -479,13 +523,186 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
         )
       }
     )
+
+    // Row 219: if the rider goes Offline between the pre-check and the locked claim, the hand offer answers 409 RIDER_OFFLINE.
+    test('refuses hand offer with 409 RIDER_OFFLINE when the locked claim reports OFFLINE and writes no event', async () => {
+      mockCourierRepo.findById.mockResolvedValue({
+        id: 'courier-raced-offline',
+        status: EnumCourierStatus.ONLINE,
+        deactivatedAt: null,
+      })
+      const waiting = waitingDelivery()
+      mockDeliveryRepo.findByIdOrThrow.mockResolvedValue(waiting)
+      mockDeliveryRepo.claimForRiderWithinBox.mockResolvedValueOnce({
+        outcome: 'OFFLINE',
+        heldUnits: 0,
+        deliveryUnits: 0,
+      })
+
+      let thrown: unknown
+      try {
+        await domainService.submitDeliveryEvent({
+          deliveryId: 'del-219-wait',
+          eventType: EnumDeliveryEventType.ACCEPTED,
+          courierId: 'courier-raced-offline',
+        })
+      } catch (err) {
+        thrown = err
+      }
+
+      expect(thrown).toBeInstanceOf(ConflictException)
+      const http = formatThroughHttpFilter(thrown)
+      expect(http.status).toBe(409)
+      expect(http.body).toEqual({
+        statusCode: 409,
+        error: 'Conflict',
+        message: RIDER_OFFLINE_SENTENCE,
+        code: 'RIDER_OFFLINE',
+      })
+      expect(mockDeliveryRepo.claimForRiderWithinBox).toHaveBeenCalledWith(
+        'del-219-wait',
+        'courier-raced-offline',
+        expect.anything(),
+        expect.anything(),
+        false,
+        undefined,
+        true
+      )
+      expect(mockDeliveryEventRepo.create).not.toHaveBeenCalled()
+      expect(mockWebsocketDispatcher.sendOfferToCourier).not.toHaveBeenCalled()
+    })
+
+    // Unknown courier ids must pass the availability guards and reach the existing 404 lookup (never 409).
+    test('answers 404 (not 409) when the target courier id does not exist', async () => {
+      mockCourierRepo.findById.mockResolvedValue(null)
+      mockDeliveryRepo.findByIdOrThrow.mockResolvedValue(waitingDelivery())
+      mockCourierRepo.findByIdOrThrow.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError('No Courier found', {
+          code: 'P2025',
+          clientVersion: '5.3.1',
+        })
+      )
+
+      let thrown: unknown
+      try {
+        await domainService.submitDeliveryEvent({
+          deliveryId: 'del-219-wait',
+          eventType: EnumDeliveryEventType.ACCEPTED,
+          courierId: 'courier-missing',
+        })
+      } catch (err) {
+        thrown = err
+      }
+
+      expect(thrown).not.toBeInstanceOf(ConflictException)
+      const http = formatThroughHttpFilter(thrown)
+      expect(http.status).toBe(404)
+      expect(http.body).toEqual({
+        statusCode: 404,
+        code: 'NOT_FOUND',
+        message: 'Not found',
+      })
+
+      expect(mockDeliveryRepo.claimForRiderWithinBox).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).not.toHaveBeenCalled()
+    })
   })
 
-  // Row 219: the courier app treats CANT_UPDATE_DELIVERY_STATUS after an accept as "nothing left to do",
-  // so acceptDelivery must keep throwing CantUpdateDeliveryStatusError (not ConflictException) for an SOS rider.
+  // Admin accept on behalf: delivery is already offered to this rider (matchedCourierId === event.courierId).
+  describe('submitDeliveryEvent (admin ACCEPTED on behalf — matchedCourierId === courierId)', () => {
+    test('refuses an OFFLINE rider already matched to the delivery with 409 RIDER_OFFLINE before acceptDelivery runs', async () => {
+      mockCourierRepo.findById.mockResolvedValue({
+        id: 'courier-offline',
+        status: EnumCourierStatus.OFFLINE,
+        deactivatedAt: null,
+      })
+      mockDeliveryRepo.findByIdOrThrow.mockResolvedValue(
+        waitingDelivery({
+          matchedCourierId: 'courier-offline',
+          offeredAt: new Date('2026-12-11T10:00:00Z'),
+        })
+      )
+      const acceptSpy = jest.spyOn(domainService, 'acceptDelivery')
+
+      let thrown: unknown
+      try {
+        await domainService.submitDeliveryEvent({
+          deliveryId: 'del-219-wait',
+          eventType: EnumDeliveryEventType.ACCEPTED,
+          courierId: 'courier-offline',
+        })
+      } catch (err) {
+        thrown = err
+      }
+
+      expect(thrown).toBeInstanceOf(ConflictException)
+      const http = formatThroughHttpFilter(thrown)
+      expect(http.status).toBe(409)
+      expect(http.body).toEqual({
+        statusCode: 409,
+        error: 'Conflict',
+        message: RIDER_OFFLINE_SENTENCE,
+        code: 'RIDER_OFFLINE',
+      })
+
+      expect(acceptSpy).not.toHaveBeenCalled()
+      expect(mockDeliveryRepo.findByIdOrThrow).not.toHaveBeenCalled()
+      expect(mockDeliveryRepo.updateIfMatches).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepo.create).not.toHaveBeenCalled()
+      acceptSpy.mockRestore()
+    })
+
+    test.each([EnumCourierStatus.ONLINE, EnumCourierStatus.LAST_CALL])(
+      'allows admin accept on behalf for a %s rider already matched, reaches acceptDelivery and emits ACCEPTED',
+      async (status) => {
+        mockCourierRepo.findById.mockResolvedValue({
+          id: 'courier-able',
+          status,
+          deactivatedAt: null,
+        })
+        const offeredToRider = waitingDelivery({
+          matchedCourierId: 'courier-able',
+          offeredAt: new Date('2026-12-11T10:00:00Z'),
+        })
+        const acceptedDelivery = {
+          ...offeredToRider,
+          status: EnumDeliveryStatus.ACCEPTED,
+          courierId: 'courier-able',
+        }
+        // 1: submitDeliveryEvent read; 2: acceptDelivery read; 3: processDeliveryEvent read; 4+: post-accept reload.
+        mockDeliveryRepo.findByIdOrThrow
+          .mockResolvedValueOnce(offeredToRider)
+          .mockResolvedValueOnce(offeredToRider)
+          .mockResolvedValueOnce(offeredToRider)
+          .mockResolvedValue(acceptedDelivery)
+        const acceptSpy = jest.spyOn(domainService, 'acceptDelivery')
+
+        await domainService.submitDeliveryEvent({
+          deliveryId: 'del-219-wait',
+          eventType: EnumDeliveryEventType.ACCEPTED,
+          courierId: 'courier-able',
+        })
+
+        expect(acceptSpy).toHaveBeenCalledWith('del-219-wait', 'courier-able', false, true)
+        expect(mockDeliveryRepo.claimForRiderWithinBox).not.toHaveBeenCalled()
+        expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            deliveryId: 'del-219-wait',
+            type: EnumDeliveryEventType.ACCEPTED,
+            courierId: 'courier-able',
+            transitionSuccessful: true,
+          })
+        )
+        acceptSpy.mockRestore()
+      }
+    )
+  })
+
+  // Row 219 (review fix): every SOS refusal — including the rider's own accept — throws ConflictException
+  // so HttpExceptionFilter sends 409 COURIER_IN_SOS and the courier app shows the Greek translation.
   describe('acceptDelivery (rider own accept)', () => {
     test.each([false, true])(
-      'still refuses a rider in an active SOS with CantUpdateDeliveryStatusError (409 CANT_UPDATE_DELIVERY_STATUS) and writes nothing (automatic=%s)',
+      'refuses a rider in an active SOS with ConflictException (409 COURIER_IN_SOS) and writes nothing (automatic=%s)',
       async (automatic) => {
         mockCourierRepo.findById.mockResolvedValue({
           id: 'courier-sos',
@@ -501,14 +718,15 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
           thrown = err
         }
 
-        expect(thrown).toBeInstanceOf(CantUpdateDeliveryStatusError)
-        expect(thrown).not.toBeInstanceOf(ConflictException)
+        expect(thrown).toBeInstanceOf(ConflictException)
+        expect(thrown).not.toBeInstanceOf(CantUpdateDeliveryStatusError)
         const http = formatThroughHttpFilter(thrown)
         expect(http.status).toBe(409)
         expect(http.body).toEqual({
           statusCode: 409,
+          error: 'Conflict',
           message: SOS_SENTENCES.courierInSos,
-          code: 'CANT_UPDATE_DELIVERY_STATUS',
+          code: 'COURIER_IN_SOS',
         })
 
         expect(mockDeliveryRepo.findByIdOrThrow).not.toHaveBeenCalled()

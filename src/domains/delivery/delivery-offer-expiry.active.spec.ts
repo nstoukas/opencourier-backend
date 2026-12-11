@@ -107,12 +107,12 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
 
-    it('refuses (409 CantUpdateDeliveryStatusError) when rider has an active SOS before reading or writing the delivery (decision 73.10)', async () => {
+    it('refuses (409 ConflictException) when rider has an active SOS before reading or writing the delivery (decision 73.10; row 219)', async () => {
       mockDeliveryEventService.refuseIfCourierInSos.mockRejectedValue(
-        new CantUpdateDeliveryStatusError('This rider has an active SOS and cannot be given a delivery until it ends.')
+        new ConflictException('This rider has an active SOS and cannot be given a delivery until it ends.')
       )
 
-      await expect(service.acceptDelivery(deliveryId, courierId)).rejects.toThrow(CantUpdateDeliveryStatusError)
+      await expect(service.acceptDelivery(deliveryId, courierId)).rejects.toThrow(ConflictException)
       await expect(service.acceptDelivery(deliveryId, courierId)).rejects.toThrow(
         'This rider has an active SOS and cannot be given a delivery until it ends.'
       )
@@ -143,12 +143,12 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
 
-    it('refuses automatic accept (automatic=true) when rider has an active SOS (decision 73.10)', async () => {
+    it('refuses automatic accept (automatic=true) when rider has an active SOS with ConflictException (decision 73.10; row 219)', async () => {
       mockDeliveryEventService.refuseIfCourierInSos.mockRejectedValue(
-        new CantUpdateDeliveryStatusError('This rider has an active SOS and cannot be given a delivery until it ends.')
+        new ConflictException('This rider has an active SOS and cannot be given a delivery until it ends.')
       )
 
-      await expect(service.acceptDelivery(deliveryId, courierId, true)).rejects.toThrow(CantUpdateDeliveryStatusError)
+      await expect(service.acceptDelivery(deliveryId, courierId, true)).rejects.toThrow(ConflictException)
       await expect(service.acceptDelivery(deliveryId, courierId, true)).rejects.toThrow(
         'This rider has an active SOS and cannot be given a delivery until it ends.'
       )

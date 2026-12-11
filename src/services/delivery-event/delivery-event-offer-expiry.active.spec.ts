@@ -753,7 +753,9 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
           offeredAt: expect.any(Date),
           offerExpiresAt: null,
         }),
-        false
+        false,
+        undefined,
+        true
       )
 
       // 2. CONFIRMED audit event saved

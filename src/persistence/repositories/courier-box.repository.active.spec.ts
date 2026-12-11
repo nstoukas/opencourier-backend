@@ -1,4 +1,4 @@
-import { Prisma } from '@prisma/types'
+import { EnumCourierStatus, Prisma } from '@prisma/types'
 import {
   CourierRepository,
   heldBoxDeliveriesWhere,
@@ -928,6 +928,132 @@ describe('Box Model: Matcher & Offer Claim Capacity (AC-5)', () => {
       expect(spy).toHaveBeenLastCalledWith('del-1', 'courier-1', { status: EnumDeliveryStatus.CREATED }, {}, false)
 
       spy.mockRestore()
+    })
+  })
+
+  // Row 219 (review fix): under the Courier FOR UPDATE lock, refuseIfOffline = true (admin hand offer)
+  // returns OFFLINE without writing when the rider is Offline; false / omitted (automatic matching) ignores status.
+  describe('claimForRiderWithinBox — refuseIfOffline under Courier FOR UPDATE lock (Row 219)', () => {
+    const buildTx = (lockedRow: { deactivated: boolean; status: string }) => {
+      const fakeTx = {
+        $queryRaw: jest.fn().mockImplementation((stringsOrSql: any) => {
+          const sqlText =
+            stringsOrSql?.sql ?? (typeof stringsOrSql === 'string' ? stringsOrSql : stringsOrSql.join('?'))
+          if (sqlText.includes('FOR UPDATE')) return Promise.resolve([lockedRow])
+          if (sqlText.includes('SELECT COALESCE(SUM("Delivery"."boxUnits")')) return Promise.resolve([{ held: 0 }])
+          return Promise.resolve([{ exists: false, held: 0 }])
+        }),
+        delivery: {
+          count: jest.fn().mockResolvedValue(1),
+          findUnique: jest.fn().mockResolvedValue({ boxUnits: 50 }),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
+      }
+      const prisma = { $transaction: jest.fn((cb) => cb(fakeTx)) }
+      return { fakeTx, deliveryRepo: new DeliveryRepository(prisma as unknown as PrismaService) }
+    }
+
+    test('with refuseIfOffline true returns OFFLINE for an Offline rider under FOR UPDATE lock and writes nothing', async () => {
+      const { fakeTx, deliveryRepo } = buildTx({ deactivated: false, status: EnumCourierStatus.OFFLINE })
+
+      const result = await deliveryRepo.claimForRiderWithinBox(
+        'del-219',
+        'courier-offline',
+        { status: EnumDeliveryStatus.ASSIGNING_COURIER },
+        { matchedCourierId: 'courier-offline' },
+        false,
+        undefined,
+        true
+      )
+
+      expect(result).toEqual({ outcome: 'OFFLINE', heldUnits: 0, deliveryUnits: 0 })
+      // The locked SELECT must read status alongside deactivatedAt under FOR UPDATE.
+      const lockSql = fakeTx.$queryRaw.mock.calls[0][0].join('')
+      expect(lockSql).toContain('FOR UPDATE')
+      expect(lockSql).toContain('"status"')
+      // Stops immediately after the lock read: no sibling/count/box queries and no write.
+      expect(fakeTx.$queryRaw).toHaveBeenCalledTimes(1)
+      expect(fakeTx.delivery.findUnique).not.toHaveBeenCalled()
+      expect(fakeTx.delivery.updateMany).not.toHaveBeenCalled()
+    })
+
+    // A deactivated rider in production has status OFFLINE; DEACTIVATED must still win over OFFLINE under the lock.
+    test('with refuseIfOffline true returns DEACTIVATED (before OFFLINE) for a deactivated Offline rider and writes nothing', async () => {
+      const { fakeTx, deliveryRepo } = buildTx({ deactivated: true, status: EnumCourierStatus.OFFLINE })
+
+      const result = await deliveryRepo.claimForRiderWithinBox(
+        'del-219',
+        'courier-deactivated',
+        { status: EnumDeliveryStatus.ASSIGNING_COURIER },
+        { matchedCourierId: 'courier-deactivated' },
+        false,
+        undefined,
+        true
+      )
+
+      expect(result).toEqual({ outcome: 'DEACTIVATED', heldUnits: 0, deliveryUnits: 0 })
+      expect(fakeTx.$queryRaw).toHaveBeenCalledTimes(1)
+      expect(fakeTx.delivery.updateMany).not.toHaveBeenCalled()
+    })
+
+    test.each([EnumCourierStatus.ONLINE, EnumCourierStatus.LAST_CALL])(
+      'with refuseIfOffline true claims the delivery when the locked rider is %s',
+      async (status) => {
+        const { fakeTx, deliveryRepo } = buildTx({ deactivated: false, status })
+
+        const result = await deliveryRepo.claimForRiderWithinBox(
+          'del-219',
+          'courier-able',
+          { status: EnumDeliveryStatus.ASSIGNING_COURIER },
+          { matchedCourierId: 'courier-able' },
+          false,
+          undefined,
+          true
+        )
+
+        expect(result).toEqual({ outcome: 'CLAIMED', heldUnits: 0, deliveryUnits: 50 })
+        expect(fakeTx.delivery.updateMany).toHaveBeenCalledTimes(1)
+      }
+    )
+
+    test('with refuseIfOffline false (or omitted) does not refuse an Offline status and claims normally', async () => {
+      const explicitFalse = buildTx({ deactivated: false, status: EnumCourierStatus.OFFLINE })
+      const resFalse = await explicitFalse.deliveryRepo.claimForRiderWithinBox(
+        'del-219',
+        'courier-offline',
+        { status: EnumDeliveryStatus.ASSIGNING_COURIER },
+        { matchedCourierId: 'courier-offline' },
+        false,
+        undefined,
+        false
+      )
+      expect(resFalse).toEqual({ outcome: 'CLAIMED', heldUnits: 0, deliveryUnits: 50 })
+      expect(explicitFalse.fakeTx.delivery.updateMany).toHaveBeenCalledTimes(1)
+
+      const omitted = buildTx({ deactivated: false, status: EnumCourierStatus.OFFLINE })
+      const resOmitted = await omitted.deliveryRepo.claimForRiderWithinBox(
+        'del-219',
+        'courier-offline',
+        { status: EnumDeliveryStatus.ASSIGNING_COURIER },
+        { matchedCourierId: 'courier-offline' },
+        false
+      )
+      expect(resOmitted).toEqual({ outcome: 'CLAIMED', heldUnits: 0, deliveryUnits: 50 })
+      expect(omitted.fakeTx.delivery.updateMany).toHaveBeenCalledTimes(1)
+    })
+
+    test('automatic matching claimOfferWithinBox does not pass refuseIfOffline and ignores Offline status', async () => {
+      const { fakeTx, deliveryRepo } = buildTx({ deactivated: false, status: EnumCourierStatus.OFFLINE })
+
+      const outcome = await deliveryRepo.claimOfferWithinBox(
+        'del-auto',
+        'courier-auto',
+        { status: EnumDeliveryStatus.ASSIGNING_COURIER },
+        { matchedCourierId: 'courier-auto' }
+      )
+
+      expect(outcome).toBe('CLAIMED')
+      expect(fakeTx.delivery.updateMany).toHaveBeenCalledTimes(1)
     })
   })
 
