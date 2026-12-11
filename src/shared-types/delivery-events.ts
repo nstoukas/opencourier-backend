@@ -209,11 +209,10 @@ export interface DeliveryCourierPaidForReviewEvent extends BaseDeliveryEvent {
   courierId: string
 }
 
-// Spec 0043: the box model's three records, written by DeliveryEventService.recordBoxEvent (row 210: a restaurant's
-// size change by writeWithEvents, with its edit) with the
-// old status equal to the new, never through processDeliveryEvent. BOX_SIZE_ASSUMED is SYSTEM (no
-// size was sent), BOX_SIZE_CHANGED is the restaurant's, BOX_OVER_CAPACITY_CONFIRMED the admin's
-// (`courierId` is the rider put past a full box).
+// Spec 0043: the box model's records, with the old status equal to the new, never through processDeliveryEvent.
+// BOX_SIZE_ASSUMED (SYSTEM: no size was sent) and BOX_OVER_CAPACITY_CONFIRMED (the admin's; `courierId` is the rider
+// put past a full box) are written by DeliveryEventService.recordBoxEvent. Row 210: a restaurant's BOX_SIZE_CHANGED
+// and BOX_SIZE_CONFIRMED (row 184) are written by writeWithEvents, together with its edit.
 export interface DeliveryBoxSizeAssumedEvent extends BaseDeliveryEvent {
   type: typeof EnumDeliveryEventType.BOX_SIZE_ASSUMED
 }

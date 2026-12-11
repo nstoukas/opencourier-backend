@@ -4236,7 +4236,8 @@ export class DeliveryEventService {
     // Built before the transaction, so nothing but the statements runs while it holds the delivery's row. Spec 0063:
     // each with its own id, chosen here (never in eventRow, which saveDeliveryEvent shares), so it can be looked up after
     // an error. Row 210: made in order, so rows saved in the same instant keep their order on the trail (it sorts by
-    // time, then id).
+    // time, then id). That leans on cuid v2's ids rising (a time and a counter at the front); a switch to random ids
+    // such as cuid2 would need another way to keep the order.
     const rows = records.map(({ event, outcome }) => ({ ...this.eventRow(event, outcome), id: cuid() }))
     let written: boolean
     try {
