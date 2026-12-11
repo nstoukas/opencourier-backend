@@ -15,5 +15,8 @@ export const ACCOUNT_SENTENCES = {
 // Cross check 7: what other doors answer for a deactivated rider (409).
 export const RIDER_DEACTIVATED_SENTENCE = "This rider's account is deactivated."
 
+// Row 219: what an admin's reassign or hand offer answers for an Offline rider (409): nobody would see the job.
+export const RIDER_OFFLINE_SENTENCE = 'This rider is Offline, so they cannot be given a job.'
+
 // Cross check 1 and AC-1: the reason a representative gives, 1 to 300 characters after trimming.
 export const DEACTIVATION_REASON_MAX = 300

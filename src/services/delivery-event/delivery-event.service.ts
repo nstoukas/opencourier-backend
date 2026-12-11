@@ -1,6 +1,6 @@
 import { CourierStatusNoticeService } from 'src/services/courier-status-notice/courier-status-notice.service'
 import { OfferReasonRepository } from 'src/persistence/repositories/offer-reason.repository'
-import { RIDER_DEACTIVATED_SENTENCE } from 'src/domains/courier/account-upkeep'
+import { RIDER_DEACTIVATED_SENTENCE, RIDER_OFFLINE_SENTENCE } from 'src/domains/courier/account-upkeep'
 import { SIBLING_LEG_HELD_SENTENCE } from 'src/domains/delivery/legs'
 import {
   MAX_DELIVERIES_HELD,
@@ -1570,6 +1570,14 @@ export class DeliveryEventService {
   // a held job and is refused.
   async isCourierDeactivatedAfterTake(courierId: string): Promise<boolean> {
     return this.courierRepository.isDeactivatedWaitingForLock(courierId)
+  }
+
+  // Row 219: an admin's reassign or hand offer to an Offline rider answers 409 before anything is written, since the
+  // rider would never see the job (with offer expiry off it would wait on them for good). Last call riders may still
+  // take one, as matching allows.
+  async refuseIfCourierOffline(courierId: string): Promise<void> {
+    const courier = await this.courierRepository.findById(courierId)
+    if (courier?.status === EnumCourierStatus.OFFLINE) throw new ConflictException(RIDER_OFFLINE_SENTENCE)
   }
 
   async refuseIfCourierInSos(courierId: string): Promise<void> {
