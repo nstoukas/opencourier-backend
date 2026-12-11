@@ -114,6 +114,22 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
     return row !== null
   }
 
+  // Spec 0069 (AC-1): every rider an admin withdrew an offer of this delivery from (successful OFFER_WITHDRAWN rows), so
+  // automatic matching never offers it to them again. Read from the trail, so it survives Redis losing its data.
+  async findWithdrawnCourierIds(deliveryId: string): Promise<string[]> {
+    const rows = await this.prisma.deliveryEvent.findMany({
+      where: {
+        deliveryId,
+        type: EnumDeliveryEventType.OFFER_WITHDRAWN,
+        transitionSuccessful: true,
+        courierId: { not: null },
+      },
+      select: { courierId: true },
+      distinct: ['courierId'],
+    })
+    return rows.map((row) => row.courierId).filter((id): id is string => id !== null)
+  }
+
   // Spec 0068 (AC-3): the award ids named by this delivery's successful REASSIGNED rows, so only an award whose move
   // really landed is ever settled (one being rolled back has no successful row). Read from the message's values, or,
   // on a row from before spec 0054, from the "(award <id>)" its English message ends with.

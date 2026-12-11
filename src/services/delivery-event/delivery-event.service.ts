@@ -1195,6 +1195,8 @@ export class DeliveryEventService {
     offeredAt: Date | null
     admin: string
     note: string | null
+    // Spec 0069 (AC-4): run after the withdraw's write and before matching (the admin's Offline step). Must not throw.
+    beforeMatching?: () => Promise<void>
   }): Promise<void> {
     const { deliveryId, courierId, offeredAt, admin, note } = args
     const delivery = await this.deliveryRepository.findById(deliveryId)
@@ -1253,6 +1255,9 @@ export class DeliveryEventService {
       const why = errorSummaryForLog(error)
       this.logger.error(`Could not tell courier ${courierId} that the offer of ${deliveryId} was withdrawn: ${why}`)
     }
+
+    // Spec 0069 (AC-4): the rider set Offline, if asked, before matching runs, so they are never offered anything between.
+    if (args.beforeMatching) await args.beforeMatching()
 
     // AC-3: matching again at once (a delivery a matcher already offered meanwhile is not matched twice), then the
     // backstop retry if nobody was offered it (also while a dispatch stop is on).

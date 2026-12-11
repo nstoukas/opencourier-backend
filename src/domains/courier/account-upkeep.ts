@@ -18,5 +18,9 @@ export const RIDER_DEACTIVATED_SENTENCE = "This rider's account is deactivated."
 // Row 219: what an admin's reassign or hand offer answers for an Offline rider (409): nobody would see the job.
 export const RIDER_OFFLINE_SENTENCE = 'This rider is Offline, so they cannot be given a job.'
 
+// Spec 0069 (AC-4): what a withdraw with "also set this rider Offline" answers (409) when the rider holds a job: Offline
+// would not end it, so the tick is only for a rider with nothing in hand. Nothing is written.
+export const RIDER_HAS_JOB_SENTENCE = 'This rider has a job in progress, so they are not set Offline.'
+
 // Cross check 1 and AC-1: the reason a representative gives, 1 to 300 characters after trimming.
 export const DEACTIVATION_REASON_MAX = 300

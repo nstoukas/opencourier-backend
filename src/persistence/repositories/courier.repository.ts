@@ -331,6 +331,33 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
   // Offline always goes through the statement that erases the stored position when the rider holds no
   // job (spec 0038, AC-15), even when they already read as Offline, so a position left from before is
   // cleared too; a request that leaves the status as it was writes no row.
+  // Spec 0069 (AC-4): whether the rider holds a job: an order of theirs in an ongoing status, or one they have just taken
+  // (courierId written, still ASSIGNING_COURIER, the accept's first moment). An open offer is not a job. The same "holds"
+  // as the first branch of liveDeliveriesWhere plus the accept's moment.
+  async riderHasJob(courierId: string): Promise<boolean> {
+    const count = await this.prisma.delivery.count({
+      where: { courierId, status: { in: [...DELIVERY_ONGOING_STATUSES, EnumDeliveryStatus.ASSIGNING_COURIER] } },
+    })
+    return count > 0
+  }
+
+  // Spec 0069 (AC-5): the open offers to this rider (offered, not taken), oldest first, for their admin page. A list,
+  // never a count or a history (value 5).
+  async findOpenOffersFor(courierId: string) {
+    return this.prisma.delivery.findMany({
+      where: { status: EnumDeliveryStatus.ASSIGNING_COURIER, matchedCourierId: courierId, courierId: null },
+      select: {
+        id: true,
+        orderReference: true,
+        pickupBusinessName: true,
+        pickupName: true,
+        offeredAt: true,
+        offerGroupId: true,
+      },
+      orderBy: [{ offeredAt: 'asc' }, { id: 'asc' }],
+    })
+  }
+
   async changeStatus(
     courierId: string,
     toStatus: EnumCourierStatus,

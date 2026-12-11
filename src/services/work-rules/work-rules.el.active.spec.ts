@@ -68,6 +68,7 @@ describe('WorkRules Greek "How offers and pay work" (row 137, problem 15)', () =
     sosLocationRetentionDays: 30,
     arrivalRadiusMetres: 50,
     positionMaxAgeMinutes: 0,
+    offerStuckMinutes: 10,
     shiftsEnabled: true,
     shiftDropNoticeHours: 12,
     dispatchPhoneNumber: '+302421012345',

@@ -1299,8 +1299,8 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
         admin
       )
 
-      expect(result.id).toBe(deliveryId)
-      expect(result.matchedCourierId).toBeNull()
+      expect(result.delivery.id).toBe(deliveryId)
+      expect(result.delivery.matchedCourierId).toBeNull()
       expect(savedEvents[0]).toMatchObject({
         type: EnumDeliveryEventType.OFFER_WITHDRAWN,
         messageCode: 'OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON',

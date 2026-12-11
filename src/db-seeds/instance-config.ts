@@ -49,6 +49,7 @@ import {
   DEFAULT_SOS_LOCATION_RETENTION_DAYS,
   DEFAULT_ARRIVAL_RADIUS_METRES,
   DEFAULT_POSITION_MAX_AGE_MINUTES,
+  DEFAULT_OFFER_STUCK_MINUTES,
   DEFAULT_SHIFTS_ENABLED,
   DEFAULT_SHIFT_DROP_NOTICE_HOURS,
   DEFAULT_CHAT_QUICK_REPLIES_DISPATCH,
@@ -144,6 +145,7 @@ export async function seedInitialInstanceConfig(prisma: PrismaClient) {
     arrivalRadiusMetres: DEFAULT_ARRIVAL_RADIUS_METRES,
     // Spec 0066: off until a representative turns it on, once every rider's app refreshes its position.
     positionMaxAgeMinutes: DEFAULT_POSITION_MAX_AGE_MINUTES,
+    offerStuckMinutes: DEFAULT_OFFER_STUCK_MINUTES,
     // Shifts ship off (spec 0026); the assembly decides whether to run them.
     shiftsEnabled: DEFAULT_SHIFTS_ENABLED,
     shiftDropNoticeHours: DEFAULT_SHIFT_DROP_NOTICE_HOURS,

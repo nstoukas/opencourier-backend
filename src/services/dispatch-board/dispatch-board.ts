@@ -6,11 +6,7 @@ import { SentenceParams } from 'src/localization/coded-sentence'
 import { median } from 'src/domains/partner/wait-record'
 import { DeliveryOfferView } from 'src/domains/delivery/types/delivery-offer-view.type'
 import { addOnFigures, addOnJobIdOf, isAddOnOffer } from 'src/domains/delivery/add-on'
-import {
-  DeliveredToday,
-  LiveDelivery,
-  WorkingCourier,
-} from 'src/persistence/repositories/dispatch-board.repository'
+import { DeliveredToday, LiveDelivery, WorkingCourier } from 'src/persistence/repositories/dispatch-board.repository'
 import { OpenDeliveryIssue } from 'src/persistence/repositories/delivery-issue.repository'
 import { SosIncidentWithPeople } from 'src/persistence/repositories/sos-incident.repository'
 import { OpenRemovalRequest } from 'src/persistence/repositories/removal-request.repository'
@@ -69,6 +65,12 @@ export type AttentionRow = {
   detailCode: string | null
   detailParams: SentenceParams | null
   held: boolean
+  // Only on an OFFER_UNANSWERED row (spec 0069): the rider the offer is to (`courierId` stays the holder, which Assign
+  // reads), whether that rider holds a job now (the Withdraw dialog's Offline tick), and whether the offer is stuck
+  // (no deadline, older than the co-op's offerStuckMinutes).
+  offeredCourierId?: string
+  offeredRiderHasJob?: boolean
+  stuck?: boolean
   // Only on a REMOVAL_REQUEST row (spec 0035): the request, and whether the food is with the rider.
   removalRequestId?: string
   pickedUp?: boolean
@@ -222,80 +224,125 @@ export function waitingForRiderRows(
 
 // AC-5. An offer with its deadline running sends no time at all, so a normal offer never shows a
 // rider's response time. Only an offer that never expires, usually a dead phone, shows its minutes.
+// Spec 0069 (AC-2): `now` and `stuckMinutes` (the co-op's offerStuckMinutes, 0 = never) mark an offer with no deadline as
+// stuck once it is strictly older than that; a stuck row says so in its words. The mark is about the offer, never a sum
+// or a ranking of the rider (value 5).
 export function offerUnansweredRows(
   live: LiveDelivery[],
-  offerViews: Map<string, DeliveryOfferView>
+  offerViews: Map<string, DeliveryOfferView>,
+  now: Date = new Date(),
+  stuckMinutes = 0
 ): AttentionRow[] {
   return live
     .filter((d) => isLooking(d) && d.matchedCourierId)
-    .map((delivery) => {
-      const offeredAt = delivery.offeredAt ?? delivery.createdAt
-      const name = offerViews.get(delivery.id)?.matchedCourierName ?? null
-      // Spec 0048 (AC-12): one of two orders offered together. The row names the other, so an admin sees
-      // the pair (answered together by the rider) rather than two unrelated offers.
-      const partner = stackPartnerOf(delivery, live)
-      if (partner) {
-        return {
-          id: `${ATTENTION_KIND.OFFER_UNANSWERED}:${delivery.id}`,
-          kind: ATTENTION_KIND.OFFER_UNANSWERED,
-          since: delivery.offerExpiresAt === null ? offeredAt : null,
-          sortAt: offeredAt,
-          deliveryId: delivery.id,
-          ...NO_SOURCE_IDS,
-          ...deliveryFields(delivery),
-          riderName: name,
-          detail: `Offered to ${name ?? 'a courier'} together with ${partner.orderReference ?? 'another order'}, unanswered`,
-          ...codedDetail(name && partner.orderReference ? 'OFFERED_PAIR' : null, {
-            rider: name,
-            otherOrder: partner.orderReference,
-          }),
-          held: false,
-          pairedDeliveryId: partner.id,
-          pairedOrderReference: partner.orderReference,
-        }
-      }
-      // Row 81 (AC-12): one more order offered to a rider on a job. The row names the job and what it adds.
-      const job = addOnJobOf(delivery, live)
-      if (job) {
-        const figures = addOnFigures(delivery.addOnExtraMetres, delivery.addOnExtraSeconds)
-        const adds = figures ? ` (+${figures.extraKm} km, +${figures.extraMinutes} min)` : ''
-        return {
-          id: `${ATTENTION_KIND.OFFER_UNANSWERED}:${delivery.id}`,
-          kind: ATTENTION_KIND.OFFER_UNANSWERED,
-          since: delivery.offerExpiresAt === null ? offeredAt : null,
-          sortAt: offeredAt,
-          deliveryId: delivery.id,
-          ...NO_SOURCE_IDS,
-          ...deliveryFields(delivery),
-          riderName: name,
-          detail: `Offered to ${name ?? 'a courier'} as one more order on the way with ${
-            job.orderReference ?? 'their job'
-          }${adds}, unanswered`,
-          ...codedDetail(name && job.orderReference ? (figures ? 'OFFERED_ADD_ON' : 'OFFERED_ADD_ON_NO_FIGURES') : null, {
-            rider: name,
-            job: job.orderReference,
-            ...(figures ? { extraKm: figures.extraKm, extraMinutes: figures.extraMinutes } : {}),
-          }),
-          held: false,
-          pairedDeliveryId: job.id,
-          pairedOrderReference: job.orderReference,
-          addOn: true,
-        }
-      }
-      return {
-        id: `${ATTENTION_KIND.OFFER_UNANSWERED}:${delivery.id}`,
-        kind: ATTENTION_KIND.OFFER_UNANSWERED,
-        since: delivery.offerExpiresAt === null ? offeredAt : null,
-        sortAt: offeredAt,
-        deliveryId: delivery.id,
-        ...NO_SOURCE_IDS,
-        ...deliveryFields(delivery),
-        riderName: name,
-        detail: `Offered to ${name ?? 'a courier'}, unanswered`,
-        ...codedDetail(name ? 'OFFERED' : null, { rider: name }),
-        held: false,
-      }
-    })
+    .map((delivery) => withOfferedRider(offerRow(delivery, live, offerViews), delivery, live, now, stuckMinutes))
+}
+
+// Spec 0069: the offered rider, whether they hold a job (an order they carry or have just taken: the same "holds" the
+// limit of two reads), and the stuck mark with its words.
+function withOfferedRider(
+  row: AttentionRow,
+  delivery: LiveDelivery,
+  live: LiveDelivery[],
+  now: Date,
+  stuckMinutes: number
+): AttentionRow {
+  const offeredCourierId = delivery.matchedCourierId as string
+  const offeredRiderHasJob = live.some((d) => d.id !== delivery.id && d.courierId === offeredCourierId)
+  const stuck = stuckMinutes > 0 && row.since !== null && now.getTime() - row.since.getTime() > stuckMinutes * 60_000
+  if (!stuck) return { ...row, offeredCourierId, offeredRiderHasJob, stuck: false }
+  const stuckCode =
+    row.detailCode === 'OFFERED_PAIR'
+      ? 'STUCK_OFFER_PAIR'
+      : row.detailCode === 'OFFERED_ADD_ON' || row.detailCode === 'OFFERED_ADD_ON_NO_FIGURES'
+      ? 'STUCK_OFFER_ADD_ON'
+      : row.detailCode === 'OFFERED'
+      ? 'STUCK_OFFER'
+      : null
+  return {
+    ...row,
+    offeredCourierId,
+    offeredRiderHasJob,
+    stuck: true,
+    detail: `Stuck offer: ${row.detail}`,
+    ...(stuckCode ? { detailCode: stuckCode } : {}),
+  }
+}
+
+// One offer's row, as before spec 0069.
+function offerRow(
+  delivery: LiveDelivery,
+  live: LiveDelivery[],
+  offerViews: Map<string, DeliveryOfferView>
+): AttentionRow {
+  const offeredAt = delivery.offeredAt ?? delivery.createdAt
+  const name = offerViews.get(delivery.id)?.matchedCourierName ?? null
+  // Spec 0048 (AC-12): one of two orders offered together. The row names the other, so an admin sees
+  // the pair (answered together by the rider) rather than two unrelated offers.
+  const partner = stackPartnerOf(delivery, live)
+  if (partner) {
+    return {
+      id: `${ATTENTION_KIND.OFFER_UNANSWERED}:${delivery.id}`,
+      kind: ATTENTION_KIND.OFFER_UNANSWERED,
+      since: delivery.offerExpiresAt === null ? offeredAt : null,
+      sortAt: offeredAt,
+      deliveryId: delivery.id,
+      ...NO_SOURCE_IDS,
+      ...deliveryFields(delivery),
+      riderName: name,
+      detail: `Offered to ${name ?? 'a courier'} together with ${
+        partner.orderReference ?? 'another order'
+      }, unanswered`,
+      ...codedDetail(name && partner.orderReference ? 'OFFERED_PAIR' : null, {
+        rider: name,
+        otherOrder: partner.orderReference,
+      }),
+      held: false,
+      pairedDeliveryId: partner.id,
+      pairedOrderReference: partner.orderReference,
+    }
+  }
+  // Row 81 (AC-12): one more order offered to a rider on a job. The row names the job and what it adds.
+  const job = addOnJobOf(delivery, live)
+  if (job) {
+    const figures = addOnFigures(delivery.addOnExtraMetres, delivery.addOnExtraSeconds)
+    const adds = figures ? ` (+${figures.extraKm} km, +${figures.extraMinutes} min)` : ''
+    return {
+      id: `${ATTENTION_KIND.OFFER_UNANSWERED}:${delivery.id}`,
+      kind: ATTENTION_KIND.OFFER_UNANSWERED,
+      since: delivery.offerExpiresAt === null ? offeredAt : null,
+      sortAt: offeredAt,
+      deliveryId: delivery.id,
+      ...NO_SOURCE_IDS,
+      ...deliveryFields(delivery),
+      riderName: name,
+      detail: `Offered to ${name ?? 'a courier'} as one more order on the way with ${
+        job.orderReference ?? 'their job'
+      }${adds}, unanswered`,
+      ...codedDetail(name && job.orderReference ? (figures ? 'OFFERED_ADD_ON' : 'OFFERED_ADD_ON_NO_FIGURES') : null, {
+        rider: name,
+        job: job.orderReference,
+        ...(figures ? { extraKm: figures.extraKm, extraMinutes: figures.extraMinutes } : {}),
+      }),
+      held: false,
+      pairedDeliveryId: job.id,
+      pairedOrderReference: job.orderReference,
+      addOn: true,
+    }
+  }
+  return {
+    id: `${ATTENTION_KIND.OFFER_UNANSWERED}:${delivery.id}`,
+    kind: ATTENTION_KIND.OFFER_UNANSWERED,
+    since: delivery.offerExpiresAt === null ? offeredAt : null,
+    sortAt: offeredAt,
+    deliveryId: delivery.id,
+    ...NO_SOURCE_IDS,
+    ...deliveryFields(delivery),
+    riderName: name,
+    detail: `Offered to ${name ?? 'a courier'}, unanswered`,
+    ...codedDetail(name ? 'OFFERED' : null, { rider: name }),
+    held: false,
+  }
 }
 
 // Row 81 (AC-12): for an open add on offer, the job it would ride with: the delivery its stop list names,
@@ -313,7 +360,9 @@ function stackPartnerOf(delivery: LiveDelivery, live: LiveDelivery[]): LiveDeliv
   const riderOf = (d: LiveDelivery) => (isLooking(d) ? d.matchedCourierId : d.courierId)
   const rider = riderOf(delivery)
   if (!rider) return null
-  return live.find((d) => d.id !== delivery.id && d.offerGroupId === delivery.offerGroupId && riderOf(d) === rider) ?? null
+  return (
+    live.find((d) => d.id !== delivery.id && d.offerGroupId === delivery.offerGroupId && riderOf(d) === rider) ?? null
+  )
 }
 
 // AC-6. The rider is at the restaurant, the food is not marked ready and the promised time has gone.
@@ -423,7 +472,8 @@ export const UNREAD_MESSAGE_PREVIEW_LENGTH = 140
 export function unreadMessageRows(threads: ChatUnreadThread[]): AttentionRow[] {
   return threads.map((thread) => {
     const body = thread.lastMessageBody ?? ''
-    const preview = body.length > UNREAD_MESSAGE_PREVIEW_LENGTH ? `${body.slice(0, UNREAD_MESSAGE_PREVIEW_LENGTH)}…` : body
+    const preview =
+      body.length > UNREAD_MESSAGE_PREVIEW_LENGTH ? `${body.slice(0, UNREAD_MESSAGE_PREVIEW_LENGTH)}…` : body
     const isRider = thread.courierId !== null
     return {
       id: `${ATTENTION_KIND.UNREAD_MESSAGE}:${thread.threadId}`,
@@ -473,16 +523,18 @@ export function sosRows(incidents: SosIncidentWithPeople[]): AttentionRow[] {
   })
 }
 
-// AC-3: SOS first, then every other row, each group oldest first, cut at the limit.
+// AC-3: SOS first, then every other row, each group oldest first, cut at the limit. Spec 0069 (AC-2): stuck offers come
+// right after SOS (value 3 keeps SOS on top) and are never cut; the limit cuts only the rows after them.
 export function orderAttentionRows(rows: AttentionRow[]): { attention: AttentionRow[]; attentionMore: number } {
   const byOldest = (a: AttentionRow, b: AttentionRow) =>
     a.sortAt.getTime() - b.sortAt.getTime() || a.id.localeCompare(b.id)
   const sos = rows.filter((r) => r.kind === ATTENTION_KIND.SOS).sort(byOldest)
-  const others = rows.filter((r) => r.kind !== ATTENTION_KIND.SOS).sort(byOldest)
-  const ordered = [...sos, ...others]
+  const stuck = rows.filter((r) => r.kind !== ATTENTION_KIND.SOS && r.stuck === true).sort(byOldest)
+  const others = rows.filter((r) => r.kind !== ATTENTION_KIND.SOS && r.stuck !== true).sort(byOldest)
+  const room = Math.max(0, DISPATCH_ATTENTION_ROW_LIMIT - sos.length - stuck.length)
   return {
-    attention: ordered.slice(0, DISPATCH_ATTENTION_ROW_LIMIT),
-    attentionMore: Math.max(0, ordered.length - DISPATCH_ATTENTION_ROW_LIMIT),
+    attention: [...sos.slice(0, DISPATCH_ATTENTION_ROW_LIMIT), ...stuck, ...others.slice(0, room)],
+    attentionMore: Math.max(0, sos.length - DISPATCH_ATTENTION_ROW_LIMIT) + Math.max(0, others.length - room),
   }
 }
 
@@ -493,7 +545,9 @@ export function buildMap(live: LiveDelivery[], couriers: WorkingCourier[]): Disp
       // Spec 0048 (AC-12): `paired` marks the two orders of a stack, offered or carried together.
       // Row 81: an open add on is paired with the job it would ride with (that job is marked from its side too).
       const paired =
-        stackPartnerOf(d, live) !== null || addOnJobOf(d, live) !== null || live.some((o) => addOnJobOf(o, live)?.id === d.id)
+        stackPartnerOf(d, live) !== null ||
+        addOnJobOf(d, live) !== null ||
+        live.some((o) => addOnJobOf(o, live)?.id === d.id)
           ? { paired: true }
           : {}
       if (isCarried(d) && d.courierId === courierId) {

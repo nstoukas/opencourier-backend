@@ -345,6 +345,13 @@ export class InstanceConfigSettingsAdminInput implements InstanceConfigSettingsI
   @RefuseIfNotSentAsNumber()
   positionMaxAgeMinutes?: number
 
+  // Spec 0069 (row 220): minutes before the board marks an unanswered offer as stuck; 0 never, otherwise 1 to 1440.
+  @ApiProperty({ type: Number, required: false })
+  @IsOptional()
+  @IsNumber()
+  @RefuseIfNotSentAsNumber()
+  offerStuckMinutes?: number
+
   // Shifts (spec 0026): the co-op switch. @RefuseIfNotSentAsBoolean: the text "false" would save as true.
   @ApiProperty({ type: Boolean, required: false })
   @IsOptional()

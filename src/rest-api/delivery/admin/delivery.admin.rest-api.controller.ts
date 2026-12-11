@@ -9,7 +9,7 @@ import { ADMIN_API_V1_PREFIX } from 'src/constants'
 import { DeliveryAdminPaginatedDto } from './dtos/delivery.admin.paginated.dto'
 import { adminDeliveryListWhere } from './queries/delivery-list-filter'
 import { DeliveryFindManyAdminArgs } from './queries/delivery-find-many.admin.args'
-import { DeliveryAdminDto, OrderLegAdminDto } from './dtos/delivery.admin.dto'
+import { DeliveryAdminDto, DeliveryWithdrawOfferAdminDto, OrderLegAdminDto } from './dtos/delivery.admin.dto'
 import { OfferReasonAdminDto } from './dtos/offer-reason.admin.dto'
 import { DeliveryEventAdminDto } from './dtos/delivery-event.admin.dto'
 import { DeliveryIssueAdminDto } from './dtos/delivery-issue.admin.dto'
@@ -96,6 +96,8 @@ export class DeliveryAdminRestApiController {
     const order = await this.deliveryDomainService.getOrderLegs(delivery)
     dto.orderLegs = order.legs.map((leg) => new OrderLegAdminDto(leg))
     dto.missingLegNumbers = order.missingLegNumbers
+    // Spec 0069 (AC-4): the Withdraw dialog's Offline tick.
+    dto.offeredRiderHasJob = await this.deliveryDomainService.offeredRiderHasJob(delivery)
     return dto
   }
 
@@ -205,27 +207,30 @@ export class DeliveryAdminRestApiController {
   // Spec 0058: an admin withdraws the open offer they saw, as their own act (not a decline); matching runs again.
   @common.Post(':id/withdraw-offer')
   @swagger.ApiBody({ type: DeliveryWithdrawOfferAdminInput })
-  @swagger.ApiOkResponse({ type: DeliveryAdminDto })
+  @swagger.ApiOkResponse({ type: DeliveryWithdrawOfferAdminDto })
   @swagger.ApiBadRequestResponse({ type: errors.BadRequestException })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
-  @swagger.ApiConflictResponse({ description: 'OFFER_NOT_OPEN: the offer named is not the open one' })
+  @swagger.ApiConflictResponse({
+    description: 'OFFER_NOT_OPEN: the offer named is not the open one; RIDER_HAS_JOB: Offline asked for a rider with a job',
+  })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @Roles(EnumUserRole.ADMIN)
   async withdrawOffer(
     @common.Param('id') id: string,
     @common.Body() data: DeliveryWithdrawOfferAdminInput,
     @CurrentUser() admin: UserEntity
-  ): Promise<DeliveryAdminDto> {
-    const result = await this.deliveryDomainService.withdrawOffer(
+  ): Promise<DeliveryWithdrawOfferAdminDto> {
+    const { delivery, riderSetOffline } = await this.deliveryDomainService.withdrawOffer(
       id,
       {
         courierId: data.courierId,
         offeredAt: data.offeredAt === null ? null : new Date(data.offeredAt),
         reason: data.reason,
+        setRiderOffline: data.setRiderOffline === true,
       },
       admin
     )
-    return new DeliveryAdminDto(result)
+    return new DeliveryWithdrawOfferAdminDto(delivery, riderSetOffline)
   }
 
   // Spec 0055: an admin marks a picked up delivery delivered for a rider whose phone died.

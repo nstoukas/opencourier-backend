@@ -249,7 +249,8 @@ describe('Box Model: Matcher & Offer Claim Capacity (AC-5)', () => {
         mockDeliveryRepository as any,
         mockCacheService as any,
         {} as any, // courierRepository (row 209: the left out count)
-        {} as any // configDomainService (row 209)
+        {} as any, // configDomainService (row 209)
+        { findWithdrawnCourierIds: jest.fn().mockResolvedValue([]) } as any // deliveryEventRepository (spec 0069: the withdrawn riders)
       )
 
       await service.findCourierForDelivery('del-1')

@@ -69,7 +69,8 @@ export class DispatchBoardService {
     const { attention, attentionMore } = orderAttentionRows([
       ...sosRows(incidents),
       ...waitingForRiderRows(live, offerViews, offerTimingEnabled, now),
-      ...offerUnansweredRows(live, offerViews),
+      // Spec 0069 (AC-2): the co-op's offerStuckMinutes marks a stuck offer.
+      ...offerUnansweredRows(live, offerViews, now, await this.configDomainService.instanceConfig.getOfferStuckMinutes()),
       ...restaurantLateRows(live, now),
       ...riderReportRows(issues),
       ...removalRequestRows(removalRequests),

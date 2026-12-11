@@ -310,6 +310,11 @@ export const DEFAULT_POSITION_MAX_AGE_MINUTES = 0
 // while its card says matching cannot reach them.
 export const POSITION_MAX_AGE_MINUTES_MIN = 5
 export const POSITION_MAX_AGE_MINUTES_MAX = 60
+// Spec 0069 (row 220): the Dispatch board marks an unanswered offer with no deadline as stuck once it is older than this
+// many minutes (the co-op setting offerStuckMinutes). 0 never marks one. A missing row reads as the default.
+export const DEFAULT_OFFER_STUCK_MINUTES = 10
+export const OFFER_STUCK_MINUTES_MIN = 1
+export const OFFER_STUCK_MINUTES_MAX = 1440
 // Spec 0066 (row 209 review): the longest a status change waits for its message to the rider's phone (live and push).
 export const COURIER_STATUS_NOTICE_WAIT_MS = 3000
 // Phones are read as Greek numbers unless they start with a country code: this instance serves Volos.

@@ -319,6 +319,11 @@ export class DeliveryAdminDto implements Partial<DeliveryEntity> {
   @ApiProperty({ type: [OfferReasonAdminDto] })
   offerReasons: OfferReasonAdminDto[]
 
+  // Spec 0069 (AC-4): whether the rider this delivery is offered to holds a job now (the Withdraw dialog's Offline tick is
+  // then disabled). Only the delivery page sends it; null when nobody is offered it.
+  @ApiProperty({ type: Boolean, nullable: true, required: false })
+  offeredRiderHasJob?: boolean | null
+
   // `quote?` = optional: the list and event endpoints build this DTO without loading a quote.
   // `offerView?` = optional too: only the list and get by id endpoints look the rider name up.
   constructor(
@@ -411,5 +416,17 @@ export class DeliveryAdminDto implements Partial<DeliveryEntity> {
     this.partnerCharge = partnerCharge ?? null
     this.waitCharges = waitCharges
     this.offerReasons = offerReasons
+  }
+}
+
+// Spec 0069 (AC-4): a withdraw's answer: the delivery, and whether the rider was set Offline as asked (false when not
+// asked, or when the Offline step failed after the withdraw landed; the withdraw stands either way).
+export class DeliveryWithdrawOfferAdminDto extends DeliveryAdminDto {
+  @ApiProperty({ type: Boolean })
+  riderSetOffline: boolean
+
+  constructor(delivery: DeliveryEntity, riderSetOffline: boolean) {
+    super(delivery)
+    this.riderSetOffline = riderSetOffline
   }
 }

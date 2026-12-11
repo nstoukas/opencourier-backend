@@ -197,6 +197,10 @@ export class InstanceConfigSettingsDto {
   @ApiProperty({ type: Number })
   positionMaxAgeMinutes: number
 
+  // Spec 0069 (row 220): 0 = never.
+  @ApiProperty({ type: Number })
+  offerStuckMinutes: number
+
   // Shifts (spec 0026).
   @ApiProperty({ type: Boolean })
   shiftsEnabled: boolean
@@ -293,6 +297,7 @@ export class InstanceConfigSettingsDto {
     this.sosLocationRetentionDays = data.sosLocationRetentionDays
     this.arrivalRadiusMetres = data.arrivalRadiusMetres
     this.positionMaxAgeMinutes = data.positionMaxAgeMinutes
+    this.offerStuckMinutes = data.offerStuckMinutes
     this.shiftsEnabled = data.shiftsEnabled
     this.shiftDropNoticeHours = data.shiftDropNoticeHours
     this.dispatchPhoneNumber = data.dispatchPhoneNumber

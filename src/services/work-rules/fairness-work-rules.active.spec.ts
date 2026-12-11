@@ -64,6 +64,7 @@ describe('WorkRulesService with FAIRNESS Matcher (Spec 0044: AC-5, decision 12.4
     sosLocationRetentionDays: 30,
     arrivalRadiusMetres: 50,
     positionMaxAgeMinutes: 0,
+    offerStuckMinutes: 10,
     shiftsEnabled: true,
     shiftDropNoticeHours: 12,
     dispatchPhoneNumber: '+302421012345',

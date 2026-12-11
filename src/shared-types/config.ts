@@ -92,6 +92,8 @@ export type InstanceConfigSettings = {
   arrivalRadiusMetres: number
   // Spec 0066: minutes after which a rider's last position is too old for automatic matching; 0 = off.
   positionMaxAgeMinutes: number
+  // Spec 0069: minutes after which the board marks an unanswered offer with no deadline as stuck; 0 = never.
+  offerStuckMinutes: number
   // Shifts (spec 0026): the co-op switch, and the hours before a shift's start it may still be dropped.
   shiftsEnabled: boolean
   shiftDropNoticeHours: number
@@ -208,6 +210,7 @@ export enum ConfigKey {
   SOS_LOCATION_RETENTION_DAYS = 'sosLocationRetentionDays',
   ARRIVAL_RADIUS_METRES = 'arrivalRadiusMetres',
   POSITION_MAX_AGE_MINUTES = 'positionMaxAgeMinutes',
+  OFFER_STUCK_MINUTES = 'offerStuckMinutes',
   SHIFTS_ENABLED = 'shiftsEnabled',
   SHIFT_DROP_NOTICE_HOURS = 'shiftDropNoticeHours',
   DISPATCH_PHONE_NUMBER = 'dispatchPhoneNumber',

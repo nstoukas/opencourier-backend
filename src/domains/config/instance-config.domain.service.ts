@@ -121,6 +121,9 @@ import {
   DEFAULT_POSITION_MAX_AGE_MINUTES,
   POSITION_MAX_AGE_MINUTES_MIN,
   POSITION_MAX_AGE_MINUTES_MAX,
+  DEFAULT_OFFER_STUCK_MINUTES,
+  OFFER_STUCK_MINUTES_MIN,
+  OFFER_STUCK_MINUTES_MAX,
 } from 'src/constants'
 import {
   EnumCourierCompensationCalculationType,
@@ -458,6 +461,15 @@ export const NUMERIC_SETTING_RULES: {
     max: POSITION_MAX_AGE_MINUTES_MAX,
     zeroSwitchesOff: 'the position age check',
   },
+  // Spec 0069 (row 220): 0 never marks an offer stuck; otherwise 1 to 1440 minutes.
+  {
+    key: 'offerStuckMinutes',
+    whyZeroIsRefused: null,
+    mustBeInteger: true,
+    min: OFFER_STUCK_MINUTES_MIN,
+    max: OFFER_STUCK_MINUTES_MAX,
+    zeroSwitchesOff: 'the stuck offer mark',
+  },
   // Shifts (spec 0026): hours before a booked shift's start it may still be dropped; 0 means up to
   // the start, so 0 is a real value, not "off".
   {
@@ -582,6 +594,7 @@ export class InstanceConfigDomainService {
     const sosLocationRetentionDays = await this.getSosLocationRetentionDays()
     const arrivalRadiusMetres = await this.getArrivalRadiusMetres()
     const positionMaxAgeMinutes = await this.getPositionMaxAgeMinutes()
+    const offerStuckMinutes = await this.getOfferStuckMinutes()
     const shiftsEnabled = await this.getShiftsEnabled()
     const shiftDropNoticeHours = await this.getShiftDropNoticeHours()
     const dispatchPhoneNumber = await this.getDispatchPhoneNumber()
@@ -657,6 +670,7 @@ export class InstanceConfigDomainService {
       sosLocationRetentionDays,
       arrivalRadiusMetres,
       positionMaxAgeMinutes,
+      offerStuckMinutes,
       shiftsEnabled,
       shiftDropNoticeHours,
       dispatchPhoneNumber,
@@ -1084,6 +1098,9 @@ export class InstanceConfigDomainService {
     }
     if (data.arrivalRadiusMetres !== undefined) {
       save(ConfigKey.ARRIVAL_RADIUS_METRES, data.arrivalRadiusMetres)
+    }
+    if (data.offerStuckMinutes !== undefined) {
+      save(ConfigKey.OFFER_STUCK_MINUTES, data.offerStuckMinutes)
     }
     if (data.positionMaxAgeMinutes !== undefined) {
       save(ConfigKey.POSITION_MAX_AGE_MINUTES, data.positionMaxAgeMinutes)
@@ -1836,6 +1853,29 @@ export class InstanceConfigDomainService {
       `Invalid ${ConfigKey.STACK_PAIR_BLOCK_MINUTES} in config (${String(value)}), using the default ${DEFAULT_STACK_PAIR_BLOCK_MINUTES}`
     )
     return DEFAULT_STACK_PAIR_BLOCK_MINUTES
+  }
+
+  // Spec 0069 (row 220): read once per board build. A missing row is read quietly as the default (10); a bad stored value
+  // warns and reads as the default too.
+  async getOfferStuckMinutes(): Promise<number> {
+    let value: string | number | boolean | null
+    try {
+      value = (await this.configRepository.getByKey(ConfigKey.OFFER_STUCK_MINUTES)).normalizedValue
+    } catch (error) {
+      if (error instanceof Error && isRecordNotFoundError(error)) return DEFAULT_OFFER_STUCK_MINUTES
+      throw error
+    }
+    if (
+      typeof value === 'number' &&
+      Number.isInteger(value) &&
+      (value === 0 || (value >= OFFER_STUCK_MINUTES_MIN && value <= OFFER_STUCK_MINUTES_MAX))
+    ) {
+      return value
+    }
+    this.logger.warn(
+      `Invalid ${ConfigKey.OFFER_STUCK_MINUTES} in config (${String(value)}), using ${DEFAULT_OFFER_STUCK_MINUTES}`
+    )
+    return DEFAULT_OFFER_STUCK_MINUTES
   }
 
   // Spec 0066 (row 209): read on every automatic rider read (a hot path), so a missing row is read quietly as 0 (off);

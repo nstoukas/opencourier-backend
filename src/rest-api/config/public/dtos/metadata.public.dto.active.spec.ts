@@ -56,6 +56,7 @@ describe('MetadataPublicDto (AC-5 & AC-6)', () => {
     sosLocationRetentionDays: 30,
     arrivalRadiusMetres: 50,
     positionMaxAgeMinutes: 0,
+    offerStuckMinutes: 10,
     shiftsEnabled: false,
     shiftDropNoticeHours: 12,
     dispatchPhoneNumber: null,

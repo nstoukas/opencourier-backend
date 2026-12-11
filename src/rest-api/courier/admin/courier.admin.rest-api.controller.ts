@@ -8,7 +8,7 @@ import { EnumCourierDeliverySetting, EnumCourierStatus, EnumUserRole } from '@pr
 import { CourierPaginatedAdminDto } from './dtos/courier.admin.paginated.dto'
 import { CourierFindManyAdminArgs } from './queries/courier-find-many.admin.args'
 import { adminCourierListWhere } from './queries/courier-list-filter'
-import { CourierAdminDto } from './dtos/courier.admin.dto'
+import { CourierAdminDto, CourierOpenOfferAdminDto } from './dtos/courier.admin.dto'
 import { CourierUpdateAdminInput } from './queries/courier-update.admin.input'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { CurrentUser } from 'src/decorators/currentUser.decorator'
@@ -176,6 +176,9 @@ export class CourierAdminRestApiController {
     const courier = await this.courierDomainService.getByIdOrThrow(id)
 
     const dto = new CourierAdminDto(courier)
+    // Spec 0069 (AC-5): the open offers to this rider and whether they hold a job, for the page and its Withdraw.
+    dto.openOffers = (await this.courierDomainService.openOffersFor(id)).map((row) => new CourierOpenOfferAdminDto(row))
+    dto.hasJob = await this.courierDomainService.hasJob(id)
     return dto
   }
 

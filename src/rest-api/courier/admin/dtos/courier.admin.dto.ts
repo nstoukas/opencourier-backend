@@ -34,6 +34,14 @@ export class CourierAdminDto implements Partial<CourierEntity> {
   @ApiProperty({ type: Date, nullable: true })
   deactivatedAt!: Date | null
 
+  // Spec 0069 (AC-5): only the get by id route fills these: each open offer to this rider (offered, not taken), oldest
+  // first, and whether they hold a job (the Withdraw dialog's Offline tick). A list, never a count or history (value 5).
+  @ApiProperty({ type: () => [CourierOpenOfferAdminDto], required: false })
+  openOffers?: CourierOpenOfferAdminDto[]
+
+  @ApiProperty({ type: Boolean, required: false })
+  hasJob?: boolean
+
   constructor(data: CourierEntity) {
     this.id = data.id
     this.node_uri = data.node_uri
@@ -47,3 +55,39 @@ export class CourierAdminDto implements Partial<CourierEntity> {
     this.deactivatedAt = data.deactivatedAt
   }
 }
+
+// Spec 0069 (AC-5): one open offer as the rider's admin page lists it.
+export class CourierOpenOfferAdminDto {
+  @ApiProperty({ type: String })
+  deliveryId: string
+
+  @ApiProperty({ type: String, nullable: true })
+  orderReference: string | null
+
+  // The restaurant as the deliveries list names it: its business name, else its pickup name.
+  @ApiProperty({ type: String })
+  restaurantName: string
+
+  @ApiProperty({ type: Date, nullable: true })
+  offeredAt: Date | null
+
+  // One of two orders offered together (spec 0048): the Withdraw dialog's pair note.
+  @ApiProperty({ type: Boolean })
+  inStack: boolean
+
+  constructor(row: {
+    id: string
+    orderReference: string | null
+    pickupBusinessName: string | null
+    pickupName: string
+    offeredAt: Date | null
+    offerGroupId: string | null
+  }) {
+    this.deliveryId = row.id
+    this.orderReference = row.orderReference
+    this.restaurantName = row.pickupBusinessName || row.pickupName
+    this.offeredAt = row.offeredAt
+    this.inStack = row.offerGroupId !== null
+  }
+}
+

@@ -18,6 +18,8 @@ export class StaticCourierMatcherService implements ICourierMatcherService {
   }
 
   async findCourierForDelivery(input: ICourierMatcherInput) {
+    // Spec 0069 (AC-1): a withdraw holds even for the test rider; the order then waits for an admin.
+    if (input.withdrawnCourierIds?.includes(StaticCourierMatcherService.courierId)) return null
     return Promise.resolve({
       courierId: StaticCourierMatcherService.courierId,
       distance: 1,

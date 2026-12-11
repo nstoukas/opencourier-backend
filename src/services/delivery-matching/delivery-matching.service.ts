@@ -6,7 +6,8 @@ import { CourierDomainService } from 'src/domains/courier/courier.domain.service
 import { LocationDomainService } from 'src/domains/location/location.domain.service'
 import { CourierMatcherService } from '../courier-matcher/courier-matcher.service'
 import { CacheService } from '../cache/cache.service'
-import { getRejectedCourierIds } from '../cache/rejected-couriers'
+import { excludedCourierIds } from './excluded-couriers'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { DeliveryNotFoundException, DeliveryOfferAlreadyMatchedException } from 'src/errors'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
@@ -32,7 +33,9 @@ export class DeliveryMatchingService {
     private readonly deliveryRepository: DeliveryRepository,
     private readonly cacheService: CacheService,
     private readonly courierRepository: CourierRepository,
-    private readonly configDomainService: ConfigDomainService
+    private readonly configDomainService: ConfigDomainService,
+    // Spec 0069: the trail of withdrawn offers, read with the skip list (excludedCourierIds).
+    private readonly deliveryEventRepository: DeliveryEventRepository
   ) {}
 
   // Spec 0066 (row 209, AC-3, AC-4): how many riders in range were left out of this delivery's matching only because
@@ -49,7 +52,7 @@ export class DeliveryMatchingService {
       return await this.courierRepository.countLeftOutForPosition({
         location: { latitude: pickupLocation.latitude, longitude: pickupLocation.longitude },
         maxDistanceInKM: await config.getMaxAssignmentDistanceInKM(),
-        excludeCourierIds: await this.getRejectedCourierIds(deliveryId),
+        excludeCourierIds: (await this.excludedCourierIds(deliveryId)).all,
         boxUnits: delivery.boxUnits,
         siblingOfDeliveryId: deliveryId,
         positionMaxAgeMinutes,
@@ -88,6 +91,8 @@ export class DeliveryMatchingService {
     const pickupLocation = await this.locationDomainService.getByIdOrThrow(delivery.pickupLocationId)
     const dropoffLocation = await this.locationDomainService.getByIdOrThrow(delivery.dropoffLocationId)
 
+    // Spec 0069 (AC-1): the skip list and every rider an admin withdrew this delivery from.
+    const excluded = await this.excludedCourierIds(delivery.id)
     const result = await this.courierMatcherService.findCourierForDelivery({
       deliveryId: delivery.id,
       pickupLocation: {
@@ -98,7 +103,8 @@ export class DeliveryMatchingService {
         latitude: dropoffLocation.latitude,
         longitude: dropoffLocation.longitude,
       },
-      rejectedCourierIds: await this.getRejectedCourierIds(delivery.id),
+      rejectedCourierIds: excluded.all,
+      withdrawnCourierIds: excluded.withdrawn,
       boxUnits: delivery.boxUnits,
     })
 
@@ -123,8 +129,9 @@ export class DeliveryMatchingService {
     }
   }
 
-  async getRejectedCourierIds(deliveryId: string) {
-    // Row 148: only the couriers whose own skip time has not ended yet.
-    return getRejectedCourierIds(this.cacheService, deliveryId)
+  // Row 148: the skip list holds only the couriers whose own skip time has not ended yet. Spec 0069: plus every rider an
+  // admin withdrew the delivery from, for good.
+  async excludedCourierIds(deliveryId: string) {
+    return excludedCourierIds(this.cacheService, this.deliveryEventRepository, deliveryId, this.logger)
   }
 }

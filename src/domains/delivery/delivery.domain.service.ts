@@ -1,7 +1,7 @@
 import { CourierStatusNoticeService } from 'src/services/courier-status-notice/courier-status-notice.service'
 import { OfferReasonRepository } from 'src/persistence/repositories/offer-reason.repository'
 import { eventText } from 'src/domains/delivery-event/event-text'
-import { RIDER_DEACTIVATED_SENTENCE } from 'src/domains/courier/account-upkeep'
+import { RIDER_DEACTIVATED_SENTENCE, RIDER_HAS_JOB_SENTENCE } from 'src/domains/courier/account-upkeep'
 import { CourierWaitRules } from 'src/domains/delivery/wait-pay'
 import { PartnerRepository } from 'src/persistence/repositories/partner.repository'
 import {
@@ -1274,21 +1274,63 @@ export class DeliveryDomainService {
   // Spec 0058: an admin withdraws the open offer they saw on the delivery page (`courierId` and `offeredAt`, which may
   // be null for an old untimed offer). DeliveryEventService ends it and records it; this names the admin and returns
   // the delivery as it is now. An empty reason (after trimming) counts as none.
+  // Spec 0069 (AC-4): `setRiderOffline` also sets the rider Offline, for a phone that seems dead. In this order: the held
+  // job check (409 RIDER_HAS_JOB, nothing written), the withdraw's write, Offline, then matching, so the rider is never
+  // offered anything in between. An Offline step that fails after the withdraw landed never fails the request: it answers
+  // riderSetOffline false. A rider already Offline gets no second status change.
   async withdrawOffer(
     deliveryId: string,
-    input: { courierId: string; offeredAt: Date | null; reason?: string | null },
+    input: { courierId: string; offeredAt: Date | null; reason?: string | null; setRiderOffline?: boolean },
     admin: AdminRef
   ) {
     const trimmed = input.reason?.trim() ?? ''
     const note = trimmed.length > 0 ? trimmed : null
+    if (input.setRiderOffline && (await this.courierRepository.riderHasJob(input.courierId))) {
+      throw new ConflictException(RIDER_HAS_JOB_SENTENCE)
+    }
+    let riderSetOffline = false
+    const setOfflineBeforeMatching = input.setRiderOffline
+      ? async () => {
+          try {
+            riderSetOffline = await this.setRiderOfflineByAdmin(input.courierId, admin)
+          } catch (error) {
+            this.logger.error(
+              `The offer of ${deliveryId} was withdrawn, but courier ${input.courierId} could not be set Offline: ${errorSummaryForLog(error)}`
+            )
+          }
+        }
+      : undefined
     await this.deliveryEventService.withdrawOfferAsAdmin({
       deliveryId,
       courierId: input.courierId,
       offeredAt: input.offeredAt,
       admin: adminLabel(admin),
       note,
+      beforeMatching: setOfflineBeforeMatching,
     })
-    return this.getByIdOrThrow(deliveryId)
+    return { delivery: await this.getByIdOrThrow(deliveryId), riderSetOffline }
+  }
+
+  // Spec 0069 (AC-4): the admin's existing Offline path, as finishForRider uses it (the record with cause ADMIN, the
+  // rider's phone told, any open offer to them ended). False when the rider was already Offline (nothing changed).
+  private async setRiderOfflineByAdmin(courierId: string, admin: AdminRef): Promise<boolean> {
+    const courier = await this.courierRepository.findById(courierId)
+    if (!courier || courier.status === EnumCourierStatus.OFFLINE) return false
+    const changed = await this.courierRepository.changeStatus(
+      courierId,
+      EnumCourierStatus.OFFLINE,
+      EnumCourierStatusChangeCause.ADMIN,
+      admin.id
+    )
+    await this.courierStatusNoticeService?.afterChange(courierId, EnumCourierStatus.OFFLINE, EnumCourierStatusChangeCause.ADMIN, changed)
+    await this.deliveryEventService.handleCourierStatusChanged(courierId, EnumCourierStatus.OFFLINE)
+    return true
+  }
+
+  // Spec 0069 (AC-4): whether the rider a delivery is offered to holds a job now; null when nobody is offered it.
+  async offeredRiderHasJob(delivery: { matchedCourierId: string | null; courierId: string | null }): Promise<boolean | null> {
+    if (!delivery.matchedCourierId || delivery.courierId) return null
+    return this.courierRepository.riderHasJob(delivery.matchedCourierId)
   }
 
   // Spec 0055: an admin marks a picked up delivery delivered for a rider whose phone died, so the rider is paid

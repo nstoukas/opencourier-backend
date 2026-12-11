@@ -535,7 +535,8 @@ describe('Stale position age across matchers, add-ons, quotes, and left-out coun
         deliveryRepository as any,
         cacheService as any,
         courierRepository as any,
-        configDomainService as any
+        configDomainService as any,
+        { findWithdrawnCourierIds: jest.fn().mockResolvedValue([]) } as any // deliveryEventRepository (spec 0069: the withdrawn riders)
       )
       return { service, courierRepository, deliveryRepository, locationDomainService }
     }

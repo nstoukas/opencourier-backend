@@ -67,6 +67,15 @@ export class CourierDomainService {
     return couriers
   }
 
+  // Spec 0069 (AC-5): the rider's open offers (oldest first) and whether they hold a job, for their admin page.
+  async openOffersFor(id: string) {
+    return this.courierRepository.findOpenOffersFor(id)
+  }
+
+  async hasJob(id: string) {
+    return this.courierRepository.riderHasJob(id)
+  }
+
   async getByIdOrThrow(id: string) {
     const courier = await this.courierRepository.findByIdOrThrow(id)
 

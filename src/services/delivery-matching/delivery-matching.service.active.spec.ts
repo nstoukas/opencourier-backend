@@ -65,7 +65,8 @@ describe('DeliveryMatchingService (Row 148: Skip list reader pinned)', () => {
       mockDeliveryRepository,
       mockCacheService,
       {} as any, // courierRepository (row 209: the left out count)
-      {} as any // configDomainService (row 209)
+      {} as any, // configDomainService (row 209)
+      { findWithdrawnCourierIds: jest.fn().mockResolvedValue([]) } as any // deliveryEventRepository (spec 0069: the withdrawn riders)
     )
   })
 
@@ -131,7 +132,7 @@ describe('DeliveryMatchingService (Row 148: Skip list reader pinned)', () => {
       mockCacheService.membersStillCounting.mockResolvedValueOnce(['courier-A', 'courier-B'])
 
       const before = Date.now()
-      const rejectedIds = await service.getRejectedCourierIds('del-148')
+      const rejectedIds = (await service.excludedCourierIds('del-148')).all
       const after = Date.now()
 
       const expectedKey = CacheHelpers.getDeliveryRejectedCouriersKey('del-148')

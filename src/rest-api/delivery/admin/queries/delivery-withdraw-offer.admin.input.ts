@@ -1,8 +1,9 @@
 import { BadRequestException } from '@nestjs/common'
 import { ApiProperty } from '@nestjs/swagger'
 import { Transform } from 'class-transformer'
-import { IsISO8601, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, ValidateIf } from 'class-validator'
+import { IsBoolean, IsISO8601, IsNotEmpty, IsOptional, IsString, Matches, MaxLength, ValidateIf } from 'class-validator'
 import { RefuseIfNotSentAsString } from 'src/decorators/refuseIfNotSentAsString.decorator'
+import { RefuseIfNotSentAsBoolean } from 'src/decorators/refuseIfNotSentAsBoolean.decorator'
 
 // Spec 0058: the open offer an admin withdraws, named as the delivery page showed it, so a withdraw never ends an
 // offer the admin did not see (AC-6). Checked by Nest's global ValidationPipe before the route runs (400 on failure).
@@ -41,4 +42,12 @@ export class DeliveryWithdrawOfferAdminInput {
     return sent.trim()
   })
   reason?: string
+
+  // Spec 0069 (AC-4): also set the rider Offline (a phone that seems dead). Refused with 409 RIDER_HAS_JOB, before anything
+  // is written, when the rider holds a job. Left out, the rider's status is untouched.
+  @ApiProperty({ required: false, type: Boolean })
+  @IsOptional()
+  @IsBoolean()
+  @RefuseIfNotSentAsBoolean()
+  setRiderOffline?: boolean
 }

@@ -57,6 +57,7 @@ describe('InstanceConfigSettingsDto', () => {
     sosLocationRetentionDays: 30,
     arrivalRadiusMetres: 50,
     positionMaxAgeMinutes: 0,
+    offerStuckMinutes: 10,
     shiftsEnabled: false,
     shiftDropNoticeHours: 12,
     dispatchPhoneNumber: null,

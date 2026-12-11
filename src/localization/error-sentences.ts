@@ -22,7 +22,12 @@ import {
   COMPLAINT_TEXT_MESSAGE,
   COMPLAINT_WITHDRAW_REASON_MESSAGE,
 } from 'src/domains/complaint/complaint-rules'
-import { ACCOUNT_SENTENCES, RIDER_DEACTIVATED_SENTENCE, RIDER_OFFLINE_SENTENCE } from 'src/domains/courier/account-upkeep'
+import {
+  ACCOUNT_SENTENCES,
+  RIDER_DEACTIVATED_SENTENCE,
+  RIDER_HAS_JOB_SENTENCE,
+  RIDER_OFFLINE_SENTENCE,
+} from 'src/domains/courier/account-upkeep'
 import { OFFLINE_POSITION_REFUSED_MESSAGE } from 'src/domains/courier/courier.domain.service'
 import { QUOTE_NO_COURIER_SENTENCE, QUOTE_OUTSIDE_AREA_SENTENCE } from 'src/domains/delivery-quote/quote-refusals'
 import { ADD_ON_NOT_AUTOMATIC_SENTENCE } from 'src/domains/delivery/add-on'
@@ -113,6 +118,7 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [ACCOUNT_SENTENCES.tooManyTries, 'ACCOUNT_TOO_MANY_TRIES'],
   [RIDER_DEACTIVATED_SENTENCE, 'RIDER_DEACTIVATED'],
   [RIDER_OFFLINE_SENTENCE, 'RIDER_OFFLINE'],
+  [RIDER_HAS_JOB_SENTENCE, 'RIDER_HAS_JOB'],
   [QUOTE_OUTSIDE_AREA_SENTENCE, 'QUOTE_OUTSIDE_AREA'],
   [QUOTE_NO_COURIER_SENTENCE, 'QUOTE_NO_COURIER'],
   [OFFLINE_POSITION_REFUSED_MESSAGE, 'OFFLINE_POSITION_REFUSED'],
