@@ -1,3 +1,4 @@
+import { ConflictException } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import {
   EnumCourierStatus,
@@ -24,6 +25,7 @@ import { CacheService } from '../cache/cache.service'
 import { OfferPushService } from '../pushNotification/offer-push.service'
 import { TAP_AGE_WORTH_A_LOOK_MS } from 'src/domains/delivery-event/utils/occurred-at.util'
 import { CantUpdateDeliveryStatusError } from 'src/errors'
+import { RIDER_OFFLINE_SENTENCE } from 'src/domains/courier/account-upkeep'
 import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 
 describe('DeliveryEventService', () => {
@@ -53,6 +55,7 @@ describe('DeliveryEventService', () => {
     } as unknown as jest.Mocked<WebsocketDispatcher>
 
     mockCourierRepository = {
+      findById: jest.fn(),
       findByIdOrThrow: jest.fn(),
       updateById: jest.fn().mockResolvedValue({} as any),
       hasActiveSos: jest.fn().mockResolvedValue(false),
@@ -1032,21 +1035,93 @@ describe('DeliveryEventService', () => {
     })
   })
 
-  describe('refuseIfCourierInSos (Pin 7, Spec 0022 AC-7)', () => {
-    test('throws CantUpdateDeliveryStatusError (409) with fixed sentence when courier has an active SOS', async () => {
+  describe('refuseIfCourierOffline (Row 219)', () => {
+    test('throws ConflictException (409) with RIDER_OFFLINE_SENTENCE when courier is OFFLINE', async () => {
+      mockCourierRepository.findById.mockResolvedValueOnce({
+        id: 'courier-offline-1',
+        status: EnumCourierStatus.OFFLINE,
+      } as any)
+
+      const refused = service.refuseIfCourierOffline('courier-offline-1')
+      await expect(refused).rejects.toBeInstanceOf(ConflictException)
+      await expect(refused).rejects.toMatchObject({
+        status: 409,
+        message: RIDER_OFFLINE_SENTENCE,
+      })
+      expect(mockCourierRepository.findById).toHaveBeenCalledWith('courier-offline-1')
+    })
+
+    test('passes without error when courier is ONLINE', async () => {
+      mockCourierRepository.findById.mockResolvedValueOnce({
+        id: 'courier-online-1',
+        status: EnumCourierStatus.ONLINE,
+      } as any)
+
+      await expect(service.refuseIfCourierOffline('courier-online-1')).resolves.toBeUndefined()
+      expect(mockCourierRepository.findById).toHaveBeenCalledWith('courier-online-1')
+    })
+
+    // Last call riders can still take one final job, matching automatic dispatch rules.
+    test('passes without error when courier is LAST_CALL', async () => {
+      mockCourierRepository.findById.mockResolvedValueOnce({
+        id: 'courier-last-call-1',
+        status: EnumCourierStatus.LAST_CALL,
+      } as any)
+
+      await expect(service.refuseIfCourierOffline('courier-last-call-1')).resolves.toBeUndefined()
+      expect(mockCourierRepository.findById).toHaveBeenCalledWith('courier-last-call-1')
+    })
+
+    test('passes without error when courier is not found (null)', async () => {
+      mockCourierRepository.findById.mockResolvedValueOnce(null)
+
+      await expect(service.refuseIfCourierOffline('courier-unknown-1')).resolves.toBeUndefined()
+      expect(mockCourierRepository.findById).toHaveBeenCalledWith('courier-unknown-1')
+    })
+  })
+
+  describe('refuseIfCourierInSos (Pin 7, Spec 0022 AC-7, Row 219)', () => {
+    test('throws CantUpdateDeliveryStatusError (409) with fixed sentence by default when courier has an active SOS', async () => {
       mockCourierRepository.hasActiveSos.mockResolvedValueOnce(true)
 
-      await expect(service.refuseIfCourierInSos('courier-sos-1')).rejects.toThrow(
-        new CantUpdateDeliveryStatusError(SOS_SENTENCES.courierInSos)
-      )
+      const refused = service.refuseIfCourierInSos('courier-sos-1')
+      await expect(refused).rejects.toBeInstanceOf(CantUpdateDeliveryStatusError)
+      await expect(refused).rejects.toThrow(new CantUpdateDeliveryStatusError(SOS_SENTENCES.courierInSos))
       expect(mockCourierRepository.hasActiveSos).toHaveBeenCalledWith('courier-sos-1')
     })
 
-    test('resolves without error when courier has no active SOS', async () => {
-      mockCourierRepository.hasActiveSos.mockResolvedValueOnce(false)
+    // Row 219: admin paths pass forAdmin = true so HttpExceptionFilter maps the sentence to COURIER_IN_SOS.
+    test('throws ConflictException (409) with fixed sentence when forAdmin is true and courier has an active SOS', async () => {
+      mockCourierRepository.hasActiveSos.mockResolvedValueOnce(true)
+
+      const refused = service.refuseIfCourierInSos('courier-sos-admin', true)
+      await expect(refused).rejects.toBeInstanceOf(ConflictException)
+      await expect(refused).rejects.toMatchObject({
+        status: 409,
+        message: SOS_SENTENCES.courierInSos,
+      })
+      expect(mockCourierRepository.hasActiveSos).toHaveBeenCalledWith('courier-sos-admin')
+    })
+
+    test('throws CantUpdateDeliveryStatusError (409) when forAdmin is explicitly false and courier has an active SOS', async () => {
+      mockCourierRepository.hasActiveSos.mockResolvedValueOnce(true)
+
+      const refused = service.refuseIfCourierInSos('courier-sos-rider', false)
+      await expect(refused).rejects.toBeInstanceOf(CantUpdateDeliveryStatusError)
+      await expect(refused).rejects.toMatchObject({
+        status: 409,
+        message: SOS_SENTENCES.courierInSos,
+      })
+      expect(mockCourierRepository.hasActiveSos).toHaveBeenCalledWith('courier-sos-rider')
+    })
+
+    test('resolves without error when courier has no active SOS (default and forAdmin=true)', async () => {
+      mockCourierRepository.hasActiveSos.mockResolvedValueOnce(false).mockResolvedValueOnce(false)
 
       await expect(service.refuseIfCourierInSos('courier-free-1')).resolves.toBeUndefined()
+      await expect(service.refuseIfCourierInSos('courier-free-2', true)).resolves.toBeUndefined()
       expect(mockCourierRepository.hasActiveSos).toHaveBeenCalledWith('courier-free-1')
+      expect(mockCourierRepository.hasActiveSos).toHaveBeenCalledWith('courier-free-2')
     })
   })
 

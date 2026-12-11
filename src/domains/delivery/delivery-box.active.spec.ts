@@ -67,6 +67,8 @@ describe('Box Model: Delivery Domain & Partner/Admin Lifecycle (AC-1, AC-3, AC-6
       refuseIfCourierInSos: jest.fn().mockResolvedValue(undefined),
       // Spec 0051 (cross check 7): accept, reassign and an admin hand offer ask this first.
       refuseIfCourierDeactivated: jest.fn().mockResolvedValue(undefined),
+      // Row 219: reassign and an admin hand offer refuse an Offline rider before writing.
+      refuseIfCourierOffline: jest.fn().mockResolvedValue(undefined),
       // Spec 0046 (AC-4): the admin paths ask this before writing; no sibling leg held by default.
       refuseIfCourierHoldsSiblingLeg: jest.fn().mockResolvedValue(undefined),
       // Spec 0048 (cross check 10): a third delivery is refused before the box question.

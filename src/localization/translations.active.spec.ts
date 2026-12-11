@@ -20,6 +20,8 @@ import {
   FINISH_TIME_OUT_OF_RANGE_MESSAGE,
   OFFER_NOT_OPEN_SENTENCE,
 } from 'src/errors'
+import { RIDER_DEACTIVATED_SENTENCE, RIDER_OFFLINE_SENTENCE } from 'src/domains/courier/account-upkeep'
+import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 import { el } from './el'
 import { en } from './en'
 import { codeForSentence, ERROR_SENTENCE_CODES } from './error-sentences'
@@ -516,5 +518,26 @@ describe('Server translations (spec 0054, AC-8)', () => {
     expect(elUnknown).toBe(
       'Ο διαχειριστής admin-1 όρισε το μέγεθος σε server.enum.boxSize.HUGE με τον διαχωρισμό (ήταν server.enum.boxSize.TINY)'
     )
+  })
+
+  // Row 219: reassign and hand offer refuse Offline, deactivated and SOS riders with codes that carry Greek copy.
+  test('RIDER_OFFLINE, RIDER_DEACTIVATED and COURIER_IN_SOS map their sentences to codes and have English and Greek copy (Row 219)', () => {
+    expect(RIDER_OFFLINE_SENTENCE).toBe('This rider is Offline, so they cannot be given a job.')
+
+    const cases = [
+      [RIDER_OFFLINE_SENTENCE, 'RIDER_OFFLINE'],
+      [RIDER_DEACTIVATED_SENTENCE, 'RIDER_DEACTIVATED'],
+      [SOS_SENTENCES.courierInSos, 'COURIER_IN_SOS'],
+    ] as const
+
+    for (const [sentence, code] of cases) {
+      expect(ERROR_SENTENCE_CODES).toContainEqual([sentence, code])
+      expect(codeForSentence(sentence)).toBe(code)
+      expect(en.server.error[code]).toBe(sentence)
+      expect(typeof el.server.error[code]).toBe('string')
+      expect(el.server.error[code].trim().length).toBeGreaterThan(0)
+      // Greek copy must actually be in Greek, not left as the English fallback sentence.
+      expect(el.server.error[code]).not.toBe(sentence)
+    }
   })
 })

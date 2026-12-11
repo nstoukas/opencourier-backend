@@ -625,6 +625,8 @@ describe('Multi leg orders (spec 0046)', () => {
         refuseIfDispatchStopped: jest.fn().mockResolvedValue(undefined),
         refuseIfCourierInSos: jest.fn().mockResolvedValue(undefined),
         refuseIfCourierDeactivated: jest.fn().mockResolvedValue(undefined),
+        // Row 219: reassign and an admin hand offer refuse an Offline rider before writing.
+        refuseIfCourierOffline: jest.fn().mockResolvedValue(undefined),
         refuseIfCourierHoldsSiblingLeg: jest.fn().mockResolvedValue(undefined),
         // Spec 0048 (cross check 10): a third delivery is refused before the box question.
         refuseIfCourierHoldsTwo: jest.fn().mockResolvedValue(undefined),

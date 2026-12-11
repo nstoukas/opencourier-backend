@@ -33,6 +33,8 @@ import {
 } from '../errors'
 import { Prisma } from '@prisma/types'
 import { refusalBody } from 'src/localization/coded-sentence'
+import { RIDER_DEACTIVATED_SENTENCE, RIDER_OFFLINE_SENTENCE } from 'src/domains/courier/account-upkeep'
+import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 import { PARTNER_EDIT_SENTENCES } from 'src/domains/delivery/partner-edit'
 
 // Test controller throwing real errors to verify Nest exception filter pipeline end-to-end
@@ -426,6 +428,51 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
           error: 'Conflict',
           message: OFFER_NOT_OPEN_SENTENCE,
           code: 'OFFER_NOT_OPEN',
+        })
+      })
+
+      it('answers HTTP 409 with code RIDER_OFFLINE for ConflictException carrying RIDER_OFFLINE_SENTENCE (Row 219)', () => {
+        filter.catch(new ConflictException(RIDER_OFFLINE_SENTENCE), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          statusCode: 409,
+          error: 'Conflict',
+          message: RIDER_OFFLINE_SENTENCE,
+          code: 'RIDER_OFFLINE',
+        })
+      })
+
+      it('answers HTTP 409 with code RIDER_DEACTIVATED for ConflictException carrying RIDER_DEACTIVATED_SENTENCE (Row 219)', () => {
+        filter.catch(new ConflictException(RIDER_DEACTIVATED_SENTENCE), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          statusCode: 409,
+          error: 'Conflict',
+          message: RIDER_DEACTIVATED_SENTENCE,
+          code: 'RIDER_DEACTIVATED',
+        })
+      })
+
+      // Row 219: admin reassign / hand offer throws ConflictException for an SOS rider so the filter maps it to COURIER_IN_SOS.
+      it('answers HTTP 409 with code COURIER_IN_SOS for ConflictException carrying SOS_SENTENCES.courierInSos (Row 219)', () => {
+        filter.catch(new ConflictException(SOS_SENTENCES.courierInSos), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          statusCode: 409,
+          error: 'Conflict',
+          message: SOS_SENTENCES.courierInSos,
+          code: 'COURIER_IN_SOS',
+        })
+      })
+
+      // Row 219: rider's own accept keeps CantUpdateDeliveryStatusError so the courier app still sees CANT_UPDATE_DELIVERY_STATUS.
+      it('still answers HTTP 409 with code CANT_UPDATE_DELIVERY_STATUS for CantUpdateDeliveryStatusError carrying SOS_SENTENCES.courierInSos (Row 219)', () => {
+        filter.catch(new CantUpdateDeliveryStatusError(SOS_SENTENCES.courierInSos), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          statusCode: 409,
+          message: SOS_SENTENCES.courierInSos,
+          code: 'CANT_UPDATE_DELIVERY_STATUS',
         })
       })
 

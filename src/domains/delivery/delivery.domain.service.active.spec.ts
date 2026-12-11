@@ -17,6 +17,7 @@ import { CourierRepository } from 'src/persistence/repositories/courier.reposito
 import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
 import { ConfigDomainService } from '../config/config.domain.service'
 import { ADMIN_REJECTED_REFUSED_MESSAGE, CantUpdateDeliveryStatusError } from 'src/errors'
+import { RIDER_OFFLINE_SENTENCE } from 'src/domains/courier/account-upkeep'
 import { eventText } from 'src/domains/delivery-event/event-text'
 
 describe('DeliveryDomainService', () => {
@@ -64,6 +65,8 @@ describe('DeliveryDomainService', () => {
       refuseIfCourierInSos: jest.fn().mockResolvedValue(undefined),
       // Spec 0051 (cross check 7): accept, reassign and an admin hand offer ask this first.
       refuseIfCourierDeactivated: jest.fn().mockResolvedValue(undefined),
+      // Row 219: reassign and an admin hand offer refuse an Offline rider before writing.
+      refuseIfCourierOffline: jest.fn().mockResolvedValue(undefined),
       // Spec 0046 (AC-4): the admin paths ask this before writing; no sibling leg held by default.
       refuseIfCourierHoldsSiblingLeg: jest.fn().mockResolvedValue(undefined),
       // Spec 0048 (cross check 10): a third delivery is refused before the box question.
@@ -146,15 +149,37 @@ describe('DeliveryDomainService', () => {
       expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
     })
 
-    test('refuses reassignment with CantUpdateDeliveryStatusError when new courier has active SOS before reading delivery (spec 0022, AC-7)', async () => {
-      mockDeliveryEventService.refuseIfCourierInSos.mockRejectedValueOnce(
-        new CantUpdateDeliveryStatusError('This rider has an active SOS and cannot be given a delivery until it ends.')
+    // Row 219: an admin cannot reassign a delivery to an Offline rider (409 RIDER_OFFLINE); nothing is written.
+    test('refuses reassignment to an Offline rider with 409 before reading the delivery, writing an award, event or update (row 219)', async () => {
+      mockDeliveryEventService.refuseIfCourierOffline.mockRejectedValueOnce(
+        new ConflictException(RIDER_OFFLINE_SENTENCE)
       )
 
-      await expect(service.reassignDelivery('del-sos', 'courier-in-sos')).rejects.toThrow(
+      const call = service.reassignDelivery('del-1', 'courier-offline')
+      await expect(call).rejects.toBeInstanceOf(ConflictException)
+      await expect(call).rejects.toMatchObject({ status: 409, message: RIDER_OFFLINE_SENTENCE })
+
+      expect(mockDeliveryEventService.refuseIfCourierOffline).toHaveBeenCalledWith('courier-offline')
+      expect(mockDeliveryRepository.findByIdOrThrow).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.writeWithEvent).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockCacheService.addWithOwnExpiry).not.toHaveBeenCalled()
+    })
+
+    test('refuses reassignment with ConflictException when new courier has active SOS before reading delivery (spec 0022, AC-7; row 219)', async () => {
+      mockDeliveryEventService.refuseIfCourierInSos.mockRejectedValueOnce(
+        new ConflictException('This rider has an active SOS and cannot be given a delivery until it ends.')
+      )
+
+      const call = service.reassignDelivery('del-sos', 'courier-in-sos')
+      await expect(call).rejects.toBeInstanceOf(ConflictException)
+      await expect(call).rejects.toThrow(
         'This rider has an active SOS and cannot be given a delivery until it ends.'
       )
-      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-in-sos')
+      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-in-sos', true)
       expect(mockDeliveryRepository.findByIdOrThrow).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
       expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
@@ -1323,22 +1348,23 @@ describe('DeliveryDomainService', () => {
       ).rejects.toThrow(new BadRequestException('courierId is required when submitting ACCEPTED to assign a courier'))
 
       expect(mockDeliveryEventService.refuseIfCourierInSos).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.refuseIfCourierOffline).not.toHaveBeenCalled()
     })
 
-    test('refuses ACCEPTED event with CantUpdateDeliveryStatusError when courier has active SOS before reading delivery (spec 0022, AC-7)', async () => {
+    test('refuses ACCEPTED event with ConflictException when courier has active SOS before reading delivery (spec 0022, AC-7; row 219)', async () => {
       mockDeliveryEventService.refuseIfCourierInSos.mockRejectedValueOnce(
-        new CantUpdateDeliveryStatusError('This rider has an active SOS and cannot be given a delivery until it ends.')
+        new ConflictException('This rider has an active SOS and cannot be given a delivery until it ends.')
       )
 
-      await expect(
-        service.submitDeliveryEvent({
-          deliveryId: 'del-1',
-          eventType: EnumDeliveryEventType.ACCEPTED,
-          courierId: 'courier-sos',
-        })
-      ).rejects.toThrow('This rider has an active SOS and cannot be given a delivery until it ends.')
+      const call = service.submitDeliveryEvent({
+        deliveryId: 'del-1',
+        eventType: EnumDeliveryEventType.ACCEPTED,
+        courierId: 'courier-sos',
+      })
+      await expect(call).rejects.toBeInstanceOf(ConflictException)
+      await expect(call).rejects.toThrow('This rider has an active SOS and cannot be given a delivery until it ends.')
 
-      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-sos')
+      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-sos', true)
       expect(mockDeliveryRepository.findByIdOrThrow).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.offerDeliveryToCourierAsAdmin).not.toHaveBeenCalled()
     })
@@ -1366,6 +1392,31 @@ describe('DeliveryDomainService', () => {
       acceptSpy.mockRestore()
     })
 
+    // Row 219: an admin's hand offer, or accept on a rider's behalf, refuses an Offline rider with 409 and writes nothing.
+    test('refuses ACCEPTED for an Offline rider with 409 before reading the delivery, offering, accepting or updating (row 219)', async () => {
+      mockDeliveryEventService.refuseIfCourierOffline.mockRejectedValueOnce(
+        new ConflictException(RIDER_OFFLINE_SENTENCE)
+      )
+      const acceptSpy = jest.spyOn(service, 'acceptDelivery')
+
+      const call = service.submitDeliveryEvent({
+        deliveryId: 'del-1',
+        eventType: EnumDeliveryEventType.ACCEPTED,
+        courierId: 'courier-offline',
+      })
+      await expect(call).rejects.toBeInstanceOf(ConflictException)
+      await expect(call).rejects.toMatchObject({ status: 409, message: RIDER_OFFLINE_SENTENCE })
+
+      expect(mockDeliveryEventService.refuseIfCourierOffline).toHaveBeenCalledWith('courier-offline')
+      expect(mockDeliveryRepository.findByIdOrThrow).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.offerDeliveryToCourierAsAdmin).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+      expect(acceptSpy).not.toHaveBeenCalled()
+      acceptSpy.mockRestore()
+    })
+
     test('calls acceptDelivery when courier is already matched to delivery and not in SOS (spec 0022, AC-7)', async () => {
       mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce({
         id: 'del-1',
@@ -1380,7 +1431,8 @@ describe('DeliveryDomainService', () => {
         courierId: 'courier-matched',
       })
 
-      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-matched')
+      expect(mockDeliveryEventService.refuseIfCourierOffline).toHaveBeenCalledWith('courier-matched')
+      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-matched', true)
       expect(acceptSpy).toHaveBeenCalledWith('del-1', 'courier-matched', false, true)
       expect(mockDeliveryEventService.offerDeliveryToCourierAsAdmin).not.toHaveBeenCalled()
       acceptSpy.mockRestore()
@@ -1437,7 +1489,8 @@ describe('DeliveryDomainService', () => {
         'Admin assigned directly'
       )
 
-      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-target')
+      expect(mockDeliveryEventService.refuseIfCourierOffline).toHaveBeenCalledWith('courier-target')
+      expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-target', true)
       expect(mockDeliveryEventService.offerDeliveryToCourierAsAdmin).toHaveBeenCalledWith(
         'del-1',
         'courier-target',
