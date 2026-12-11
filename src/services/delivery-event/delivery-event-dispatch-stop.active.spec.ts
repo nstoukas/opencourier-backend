@@ -426,6 +426,7 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
 
       expect(result).toEqual({
         returned: true,
+        payoutFailed: true,
         totalCompensation: 850,
         currencyCode: 'EUR',
       })

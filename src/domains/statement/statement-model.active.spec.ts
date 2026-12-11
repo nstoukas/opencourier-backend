@@ -523,6 +523,7 @@ describe('buildStatement (spec 0050 AC-2, cross checks 3, 5, 9, 16)', () => {
         'end',
         'minutes',
         'otherCents',
+        'otherLines',
         'otherReasons',
         'paidKm',
         'pickupName',

@@ -1180,7 +1180,7 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
       // DispatchStopService's catch did not fire.
       expect(stopErrorSpy).not.toHaveBeenCalled()
 
-      // afterEventSaved, wait pay, partner/rider notices, AND the dispatch stop's return pay row were all written.
+      // afterEventSaved, wait pay, partner/rider notices, AND the dispatch stop's return pay row + pay record were all written.
       expect(removalRequestRepository.closeOpenForDelivery).toHaveBeenCalledWith(deliveryId)
       expect(settleWaitSpy).toHaveBeenCalledWith(deliveryId)
       expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
@@ -1190,19 +1190,45 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
         })
       )
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).toHaveBeenCalledTimes(1)
-      expect(courierCompensationRepository.create).toHaveBeenCalledWith({
-        amount: 500,
-        currencyCode: 'EUR',
-        reason: EnumCourierCompensationReason.REASSIGNMENT,
-        policy: 'FULL_COMPENSATION',
-        message: 'Dispatch stopped (heat): delivery returned to waiting',
-        courierId,
-        deliveryId,
-      })
+      // Spec 0068 (AC-1): payout row and its COURIER_PAID_FOR_DISPATCH_STOP record commit inside the return's transaction.
+      expect(courierCompensationRepository.create).toHaveBeenCalledWith(
+        {
+          id: expect.stringMatching(CUID_PATTERN),
+          amount: 500,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.DISPATCH_STOP,
+          policy: 'FULL_COMPENSATION',
+          message: 'Dispatch stopped (heat): delivery returned to waiting',
+          courierId,
+          deliveryId,
+          stopReturnOf: createdId,
+        },
+        { txTag: 'committed-then-lost-reply' }
+      )
+      const createdAwardId = courierCompensationRepository.create.mock.calls[0]![0].id
+      expect(deliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.COURIER_PAID_FOR_DISPATCH_STOP,
+          courierId,
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          transitionSuccessful: true,
+          messageCode: 'COURIER_PAID_FOR_DISPATCH_STOP',
+          messageParams: {
+            courierId,
+            amount: 500,
+            currency: 'EUR',
+            policy: 'FULL_COMPENSATION',
+            awardId: createdAwardId,
+          },
+        }),
+        { txTag: 'committed-then-lost-reply' }
+      )
       expect(dispatchStopRepository.markStarted).toHaveBeenCalledWith('stop-0063-1', expect.any(Date))
     })
 
-    test('not committed (existsById false): returnToWaitingForDispatchStop throws, DispatchStopService logs error and writes NO return pay row', async () => {
+    test('not committed (existsById false): returnToWaitingForDispatchStop throws, DispatchStopService logs error and writes NO return pay row outside the rolled-back tx', async () => {
       const delivery = arrivedDelivery()
       deliveryRepository.findAllHeldBeforePickup.mockResolvedValueOnce([delivery])
       deliveryRepository.findById.mockResolvedValue(delivery)
@@ -1217,7 +1243,11 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
       expect(stopErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining(`Returning delivery ${deliveryId} to waiting failed`)
       )
-      expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+      // Spec 0068 (AC-1, AC-8): the payout write only ran inside the first rolled-back transaction (never committed and
+      // never called outside a tx), and the AC-8 retry without payout also rolled back without writing a payout.
+      expect(deliveryRepository.inTransaction).toHaveBeenCalledTimes(2)
+      expect(courierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(courierCompensationRepository.create.mock.calls[0]![1]).toEqual({ txTag: 'rolled-back' })
       expect(settleWaitSpy).not.toHaveBeenCalled()
       expect(removalRequestRepository.closeOpenForDelivery).not.toHaveBeenCalled()
       expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()

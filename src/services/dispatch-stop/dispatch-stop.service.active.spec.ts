@@ -53,6 +53,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       processDeliveryEvent: jest.fn().mockResolvedValue(undefined),
       returnToWaitingForDispatchStop: jest.fn().mockResolvedValue({
         returned: true,
+        payoutFailed: false,
         totalCompensation: 800,
         currencyCode: 'EUR',
       }),
@@ -372,7 +373,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       })
       mockDeliveryEventService.returnToWaitingForDispatchStop.mockImplementation(async () => {
         executionOrder.push('returnDelivery')
-        return { returned: true, totalCompensation: 800, currencyCode: 'EUR' }
+        return { returned: true, payoutFailed: false, totalCompensation: 800, currencyCode: 'EUR' }
       })
       mockDispatchStopRepository.markStarted.mockImplementation(async () => {
         executionOrder.push('markStarted')
@@ -409,8 +410,9 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       expect(mockDispatchStopRepository.markStarted).not.toHaveBeenCalled()
     })
 
-    test('pays dropped rider only when returnToWaitingForDispatchStop returned true, from its totalCompensation and currencyCode (AC-5)', async () => {
+    test('reads payout rules and passes them into returnToWaitingForDispatchStop so payout commits with the return (AC-5, spec 0068 AC-1)', async () => {
       mockDeliveryEventService.endAllOpenOffersForDispatchStop.mockResolvedValue(0)
+      const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
 
       const heldDelivery = {
         id: 'del-return-1',
@@ -419,42 +421,33 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       mockDeliveryRepository.findAllHeldBeforePickup.mockResolvedValue([heldDelivery])
       mockDeliveryEventService.returnToWaitingForDispatchStop.mockResolvedValue({
         returned: true,
+        payoutFailed: false,
         totalCompensation: 800,
         currencyCode: 'EUR',
       })
 
-      const callOrder: string[] = []
-      mockDeliveryEventService.returnToWaitingForDispatchStop.mockImplementation(async () => {
-        callOrder.push('returnToWaiting')
-        return { returned: true, totalCompensation: 800, currencyCode: 'EUR' }
-      })
-      mockCourierCompensationRepository.create.mockImplementation(async () => {
-        callOrder.push('payCourier')
-        return { id: 'comp-1' }
-      })
-
       await service.startWork(testStop, EnumEventActor.ADMIN)
 
-      expect(callOrder).toEqual(['returnToWaiting', 'payCourier'])
+      expect(mockConfigDomainService.instanceConfig.getReassignmentPayoutPolicies).toHaveBeenCalledTimes(1)
+      expect(mockConfigDomainService.instanceConfig.getReassignmentPayoutDefaultPolicy).toHaveBeenCalledTimes(1)
       expect(mockDeliveryEventService.returnToWaitingForDispatchStop).toHaveBeenCalledWith(
         'del-return-1',
         'courier-dropped',
         EnumEventActor.ADMIN,
-        eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.HEAT })
+        eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.HEAT }),
+        {
+          menu: { FULL_COMPENSATION: 100, NO_COMPENSATION: 0 },
+          defaultPolicy: 'FULL_COMPENSATION',
+          message: 'Dispatch stopped (heat): delivery returned to waiting',
+        }
       )
-      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith({
-        amount: 800,
-        currencyCode: 'EUR',
-        reason: EnumCourierCompensationReason.REASSIGNMENT,
-        policy: 'FULL_COMPENSATION',
-        message: 'Dispatch stopped (heat): delivery returned to waiting',
-        courierId: 'courier-dropped',
-        deliveryId: 'del-return-1',
-      })
+      expect(errorSpy).not.toHaveBeenCalled()
     })
 
-    test('when return was refused (e.g. pickup won race and returned is false), no payment is written (AC-5)', async () => {
+    test('when return was refused (e.g. pickup won race and returned is false), does not count it as returned or log payout failure (AC-5)', async () => {
       mockDeliveryEventService.endAllOpenOffersForDispatchStop.mockResolvedValue(0)
+      const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
+      const logSpy = jest.spyOn((service as any).logger, 'log').mockImplementation(() => {})
 
       mockDeliveryRepository.findAllHeldBeforePickup.mockResolvedValue([
         { id: 'del-pickup-won', courierId: 'courier-1' },
@@ -463,29 +456,26 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
 
       await service.startWork(testStop, EnumEventActor.SYSTEM)
 
-      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.returnToWaitingForDispatchStop).toHaveBeenCalledTimes(1)
+      // Neither offers ended nor deliveries returned, so sweep logs nothing and no payout error is logged.
+      expect(logSpy).not.toHaveBeenCalled()
+      expect(errorSpy).not.toHaveBeenCalled()
     })
 
-    test('two runs over the same delivery write one payment (AC-5)', async () => {
+    test('two runs over the same delivery count only the call whose return matched (AC-5, spec 0068 AC-1)', async () => {
       mockDeliveryEventService.endAllOpenOffersForDispatchStop.mockResolvedValue(0)
+      const logSpy = jest.spyOn((service as any).logger, 'log').mockImplementation(() => {})
 
       const heldDelivery = {
         id: 'del-return-1',
         courierId: 'courier-1',
       }
       mockDeliveryRepository.findAllHeldBeforePickup.mockResolvedValue([heldDelivery])
-      // Even if findById returns ASSIGNING_COURIER with no courier on both runs, it must not pay from a post-read
-      mockDeliveryRepository.findById.mockResolvedValue({
-        id: 'del-return-1',
-        status: EnumDeliveryStatus.ASSIGNING_COURIER,
-        courierId: null,
-        totalCompensation: 800,
-        currencyCode: 'EUR',
-      })
 
-      // Run 1: return succeeds
+      // Run 1: return succeeds (payout commits with return inside returnToWaitingForDispatchStop)
       mockDeliveryEventService.returnToWaitingForDispatchStop.mockResolvedValueOnce({
         returned: true,
+        payoutFailed: false,
         totalCompensation: 800,
         currencyCode: 'EUR',
       })
@@ -497,28 +487,31 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       })
       await service.startWork(testStop, EnumEventActor.ADMIN)
 
-      // Exactly ONE compensation row is created across both runs
-      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(logSpy).toHaveBeenCalledTimes(1)
+      expect(logSpy).toHaveBeenCalledWith(expect.stringContaining('1 deliveries returned to waiting'))
     })
 
-    test('payment failure is logged with DISPATCH_STOP_PAYOUT_FAILED and does not throw', async () => {
+    test('payment failure is logged with DISPATCH_STOP_PAYOUT_FAILED and does not throw (spec 0068 AC-8)', async () => {
       mockDeliveryEventService.endAllOpenOffersForDispatchStop.mockResolvedValue(0)
+      const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
 
       mockDeliveryRepository.findAllHeldBeforePickup.mockResolvedValue([
         { id: 'del-payout-fail', courierId: 'courier-1' },
       ])
       mockDeliveryEventService.returnToWaitingForDispatchStop.mockResolvedValue({
         returned: true,
+        payoutFailed: true,
         totalCompensation: 500,
         currencyCode: 'EUR',
       })
 
-      mockCourierCompensationRepository.create.mockRejectedValue(
-        new Error('DB connection dropped during compensation write')
-      )
-
-      // Must not throw!
+      // Must not throw, and must log DISPATCH_STOP_PAYOUT_FAILED with delivery, rider, amount, currency!
       await expect(service.startWork(testStop, EnumEventActor.ADMIN)).resolves.toBeUndefined()
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          'DISPATCH_STOP_PAYOUT_FAILED {"deliveryId":"del-payout-fail","droppedCourierId":"courier-1","totalCompensation":500,"currencyCode":"EUR"}'
+        )
+      )
     })
   })
 
@@ -824,28 +817,36 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       ])
       mockDeliveryEventService.returnToWaitingForDispatchStop.mockResolvedValue({
         returned: true,
+        payoutFailed: false,
         totalCompensation: 500,
         currencyCode: 'EUR',
       })
 
       await service.tick(now)
 
-      // Sweep must run: ends offers first, then returns held deliveries
+      // Sweep must run: ends offers first, then returns held deliveries with payout rules
       expect(mockDeliveryEventService.endAllOpenOffersForDispatchStop).toHaveBeenCalledWith(
         eventText('DISPATCH_STOP_OFFER_ENDED', { reason: EnumDispatchStopReason.HEAT })
       )
       expect(mockDeliveryRepository.findAllHeldBeforePickup).toHaveBeenCalled()
+      const expectedHeatPayout = {
+        menu: { FULL_COMPENSATION: 100, NO_COMPENSATION: 0 },
+        defaultPolicy: 'FULL_COMPENSATION',
+        message: 'Dispatch stopped (heat): delivery returned to waiting',
+      }
       expect(mockDeliveryEventService.returnToWaitingForDispatchStop).toHaveBeenCalledWith(
         'del-1',
         'c-1',
         EnumEventActor.SYSTEM,
-        eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.HEAT })
+        eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.HEAT }),
+        expectedHeatPayout
       )
       expect(mockDeliveryEventService.returnToWaitingForDispatchStop).toHaveBeenCalledWith(
         'del-2',
         'c-2',
         EnumEventActor.SYSTEM,
-        eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.HEAT })
+        eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.HEAT }),
+        expectedHeatPayout
       )
     })
 
@@ -881,17 +882,24 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
 
       await service.tick(now)
 
+      const expectedStormPayout = {
+        menu: { FULL_COMPENSATION: 100, NO_COMPENSATION: 0 },
+        defaultPolicy: 'FULL_COMPENSATION',
+        message: 'Dispatch stopped (storm): delivery returned to waiting',
+      }
       expect(mockDeliveryEventService.returnToWaitingForDispatchStop).toHaveBeenCalledTimes(1)
       expect(mockDeliveryEventService.returnToWaitingForDispatchStop).toHaveBeenCalledWith(
         'del-transient-fail',
         'c-retry',
         EnumEventActor.SYSTEM,
-        eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.STORM })
+        eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.STORM }),
+        expectedStormPayout
       )
 
       // Tick 2: delivery is still held before pickup, returnToWaitingForDispatchStop succeeds
       mockDeliveryEventService.returnToWaitingForDispatchStop.mockResolvedValueOnce({
         returned: true,
+        payoutFailed: false,
         totalCompensation: 800,
         currencyCode: 'EUR',
       })
@@ -900,13 +908,13 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       await service.tick(nextTick)
 
       expect(mockDeliveryEventService.returnToWaitingForDispatchStop).toHaveBeenCalledTimes(2)
-      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
-        expect.objectContaining({
-          deliveryId: 'del-transient-fail',
-          courierId: 'c-retry',
-          amount: 800,
-          currencyCode: 'EUR',
-        })
+      expect(mockDeliveryEventService.returnToWaitingForDispatchStop).toHaveBeenNthCalledWith(
+        2,
+        'del-transient-fail',
+        'c-retry',
+        EnumEventActor.SYSTEM,
+        eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.STORM }),
+        expectedStormPayout
       )
     })
 
@@ -1013,19 +1021,29 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       ])
       mockDeliveryEventService.returnToWaitingForDispatchStop.mockResolvedValue({
         returned: true,
+        payoutFailed: false,
         totalCompensation: 800,
         currencyCode: 'EUR',
       })
-      mockCourierCompensationRepository.create.mockResolvedValue({ id: 'comp-twice' })
       mockDeliveryEventService.matchAllWaitingDeliveriesAfterStop.mockResolvedValue(undefined)
 
-      // Tick 1: starts dueToStart (ends offers, returns held delivery, pays compensation, marks startedAt)
+      // Tick 1: starts dueToStart (ends offers, returns held delivery with payout rules, marks startedAt)
       // and ends dueToEnd (matches waiting deliveries, marks endWorkDoneAt)
       await service.tick(now)
 
       expect(mockDeliveryEventService.endAllOpenOffersForDispatchStop).toHaveBeenCalledTimes(1)
       expect(mockDeliveryEventService.returnToWaitingForDispatchStop).toHaveBeenCalledTimes(1)
-      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryEventService.returnToWaitingForDispatchStop).toHaveBeenCalledWith(
+        'del-held-twice',
+        'c-twice',
+        EnumEventActor.SYSTEM,
+        eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.HEAT }),
+        {
+          menu: { FULL_COMPENSATION: 100, NO_COMPENSATION: 0 },
+          defaultPolicy: 'FULL_COMPENSATION',
+          message: 'Dispatch stopped (heat): delivery returned to waiting',
+        }
+      )
       expect(mockDispatchStopRepository.markStarted).toHaveBeenCalledWith(dueToStart.id, expect.any(Date))
 
       expect(mockDeliveryEventService.matchAllWaitingDeliveriesAfterStop).toHaveBeenCalledTimes(1)
@@ -1034,10 +1052,9 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       // Tick 2: second run finds them done (empty arrays returned by findDueToStart/findDueToEnd)
       await service.tick(now)
 
-      // Nothing ran again: no additional offer ended, no second compensation, no match again
+      // Nothing ran again: no additional offer ended, no second return/payout, no match again
       expect(mockDeliveryEventService.endAllOpenOffersForDispatchStop).toHaveBeenCalledTimes(1)
       expect(mockDeliveryEventService.returnToWaitingForDispatchStop).toHaveBeenCalledTimes(1)
-      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
       expect(mockDispatchStopRepository.markStarted).toHaveBeenCalledTimes(1)
 
       expect(mockDeliveryEventService.matchAllWaitingDeliveriesAfterStop).toHaveBeenCalledTimes(1)

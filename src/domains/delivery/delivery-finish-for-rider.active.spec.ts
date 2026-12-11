@@ -722,7 +722,11 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
         offerPushService as OfferPushService,
         { findOn: jest.fn().mockResolvedValue(null) } as any,
         { getRoute: jest.fn() } as any,
-        {} as any,
+        // Spec 0068 (AC-3): DROPPED_OFF checks unsettled stop/reassign payouts for this rider.
+        {
+          findUnsettledTakenAwayPayouts: jest.fn().mockResolvedValue([]),
+          markSettled: jest.fn().mockResolvedValue(true),
+        } as any,
         {} as any,
         { closeOpenForDelivery: jest.fn().mockResolvedValue(undefined) } as any
       )

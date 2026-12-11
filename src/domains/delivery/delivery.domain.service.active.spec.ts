@@ -324,6 +324,12 @@ describe('DeliveryDomainService', () => {
         droppedCourierId: 'courier-old',
         message: expectedEventMessage,
         adminUserId: null,
+        payout: {
+          compensationId: 'comp-1',
+          amount: 350,
+          currency: 'EUR',
+          policy: 'FULL_COMPENSATION',
+        },
         messageCode: 'REASSIGNED_WITH_NOTE',
         messageParams: {
           policy: 'FULL_COMPENSATION',
