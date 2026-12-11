@@ -1580,8 +1580,12 @@ export class DeliveryEventService {
     if (courier?.status === EnumCourierStatus.OFFLINE) throw new ConflictException(RIDER_OFFLINE_SENTENCE)
   }
 
-  async refuseIfCourierInSos(courierId: string): Promise<void> {
+  // `forAdmin` (row 219): an admin's reassign or hand offer answers 409 with the sentence's own code, COURIER_IN_SOS,
+  // so the admin reads it in their language. The rider's own accept keeps CantUpdateDeliveryStatusError, whose code
+  // the courier app reads as "nothing left to do" after an accept.
+  async refuseIfCourierInSos(courierId: string, forAdmin = false): Promise<void> {
     if (await this.courierRepository.hasActiveSos(courierId)) {
+      if (forAdmin) throw new ConflictException(SOS_SENTENCES.courierInSos)
       throw new CantUpdateDeliveryStatusError(SOS_SENTENCES.courierInSos)
     }
   }
