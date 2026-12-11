@@ -533,8 +533,9 @@ export function orderAttentionRows(rows: AttentionRow[]): { attention: Attention
   const others = rows.filter((r) => r.kind !== ATTENTION_KIND.SOS && r.stuck !== true).sort(byOldest)
   const room = Math.max(0, DISPATCH_ATTENTION_ROW_LIMIT - sos.length - stuck.length)
   return {
-    attention: [...sos.slice(0, DISPATCH_ATTENTION_ROW_LIMIT), ...stuck, ...others.slice(0, room)],
-    attentionMore: Math.max(0, sos.length - DISPATCH_ATTENTION_ROW_LIMIT) + Math.max(0, others.length - room),
+    // Neither SOS nor stuck rows are ever cut (value 3 keeps SOS on top; agy review); the limit cuts only the rest.
+    attention: [...sos, ...stuck, ...others.slice(0, room)],
+    attentionMore: Math.max(0, others.length - room),
   }
 }
 

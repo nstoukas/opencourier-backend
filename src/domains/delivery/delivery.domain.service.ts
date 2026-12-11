@@ -1285,9 +1285,14 @@ export class DeliveryDomainService {
   ) {
     const trimmed = input.reason?.trim() ?? ''
     const note = trimmed.length > 0 ? trimmed : null
-    if (input.setRiderOffline && (await this.courierRepository.riderHasJob(input.courierId, deliveryId))) {
-      throw new ConflictException(RIDER_HAS_JOB_SENTENCE)
-    }
+    // The held job check runs inside the act, after its 404 and open offer checks and before its write (agy review).
+    const refuseIfRiderHasJob = input.setRiderOffline
+      ? async () => {
+          if (await this.courierRepository.riderHasJob(input.courierId, deliveryId)) {
+            throw new ConflictException(RIDER_HAS_JOB_SENTENCE)
+          }
+        }
+      : undefined
     let riderSetOffline = false
     const setOfflineBeforeMatching = input.setRiderOffline
       ? async () => {
@@ -1306,18 +1311,19 @@ export class DeliveryDomainService {
       offeredAt: input.offeredAt,
       admin: adminLabel(admin),
       note,
+      beforeWrite: refuseIfRiderHasJob,
       beforeMatching: setOfflineBeforeMatching,
     })
     return { delivery: await this.getByIdOrThrow(deliveryId), riderSetOffline }
   }
 
   // Spec 0069 (AC-4): the admin's existing Offline path, as finishForRider uses it (the record with cause ADMIN, the
-  // rider's phone told, any open offer to them ended). True when the rider is Offline afterwards: an already Offline rider
-  // gets no second status change and counts as done (review). False only when there is no such rider.
+  // rider's phone told, any open offer to them ended, the stored position erased). Run for an already Offline rider too
+  // (agy review): changeStatus writes no second record then, but the open offers still end and the position still goes.
+  // True when the rider is Offline afterwards; false only when there is no such rider.
   private async setRiderOfflineByAdmin(courierId: string, admin: AdminRef): Promise<boolean> {
     const courier = await this.courierRepository.findById(courierId)
     if (!courier) return false
-    if (courier.status === EnumCourierStatus.OFFLINE) return true
     const changed = await this.courierRepository.changeStatus(
       courierId,
       EnumCourierStatus.OFFLINE,

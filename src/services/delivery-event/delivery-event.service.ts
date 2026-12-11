@@ -1195,7 +1195,9 @@ export class DeliveryEventService {
     offeredAt: Date | null
     admin: string
     note: string | null
-    // Spec 0069 (AC-4): run after the withdraw's write and before matching (the admin's Offline step). Must not throw.
+    // Spec 0069 (AC-4): run after the open offer checks and before the write (the held job check, which may refuse), and
+    // right after the write, before anything else (the admin's Offline step, which must not throw).
+    beforeWrite?: () => Promise<void>
     beforeMatching?: () => Promise<void>
   }): Promise<void> {
     const { deliveryId, courierId, offeredAt, admin, note } = args
@@ -1213,6 +1215,9 @@ export class DeliveryEventService {
     ) {
       throw new ConflictException(OFFER_NOT_OPEN_SENTENCE)
     }
+    // Spec 0069 (AC-4, agy review): after the 404 and the open offer check, so a missing order or an offer already gone
+    // answers as it always did; before the write, so a refusal changes nothing.
+    if (args.beforeWrite) await args.beforeWrite()
 
     // AC-6, AC-7: the write itself is the guarantee. An accept, an expiry or another withdraw landing first makes it
     // change nothing, and that is the same 409. `null` here is a real "is null" condition.
@@ -1241,6 +1246,10 @@ export class DeliveryEventService {
     // AC-5: on a stack only this delivery's offer ended; the other order stays offered to the rider alone.
     if (delivery.offerGroupId) await this.releaseStackPartners(delivery.offerGroupId, deliveryId)
 
+    // Spec 0069 (AC-4, agy review): the rider set Offline, if asked, at once, before the notice and before matching, so
+    // the dead phone is never free and Online while the notice goes out.
+    if (args.beforeMatching) await args.beforeMatching()
+
     // AC-4: the rider's phones drop the card and its alert, with no notice.
     try {
       const courier = await this.courierRepository.findById(courierId)
@@ -1255,9 +1264,6 @@ export class DeliveryEventService {
       const why = errorSummaryForLog(error)
       this.logger.error(`Could not tell courier ${courierId} that the offer of ${deliveryId} was withdrawn: ${why}`)
     }
-
-    // Spec 0069 (AC-4): the rider set Offline, if asked, before matching runs, so they are never offered anything between.
-    if (args.beforeMatching) await args.beforeMatching()
 
     // AC-3: matching again at once (a delivery a matcher already offered meanwhile is not matched twice), then the
     // backstop retry if nobody was offered it (also while a dispatch stop is on).
