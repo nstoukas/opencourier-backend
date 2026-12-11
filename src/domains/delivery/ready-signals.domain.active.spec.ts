@@ -278,6 +278,18 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
       expect(deliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
 
+    test('the new time is built from the read and goes with exactly one record, the unchanged status outcome', async () => {
+      const delivery = baseDelivery({ readyAt: at(8), status: EnumDeliveryStatus.ACCEPTED })
+      deliveryRepository.findByIdOrThrow.mockResolvedValue(delivery)
+
+      await service.delayReady('del-1', 15, new Date(at(8)))
+
+      const [, , data, event, outcome] = deliveryEventService.writeWithEvent.mock.calls[0]
+      expect(data).toEqual({ readyAt: at(23) })
+      expect(event.messageParams.readyAt).toBe(at(23).toISOString())
+      expect(outcome).toEqual(unchangedStatusOutcome(EnumDeliveryStatus.ACCEPTED))
+    })
+
     test('the write and event run together before the rider is told, with the minutes', async () => {
       const delivery = baseDelivery()
       const updated = baseDelivery({ readyAt: at(13) })
@@ -579,18 +591,6 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
       expect(deliveryRepository.findByIdOrThrow).toHaveBeenCalledTimes(1)
       expect(deliveryEventService.notifyReadyUpdated).not.toHaveBeenCalled()
       expectNoOtherWrites()
-    })
-
-    test('delayReady: the new time is built from the read and goes with exactly one record, the unchanged status outcome', async () => {
-      const delivery = baseDelivery({ readyAt: at(8), status: EnumDeliveryStatus.ACCEPTED })
-      deliveryRepository.findByIdOrThrow.mockResolvedValue(delivery)
-
-      await service.delayReady('del-1', 15, new Date(at(8)))
-
-      const [, , data, event, outcome] = deliveryEventService.writeWithEvent.mock.calls[0]
-      expect(data).toEqual({ readyAt: at(23) })
-      expect(event.messageParams.readyAt).toBe(at(23).toISOString())
-      expect(outcome).toEqual(unchangedStatusOutcome(EnumDeliveryStatus.ACCEPTED))
     })
   })
 

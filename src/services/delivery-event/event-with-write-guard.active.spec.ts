@@ -21,6 +21,40 @@ describe('ready and tip events are saved with their write (row 210 guard)', () =
   const rel = (file: string) => path.relative(srcRoot, file).split(path.sep).join('/')
   const files = sourceFiles(srcRoot)
 
+  // Slices a two-space-indented class method from its header through its closing brace.
+  function sliceMethod(source: string, methodName: string): string {
+    const lines = source.split(/\r?\n/)
+    const header = new RegExp(
+      `^ {2}(?:(?:private|public|protected|static|readonly)\\s+)*(?:async\\s+)?${methodName}\\s*[(<]`
+    )
+    const start = lines.findIndex((line) => header.test(line))
+    if (start === -1) throw new Error(`Method ${methodName} not found`)
+    const end = lines.findIndex((line, index) => index > start && /^ {2}\}/.test(line))
+    if (end === -1) throw new Error(`Closing brace for method ${methodName} not found`)
+    return lines.slice(start, end + 1).join('\n')
+  }
+
+  // Returns the enclosing class method name for every line matching `pattern`.
+  function methodsCalling(source: string, pattern: RegExp): string[] {
+    const lines = source.split(/\r?\n/)
+    const methods = new Set<string>()
+    lines.forEach((line, index) => {
+      if (!pattern.test(line)) return
+      for (let i = index; i >= 0; i--) {
+        const match = /^ {2}(?:(?:private|public|protected|static|readonly)\s+)*(?:async\s+)?(\w+)\s*[(<]/.exec(
+          lines[i] ?? ''
+        )
+        if (match?.[1] && !['if', 'for', 'while', 'switch', 'return'].includes(match[1])) {
+          methods.add(match[1])
+          return
+        }
+        if (/^(export\s+)?(abstract\s+)?class\s/.test(lines[i] ?? '')) break
+      }
+      methods.add('<outside a method>')
+    })
+    return [...methods].sort()
+  }
+
   test('the source tree was found (the guard reads something)', () => {
     expect(files.length).toBeGreaterThan(100)
     expect(files.map(rel)).toContain('services/delivery-event/delivery-event.service.ts')
@@ -45,14 +79,24 @@ describe('ready and tip events are saved with their write (row 210 guard)', () =
     })
   })
 
-  test('each of those files saves its row through writeWithEvent(s) and no other saving call', () => {
+  test('delayReady and markFoodReady each save their row through writeWithEvent, not a two step write', () => {
     const domain = fs.readFileSync(path.join(srcRoot, 'domains/delivery/delivery.domain.service.ts'), 'utf8')
+    for (const methodName of ['delayReady', 'markFoodReady']) {
+      const body = sliceMethod(domain, methodName)
+      expect(body).toMatch(/deliveryEventService\.writeWithEvent\(/)
+      expect(body).not.toMatch(/\.updateIfMatches\(/)
+      expect(body).not.toMatch(/deliveryEventService\.(saveDeliveryEvent|recordReadyEvent|processDeliveryEvent)\(/)
+    }
+  })
+
+  test('tryPartnerEdit saves its records through writeWithEvents and the partner service uses no old record helper', () => {
     const partner = fs.readFileSync(
       path.join(srcRoot, 'rest-api/delivery/partner/delivery.partner.rest-api.service.ts'),
       'utf8'
     )
-    expect(domain).toMatch(/deliveryEventService\.writeWithEvent\(/)
-    expect(partner).toMatch(/deliveryEventService\.writeWithEvents\(/)
+    const tryPartnerEdit = sliceMethod(partner, 'tryPartnerEdit')
+    expect(tryPartnerEdit).toMatch(/deliveryEventService\.writeWithEvents\(/)
+    expect(tryPartnerEdit).not.toMatch(/\.updateIfMatches\(/)
     // The partner edit saves no row apart from its write: none of the record functions an edit once used.
     for (const old of [
       'recordTipChangedEvent',
@@ -63,6 +107,19 @@ describe('ready and tip events are saved with their write (row 210 guard)', () =
     ]) {
       expect(partner).not.toContain(`.${old}(`)
     }
-    expect(domain).not.toMatch(/deliveryEventService\.(recordReadyEvent|recordBoxEvent\(\s*(confirmed|changed)Event)/)
+  })
+
+  test('recordBoxEvent is called only at its known call sites (not for partner size change or confirmation)', () => {
+    const callers = files
+      .filter((file) => /\.recordBoxEvent\(/.test(fs.readFileSync(file, 'utf8')))
+      .map(rel)
+      .sort()
+    expect(callers).toEqual([
+      'domains/delivery/delivery.domain.service.ts',
+      'services/split-request/split-request.service.ts',
+    ])
+
+    const domain = fs.readFileSync(path.join(srcRoot, 'domains/delivery/delivery.domain.service.ts'), 'utf8')
+    expect(methodsCalling(domain, /\.recordBoxEvent\(/)).toEqual(['create', 'recordBoxOverCapacityConfirmed'])
   })
 })

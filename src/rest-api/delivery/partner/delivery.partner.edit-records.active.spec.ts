@@ -84,7 +84,6 @@ describe('Partner edit records (row 210)', () => {
       writeWithEvents: jest.fn().mockResolvedValue(true),
       notifyJobEdited: jest.fn().mockResolvedValue(undefined),
       recordBoxEvent: jest.fn(),
-      recordTipChangedEvent: jest.fn(),
       recordDropoffPointCorrectedEvent: jest.fn(),
     }
     locationDomainService = {
@@ -160,9 +159,14 @@ describe('Partner edit records (row 210)', () => {
           actor: EnumEventActor.PARTNER,
           source: EnumDeliveryEventSource.PARTNER_APP,
           messageCode: 'BOX_SIZE_CHANGED_BY_RESTAURANT',
+          messageParams: {
+            fromSize: BoxSize.MEDIUM,
+            fromUnits: 50,
+            toSize: BoxSize.LARGE,
+            toUnits: 100,
+          },
         })
       )
-      expect(JSON.stringify((event as any).messageParams)).toContain('LARGE')
       expect(outcome).toEqual(unchangedStatusOutcome(EnumDeliveryStatus.ASSIGNING_COURIER))
     })
 

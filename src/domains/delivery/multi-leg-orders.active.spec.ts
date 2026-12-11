@@ -424,7 +424,6 @@ describe('Multi leg orders (spec 0046)', () => {
       deliveries = {
         getByIdOrThrow: jest.fn().mockResolvedValue(stored()),
         update: jest.fn().mockResolvedValue({ id: 'del-leg-1' }),
-        updateIfMatches: jest.fn().mockResolvedValue(true),
         boxSizeChangeFor: jest.fn(),
         boxSizeChangedEvent: jest.fn(),
         boxSizeConfirmFor: jest.fn().mockReturnValue(null),
@@ -455,7 +454,6 @@ describe('Multi leg orders (spec 0046)', () => {
       await expect(call).rejects.toMatchObject({ status: 409, message: LEG_LOCKED })
       expect(LEG_LABELS_LOCKED_SENTENCE).toBe(LEG_LOCKED)
       expect(deliveries.update).not.toHaveBeenCalled()
-      expect(deliveries.updateIfMatches).not.toHaveBeenCalled()
       expect(events.writeWithEvents).not.toHaveBeenCalled()
       expect(deliveries.boxSizeChangeFor).not.toHaveBeenCalled()
       expect(deliveries.boxSizeChangedEvent).not.toHaveBeenCalled()

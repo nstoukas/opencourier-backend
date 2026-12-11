@@ -78,10 +78,10 @@ describe('DeliveryEventService.writeWithEvents (row 210)', () => {
     jest.useRealTimers()
   })
 
-  // Lets a retry loop with timers run to its end.
-  const settle = async (promise: Promise<unknown>) => {
+  // Enables fake timers before starting the call, then lets the commit-lookup retry loop finish.
+  const settle = async (start: () => Promise<unknown>) => {
     jest.useFakeTimers()
-    const outcome = promise.then(
+    const outcome = start().then(
       (value) => ({ value }),
       (error) => ({ error })
     )
@@ -128,20 +128,39 @@ describe('DeliveryEventService.writeWithEvents (row 210)', () => {
       }
     })
 
-    test('the after save work runs for every record, in order, and only after the transaction and every create', async () => {
+    test('the after save work runs for every record, in order, and only after the transaction has finished', async () => {
       const records = three()
+      const log: string[] = []
+      // Record when work(TX) starts and finishes so calling afterEventSaved inside the transaction fails.
+      deliveryRepository.inTransaction.mockImplementation(async (work: (tx: unknown) => Promise<unknown>) => {
+        log.push('tx:start')
+        const result = await work(TX)
+        log.push('tx:done')
+        return result
+      })
+      deliveryEventRepository.create.mockImplementation(async (row: Record<string, any>) => {
+        log.push(`create:${row.message}`)
+        return { id: row.id }
+      })
+      afterEventSaved.mockImplementation(async (event: Record<string, any>) => {
+        log.push(`after:${event.message}`)
+      })
 
       await service.writeWithEvents('del-1', where, data, records)
 
       expect(afterEventSaved).toHaveBeenCalledTimes(3)
       expect(afterEventSaved.mock.calls.map(([event]) => (event as any).message)).toEqual(['first', 'second', 'third'])
       expect(afterEventSaved.mock.calls[0]![1]).toEqual(records[0]!.outcome)
-      const lastCreate = Math.max(...deliveryEventRepository.create.mock.invocationCallOrder)
-      const txOrder = deliveryRepository.inTransaction.mock.invocationCallOrder[0]
-      for (const order of afterEventSaved.mock.invocationCallOrder) {
-        expect(order).toBeGreaterThan(lastCreate)
-        expect(order).toBeGreaterThan(txOrder)
-      }
+      expect(log).toEqual([
+        'tx:start',
+        'create:first',
+        'create:second',
+        'create:third',
+        'tx:done',
+        'after:first',
+        'after:second',
+        'after:third',
+      ])
     })
   })
 
@@ -181,17 +200,21 @@ describe('DeliveryEventService.writeWithEvents (row 210)', () => {
     })
   })
 
-  describe('clause 3 and 4: a create that throws', () => {
-    test.each([2, 3])(
-      'row %s throws: the call rejects with that error, the commit lookup asks for the first row id only, nothing runs after',
-      async (failing) => {
+  describe('clause 3 and 4: a create or write that throws inside the transaction', () => {
+    test.each([
+      [1, 'first'],
+      [2, 'second'],
+      [3, 'third'],
+    ])(
+      'row %s (%s) throws: the call rejects with that error, the commit lookup asks for the first row id only, nothing runs after',
+      async (failing, failingMessage) => {
         const boom = new Error(`create ${failing} failed`)
         deliveryEventRepository.create.mockImplementation(async (row: Record<string, any>) => {
-          if (row.message === (failing === 2 ? 'second' : 'third')) throw boom
+          if (row.message === failingMessage) throw boom
           return { id: row.id }
         })
 
-        const result = await settle(service.writeWithEvents('del-1', where, data, three()))
+        const result = await settle(() => service.writeWithEvents('del-1', where, data, three()))
 
         expect(result.error).toBe(boom)
         const createdIds = deliveryEventRepository.create.mock.calls.map(([row]: [Record<string, any>]) => row.id)
@@ -201,6 +224,22 @@ describe('DeliveryEventService.writeWithEvents (row 210)', () => {
         expect(afterEventSaved).not.toHaveBeenCalled()
       }
     )
+
+    test('updateIfMatches throws inside the transaction: rejects with that error, no create runs, commit lookup checks the planned first row id, nothing runs after', async () => {
+      const boom = new Error('updateIfMatches failed')
+      deliveryRepository.updateIfMatches.mockRejectedValue(boom)
+
+      const result = await settle(() => service.writeWithEvents('del-1', where, data, three()))
+
+      expect(result.error).toBe(boom)
+      expect(deliveryEventRepository.create).not.toHaveBeenCalled()
+      expect(deliveryEventRepository.existsById).toHaveBeenCalledTimes(COMMIT_LOOKUP_TRIES)
+      const lookedUpIds = deliveryEventRepository.existsById.mock.calls.map(([id]: [string]) => id)
+      expect(typeof lookedUpIds[0]).toBe('string')
+      expect(lookedUpIds[0]!.length).toBeGreaterThan(0)
+      for (const id of lookedUpIds) expect(id).toBe(lookedUpIds[0])
+      expect(afterEventSaved).not.toHaveBeenCalled()
+    })
   })
 
   describe('clause 4: the transaction throws but the first row is there', () => {

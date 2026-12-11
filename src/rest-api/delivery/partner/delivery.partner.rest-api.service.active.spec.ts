@@ -49,7 +49,6 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
       getById: jest.fn(),
       getByIdOrThrow: jest.fn(),
       update: jest.fn(),
-      updateIfMatches: jest.fn(),
       cancelDelivery: jest.fn(),
       boxSizeChangeFor: jest.fn().mockImplementation(async (delivery: any, newSize: BoxSize) => {
         if (delivery.matchedCourierId !== null || delivery.courierId !== null) {
@@ -347,7 +346,6 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           []
         )
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
       })
 
       it('the size change runs after the drift check, so an update refused by the drift check leaves the size unchanged (boxSizeChangeFor not called)', async () => {
@@ -569,7 +567,6 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           expect.any(Array)
         )
         expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
-        expect(mockDeliveryDomainService.updateIfMatches).not.toHaveBeenCalled()
         expect(result).toEqual({
           id: 'del-own',
           dropoffLocationId: 'loc-new',

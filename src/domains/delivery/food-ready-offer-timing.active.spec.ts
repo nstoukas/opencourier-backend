@@ -188,17 +188,32 @@ describe('DeliveryDomainService.markFoodReady - Offer Timing (Spec 0031: AC-7)',
     })
 
     // Row 210 (clause 3 and 5): the held delivery goes out only after the mark and its record have committed.
-    it('runs offerOrWait after the write has succeeded, not before it', async () => {
+    it('runs offerOrWait only after writeWithEvent resolves, not before', async () => {
       const initial = baseDelivery()
       deliveryRepository.findByIdOrThrow
         .mockResolvedValueOnce(initial)
         .mockResolvedValueOnce({ ...initial, foodReadyAt: NOW })
 
-      await service.markFoodReady('del-1')
+      // Hold writeWithEvent unresolved so a missing await or an earlier offerOrWait call fails before resolveWrite runs.
+      let resolveWrite!: (written: boolean) => void
+      deliveryEventService.writeWithEvent.mockImplementation(() => {
+        expect(deliveryEventService.offerOrWait).not.toHaveBeenCalled()
+        return new Promise<boolean>((resolve) => {
+          resolveWrite = resolve
+        })
+      })
 
-      expect(deliveryEventService.writeWithEvent.mock.invocationCallOrder[0]).toBeLessThan(
-        deliveryEventService.offerOrWait.mock.invocationCallOrder[0]
-      )
+      const pending = service.markFoodReady('del-1')
+      for (let i = 0; i < 10; i++) await Promise.resolve()
+
+      expect(deliveryEventService.writeWithEvent).toHaveBeenCalledTimes(1)
+      expect(deliveryEventService.offerOrWait).not.toHaveBeenCalled()
+
+      resolveWrite(true)
+      await pending
+
+      expect(deliveryEventService.offerOrWait).toHaveBeenCalledTimes(1)
+      expect(deliveryEventService.offerOrWait).toHaveBeenCalledWith('del-1')
     })
 
     it('does NOT run offerOrWait, notify the rider or read back when the event write throws', async () => {
