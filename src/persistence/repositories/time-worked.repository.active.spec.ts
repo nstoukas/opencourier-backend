@@ -1,6 +1,7 @@
 import { TimeWorkedRepository } from './time-worked.repository'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import {
+  EnumCourierCompensationReason,
   EnumDeliveryEventType,
   EnumDeliveryStatus,
   EnumDistanceUnit,
@@ -167,6 +168,59 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
       const delPlain = records.deliveries[0]!
       expect(delPlain.paidKm).toBeUndefined()
       expect(delPlain.dropoffArea).toBeUndefined()
+    })
+
+    // Spec 0068 (AC-4): TimeWorkedRepository is the single read feeding every earnings and statement sum;
+    // selecting settledAt is what lets countedCents zero out a settled stop or Reassign payout.
+    test('selects settledAt on courierCompensation rows and returns it intact (spec 0068 AC-4)', async () => {
+      const settledAt = new Date('2026-11-20T12:30:00Z')
+      const storedRow = {
+        id: 'comp-settled-1',
+        courierId: 'c-1',
+        deliveryId: 'del-settled',
+        amount: 650,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.DISPATCH_STOP,
+        waitMinutes: null,
+        createdAt: new Date('2026-11-20T10:15:00Z'),
+        settledAt,
+      }
+      // Project only the keys requested in `select`, just as Prisma does, so dropping settledAt loses the field.
+      mockPrisma.courierCompensation.findMany.mockImplementation(async ({ select }: { select?: Record<string, boolean> }) => {
+        if (!select) return [storedRow]
+        const projected: Record<string, unknown> = {}
+        for (const [key, included] of Object.entries(select)) {
+          if (included && key in storedRow) projected[key] = (storedRow as Record<string, unknown>)[key]
+        }
+        return [projected]
+      })
+
+      const records = await repository.findRecords({
+        courierId: 'c-1',
+        windowStart: rangeStart,
+        windowEnd: rangeEnd,
+        rangeStart,
+        rangeEnd,
+        withAdminLabels: false,
+      })
+
+      expect(mockPrisma.courierCompensation.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          select: expect.objectContaining({
+            id: true,
+            courierId: true,
+            deliveryId: true,
+            amount: true,
+            currencyCode: true,
+            reason: true,
+            waitMinutes: true,
+            createdAt: true,
+            settledAt: true,
+          }),
+        })
+      )
+      expect(records.compensations).toHaveLength(1)
+      expect(records.compensations[0]!.settledAt).toEqual(settledAt)
     })
   })
 

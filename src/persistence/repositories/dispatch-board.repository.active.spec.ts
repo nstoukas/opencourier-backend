@@ -1,5 +1,6 @@
-import { EnumCourierStatus, EnumDeliveryStatus, Prisma } from '@prisma/types'
+import { EnumCourierStatus, EnumDeliveryEventType, EnumDeliveryStatus, Prisma } from '@prisma/types'
 import { DISPATCH_MAP_POSITION_MAX_AGE_MINUTES } from 'src/constants'
+import { buildCards } from 'src/services/dispatch-board/dispatch-board'
 import { DELIVERY_ONGOING_STATUSES } from 'src/shared-types'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { freshPositionCondition } from './courier.repository'
@@ -74,6 +75,7 @@ describe('DispatchBoardRepository (spec 0034)', () => {
 
       expect(mockPrisma.deliveryEvent.findMany).toHaveBeenCalledWith({
         where: {
+          type: EnumDeliveryEventType.DROPPED_OFF,
           newStatus: EnumDeliveryStatus.DROPPED_OFF,
           transitionSuccessful: true,
           occurredAt: { gte: start, lt: end },
@@ -92,6 +94,72 @@ describe('DispatchBoardRepository (spec 0034)', () => {
           createdAt: new Date('2026-11-09T10:00:00.000Z'),
         },
       ])
+    })
+
+    // Spec 0068 review: COURIER_PAY_SETTLED saves oldStatus=newStatus=DROPPED_OFF with its own occurredAt.
+    // A settle running on another day (e.g. via the minute sweep after midnight) must not count in today's board total.
+    test('delivered count leaves out a COURIER_PAY_SETTLED row saved on another day (spec 0068 review)', async () => {
+      const start = new Date('2026-11-08T22:00:00.000Z')
+      const end = new Date('2026-11-09T22:00:00.000Z')
+      const now = new Date('2026-11-09T14:00:00.000Z')
+
+      const storedEvents = [
+        // Delivered yesterday (before start), settled today (inside [start, end))
+        {
+          deliveryId: 'del-yesterday',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-11-08T21:55:00.000Z'),
+          delivery: { createdAt: new Date('2026-11-08T21:30:00.000Z') },
+        },
+        {
+          deliveryId: 'del-yesterday',
+          type: EnumDeliveryEventType.COURIER_PAY_SETTLED,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-11-09T00:05:00.000Z'),
+          delivery: { createdAt: new Date('2026-11-08T21:30:00.000Z') },
+        },
+        // Delivered today (inside [start, end))
+        {
+          deliveryId: 'del-today',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-11-09T10:30:00.000Z'),
+          delivery: { createdAt: new Date('2026-11-09T10:00:00.000Z') },
+        },
+      ]
+
+      // Evaluates the Prisma `where` clause so omitting `type: DROPPED_OFF` leaks the COURIER_PAY_SETTLED row.
+      mockPrisma.deliveryEvent.findMany.mockImplementation(async ({ where, distinct }: any) => {
+        const matched = storedEvents.filter((row) => {
+          if (where.type !== undefined && row.type !== where.type) return false
+          if (where.newStatus !== undefined && row.newStatus !== where.newStatus) return false
+          if (where.transitionSuccessful !== undefined && row.transitionSuccessful !== where.transitionSuccessful) {
+            return false
+          }
+          if (where.occurredAt?.gte && row.occurredAt < where.occurredAt.gte) return false
+          if (where.occurredAt?.lt && row.occurredAt >= where.occurredAt.lt) return false
+          return true
+        })
+        if (Array.isArray(distinct) && distinct.includes('deliveryId')) {
+          const seen = new Set<string>()
+          return matched.filter((row) => {
+            if (seen.has(row.deliveryId)) return false
+            seen.add(row.deliveryId)
+            return true
+          })
+        }
+        return matched
+      })
+
+      const delivered = await repository.findDroppedOffBetween(start, end)
+      const cards = buildCards([], [], delivered, now)
+
+      expect(delivered.map((d) => d.deliveryId)).toEqual(['del-today'])
+      expect(cards.deliveredToday.total).toBe(1)
     })
   })
 

@@ -203,6 +203,58 @@ describe('Spec 0068 AC-4, AC-5, AC-6: Statement lines, labels, CSV, PDF and even
       expect(enPdf.subarray(0, 5).toString('latin1')).toBe('%PDF-')
       expect(elPdf.subarray(0, 5).toString('latin1')).toBe('%PDF-')
     })
+
+    // Spec 0068 review (AC-5): the PDF body is compressed, so spy on PDFDocument.prototype.text
+    // to verify the Other cell is starred ("€0.00*" / "0,00 €*") whenever the row has a settled Other footnote.
+    test('PDF stars the Other cell for a job whose only Other payout is settled (English and Greek) and leaves rows without Other notes unstarred', async () => {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const PDFDocument = require('pdfkit')
+      const captureTexts = async (model: Parameters<typeof statementPdf>[0]): Promise<string[]> => {
+        const spy = jest.spyOn(PDFDocument.prototype, 'text')
+        try {
+          await statementPdf(model)
+          return spy.mock.calls.map((call) => String(call[0]))
+        } finally {
+          spy.mockRestore()
+        }
+      }
+
+      const settledOnlyRow = statementRow({
+        pickupName: 'Nosh',
+        deliveryPayCents: 500,
+        tipsCents: 0,
+        waitingCents: 0,
+        otherCents: 0,
+        otherReasons: [R.DISPATCH_STOP],
+        otherLines: [{ reason: R.DISPATCH_STOP, settled: true }],
+        totalCents: 500,
+      })
+      const plainRow = statementRow({
+        deliveryId: 'del-plain',
+        pickupName: 'Plain Grill',
+        deliveryPayCents: 500,
+        tipsCents: 0,
+        waitingCents: 0,
+        otherCents: 0,
+        otherReasons: [],
+        otherLines: [],
+        totalCents: 500,
+      })
+
+      const enTexts = await captureTexts(statementModel({ lang: 'en', jobs: [settledOnlyRow] }))
+      expect(enTexts).toContain('€0.00*')
+      expect(enTexts.some((t) => t.startsWith('* ') && t.includes('Nosh: Dispatch stop (settled into the delivery)'))).toBe(true)
+
+      const elTexts = await captureTexts(statementModel({ lang: 'el', jobs: [settledOnlyRow] }))
+      expect(elTexts).toContain('0,00 €*')
+      expect(
+        elTexts.some((t) => t.startsWith('* ') && t.includes('Nosh: Παύση διανομών (συμψηφίστηκε στη διανομή)'))
+      ).toBe(true)
+
+      const plainEnTexts = await captureTexts(statementModel({ lang: 'en', jobs: [plainRow] }))
+      expect(plainEnTexts).not.toContain('€0.00*')
+      expect(plainEnTexts.some((t) => t.startsWith('* '))).toBe(false)
+    })
   })
 
   describe('Event wording in en.ts and el.ts (AC-6)', () => {

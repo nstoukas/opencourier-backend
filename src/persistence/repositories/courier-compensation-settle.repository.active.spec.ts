@@ -83,15 +83,23 @@ describe('CourierCompensationRepository & DeliveryEventRepository (Spec 0068)', 
 
       const pairs = await repo.findDeliveredWithUnsettledTakenAwayPayouts(since)
 
+      // Filters by dropoffReadyAt (not updatedAt), requires a successful DROPPED_OFF event on the trail,
+      // and caps each minute's sweep at 200 oldest-first rows (spec 0068 review).
       expect(findMany).toHaveBeenCalledWith({
         where: {
           settledAt: null,
           reason: {
             in: [EnumCourierCompensationReason.DISPATCH_STOP, EnumCourierCompensationReason.REASSIGNMENT],
           },
-          delivery: { status: 'DROPPED_OFF', updatedAt: { gte: since } },
+          delivery: {
+            status: 'DROPPED_OFF',
+            dropoffReadyAt: { gte: since },
+            deliveryEvent: { some: { type: 'DROPPED_OFF', transitionSuccessful: true } },
+          },
         },
         select: { deliveryId: true, courierId: true, delivery: { select: { courierId: true } } },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        take: 200,
       })
       expect(pairs).toEqual([
         { deliveryId: 'del-1', courierId: 'rider-A' },

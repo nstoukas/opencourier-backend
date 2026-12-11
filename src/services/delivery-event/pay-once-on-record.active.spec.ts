@@ -569,6 +569,30 @@ describe('Spec 0068: Pay once on record (AC-1, AC-2, AC-3, AC-7, AC-8)', () => {
       expect(missed).toBe(false)
       expect(seenCalls).toHaveLength(1)
     })
+
+    // Spec 0068 review: passing alsoInTransaction with an empty records list is a caller bug —
+    // writeWithEvents must throw instead of silently skipping the in-transaction step and writing the delivery.
+    test('throws and writes nothing when alsoInTransaction is passed with no event records', async () => {
+      const step = jest.fn(async () => undefined)
+
+      await expect(
+        eventService.writeWithEvents(
+          deliveryId,
+          { status: EnumDeliveryStatus.ACCEPTED, courierId: riderA },
+          { status: EnumDeliveryStatus.ASSIGNING_COURIER, courierId: null },
+          [],
+          step
+        )
+      ).rejects.toThrow('writeWithEvents: an in transaction step needs at least one event record')
+
+      expect(step).not.toHaveBeenCalled()
+      expect(deliveryRepo.updateIfMatches).not.toHaveBeenCalled()
+      expect(deliveryRepo.inTransaction).not.toHaveBeenCalled()
+      expect(deliveryState.get(deliveryId).status).toBe(EnumDeliveryStatus.ACCEPTED)
+      expect(deliveryState.get(deliveryId).courierId).toBe(riderA)
+      expect(eventRows).toHaveLength(0)
+      expect(compensationRows).toHaveLength(0)
+    })
   })
 
   // =========================================================================
@@ -1080,6 +1104,56 @@ describe('Spec 0068: Pay once on record (AC-1, AC-2, AC-3, AC-7, AC-8)', () => {
       expect(count).toBe(0)
       expect(eventRows.filter((e) => e.type === EnumDeliveryEventType.COURIER_PAY_SETTLED)).toEqual([])
     })
+
+    // Spec 0068 (AC-3): all settledAt marks and COURIER_PAY_SETTLED records commit together in one transaction.
+    test('settlePayoutsAtDropOff rolls back the first row settledAt and record when the second row record fails', async () => {
+      const stop1 = seedCompensation({
+        id: 'comp-rollback-1',
+        courierId: riderA,
+        deliveryId,
+        amount: 650,
+        reason: EnumCourierCompensationReason.DISPATCH_STOP,
+        createdAt: new Date('2026-12-12T10:05:00.000Z'),
+      })
+      const stop2 = seedCompensation({
+        id: 'comp-rollback-2',
+        courierId: riderA,
+        deliveryId,
+        amount: 650,
+        reason: EnumCourierCompensationReason.DISPATCH_STOP,
+        createdAt: new Date('2026-12-12T11:05:00.000Z'),
+      })
+
+      // Let the first COURIER_PAY_SETTLED record succeed inside the tx, then fail on the second one.
+      const originalCreate = deliveryEventRepo.create.bind(deliveryEventRepo)
+      let settledRecordCalls = 0
+      jest.spyOn(deliveryEventRepo, 'create').mockImplementation(async (data, tx) => {
+        if (data.type === EnumDeliveryEventType.COURIER_PAY_SETTLED) {
+          settledRecordCalls += 1
+          if (settledRecordCalls === 2) {
+            throw new Error('DB failure on second COURIER_PAY_SETTLED record')
+          }
+        }
+        return originalCreate(data, tx)
+      })
+
+      await expect(eventService.settlePayoutsAtDropOff(deliveryId, riderA)).rejects.toThrow(
+        'DB failure on second COURIER_PAY_SETTLED record'
+      )
+
+      // Both payouts must remain unsettled and no COURIER_PAY_SETTLED record may be committed.
+      expect(stop1.settledAt).toBeNull()
+      expect(stop2.settledAt).toBeNull()
+      expect(eventRows.filter((e) => e.type === EnumDeliveryEventType.COURIER_PAY_SETTLED)).toEqual([])
+      expect(txLog.filter((entry) => entry.txId === 1).map((entry) => entry.event)).toContain('rollback')
+
+      // Once the DB recovers, a retry settles both rows cleanly.
+      const count = await eventService.settlePayoutsAtDropOff(deliveryId, riderA)
+      expect(count).toBe(2)
+      expect(stop1.settledAt).toBeInstanceOf(Date)
+      expect(stop2.settledAt).toBeInstanceOf(Date)
+      expect(eventRows.filter((e) => e.type === EnumDeliveryEventType.COURIER_PAY_SETTLED)).toHaveLength(2)
+    })
   })
 
   // =========================================================================
@@ -1168,19 +1242,52 @@ describe('Spec 0068: Pay once on record (AC-1, AC-2, AC-3, AC-7, AC-8)', () => {
       expect(stopErrorSpy).toHaveBeenCalledWith(expect.stringContaining(riderA))
     })
 
-    test('unreadable payout settings (config throws): logs DISPATCH_STOP_PAYOUT_FAILED and still returns the delivery without payout', async () => {
+    test('unreadable payout settings (config throws): warns first, still returns the delivery without payout, and logs DISPATCH_STOP_PAYOUT_FAILED with totalCompensation and currencyCode', async () => {
       configDomainService.instanceConfig.getReassignmentPayoutPolicies.mockRejectedValueOnce(new Error('Config DB down'))
+      const stopWarnSpy = jest.spyOn((dispatchStopService as any).logger, 'warn').mockImplementation(() => {})
       const stopErrorSpy = jest.spyOn((dispatchStopService as any).logger, 'error').mockImplementation(() => {})
 
       await dispatchStopService.startWork(makeStop(), EnumEventActor.ADMIN)
 
       expect(deliveryState.get(deliveryId).status).toBe(EnumDeliveryStatus.ASSIGNING_COURIER)
+      expect(deliveryState.get(deliveryId).courierId).toBeNull()
       expect(compensationRows).toHaveLength(0)
       expect(eventRows.map((e) => e.type)).toEqual([EnumDeliveryEventType.RETURNED_TO_WAITING])
-      expect(stopErrorSpy).toHaveBeenCalledWith(
-        expect.stringContaining('DISPATCH_STOP_PAYOUT_FAILED'),
-        expect.anything()
+      expect(stopWarnSpy).toHaveBeenCalledTimes(1)
+      expect(stopWarnSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`The payout rules could not be read for delivery ${deliveryId}`)
       )
+      expect(stopErrorSpy).toHaveBeenCalledTimes(1)
+      expect(stopErrorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `DISPATCH_STOP_PAYOUT_FAILED {"deliveryId":"${deliveryId}","droppedCourierId":"${riderA}","totalCompensation":650,"currencyCode":"EUR"}`
+        )
+      )
+      expect(stopWarnSpy.mock.invocationCallOrder[0]!).toBeLessThan(stopErrorSpy.mock.invocationCallOrder[0]!)
+    })
+
+    // Spec 0068 review (AC-8): if the payout rules cannot be read AND the pickup wins the race,
+    // no job was taken away so DISPATCH_STOP_PAYOUT_FAILED must NOT be logged.
+    test('unreadable payout settings when pickup wins the race (returned false): warns only and logs NO DISPATCH_STOP_PAYOUT_FAILED line', async () => {
+      configDomainService.instanceConfig.getReassignmentPayoutPolicies.mockRejectedValueOnce(new Error('Config DB down'))
+      // Simulate the rider picking up between findAllHeldBeforePickup and updateIfMatches.
+      deliveryRepo.updateIfMatches.mockImplementationOnce(async () => {
+        deliveryState.set(deliveryId, makeDelivery(deliveryId, { status: EnumDeliveryStatus.PICKED_UP }))
+        return false
+      })
+      const stopWarnSpy = jest.spyOn((dispatchStopService as any).logger, 'warn').mockImplementation(() => {})
+      const stopErrorSpy = jest.spyOn((dispatchStopService as any).logger, 'error').mockImplementation(() => {})
+
+      await dispatchStopService.startWork(makeStop(), EnumEventActor.ADMIN)
+
+      expect(deliveryState.get(deliveryId).status).toBe(EnumDeliveryStatus.PICKED_UP)
+      expect(compensationRows).toHaveLength(0)
+      expect(eventRows).toHaveLength(0)
+      expect(stopWarnSpy).toHaveBeenCalledTimes(1)
+      expect(stopWarnSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`The payout rules could not be read for delivery ${deliveryId}`)
+      )
+      expect(stopErrorSpy).not.toHaveBeenCalled()
     })
 
     test('failed payout row write inside the return transaction: retries the return ONCE without payout, delivery returns to waiting, no payout row or pay event, payoutFailed true, DISPATCH_STOP_PAYOUT_FAILED logged', async () => {
@@ -1202,6 +1309,96 @@ describe('Spec 0068: Pay once on record (AC-1, AC-2, AC-3, AC-7, AC-8)', () => {
           `DISPATCH_STOP_PAYOUT_FAILED {"deliveryId":"${deliveryId}","droppedCourierId":"${riderA}","totalCompensation":650,"currencyCode":"EUR"}`
         )
       )
+    })
+
+    // Spec 0068 (AC-8): failure on the COURIER_PAID_FOR_DISPATCH_STOP record write inside the payout step
+    // must roll back the compensation row and still retry the return once without payout.
+    test('failed COURIER_PAID_FOR_DISPATCH_STOP record write inside the payout step: rolls back payout row, retries return once unpaid, and logs DISPATCH_STOP_PAYOUT_FAILED', async () => {
+      const originalCreate = deliveryEventRepo.create.bind(deliveryEventRepo)
+      jest.spyOn(deliveryEventRepo, 'create').mockImplementation(async (data, tx) => {
+        if (data.type === EnumDeliveryEventType.COURIER_PAID_FOR_DISPATCH_STOP) {
+          throw new Error('Write failure on COURIER_PAID_FOR_DISPATCH_STOP record')
+        }
+        return originalCreate(data, tx)
+      })
+      const eventErrorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
+      const stopErrorSpy = jest.spyOn((dispatchStopService as any).logger, 'error').mockImplementation(() => {})
+
+      await dispatchStopService.startWork(makeStop(), EnumEventActor.ADMIN)
+
+      expect(deliveryRepo.inTransaction).toHaveBeenCalledTimes(2)
+      expect(deliveryState.get(deliveryId).status).toBe(EnumDeliveryStatus.ASSIGNING_COURIER)
+      expect(deliveryState.get(deliveryId).courierId).toBeNull()
+      // Compensation row from tx 1 was rolled back when the pay record failed.
+      expect(compensationRows).toHaveLength(0)
+      expect(eventRows.map((e) => e.type)).toEqual([EnumDeliveryEventType.RETURNED_TO_WAITING])
+      expect(eventErrorSpy).toHaveBeenCalledWith(expect.stringContaining('returning it without the payout'))
+      expect(stopErrorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(
+          `DISPATCH_STOP_PAYOUT_FAILED {"deliveryId":"${deliveryId}","droppedCourierId":"${riderA}","totalCompensation":650,"currencyCode":"EUR"}`
+        )
+      )
+    })
+
+    // Spec 0068 review (AC-8 / value 4): a failure BEFORE the payout step (updateIfMatches throws, not committed)
+    // is NOT a payout error — it must be thrown on so the stop's next tick retries the paid return, never stripped unpaid.
+    test('failed return write (updateIfMatches throws before payout step, not committed): throws on and does NOT run the unpaid retry', async () => {
+      deliveryRepo.updateIfMatches.mockRejectedValueOnce(new Error('DB connection blip during updateIfMatches'))
+      const eventErrorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
+
+      await expect(
+        eventService.returnToWaitingForDispatchStop(
+          deliveryId,
+          riderA,
+          EnumEventActor.ADMIN,
+          eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.HEAT }),
+          {
+            menu: { FULL_COMPENSATION: 100 },
+            defaultPolicy: 'FULL_COMPENSATION',
+            message: 'Dispatch stopped (heat): delivery returned to waiting',
+          }
+        )
+      ).rejects.toThrow('DB connection blip during updateIfMatches')
+
+      expect(deliveryRepo.inTransaction).toHaveBeenCalledTimes(1)
+      expect(deliveryState.get(deliveryId).status).toBe(EnumDeliveryStatus.ACCEPTED)
+      expect(deliveryState.get(deliveryId).courierId).toBe(riderA)
+      expect(compensationRows).toHaveLength(0)
+      expect(eventRows).toHaveLength(0)
+      expect(eventErrorSpy).not.toHaveBeenCalledWith(expect.stringContaining('returning it without the payout'))
+    })
+
+    // Spec 0068 review (AC-8 / value 4): same when the RETURNED_TO_WAITING insert itself throws before the payout step.
+    test('failed RETURNED_TO_WAITING insert before payout step (not committed): throws on and does NOT run the unpaid retry', async () => {
+      const originalCreate = deliveryEventRepo.create.bind(deliveryEventRepo)
+      jest.spyOn(deliveryEventRepo, 'create').mockImplementationOnce(async (data, tx) => {
+        if (data.type === EnumDeliveryEventType.RETURNED_TO_WAITING) {
+          throw new Error('DB deadlock during RETURNED_TO_WAITING insert')
+        }
+        return originalCreate(data, tx)
+      })
+      const eventErrorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
+
+      await expect(
+        eventService.returnToWaitingForDispatchStop(
+          deliveryId,
+          riderA,
+          EnumEventActor.ADMIN,
+          eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.HEAT }),
+          {
+            menu: { FULL_COMPENSATION: 100 },
+            defaultPolicy: 'FULL_COMPENSATION',
+            message: 'Dispatch stopped (heat): delivery returned to waiting',
+          }
+        )
+      ).rejects.toThrow('DB deadlock during RETURNED_TO_WAITING insert')
+
+      expect(deliveryRepo.inTransaction).toHaveBeenCalledTimes(1)
+      expect(deliveryState.get(deliveryId).status).toBe(EnumDeliveryStatus.ACCEPTED)
+      expect(deliveryState.get(deliveryId).courierId).toBe(riderA)
+      expect(compensationRows).toHaveLength(0)
+      expect(eventRows).toHaveLength(0)
+      expect(eventErrorSpy).not.toHaveBeenCalledWith(expect.stringContaining('returning it without the payout'))
     })
   })
 
