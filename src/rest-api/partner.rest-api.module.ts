@@ -7,6 +7,7 @@ import { DeliveryPartnerRestApiModule } from './delivery/partner/delivery.partne
 import { AuthPartnerRestApiModule } from './auth/partner/auth.partner.rest-api.module'
 import { PartnerPartnerRestApiModule } from './partner/partner/partner.partner.rest-api.module'
 import { ComplaintPartnerRestApiModule } from './complaint/partner/complaint.partner.rest-api.module'
+import { AddressSearchPartnerRestApiModule } from './address-search/partner/address-search.partner.rest-api.module'
 
 @Module({
   imports: [
@@ -21,6 +22,8 @@ import { ComplaintPartnerRestApiModule } from './complaint/partner/complaint.par
     ChatPartnerRestApiModule,
     // A restaurant's complaints about a rider, and their outcomes (spec 0052).
     ComplaintPartnerRestApiModule,
+    // The portal's address search, asked of the co-op's own address service (spec 0073).
+    AddressSearchPartnerRestApiModule,
   ],
 })
 export class PartnerRestApiModule {}

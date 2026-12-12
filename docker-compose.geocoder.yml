@@ -1,0 +1,75 @@
+# The co-op's own address service (spec 0073, row 240): Nominatim holding only the Volos area, so a
+# restaurant's address search never leaves the co-op's server. The backend reaches it at GEOCODER_URL.
+#
+# Its data is prepared by geocoder/refresh.sh (in development: ./devup.sh geocoder-data), which cuts
+# the Volos box out of the Greece extract into geocoder/data/volos.osm.pbf and starts this service on a
+# new dated volume. A container that starts on an empty volume imports the cut first (a few minutes),
+# then serves; one that starts on an imported volume serves at once.
+#
+# Production and staging run the same image tag from their own Compose (spec 0067, row 45), with no
+# published port: only the backend may reach it.
+services:
+  geocoder:
+    container_name: opencourier-geocoder
+    # One pinned build (Nominatim 5.3.3, built 26 Oct 2026), the same everywhere, so an import made
+    # with it always loads in it. Change the tag only together with a fresh import (refresh.sh).
+    image: mediagis/nominatim:5.3.3-2026-10-26T11-48
+    environment:
+      # The cut made by refresh.sh, mounted read only below (outside /nominatim, which the image's
+      # import takes ownership of and would fail on a read only folder).
+      PBF_PATH: /osm/volos.osm.pbf
+      # Keeps house numbers, streets and named places (neighbourhoods); drops shops, amenities and
+      # the like, which an address search does not need.
+      IMPORT_STYLE: address
+      # Replication (live updates) off: the data is replaced by a fresh import once a month.
+      REPLICATION_URL: ''
+      # Drops the tables only updates need; this database is never updated in place.
+      FREEZE: 'true'
+      # Database memory sized for one town, not the image's defaults (2 GB buffers, 10 GB for
+      # maintenance), which would never fit the 1 GB limit below.
+      POSTGRES_SHARED_BUFFERS: 128MB
+      POSTGRES_MAINTENANCE_WORK_MEM: 256MB
+      POSTGRES_AUTOVACUUM_WORK_MEM: 64MB
+      POSTGRES_WORK_MEM: 16MB
+      POSTGRES_EFFECTIVE_CACHE_SIZE: 512MB
+      # Two import threads and two web workers: the image's default is one per CPU, which costs
+      # memory for no gain on one town.
+      THREADS: '2'
+      GUNICORN_WORKERS: '2'
+    volumes:
+      - geocoder-db:/var/lib/postgresql/16/main
+      - ./geocoder/data:/osm:ro
+      # Keeps a search's text out of the database's log (AC-7).
+      - ./geocoder/postgres-logging.conf:/etc/postgresql/16/main/conf.d/zz-opencourier-logging.conf:ro
+    # The database's own log file lives in memory and can never grow past 16 MB. Owned like the image's
+    # own folder (root, group postgres = 103, sticky), or Postgres cannot create its log and never starts.
+    tmpfs:
+      - /var/log/postgresql:size=16m,uid=0,gid=103,mode=1775
+    # Development only: the backend in dev runs on the host, so it needs a port. Bound to this machine
+    # alone. The production Compose publishes no port.
+    ports:
+      - 127.0.0.1:${GEOCODER_PORT:-8088}:8080
+    mem_limit: 1g
+    memswap_limit: 1g
+    restart: unless-stopped
+    # Ready once Nominatim answers its status page. The first start imports before it answers, so
+    # failures during the first 30 minutes do not count.
+    healthcheck:
+      test: ['CMD', 'curl', '-fsS', '-o', '/dev/null', 'http://localhost:8080/status']
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30m
+    # Capped like OSRM's (docker-compose.osrm.yml).
+    logging:
+      driver: json-file
+      options:
+        max-size: '1m'
+        max-file: '2'
+
+volumes:
+  geocoder-db:
+    # A dated name per import (opencourier-geocoder-YYYYMMDD-HHMM), chosen by refresh.sh, so a refresh
+    # imports into a new volume and the one before it stays for a roll back. Required: Compose refuses
+    # to start without it, so it never imports into a volume nobody chose.
+    name: ${GEOCODER_VOLUME:?set GEOCODER_VOLUME (refresh.sh and devup.sh do)}

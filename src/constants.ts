@@ -336,6 +336,13 @@ export const OSRM_URL = 'OSRM_URL'
 export const OSRM_REQUEST_TIMEOUT_MS = 'OSRM_REQUEST_TIMEOUT_MS'
 export const OSRM_CACHE_TTL_SECONDS = 'OSRM_CACHE_TTL_SECONDS'
 
+// The co-op's own address service (spec 0073, row 240): a Nominatim holding only the instance's area.
+// GEOCODER_URL has no default: empty means address search answers 503 and nothing is ever sent to a
+// public map service. Spec 0072's reverse lookup reads the same URL.
+export const GEOCODER_URL = 'GEOCODER_URL'
+// The longest an address search waits for the service, in milliseconds (default 4000, AC-2).
+export const GEOCODER_SEARCH_TIMEOUT_MS = 'GEOCODER_SEARCH_TIMEOUT_MS'
+
 // API
 export const ADMIN_API_V1_PREFIX = 'api/admin/v1'
 export const COURIER_API_V1_PREFIX = 'api/courier/v1'
@@ -378,6 +385,15 @@ export const AUTH_ROUTE_THROTTLE = {
 export const SEARCH_THROTTLE: Parameters<typeof Throttle>[0] = {
   default: {
     limit: 120,
+    ttl: 60000,
+  },
+}
+
+// Spec 0073 (AC-7): a restaurant's address searches, 20 a minute on that route alone. The throttler counts each route
+// apart, so searching never uses up the order page's polling, and the polling never uses up the searches.
+export const ADDRESS_SEARCH_THROTTLE: Parameters<typeof Throttle>[0] = {
+  default: {
+    limit: 20,
     ttl: 60000,
   },
 }

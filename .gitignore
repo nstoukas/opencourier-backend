@@ -21,3 +21,6 @@ osrm/data/
 # pointed at by FIREBASE_SERVICE_ACCOUNT_PATH, never in git.
 *firebase-adminsdk*.json
 *service-account*.json
+
+# The address service (spec 0073): the Greece extract, the Volos cut and its state files.
+geocoder/data/

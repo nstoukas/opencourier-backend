@@ -72,6 +72,7 @@ import {
 import { AT_RESTAURANT_MESSAGE, ORDER_CHANGED_MESSAGE } from 'src/rest-api/delivery/courier/hand-back.courier.service'
 import { NOT_WAITING_MESSAGE } from 'src/rest-api/delivery/courier/leave-wait.courier.service'
 import { ROUTE_UNAVAILABLE_MESSAGE } from 'src/rest-api/delivery/courier/route.courier.service'
+import { ADDRESS_SEARCH_UNAVAILABLE_MESSAGE } from 'src/services/geocoder/geocoder.service'
 import { OSRM_UNAVAILABLE_MESSAGE } from 'src/services/osrm/osrm-routing.service'
 import {
   ADMIN_ORDER_CHANGED_MESSAGE,
@@ -172,6 +173,7 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [NOT_WAITING_MESSAGE, 'LEAVE_NOT_WAITING'],
   [ROUTE_UNAVAILABLE_MESSAGE, 'ROUTE_UNAVAILABLE'],
   [OSRM_UNAVAILABLE_MESSAGE, 'ROAD_DISTANCES_UNAVAILABLE'],
+  [ADDRESS_SEARCH_UNAVAILABLE_MESSAGE, 'ADDRESS_SEARCH_UNAVAILABLE'],
   [ADMIN_ORDER_CHANGED_MESSAGE, 'REMOVAL_ORDER_CHANGED'],
   [ALREADY_OPEN_MESSAGE, 'REMOVAL_ALREADY_OPEN'],
   [BOARD_STALE_MESSAGE, 'REMOVAL_BOARD_STALE'],
