@@ -79,8 +79,11 @@ export function waitRecordOf(deliveries: WaitRecordDelivery[], usualPrepMinutes:
   const preps = deliveries
     .filter((delivery) => delivery.foodReadyAt !== null)
     .map((delivery) => ((delivery.foodReadyAt as Date).getTime() - delivery.createdAt.getTime()) / MINUTE_MS)
-    // Row 244: food ready before the order was made is a bad record (a ready time typed in the past),
-    // not a real prep time, so it is left out instead of pulling the median below zero.
+    // Row 244: food ready before the order was made is not a real prep time, so it is left out instead
+    // of pulling the median below zero. Where these come from: a split's new legs
+    // (split-request.service.ts `confirm`) get `foodReadyAt` set to a `now` taken when the admin
+    // confirms, a few milliseconds before each leg's row (and so its `createdAt`) is written. Those legs
+    // were ready food handed over at the shop, not a kitchen's prep, so dropping them is right too.
     .filter((prep) => prep >= 0)
   return {
     orderCount: deliveries.length,
