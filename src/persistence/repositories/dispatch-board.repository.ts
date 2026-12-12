@@ -98,7 +98,8 @@ export class DispatchBoardRepository extends EntityRepository {
         // Row 222: only the move into DROPPED_OFF counts. Every record saved after the drop off (a product report, its
         // resolution, a payout's settling) carries DROPPED_OFF as its old status too, so it never counts, whatever its
         // type or time. DROPPED_OFF is terminal, so a delivery has one such move. Prisma writes `not` as SQL `<>`,
-        // which also leaves out a row with no old status (none in the data).
+        // which would also leave out a row with no old status; a move into DROPPED_OFF always records the status it
+        // came from.
         oldStatus: { not: EnumDeliveryStatus.DROPPED_OFF },
         newStatus: EnumDeliveryStatus.DROPPED_OFF,
         transitionSuccessful: true,
