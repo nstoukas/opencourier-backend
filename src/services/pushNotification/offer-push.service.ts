@@ -28,6 +28,7 @@ import { TaskBusService } from '../taskBus/taskBus.service'
 import { PushNotificationService, PushSendResult } from './pushNotification.service'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { DEFAULT_LANGUAGE, Language } from 'src/localization/translate'
 
 // The payload of an offer-insist job names the exact offer it was set for, like an offer-expiry job,
 // so a job left over from an offer that was answered, moved or ended finds nothing to re-send.
@@ -421,9 +422,10 @@ export class OfferPushService {
       // 2 minute louder re-send is not sent for it.
       if (insistent && addOn?.calm) return
       // Spec 0072 (AC-4, AC-5): the area in the offered rider's own language, with the co-op's town as the fallback.
+      // Row 236 review: either read failing sends the alert anyway, in Greek or with no town (see the two helpers).
       const [language, townName] = await Promise.all([
-        this.courierRepository.findLanguage(courierId),
-        this.configDomainService ? this.configDomainService.instanceConfig.getTownName() : '',
+        this.offeredRiderLanguage(courierId, deliveryId),
+        this.townNameOrNone(deliveryId),
       ])
       const card = buildOfferCardPayload(
         { ...source, trip, stack, addOn },
@@ -457,6 +459,31 @@ export class OfferPushService {
       }
     } catch (error) {
       this.logger.error(`Offer push for delivery ${deliveryId} failed: ${errorSummaryForLog(error)}`)
+    }
+  }
+
+  // Spec 0072 (AC-5) and the row 236 review: the offered rider's language for the area line, or Greek (the default)
+  // when the read fails, with one warning. The area is a display line and the alert is how a rider gets work, so a
+  // failed read must never stop the alert (value 4). `return await` inside the `try` makes a rejected read land in
+  // the `catch`; a plain `return` would hand the rejection to the caller uncaught.
+  private async offeredRiderLanguage(courierId: string, deliveryId: string): Promise<Language> {
+    try {
+      return await this.courierRepository.findLanguage(courierId)
+    } catch (error) {
+      this.logger.warn(`Offer push for delivery ${deliveryId}: language read failed, sent in Greek: ${errorSummaryForLog(error)}`)
+      return DEFAULT_LANGUAGE
+    }
+  }
+
+  // Spec 0072 (AC-4) and the row 236 review: the co-op's town for the area line, or no town ('') when the read fails,
+  // with one warning, for the same reason as above.
+  private async townNameOrNone(deliveryId: string): Promise<string> {
+    if (!this.configDomainService) return ''
+    try {
+      return await this.configDomainService.instanceConfig.getTownName()
+    } catch (error) {
+      this.logger.warn(`Offer push for delivery ${deliveryId}: town name read failed, sent with no town: ${errorSummaryForLog(error)}`)
+      return ''
     }
   }
 

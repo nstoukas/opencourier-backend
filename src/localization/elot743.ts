@@ -61,8 +61,11 @@ const PAIRS: Record<string, string> = {
 const VOWELS = new Set(['α', 'ε', 'η', 'ι', 'ο', 'υ', 'ω'])
 // After αυ, ευ, ηυ: a vowel or one of these makes υ a "v"; anything else (or the word's end) makes it an "f".
 const VOICED = new Set(['β', 'γ', 'δ', 'ζ', 'λ', 'μ', 'ν', 'ρ'])
-const ACCENT_MARKS = new Set(['́', '̀', '͂'])
-const DIAERESIS_MARK = '̈'
+// The marks NFD splits off a letter, written as escapes because the characters themselves are invisible in an
+// editor and in a review. '\u0301' is the acute accent (the tonos of ά), '\u0300' the grave and '\u0342' the
+// circumflex (perispomeni) of older polytonic text; '\u0308' is the diaeresis (the two dots of ϊ, ϋ).
+const ACCENT_MARKS = new Set(['\u0301', '\u0300', '\u0342'])
+const DIAERESIS_MARK = '\u0308'
 
 function isGreekBase(char: string): boolean {
   return SINGLE[char] !== undefined

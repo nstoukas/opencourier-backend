@@ -282,6 +282,12 @@ export class DeliveryCourierDto implements Partial<DeliveryEntity> {
   @ApiProperty({ type: String, nullable: true })
   pickupLocationFormattedAddress: string | null
 
+  // Spec 0072 (AC-4, row 236 review): the drop off area by the same rule as an offer (the neighbourhood, else the
+  // co-op's town, in the rider's language; '' when there is neither). Only the answers a job card is drawn from set it:
+  // the job list and the job by id. The step answers leave it out, so it is optional here (the `?` after the name).
+  @ApiProperty({ type: String, required: false })
+  dropoffArea?: string
+
   constructor(data: DeliveryEntity | DeliveryWithLocationsEntity) {
     this.id = data.id
     this.pickupName = data.pickupName

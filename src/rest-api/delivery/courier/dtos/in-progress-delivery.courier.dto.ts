@@ -41,8 +41,16 @@ export class InProgressDeliveryCourierDto extends DeliveryCourierDto {
   @ApiProperty({ type: SplitRequestCourierDto, nullable: true })
   splitRequest: SplitRequestCourierDto | null
 
-  constructor(data: InProgressDeliveryCourier, waitRules: CourierWaitRules) {
+  // Spec 0072 (AC-4, row 236 review): the same area an offer shows, worked out by the controller with
+  // dropoffAreaFor; '' when there is neither a neighbourhood nor a town. Always sent on a job card.
+  @ApiProperty({ type: String })
+  dropoffArea: string
+
+  // The `= ''` default only keeps older callers that pass two arguments compiling; the job list always passes it.
+  constructor(data: InProgressDeliveryCourier, waitRules: CourierWaitRules, dropoffArea = '') {
     super(data)
+
+    this.dropoffArea = dropoffArea
 
     const waiting = data.status === EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION
     const promised = waiting ? data.promisedReadyAt ?? null : null

@@ -33,8 +33,16 @@ export class InProgressDeliveriesCourierPaginatedDto {
   @Expose()
   serverNow: Date
 
-  constructor(data: { data: InProgressDeliveryCourier[]; pagination?: PaginationDto }, waitRules: CourierWaitRules) {
-    this.data = data.data.map((order) => new InProgressDeliveryCourierDto(order, waitRules))
+  // `dropoffAreas` (spec 0072) lines up with `data`, one per job, as on the offer list. The `= []` default only keeps
+  // older callers that pass two arguments compiling; a job with no entry shows no area ('').
+  constructor(
+    data: { data: InProgressDeliveryCourier[]; pagination?: PaginationDto },
+    waitRules: CourierWaitRules,
+    dropoffAreas: string[] = []
+  ) {
+    this.data = data.data.map(
+      (order, index) => new InProgressDeliveryCourierDto(order, waitRules, dropoffAreas[index] ?? '')
+    )
     this.pagination = data.pagination
     this.serverNow = new Date()
   }

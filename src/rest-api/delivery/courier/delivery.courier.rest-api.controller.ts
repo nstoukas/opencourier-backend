@@ -29,11 +29,14 @@ import { UserEntity } from 'src/domains/user/entities/user.entity'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { dropoffAreaFor } from 'src/domains/delivery/dropoff-area'
 import { languageOf } from 'src/localization/translate'
+import { errorSummaryForLog } from 'src/utils/errorForLog'
 
 @swagger.ApiBearerAuth()
 @swagger.ApiTags('deliveries')
 @common.Controller(`${COURIER_API_V1_PREFIX}/deliveries`)
 export class DeliveryCourierRestApiController {
+  private readonly logger = new common.Logger(DeliveryCourierRestApiController.name)
+
   constructor(
     private readonly deliveryRestApiCourierService: DeliveryRestApiCourierService,
     private readonly deliveryDomainService: DeliveryDomainService,
@@ -62,11 +65,8 @@ export class DeliveryCourierRestApiController {
 
     // Spec 0072 (AC-4, AC-5): each offer's area as the push shows it, in this rider's language. The repository gave
     // the raw `area`; the town and the language are applied here.
-    const language = languageOf(user.language)
-    const townName = this.configDomainService ? await this.configDomainService.instanceConfig.getTownName() : ''
-    const dropoffAreas = deliveries.data.map((delivery) =>
-      dropoffAreaFor(delivery.dropoffLocation.area, townName, language)
-    )
+    const areaOf = await this.dropoffAreaRuleFor(user)
+    const dropoffAreas = deliveries.data.map((delivery) => areaOf(delivery.dropoffLocation.area))
 
     // Every offer's two legs at once, from the location the app last sent for dispatch (the courier
     // the login check loaded). A leg OSRM cannot give is null; no offer waits longer than the OSRM
@@ -99,7 +99,9 @@ export class DeliveryCourierRestApiController {
   @Roles(EnumUserRole.COURIER)
   async getMyInProgressDeliveries(
     @common.Query() args: DeliveryFindManyCourierArgs,
-    @CurrentUserCourier() courier: CourierEntity
+    @CurrentUserCourier() courier: CourierEntity,
+    // The signed in rider's account, for the language of each job's drop off area (spec 0072).
+    @CurrentUser() user: UserEntity
   ): Promise<InProgressDeliveriesCourierPaginatedDto> {
     const deliveries = await this.deliveryRestApiCourierService.getMyInProgressDeliveriesWithNotes(
       courier.id,
@@ -108,7 +110,10 @@ export class DeliveryCourierRestApiController {
     )
 
     const waitRules = await this.deliveryRestApiCourierService.getCourierWaitRules()
-    const dto = new InProgressDeliveriesCourierPaginatedDto(deliveries, waitRules)
+    // Spec 0072 (AC-4, row 236 review): each job card's area by the same rule as an offer's.
+    const areaOf = await this.dropoffAreaRuleFor(user)
+    const dropoffAreas = deliveries.data.map((delivery) => areaOf(delivery.dropoffLocation.area))
+    const dto = new InProgressDeliveriesCourierPaginatedDto(deliveries, waitRules, dropoffAreas)
     return dto
   }
 
@@ -122,7 +127,10 @@ export class DeliveryCourierRestApiController {
   @Roles(EnumUserRole.COURIER)
   async getMyDeliveryById(
     @common.Param('deliveryId') deliveryId: string,
-    @CurrentUserCourier() courier: CourierEntity
+    @CurrentUserCourier() courier: CourierEntity,
+    // The signed in rider's account, for the language of the drop off area (spec 0072). Optional only so the older
+    // tests that call this with two arguments keep compiling; Nest always passes it, and without it the area is Greek.
+    @CurrentUser() user?: UserEntity
   ): Promise<DeliveryCourierDto> {
     // Prisma's "no such row" (an unknown id, or a delivery that is not this rider's) is a 404 here,
     // not the 500 it would otherwise become (decision 75.40). The same catch as `getRoute` in
@@ -139,6 +147,9 @@ export class DeliveryCourierRestApiController {
       })
 
     const dto = new DeliveryCourierDto(delivery)
+    // Spec 0072 (AC-4, row 236 review): the same area rule as the offer list and the job list.
+    const areaOf = await this.dropoffAreaRuleFor(user)
+    dto.dropoffArea = areaOf(delivery.dropoffLocation?.area)
     return dto
   }
 
@@ -396,5 +407,21 @@ export class DeliveryCourierRestApiController {
     const deliveries = await this.deliveryRestApiCourierService.markAsOnTheWay(deliveryId, courier.id)
     const dto = new DeliveryCourierDto(deliveries)
     return dto
+  }
+
+  // Spec 0072 (AC-4, AC-5): the area rule for one answer, in this rider's language, with the town read once. A failed
+  // town read shows no town, with one warning, and never fails the answer (row 236 review): the area is a display line,
+  // and these lists are how a rider gets and does work (value 4). The language is already on the signed in account.
+  private async dropoffAreaRuleFor(user?: UserEntity): Promise<(area: string | null | undefined) => string> {
+    const language = languageOf(user?.language)
+    let townName = ''
+    if (this.configDomainService) {
+      try {
+        townName = await this.configDomainService.instanceConfig.getTownName()
+      } catch (error) {
+        this.logger.warn(`Town name read failed, showing riders no town: ${errorSummaryForLog(error)}`)
+      }
+    }
+    return (area) => dropoffAreaFor(area, townName, language)
   }
 }
