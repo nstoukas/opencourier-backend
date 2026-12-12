@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, Logger } from '@nestjs/common'
+import { ArgumentsHost, BadRequestException, ConflictException, Logger } from '@nestjs/common'
+import { Response } from 'express'
 import { describeErrorForLog, errorSummaryForLog } from 'src/utils/errorForLog'
 import {
   EnumCourierAccountChangeKind,
@@ -10,7 +11,12 @@ import {
 } from '@prisma/types'
 import * as errors from 'src/errors'
 import { resetKeys } from 'src/domains/auth/password-reset.service'
+import { EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE } from 'src/domains/courier/emergency-contact-phone'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
+import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
+import { el } from 'src/localization/el'
+import { en } from 'src/localization/en'
+import { ERROR_SENTENCE_CODES } from 'src/localization/error-sentences'
 import { CourierAccountService } from './courier-account.service'
 
 // Spec 0051 (row 108): rider account upkeep. Written from the spec's acceptance criteria and its cross
@@ -1269,6 +1275,98 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
 
       prisma.courier.findUnique.mockResolvedValueOnce({ emergencyContactName: null, emergencyContactPhone: null })
       await expect(service.emergencyContactOf(COURIER_ID)).resolves.toEqual({ name: null, phone: null })
+    })
+
+    // Row 227: the rider's emergency contact phone must be a valid international number (+ and country code).
+    test('refuses an uncallable phone ("123") with BadRequestException and writes nothing', async () => {
+      let caught: unknown
+      try {
+        await service.setOwnEmergencyContact(COURIER_ID, 'New Name', '123')
+      } catch (error) {
+        caught = error
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect((caught as BadRequestException).message).toBe(EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE)
+      // Neither the phone nor the name may be written when the phone is refused.
+      expect(prisma.courier.update).not.toHaveBeenCalled()
+    })
+
+    test('refuses a local phone without + ("6912345678") and writes nothing', async () => {
+      await expect(service.setOwnEmergencyContact(COURIER_ID, 'Maria Rider', '6912345678')).rejects.toThrow(
+        BadRequestException
+      )
+      expect(prisma.courier.update).not.toHaveBeenCalled()
+    })
+
+    test('stores a valid formatted number in compact form', async () => {
+      await service.setOwnEmergencyContact(COURIER_ID, 'Maria Rider', ' +30 691 234 5678 ')
+      expect(prisma.courier.update).toHaveBeenLastCalledWith({
+        where: { id: COURIER_ID },
+        data: { emergencyContactName: 'Maria Rider', emergencyContactPhone: '+306912345678' },
+      })
+
+      await service.setOwnEmergencyContact(COURIER_ID, 'Maria Rider', '(+30) 691-234.5678')
+      expect(prisma.courier.update).toHaveBeenLastCalledWith({
+        where: { id: COURIER_ID },
+        data: { emergencyContactName: 'Maria Rider', emergencyContactPhone: '+306912345678' },
+      })
+    })
+
+    test('clearing the phone with "", spaces only, or null stores null and does not throw', async () => {
+      for (const blankPhone of ['', '   ', null] as Array<string | null>) {
+        prisma.courier.update.mockClear()
+
+        await expect(service.setOwnEmergencyContact(COURIER_ID, 'Maria Rider', blankPhone)).resolves.toBeUndefined()
+        expect(prisma.courier.update).toHaveBeenCalledWith({
+          where: { id: COURIER_ID },
+          data: { emergencyContactName: 'Maria Rider', emergencyContactPhone: null },
+        })
+      }
+    })
+
+    test('sends HTTP 400 with code EMERGENCY_PHONE_NOT_INTERNATIONAL through the real HttpExceptionFilter and defines EN/EL copy', async () => {
+      let caught: unknown
+      try {
+        await service.setOwnEmergencyContact(COURIER_ID, 'Maria Rider', '123')
+      } catch (error) {
+        caught = error
+      }
+      expect(caught).toBeInstanceOf(BadRequestException)
+
+      // Minimal Nest ArgumentsHost mock so we can run the thrown exception through the real HttpExceptionFilter.
+      const mockResponse = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() }
+      const mockHost = {
+        getType: () => 'http',
+        switchToHttp: () => ({
+          getResponse: () => mockResponse as unknown as Response,
+          getRequest: () => ({}),
+          getNext: () => ({}),
+        }),
+      } as unknown as ArgumentsHost
+
+      new HttpExceptionFilter().catch(caught as BadRequestException, mockHost)
+
+      expect(mockResponse.status).toHaveBeenCalledWith(400)
+      expect(mockResponse.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          statusCode: 400,
+          message: EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE,
+          code: 'EMERGENCY_PHONE_NOT_INTERNATIONAL',
+        })
+      )
+
+      // Pin the error code mapping and both languages' wording under server.error.
+      expect(ERROR_SENTENCE_CODES).toContainEqual([
+        EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE,
+        'EMERGENCY_PHONE_NOT_INTERNATIONAL',
+      ])
+      expect(en.server.error.EMERGENCY_PHONE_NOT_INTERNATIONAL).toBe(EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE)
+      expect(el.server.error.EMERGENCY_PHONE_NOT_INTERNATIONAL).toBeTruthy()
+      expect(el.server.error.EMERGENCY_PHONE_NOT_INTERNATIONAL).toMatch(/[\u0370-\u03FF\u1F00-\u1FFF]/)
+      expect(el.server.error.EMERGENCY_PHONE_NOT_INTERNATIONAL).not.toBe(
+        en.server.error.EMERGENCY_PHONE_NOT_INTERNATIONAL
+      )
     })
   })
 })
