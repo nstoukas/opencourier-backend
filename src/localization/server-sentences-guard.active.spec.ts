@@ -90,6 +90,9 @@ function isNestExceptionConstructor(expr: ts.Expression): boolean {
 
 // Finds `throw new *Exception(<plain string or template literal>)` inside a given AST subtree. Row 252: with
 // `mappedText` (error-sentences.ts), also a thrown constant that is not mapped to a code there.
+// Its limit (accepted at row 252's review): it sees only `throw new X(...)` written in one statement. An exception
+// built elsewhere and thrown later (`return new BadRequestException('…')` in a helper, `const e = new …; throw e`),
+// an object first argument (`new X({ message: '…' })`) and a call as the argument all pass unchecked.
 function plainStringExceptionThrowsInNode(
   name: string,
   source: ts.SourceFile,
