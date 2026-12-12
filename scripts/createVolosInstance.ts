@@ -77,13 +77,21 @@ async function configureInstance() {
     create: { key: 'maxAssignmentDistance', value: '20', type: 'number' },
   })
 
+  // Spec 0072 (AC-6): the town riders see as the drop off area when no neighbourhood is known. Created only when
+  // missing (`update: {}`), so running this again never undoes a representative's own choice.
+  await prisma.config.upsert({
+    where: { key: 'townName' },
+    update: {},
+    create: { key: 'townName', value: 'Βόλος', type: 'string' },
+  })
+
   await prisma.config.upsert({
     where: { key: 'updatedAt' },
     update: { value: new Date().toISOString(), type: 'string' },
     create: { key: 'updatedAt', value: new Date().toISOString(), type: 'string' },
   })
 
-  console.log('  -> instance "Volos Couriers" configured, maxAssignmentDistance=20km')
+  console.log('  -> instance "Volos Couriers" configured, maxAssignmentDistance=20km, townName set if missing')
 }
 
 async function createCouriers() {

@@ -215,11 +215,11 @@ describe('Box Model: DTOs, Validation & Error Response (AC-6, AC-7)', () => {
       const payload = buildOfferCardPayload(
         {
           delivery: sampleDelivery,
-          dropoffLocation: { street: 'Iasonos', houseNumber: '1', city: 'Volos' },
+          dropoffLocation: { area: null },
           quote: { distance: 1.5, distanceUnit: 'KM' as any },
           trip: { toPickupMetres: 1200, toDropoffMetres: 2400, minutes: 12 },
         },
-        { serverNow: new Date() }
+        { serverNow: new Date(), townName: '', language: 'el' }
       )
       expect(payload.boxSize).toBe(BoxSize.LARGE)
     })

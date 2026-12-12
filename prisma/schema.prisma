@@ -218,6 +218,10 @@ model Location {
   longitude        Float
   latitude         Float
   formattedAddress String?         @postgres.VarChar(255)
+  // Spec 0072: the Greek name of the smallest named place around the point (a neighbourhood), from the
+  // address service's reverse lookup when a delivery is created; null when never asked or no answer.
+  // Only GeocoderService.nameDropoffArea writes it (LocationRepository.setArea, while it is still null).
+  area             String?         @postgres.VarChar(120)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

@@ -1,0 +1,16 @@
+// Spec 0072 (AC-6): the town riders see as the drop off area when no neighbourhood is known ("Βόλος"). A
+// representative types it in Greek on Instance configuration; readers in English get it in Latin letters.
+
+// The longest town name saved. It reaches riders' lock screens, so it is kept short (the only control, since only
+// admins can set it).
+export const TOWN_NAME_MAX_LENGTH = 60
+
+// Coded TOWN_NAME_TOO_LONG (error-sentences.ts), so the admin page can say it in the reader's language.
+export const TOWN_NAME_TOO_LONG_MESSAGE = `The town name can be at most ${TOWN_NAME_MAX_LENGTH} characters.`
+
+// The town name as it will be stored: trimmed, '' clears it. Null when it is too long, which the save refuses.
+// Counted in characters as a person sees them (`[...text]`), so a Greek letter counts once.
+export function normalizeTownName(typed: string): string | null {
+  const trimmed = typed.trim()
+  return [...trimmed].length > TOWN_NAME_MAX_LENGTH ? null : trimmed
+}

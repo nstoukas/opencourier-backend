@@ -45,7 +45,8 @@ export interface JobDeliveryRow {
   tips: number
   pickupName: string
   // Spec 0042, filled only when the read asks for job details (left out of the co-op totals):
-  // restaurant to customer km from the delivery's quote (AC-3) and the drop off area (AC-12).
+  // restaurant to customer km from the delivery's quote (AC-3) and the drop off area (AC-12; since spec 0072 the
+  // area as the reader sees it, applied by TimeWorkedService before this function runs).
   paidKm?: number | null
   dropoffArea?: string | null
 }

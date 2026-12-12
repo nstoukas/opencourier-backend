@@ -2,10 +2,12 @@ import { Delivery, DeliveryQuote, Location } from '@prisma/types'
 import { convertToKM } from 'src/shared-types/distance-unit'
 import { OfferTrip } from './offer-trip'
 import { legPayload } from './legs'
+import { dropoffAreaFor } from './dropoff-area'
+import { Language } from 'src/localization/translate'
 
 // The facts an offer shows a rider, and nothing else (spec 0003, AC-10). The push message is built
-// from this. The in app offer card (row 70, spec 0019) reuses its drop off area (dropoffAreaOf),
-// so the two name the same place, and since row 100 the push carries the card's trip figures too, so
+// from this. The in app offer card (row 70, spec 0019) shows the same drop off area: both come from
+// dropoffAreaFor (spec 0072: the neighbourhood, else the co-op's town), so the two name the same place, and since row 100 the push carries the card's trip figures too, so
 // the lock screen alert shows what the card shows. A push is visible on a lock screen that other people see, so the customer's
 // name, phone, house number, notes and items must never get in here.
 //
@@ -65,7 +67,9 @@ export interface OfferCardSource {
     Delivery,
     'id' | 'offeredAt' | 'offerExpiresAt' | 'totalCompensation' | 'currencyCode' | 'pickupBusinessName' | 'boxSize' | 'legNumber' | 'legCount'
   >
-  dropoffLocation: Pick<Location, 'street' | 'houseNumber' | 'city'> | null
+  // Spec 0072: only the stored neighbourhood. The street, house number and city are not even visible here, so the
+  // area can never be built from them.
+  dropoffLocation: Pick<Location, 'area'> | null
   // The quote the delivery was priced from: its distance is restaurant to customer, in the unit the
   // quote was made in.
   quote: Pick<DeliveryQuote, 'distance' | 'distanceUnit'> | null
@@ -83,6 +87,10 @@ export interface OfferCardOptions {
   serverNow: Date
   // True only on the 2 minute re-send of an offer with no deadline (AC-7).
   insistent?: boolean
+  // Spec 0072 (AC-4, AC-5): the co-op's town name setting ('' when none), shown when the point has no neighbourhood,
+  // and the offered rider's language, which decides Greek or Latin letters.
+  townName: string
+  language: Language
 }
 
 export function buildOfferCardPayload(source: OfferCardSource, options: OfferCardOptions): OfferCardPayload {
@@ -99,7 +107,8 @@ export function buildOfferCardPayload(source: OfferCardSource, options: OfferCar
     currencyCode: delivery.currencyCode,
     // The business name (what Earnings and History show); pickupName is a contact person.
     restaurantName: delivery.pickupBusinessName,
-    dropoffArea: dropoffAreaOf(source.dropoffLocation),
+    // Always a string, '' when there is neither a neighbourhood nor a town, so older apps keep working (AC-4).
+    dropoffArea: dropoffAreaFor(source.dropoffLocation?.area, options.townName, options.language),
     // The quote's single figure, kept for an app older than row 100, which shows only this one.
     distanceKm: distanceKmOf(source.quote),
     // The card's figures (row 100): the app words them exactly as the card does.
@@ -116,21 +125,6 @@ export function buildOfferCardPayload(source: OfferCardSource, options: OfferCar
   }
 
   return payload
-}
-
-// The street when the house number is kept apart from it, otherwise the town; never a house
-// number (spec 0003, value sourcing). Some stored streets carry the number even though it is also
-// stored on its own, so a street that contains the house number falls back to the town too, and a
-// town that contains it gives nothing. Erring towards less detail is the safe direction (AC-10).
-export function dropoffAreaOf(location: OfferCardSource['dropoffLocation']): string {
-  if (!location) return ''
-  const houseNumber = location.houseNumber?.trim() ?? ''
-  const street = location.street?.trim() ?? ''
-  const city = location.city?.trim() ?? ''
-
-  if (street && houseNumber && !street.includes(houseNumber)) return street
-  if (houseNumber && city.includes(houseNumber)) return ''
-  return city
 }
 
 // A known whole number as text, or '' for unknown (FCM data carries strings only).

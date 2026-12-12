@@ -111,6 +111,7 @@ describe('Delivery DTOs - Offer Expiry Fields (Spec 0002, AC-9, AC-11)', () => {
         {
           data: [baseDelivery as any],
         },
+        [],
         []
       )
       const after = new Date()

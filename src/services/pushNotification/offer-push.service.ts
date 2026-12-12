@@ -27,6 +27,7 @@ import { OsrmRoutingService } from 'src/services/osrm/osrm-routing.service'
 import { TaskBusService } from '../taskBus/taskBus.service'
 import { PushNotificationService, PushSendResult } from './pushNotification.service'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
+import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 
 // The payload of an offer-insist job names the exact offer it was set for, like an offer-expiry job,
 // so a job left over from an offer that was answered, moved or ended finds nothing to re-send.
@@ -69,7 +70,10 @@ export class OfferPushService {
     private readonly bullMQService: BullMQService,
     private readonly taskBusService: TaskBusService,
     private readonly courierRepository: CourierRepository,
-    private readonly osrmRoutingService: OsrmRoutingService
+    private readonly osrmRoutingService: OsrmRoutingService,
+    // Spec 0072: the town name shown when the drop off point has no neighbourhood. Optional only so tests that build
+    // this service by hand keep compiling; Nest always injects it (ConfigDomainModule).
+    private readonly configDomainService?: ConfigDomainService
   ) {
     // When the insist job comes due, BullMQProcessor hands it to the task bus by name, which calls
     // this handler. The arrow function keeps `this` pointing at this service.
@@ -416,7 +420,15 @@ export class OfferPushService {
       // Row 81 (cross check 2): an add on offered while the rider carries food never rings insistently, so the
       // 2 minute louder re-send is not sent for it.
       if (insistent && addOn?.calm) return
-      const card = buildOfferCardPayload({ ...source, trip, stack, addOn }, { serverNow: now, insistent })
+      // Spec 0072 (AC-4, AC-5): the area in the offered rider's own language, with the co-op's town as the fallback.
+      const [language, townName] = await Promise.all([
+        this.courierRepository.findLanguage(courierId),
+        this.configDomainService ? this.configDomainService.instanceConfig.getTownName() : '',
+      ])
+      const card = buildOfferCardPayload(
+        { ...source, trip, stack, addOn },
+        { serverNow: now, insistent, townName, language }
+      )
 
       // Seconds left to the deadline, or the default with no deadline, so a stale offer never rings.
       const { offeredAt, offerExpiresAt } = source.delivery

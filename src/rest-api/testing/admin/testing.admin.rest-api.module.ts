@@ -6,6 +6,7 @@ import { DeliveryQuoteDomainModule } from 'src/domains/delivery-quote/delivery-q
 import { TestingAdminRestApiService } from './testing.admin.rest-api.service'
 import { LocationDomainModule } from 'src/domains/location/location.domain.module'
 import { ConfigDomainModule } from 'src/domains/config/config.domain.module'
+import { GeocoderModule } from 'src/services/geocoder/geocoder.module'
 import { CourierMatcherModule } from 'src/services/courier-matcher/courier-matcher.module'
 
 @Module({
@@ -16,6 +17,8 @@ import { CourierMatcherModule } from 'src/services/courier-matcher/courier-match
     LocationDomainModule,
     ConfigDomainModule,
     CourierMatcherModule.forRoot(),
+    // Spec 0072: the drop off area lookup at creation.
+    GeocoderModule,
   ],
   controllers: [TestingAdminRestApiController],
   providers: [TestingAdminRestApiService],

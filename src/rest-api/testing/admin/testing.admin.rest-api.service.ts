@@ -12,6 +12,7 @@ import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CourierMatcherService } from 'src/services/courier-matcher/courier-matcher.service'
 import { StaticCourierMatcherService } from 'src/services/courier-matcher/static-courier-matcher.service'
 import { v4 as uuidv4 } from 'uuid'
+import { GeocoderService } from 'src/services/geocoder/geocoder.service'
 
 @Injectable()
 export class TestingAdminRestApiService {
@@ -21,7 +22,9 @@ export class TestingAdminRestApiService {
     private readonly partnerDomainService: PartnerDomainService,
     private readonly locationDomainService: LocationDomainService,
     private readonly configDomainService: ConfigDomainService,
-    private readonly courierMatcherService: CourierMatcherService
+    private readonly courierMatcherService: CourierMatcherService,
+    // Spec 0072: names the drop off point's neighbourhood. Optional only for tests that build this by hand.
+    private readonly geocoderService?: GeocoderService
   ) {}
 
   async createTestQuoteAndDelivery(data: TestDeliveryCreateAdminInput): Promise<any> {
@@ -48,6 +51,11 @@ export class TestingAdminRestApiService {
   }
 
   async createTestDeliveryFromQuote(deliveryQuote: DeliveryQuoteEntity, input: TestDeliveryCreateAdminInput) {
+    // Spec 0072 (AC-1): as on the partner create, the quote's drop off point is named before the delivery exists.
+    // The quote itself never asked (a quote never looks up); only this creation does.
+    const dropoffLocation = await this.locationDomainService.getById(deliveryQuote.dropoffLocationId)
+    if (dropoffLocation) await this.geocoderService?.nameDropoffArea(dropoffLocation)
+
     const creationData = {
       pickupName: input.pickupName,
       pickupLocationId: deliveryQuote.pickupLocationId,

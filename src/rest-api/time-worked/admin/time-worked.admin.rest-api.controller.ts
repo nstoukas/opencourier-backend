@@ -12,6 +12,9 @@ import {
   parseDayRange,
 } from 'src/services/time-worked/time-worked.service'
 import { EarningsViewDto, toEarningsViewDto } from '../earnings.dto'
+import { CurrentUser } from 'src/decorators/currentUser.decorator'
+import { UserEntity } from 'src/domains/user/entities/user.entity'
+import { languageOf } from 'src/localization/translate'
 import { TimeWorkedRangeArgs, TimeWorkedTotalsArgs, TimeWorkedTotalsDto, toTotalsRowDto } from '../time-worked.dto'
 
 // Spec 0040: what admins see. One named rider at a time, the same days and shifts the rider sees plus
@@ -36,14 +39,19 @@ export class TimeWorkedAdminRestApiController {
     summary: "One rider's time worked and earnings figures (days, weeks, shifts, jobs), at most 31 days",
   })
   @Roles(EnumUserRole.ADMIN)
-  async forRider(@common.Param('id') id: string, @common.Query() args: TimeWorkedRangeArgs): Promise<EarningsViewDto> {
+  async forRider(
+    @common.Param('id') id: string,
+    @common.Query() args: TimeWorkedRangeArgs,
+    // The signed in admin: their language writes each job's drop off area (spec 0072, AC-5).
+    @CurrentUser() admin: UserEntity
+  ): Promise<EarningsViewDto> {
     const range = parseDayRange(args.from, args.to, RIDER_RANGE_MAX_DAYS)
     const courier = await this.courierRepository.findById(id)
     if (!courier) throw new errors.NotFoundException('Courier not found')
     const view = await this.timeWorkedService.earnings(
       courier.id,
       { from: range.from, to: range.to, reachFrom: null },
-      { withAdminLabels: true }
+      { withAdminLabels: true, language: languageOf(admin.language) }
     )
     return toEarningsViewDto(view, true)
   }

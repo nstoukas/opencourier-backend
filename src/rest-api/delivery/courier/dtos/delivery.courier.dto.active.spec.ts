@@ -297,7 +297,8 @@ describe('DeliveryCourierDto - Customer Phone Number Privacy (Row 33, Decision 3
 
       const newDeliveryDto = new NewDeliveryCourierDto(
         rawDelivery as NewDeliveryCourier,
-        { toPickupMetres: null, toDropoffMetres: null, minutes: null }
+        { toPickupMetres: null, toDropoffMetres: null, minutes: null },
+        ''
       )
 
       expect(newDeliveryDto.dropoffPhoneNumber).toBeUndefined()
@@ -821,7 +822,7 @@ describe('DeliveryCourierDto - Customer Phone Number Privacy (Row 33, Decision 3
         withDetails(EnumDeliveryStatus.ASSIGNING_COURIER, { id: 'del-offer-1' }),
         withDetails(EnumDeliveryStatus.ASSIGNING_COURIER, { id: 'del-offer-2' }),
       ] as unknown as NewDeliveryCourier[]
-      const list = new NewDeliveriesCourierPaginatedDto({ data: offers }, [])
+      const list = new NewDeliveriesCourierPaginatedDto({ data: offers }, [], [])
 
       expect(list.data).toHaveLength(2)
       for (const offer of list.data) {
@@ -837,7 +838,8 @@ describe('DeliveryCourierDto - Customer Phone Number Privacy (Row 33, Decision 3
     test('a single offer card (NewDeliveryCourierDto) carries none of them', () => {
       const dto = new NewDeliveryCourierDto(
         withDetails(EnumDeliveryStatus.ASSIGNING_COURIER) as unknown as NewDeliveryCourier,
-        { toPickupMetres: 900, toDropoffMetres: 1800, minutes: 6 }
+        { toPickupMetres: 900, toDropoffMetres: 1800, minutes: 6 },
+        ''
       )
       for (const field of FIELDS) expectFieldAbsent(dto, field)
     })

@@ -149,6 +149,7 @@ import { ConfigService } from '@nestjs/config'
 import { ConfigKey } from 'src/shared-types/index'
 import { InstanceConfigSettingsInput } from 'src/rest-api/config/admin/queries/instance-config-settings.input'
 import { DISPATCH_PHONE_NUMBER_REFUSAL, normalizeDispatchPhoneNumber } from './dispatch-phone-number'
+import { TOWN_NAME_TOO_LONG_MESSAGE, normalizeTownName } from './town-name'
 import { checkChatQuickReplies, storedChatQuickReplies } from './chat-quick-replies'
 import { writeSettingChange } from 'src/persistence/repositories/setting-change.repository'
 import { BoxSize } from '@prisma/types'
@@ -598,6 +599,7 @@ export class InstanceConfigDomainService {
     const shiftsEnabled = await this.getShiftsEnabled()
     const shiftDropNoticeHours = await this.getShiftDropNoticeHours()
     const dispatchPhoneNumber = await this.getDispatchPhoneNumber()
+    const townName = await this.getTownName()
     const cancellationPayoutPolicy = await this.getCancellationPayoutPolicy()
     const chatQuickRepliesDispatch = await this.getChatQuickRepliesDispatch()
     const chatQuickRepliesCourier = await this.getChatQuickRepliesCourier()
@@ -674,6 +676,7 @@ export class InstanceConfigDomainService {
       shiftsEnabled,
       shiftDropNoticeHours,
       dispatchPhoneNumber,
+      townName,
       cancellationPayoutPolicy,
       chatQuickRepliesDispatch,
       chatQuickRepliesCourier,
@@ -885,6 +888,17 @@ export class InstanceConfigDomainService {
         throw new BadRequestException(DISPATCH_PHONE_NUMBER_REFUSAL)
       }
       dispatchPhoneNumber = normalized
+    }
+
+    // Spec 0072 (AC-6): the town name, trimmed here so the save below writes what was checked. typeof also catches a
+    // JSON null, which @IsOptional lets through; '' is how a representative clears it.
+    let townName: string | undefined
+    if (data.townName !== undefined) {
+      const normalized = typeof data.townName === 'string' ? normalizeTownName(data.townName) : null
+      if (normalized === null) {
+        throw new BadRequestException(TOWN_NAME_TOO_LONG_MESSAGE)
+      }
+      townName = normalized
     }
 
     // Chat presets (spec 0034, AC-13), trimmed here so the save below writes what was checked.
@@ -1126,6 +1140,10 @@ export class InstanceConfigDomainService {
     // !== undefined, never a truthy check: '' is how a representative clears the number.
     if (dispatchPhoneNumber !== undefined) {
       save(ConfigKey.DISPATCH_PHONE_NUMBER, dispatchPhoneNumber)
+    }
+    // Spec 0072: '' is a real choice (no town fallback), so !== undefined.
+    if (townName !== undefined) {
+      save(ConfigKey.TOWN_NAME, townName)
     }
 
     // Chat (spec 0034). An empty list is a real choice (no presets), so !== undefined.
@@ -2078,6 +2096,31 @@ export class InstanceConfigDomainService {
 
     this.logger.warn(`Invalid ${ConfigKey.DISPATCH_PHONE_NUMBER} in config, showing riders no dispatch number`)
     return null
+  }
+
+  // Spec 0072 (AC-6): the town riders see when no neighbourhood is known, or '' when none is set. Read on every offer
+  // and every Earnings answer, and a missing row is the normal state until a representative saves one, so it is read
+  // quietly (getConfigValueOrDefault would warn on every read). A stored value that is not text, or too long (a hand
+  // edit of the table), shows no town and is logged.
+  async getTownName(): Promise<string> {
+    let value: string | number | boolean | null
+    try {
+      value = (await this.configRepository.getByKey(ConfigKey.TOWN_NAME)).normalizedValue
+    } catch (error) {
+      if (error instanceof Error && isRecordNotFoundError(error)) {
+        return ''
+      }
+      throw error
+    }
+    if (value === '' || value === null) {
+      return ''
+    }
+    const normalized = typeof value === 'string' ? normalizeTownName(value) : null
+    if (normalized === null) {
+      this.logger.warn(`Invalid ${ConfigKey.TOWN_NAME} in config, showing riders no town`)
+      return ''
+    }
+    return normalized
   }
 
   // Spec 0015: the stored cancellation rule, or null when none is stored (read quietly: no row is

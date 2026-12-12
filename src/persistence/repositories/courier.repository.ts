@@ -1,3 +1,4 @@
+import { Language, languageOf } from 'src/localization/translate'
 import { Injectable, Logger } from '@nestjs/common'
 import { randomUUID } from 'crypto'
 import {
@@ -755,6 +756,16 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
       },
       select: { id: true, userId: true },
     })
+  }
+
+  // Spec 0072 (AC-5): the language this rider reads the app in (spec 0054), for the area an offer push shows. An
+  // unknown rider or a missing value reads as Greek, through languageOf.
+  async findLanguage(courierId: string): Promise<Language> {
+    const row = await this.prisma.courier.findUnique({
+      where: { id: courierId },
+      select: { user: { select: { language: true } } },
+    })
+    return languageOf(row?.user.language)
   }
 
   async findById(courierId: string) {

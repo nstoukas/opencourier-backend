@@ -65,6 +65,7 @@ import { JsonValue } from 'src/shared-types/index'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { DeliveryUpdatePartnerInput } from './queries/delivery-update.partner.input'
 import { QuoteToDeliveryConversionService } from 'src/services/quote-to-delivery-conversion/quote-to-delivery-conversion.service'
+import { GeocoderService } from 'src/services/geocoder/geocoder.service'
 
 // An optional text a restaurant sends (spec 0016's floor and doorbell): trimmed, and empty stored as none.
 function optionalText(value: string | null | undefined): string | null {
@@ -105,7 +106,10 @@ export class DeliveryPartnerRestApiService {
     private dispatchStopRepository: DispatchStopRepository,
     private configDomainService: ConfigDomainService,
     private deliveryEventService: DeliveryEventService,
-    private productReportDomainService: ProductReportDomainService
+    private productReportDomainService: ProductReportDomainService,
+    // Spec 0072: names the drop off point's neighbourhood. Optional only so tests that build this service by hand
+    // keep compiling; Nest always injects it (GeocoderModule).
+    private geocoderService?: GeocoderService
   ) {}
 
   // Spec 0017: the restaurant's deliveries within the co-op's period, or still open, and the period
@@ -271,6 +275,10 @@ export class DeliveryPartnerRestApiService {
       latitude: input.dropoffLatitude,
       longitude: input.dropoffLongitude,
     })
+    // Spec 0072 (AC-1, AC-2): the neighbourhood of the confirmed point, asked once here (never at quote time) and
+    // before the delivery exists, so its first offer already names it. An already named point asks nothing; a
+    // lookup that fails or takes over 2 seconds leaves the town, and never stops the order.
+    await this.geocoderService?.nameDropoffArea(dropoffLocation)
 
     const delivery = await this.createUnlessLegTaken(leg, {
       pickupName: input.pickupName,
@@ -371,6 +379,19 @@ export class DeliveryPartnerRestApiService {
     } finally {
       // `finally` runs on every way out: the saved delivery returned, a refusal thrown, or any other error.
       if (madePoint.id && !madePoint.used) await this.removeUnusedPoint(madePoint.id)
+      // Spec 0072 (AC-3): a moved point's new row is looked up once, after the write that points the delivery at it
+      // has landed and outside the tries above. Its `area` is never copied from the old row.
+      if (madePoint.id && madePoint.used) await this.nameMovedPoint(madePoint.id)
+    }
+  }
+
+  // Spec 0072 (AC-3): naming is a nicety, so its failure is logged and never changes the restaurant's answer.
+  private async nameMovedPoint(locationId: string) {
+    try {
+      const location = await this.locationDomainService.getById(locationId)
+      if (location) await this.geocoderService?.nameDropoffArea(location)
+    } catch (error) {
+      this.logger.warn(`Could not name the moved drop off point ${locationId}: ${describeError(error)}`)
     }
   }
 

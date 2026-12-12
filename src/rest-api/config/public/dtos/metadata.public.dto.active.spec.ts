@@ -60,6 +60,7 @@ describe('MetadataPublicDto (AC-5 & AC-6)', () => {
     shiftsEnabled: false,
     shiftDropNoticeHours: 12,
     dispatchPhoneNumber: null,
+    townName: '',
     cancellationPayoutPolicy: 'FULL_COMPENSATION',
     waitPayEnabled: false,
     waitPayFreeMinutes: 5,

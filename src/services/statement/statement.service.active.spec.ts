@@ -301,7 +301,7 @@ describe('StatementService: the statement equals the Earnings screen (spec 0050 
     const screen = await timeWorked.earnings(
       COURIER,
       { from: '2026-10-01', to: '2026-10-31', reachFrom: null },
-      { withAdminLabels: false },
+      { withAdminLabels: false, language: 'el' },
       NOW
     )
 
@@ -345,7 +345,7 @@ describe('StatementService: the statement equals the Earnings screen (spec 0050 
     const screen = await timeWorked.earnings(
       COURIER,
       { from: '2026-10-01', to: '2026-10-31', reachFrom: null },
-      { withAdminLabels: false },
+      { withAdminLabels: false, language: 'el' },
       NOW
     )
     const month = summarisePeriod(
@@ -368,7 +368,7 @@ describe('StatementService: the statement equals the Earnings screen (spec 0050 
 
     const model = await service.model(COURIER, '2026-10', 'en', NOW)
     // October is inside the rider's 2 month reach on 21 November, so the screen shows all of it.
-    const screen = await timeWorked.riderMonth(COURIER, '2026-10', NOW)
+    const screen = await timeWorked.riderMonth(COURIER, '2026-10', 'el', NOW)
 
     expect(screen.from).toBe('2026-10-01')
     expect(screen.to).toBe('2026-10-31')

@@ -140,6 +140,17 @@ export class LocationRepository extends EntityRepository implements ILocationRep
     return result.count > 0
   }
 
+  // Spec 0072 (AC-1): the only writer of `area`. Conditional: it writes only while the row's `area` is still null,
+  // so a slower lookup on the same point (another backend process, or parallel legs) never overwrites the first
+  // name. Answers whether this call wrote it.
+  async setArea(locationId: string, area: string): Promise<boolean> {
+    const result = await this.prisma.location.updateMany({
+      where: { id: locationId, area: null },
+      data: { area },
+    })
+    return result.count > 0
+  }
+
   async update(locationId: string, data: Exact<ILocationUpdate>) {
     const location = await this.prisma.location.update({
       where: {

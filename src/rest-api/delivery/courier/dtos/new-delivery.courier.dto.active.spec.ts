@@ -1,6 +1,5 @@
 import { EnumDeliveryStatus } from '@prisma/types'
 import { UNKNOWN_OFFER_TRIP, OfferTrip } from 'src/domains/delivery/offer-trip'
-import { dropoffAreaOf } from 'src/domains/delivery/offer-card-payload'
 import { NewDeliveryCourierDto } from './new-delivery.courier.dto'
 import { NewDeliveriesCourierPaginatedDto } from './new-deliveries.courier.paginated.dto'
 import { NewDeliveryCourier } from '../types/new-delivery.courier.type'
@@ -11,7 +10,7 @@ import { PaginationDto } from '../../../../core/dtos/PaginationDto'
  *
  * Verifies that:
  * - NewDeliveryCourierDto carries offerTrip exactly (three fields: toPickupMetres, toDropoffMetres, minutes)
- * - dropoffArea is computed via dropoffAreaOf (street when street doesn't contain houseNumber, city otherwise)
+ * - (spec 0072: dropoffArea is now passed in by the controller; its old street/city tests were removed with dropoffAreaOf)
  * - NewDeliveriesCourierPaginatedDto maps offers with trips by index and falls back to UNKNOWN_OFFER_TRIP when missing.
  */
 describe('NewDeliveryCourierDto & NewDeliveriesCourierPaginatedDto (Spec 0019 AC-1, Row 70)', () => {
@@ -53,7 +52,7 @@ describe('NewDeliveryCourierDto & NewDeliveriesCourierPaginatedDto (Spec 0019 AC
         minutes: 4,
       }
 
-      const dto = new NewDeliveryCourierDto(rawDelivery, trip)
+      const dto = new NewDeliveryCourierDto(rawDelivery, trip, '')
 
       expect(dto.offerTrip).toEqual({
         toPickupMetres: 873,
@@ -64,55 +63,9 @@ describe('NewDeliveryCourierDto & NewDeliveriesCourierPaginatedDto (Spec 0019 AC
       expect(Object.keys(dto.offerTrip).sort()).toEqual(['minutes', 'toDropoffMetres', 'toPickupMetres'])
     })
 
-    it('sets dropoffArea to street when the street does not include the house number', () => {
-      const rawDelivery = createMockNewDelivery('del-2', {
-        street: 'Dimitriadis',
-        houseNumber: '42',
-        city: 'Volos',
-      })
-      const dto = new NewDeliveryCourierDto(rawDelivery, UNKNOWN_OFFER_TRIP)
-
-      expect(dto.dropoffArea).toBe('Dimitriadis')
-    })
-
-    it('sets dropoffArea to city when the street includes the house number', () => {
-      const rawDelivery = createMockNewDelivery('del-3', {
-        street: 'Dimitriadis 42',
-        houseNumber: '42',
-        city: 'Volos',
-      })
-      const dto = new NewDeliveryCourierDto(rawDelivery, UNKNOWN_OFFER_TRIP)
-
-      // Falls back to city to avoid revealing customer house number on offer card
-      expect(dto.dropoffArea).toBe('Volos')
-    })
-
-    it('sets dropoffArea to empty string when city also contains the house number', () => {
-      const rawDelivery = createMockNewDelivery('del-4', {
-        street: 'Dimitriadis 42',
-        houseNumber: '42',
-        city: 'Volos 42',
-      })
-      const dto = new NewDeliveryCourierDto(rawDelivery, UNKNOWN_OFFER_TRIP)
-
-      expect(dto.dropoffArea).toBe('')
-    })
-
-    it('sets dropoffArea to empty string when street and city are empty or missing', () => {
-      const rawDelivery = createMockNewDelivery('del-5', {
-        street: '',
-        houseNumber: '42',
-        city: '',
-      })
-      const dto = new NewDeliveryCourierDto(rawDelivery, UNKNOWN_OFFER_TRIP)
-
-      expect(dto.dropoffArea).toBe('')
-      expect(dropoffAreaOf(null)).toBe('')
-    })
-
     it('preserves customer phone privacy in ASSIGNING_COURIER status (Row 33)', () => {
       const rawDelivery = createMockNewDelivery('del-6')
-      const dto = new NewDeliveryCourierDto(rawDelivery, UNKNOWN_OFFER_TRIP)
+      const dto = new NewDeliveryCourierDto(rawDelivery, UNKNOWN_OFFER_TRIP, '')
 
       expect(dto.dropoffPhoneNumber).toBeUndefined()
     })
@@ -120,7 +73,7 @@ describe('NewDeliveryCourierDto & NewDeliveriesCourierPaginatedDto (Spec 0019 AC
     it('withholds drop off business name in offer (ASSIGNING_COURIER status, Row 140)', () => {
       const rawDelivery = createMockNewDelivery('del-offer-biz')
       ;(rawDelivery as any).dropoffBusinessName = 'Alpha Pharmacy Volos'
-      const dto = new NewDeliveryCourierDto(rawDelivery, UNKNOWN_OFFER_TRIP)
+      const dto = new NewDeliveryCourierDto(rawDelivery, UNKNOWN_OFFER_TRIP, '')
 
       expect(dto.dropoffBusinessName).toBeUndefined()
       const json = JSON.stringify(dto)
@@ -151,7 +104,8 @@ describe('NewDeliveryCourierDto & NewDeliveriesCourierPaginatedDto (Spec 0019 AC
 
       const paginatedDto = new NewDeliveriesCourierPaginatedDto(
         { data: [delivery1, delivery2], pagination },
-        [trip1, trip2]
+        [trip1, trip2],
+        []
       )
 
       expect(paginatedDto.data).toHaveLength(2)
@@ -170,7 +124,8 @@ describe('NewDeliveryCourierDto & NewDeliveriesCourierPaginatedDto (Spec 0019 AC
       // Only 1 trip provided for 2 deliveries; index 1 is undefined
       const paginatedDto = new NewDeliveriesCourierPaginatedDto(
         { data: [delivery1, delivery2] },
-        [trip1]
+        [trip1],
+        []
       )
 
       expect(paginatedDto.data).toHaveLength(2)
@@ -184,7 +139,7 @@ describe('NewDeliveryCourierDto & NewDeliveriesCourierPaginatedDto (Spec 0019 AC
 
     it('falls back to UNKNOWN_OFFER_TRIP for all deliveries when offerTrips array is empty', () => {
       const delivery1 = createMockNewDelivery('del-empty-1')
-      const paginatedDto = new NewDeliveriesCourierPaginatedDto({ data: [delivery1] }, [])
+      const paginatedDto = new NewDeliveriesCourierPaginatedDto({ data: [delivery1] }, [], [])
 
       expect(paginatedDto.data).toHaveLength(1)
       expect(paginatedDto.data[0]?.offerTrip).toEqual({
@@ -200,7 +155,7 @@ describe('NewDeliveryCourierDto & NewDeliveriesCourierPaginatedDto (Spec 0019 AC
       ;(delivery1 as any).dropoffBusinessName = 'Thessaly Trading SA'
       ;(delivery2 as any).dropoffBusinessName = 'Pagasitikos Tech'
 
-      const paginatedDto = new NewDeliveriesCourierPaginatedDto({ data: [delivery1, delivery2] }, [])
+      const paginatedDto = new NewDeliveriesCourierPaginatedDto({ data: [delivery1, delivery2] }, [], [])
 
       expect(paginatedDto.data[0]?.dropoffBusinessName).toBeUndefined()
       expect(paginatedDto.data[1]?.dropoffBusinessName).toBeUndefined()

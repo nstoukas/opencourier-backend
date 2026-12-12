@@ -32,9 +32,15 @@ export class NewDeliveriesCourierPaginatedDto {
   @Expose()
   serverNow: Date
 
-  // `offerTrips` lines up with `data`, one per offer (spec 0019).
-  constructor(data: { data: NewDeliveryCourier[]; pagination?: PaginationDto }, offerTrips: OfferTrip[]) {
-    this.data = data.data.map((order, index) => new NewDeliveryCourierDto(order, offerTrips[index] ?? UNKNOWN_OFFER_TRIP))
+  // `offerTrips` (spec 0019) and `dropoffAreas` (spec 0072) line up with `data`, one per offer.
+  constructor(
+    data: { data: NewDeliveryCourier[]; pagination?: PaginationDto },
+    offerTrips: OfferTrip[],
+    dropoffAreas: string[]
+  ) {
+    this.data = data.data.map(
+      (order, index) => new NewDeliveryCourierDto(order, offerTrips[index] ?? UNKNOWN_OFFER_TRIP, dropoffAreas[index] ?? '')
+    )
     this.pagination = data.pagination
     this.serverNow = new Date()
   }

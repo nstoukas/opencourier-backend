@@ -215,12 +215,12 @@ describe('TimeWorkedService.deliveryDetail whyYou (spec 0045: AC-1, AC-5, cross 
   }
 
   test('the fixture holds: the rider held the delivery twice, last accepted on the 16th', async () => {
-    const result = await makeService().deliveryDetail(courierId, deliveryId, now)
+    const result = await makeService().deliveryDetail(courierId, deliveryId, 'el', now)
     expect(result.jobs.map((j) => j.acceptedAt)).toEqual([firstAccept, lastAccept])
   })
 
   test("asks for this rider's own reason on this delivery, up to their LAST accept plus 5 seconds", async () => {
-    await makeService().deliveryDetail(courierId, deliveryId, now)
+    await makeService().deliveryDetail(courierId, deliveryId, 'el', now)
 
     expect(mockOfferReasonRepository.findOwnLatest).toHaveBeenCalledTimes(1)
     const [askedCourier, askedDelivery, upTo] = mockOfferReasonRepository.findOwnLatest.mock.calls[0]
@@ -240,7 +240,7 @@ describe('TimeWorkedService.deliveryDetail whyYou (spec 0045: AC-1, AC-5, cross 
       weights: { roadTime: 50, earnings: 30, waiting: 20 },
     })
 
-    const result = await makeService().deliveryDetail(courierId, deliveryId, now)
+    const result = await makeService().deliveryDetail(courierId, deliveryId, 'el', now)
 
     expect(result.whyYou).toEqual({
       strategy: 'FAIRNESS',
@@ -262,7 +262,7 @@ describe('TimeWorkedService.deliveryDetail whyYou (spec 0045: AC-1, AC-5, cross 
   test('whyYou is null when no reason exists (a job before spec 0044, or a failed write)', async () => {
     mockOfferReasonRepository.findOwnLatest.mockResolvedValue(null)
 
-    const result = await makeService().deliveryDetail(courierId, deliveryId, now)
+    const result = await makeService().deliveryDetail(courierId, deliveryId, 'el', now)
 
     expect(result).toHaveProperty('whyYou')
     expect(result.whyYou).toBeNull()
@@ -277,7 +277,7 @@ describe('TimeWorkedService.deliveryDetail whyYou (spec 0045: AC-1, AC-5, cross 
         ...fullStoredRow,
         values: { ...fullStoredRow.values, ...flags, centsPerHour: 1730 },
       })
-      const detail = await makeService().deliveryDetail(courierId, deliveryId, now)
+      const detail = await makeService().deliveryDetail(courierId, deliveryId, 'el', now)
       return JSON.parse(JSON.stringify(toEarningsDeliveryDto(detail)))
     }
 
@@ -305,7 +305,7 @@ describe('TimeWorkedService.deliveryDetail whyYou (spec 0045: AC-1, AC-5, cross 
   test('AC-5: even if the whole stored row with five candidates came back, nothing of the others reaches the rider', async () => {
     mockOfferReasonRepository.findOwnLatest.mockResolvedValue(fullStoredRow)
 
-    const detail = await makeService().deliveryDetail(courierId, deliveryId, now)
+    const detail = await makeService().deliveryDetail(courierId, deliveryId, 'el', now)
     const json = JSON.parse(JSON.stringify(toEarningsDeliveryDto(detail)))
     const serialized = JSON.stringify(json)
 

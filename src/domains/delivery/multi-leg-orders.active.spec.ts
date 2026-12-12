@@ -1292,7 +1292,7 @@ describe('Multi leg orders (spec 0046)', () => {
         quote: { distance: 2.34, distanceUnit: EnumDistanceUnit.KILOMETERS },
         trip: { ...UNKNOWN_OFFER_TRIP },
       })
-      const options = { serverNow: new Date('2026-11-21T12:00:05.000Z'), insistent: false }
+      const options = { serverNow: new Date('2026-11-21T12:00:05.000Z'), insistent: false, townName: '', language: 'el' as const }
 
       test('the allow list names legNumber and legCount', () => {
         expect(OFFER_CARD_PAYLOAD_KEYS).toContain('legNumber')

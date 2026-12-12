@@ -38,6 +38,7 @@ describe('PartnerAdminDto', () => {
         longitude: 22.944,
         latitude: 39.362,
         formattedAddress: 'Iasonos 12, Volos',
+        area: null,
         createdAt,
         updatedAt,
       },
@@ -65,6 +66,7 @@ describe('PartnerAdminDto', () => {
         latitude: 39.362,
         longitude: 22.944,
         formattedAddress: 'Iasonos 12, Volos',
+        area: null,
       }),
     )
 

@@ -68,6 +68,7 @@ describe('WorkRulesService with FAIRNESS Matcher (Spec 0044: AC-5, decision 12.4
     shiftsEnabled: true,
     shiftDropNoticeHours: 12,
     dispatchPhoneNumber: '+302421012345',
+    townName: '',
     cancellationPayoutPolicy: 'FULL_COMPENSATION',
     waitPayEnabled: true,
     waitPayFreeMinutes: 5,

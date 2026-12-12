@@ -211,6 +211,10 @@ export class InstanceConfigSettingsDto {
   @ApiProperty({ type: String, nullable: true })
   dispatchPhoneNumber: string | null
 
+  // Spec 0072: the town riders see when no neighbourhood is known; '' when none is set.
+  @ApiProperty({ type: String })
+  townName: string
+
   @ApiProperty({ type: String })
   cancellationPayoutPolicy: string
 
@@ -301,6 +305,7 @@ export class InstanceConfigSettingsDto {
     this.shiftsEnabled = data.shiftsEnabled
     this.shiftDropNoticeHours = data.shiftDropNoticeHours
     this.dispatchPhoneNumber = data.dispatchPhoneNumber
+    this.townName = data.townName
     this.cancellationPayoutPolicy = data.cancellationPayoutPolicy
     this.chatQuickRepliesDispatch = data.chatQuickRepliesDispatch
     this.chatQuickRepliesCourier = data.chatQuickRepliesCourier

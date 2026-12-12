@@ -6,6 +6,8 @@ import { INSTANCE_TIMEZONE } from 'src/constants'
 import * as errors from 'src/errors'
 import { dayjs } from 'src/core/utils/time'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { dropoffAreaFor } from 'src/domains/delivery/dropoff-area'
+import { Language } from 'src/localization/translate'
 import { TimelineLine, buildTimeline } from 'src/domains/time-worked/delivery-timeline'
 import { PeriodFigures, summarisePeriod } from 'src/domains/time-worked/period-figures'
 import {
@@ -290,22 +292,38 @@ export class TimeWorkedService {
     }
   }
 
-  // One rider's days and shifts over a range (AC-11, AC-15). The admin view adds admin labels.
+  // Spec 0072 (AC-4, AC-5): the drop off area as this reader sees it, from the raw `area` the repository read: the
+  // neighbourhood, else the co-op's town, in the reader's language; null when there is neither. The town is read
+  // once per answer.
+  private async areaShownTo(language: Language): Promise<(area: string | null | undefined) => string | null> {
+    const townName = await this.configDomainService.instanceConfig.getTownName()
+    return (area) => dropoffAreaFor(area, townName, language) || null
+  }
+
+  // One rider's days and shifts over a range (AC-11, AC-15). The admin view adds admin labels. With job details, the
+  // reader's language decides how each job's drop off area is written (spec 0072).
   async forRider(
     courierId: string,
     range: { rangeStart: Date; rangeEnd: Date },
-    options: { withAdminLabels: boolean; withJobDetails?: boolean },
+    options: { withAdminLabels: boolean } & ({ withJobDetails?: false } | { withJobDetails: true; language: Language }),
     now = new Date()
   ) {
     const settings = await this.settings()
     const recordedFrom = await this.timeWorkedRepository.findRecordedFrom()
     const window = this.windowFor(range, now)
-    const records = await this.timeWorkedRepository.findRecords({
+    const read = await this.timeWorkedRepository.findRecords({
       courierId,
       ...window,
       withAdminLabels: options.withAdminLabels,
       withJobDetails: options.withJobDetails ?? false,
     })
+    // Spec 0072: the repository returns each job's raw `area`; the town and the language are applied here, once,
+    // before the jobs are built, so every row, total and statement line shows the same words.
+    let records = read
+    if (options.withJobDetails) {
+      const shown = await this.areaShownTo(options.language)
+      records = { ...read, deliveries: read.deliveries.map((d) => ({ ...d, dropoffArea: shown(d.dropoffArea) })) }
+    }
     const result = this.computePerRider(records, [courierId], window, now, settings, recordedFrom).get(courierId)
     return {
       recordedFrom,
@@ -323,7 +341,8 @@ export class TimeWorkedService {
   async earnings(
     courierId: string,
     days: { from: string; to: string; reachFrom: string | null },
-    options: { withAdminLabels: boolean },
+    // `language`: the reader's (spec 0072), which decides how each job's drop off area is written.
+    options: { withAdminLabels: boolean; language: Language },
     now = new Date()
   ): Promise<EarningsView> {
     const { from, to, reachFrom } = days
@@ -333,7 +352,7 @@ export class TimeWorkedService {
     const result = await this.forRider(
       courierId,
       { rangeStart: dayStart(readFrom), rangeEnd: dayStart(nextDate(lastWeekEnd)) },
-      { withAdminLabels: options.withAdminLabels, withJobDetails: true },
+      { withAdminLabels: options.withAdminLabels, withJobDetails: true, language: options.language },
       now
     )
 
@@ -393,7 +412,8 @@ export class TimeWorkedService {
 
   // Spec 0042 (AC-9, AC-17): a rider's own month, clamped to [reachFrom, today]. A month wholly outside
   // that answers 400 with a sentence naming the limit.
-  async riderMonth(courierId: string, month: unknown, now = new Date()) {
+  // `language` is the signed in rider's (spec 0072).
+  async riderMonth(courierId: string, month: unknown, language: Language, now = new Date()) {
     const { first, last } = parseMonth(month)
     const today = todayIn(now)
     const reachFrom = reachFromOf(today)
@@ -406,7 +426,7 @@ export class TimeWorkedService {
     const view = await this.earnings(
       courierId,
       { from: maxDate(first, reachFrom), to: minDate(last, today), reachFrom },
-      { withAdminLabels: false },
+      { withAdminLabels: false, language },
       now
     )
     return { ...view, month: first.slice(0, 7), reachFrom }
@@ -416,7 +436,13 @@ export class TimeWorkedService {
   // on it are worked out over each job's accept day with the same function the rows use, so its minutes
   // and "added later" always match the row. 404 when the rider never held a recorded job on it, or their
   // last job on it was accepted before their reach.
-  async deliveryDetail(courierId: string, deliveryId: string, now = new Date()): Promise<EarningsDeliveryDetail> {
+  // `language` is the signed in rider's (spec 0072).
+  async deliveryDetail(
+    courierId: string,
+    deliveryId: string,
+    language: Language,
+    now = new Date()
+  ): Promise<EarningsDeliveryDetail> {
     // The project's own NotFoundException (src/errors), not Nest's: ErrorLoggingInterceptor skips this one,
     // so a rider opening a job outside their reach is not logged as an error, and Swagger's shape is true.
     const notFound = () => new errors.NotFoundException('Delivery not found')
@@ -431,7 +457,7 @@ export class TimeWorkedService {
       const result = await this.forRider(
         courierId,
         { rangeStart: dayStart(date), rangeEnd: dayStart(nextDate(date)) },
-        { withAdminLabels: false, withJobDetails: true },
+        { withAdminLabels: false, withJobDetails: true, language },
         now
       )
       const found = [...result.shifts.flatMap((s) => s.jobs), ...result.jobsInNoShift]
@@ -445,11 +471,12 @@ export class TimeWorkedService {
     // accept (five seconds' grace for rounding; review fix: a minute could pick a later offer that was never
     // accepted). The reason is written before the offer is sent, so it always precedes the tap. Own figures only (AC-5).
     const upTo = new Date(last.acceptedAt.getTime() + 5_000)
-    const [pay, events, settings, ownReason] = await Promise.all([
+    const [pay, events, settings, ownReason, shownArea] = await Promise.all([
       this.timeWorkedRepository.findDeliveryPay(deliveryId),
       this.timeWorkedRepository.findTimelineEvents(deliveryId),
       this.settings(),
       this.offerReasonRepository ? this.offerReasonRepository.findOwnLatest(courierId, deliveryId, upTo) : null,
+      this.areaShownTo(language),
     ])
     if (!pay) throw notFound()
 
@@ -483,7 +510,7 @@ export class TimeWorkedService {
       currencyCode: settings.currencyCode,
       whyYou: whyYouFrom(ownReason),
       pickupName: pay.pickupName,
-      dropoffArea: pay.dropoffArea,
+      dropoffArea: shownArea(pay.dropoffArea),
       paidKm: pay.paidKm,
       jobs: held.map((j) => ({
         acceptedAt: j.acceptedAt,

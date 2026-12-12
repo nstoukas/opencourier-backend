@@ -50,6 +50,7 @@ describe('PartnerAdminRestApiService', () => {
       longitude: 22.944,
       latitude: 39.362,
       formattedAddress: 'Iasonos 12, Volos',
+      area: null,
       createdAt: new Date('2026-07-01T10:00:00Z'),
       updatedAt: new Date('2026-07-01T10:00:00Z'),
     },
@@ -70,6 +71,7 @@ describe('PartnerAdminRestApiService', () => {
     longitude: 22.945,
     latitude: 39.363,
     formattedAddress: 'Ermou 5, Volos',
+    area: null,
     createdAt: new Date(),
     updatedAt: new Date(),
   })
@@ -89,6 +91,7 @@ describe('PartnerAdminRestApiService', () => {
     longitude: 22.944,
     latitude: 39.362,
     formattedAddress: 'Iasonos 12, Volos',
+    area: null,
     createdAt: new Date('2026-07-01T10:00:00Z'),
     updatedAt: new Date('2026-07-01T10:00:00Z'),
   })
@@ -203,6 +206,7 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.363,
           longitude: 22.945,
           formattedAddress: 'Ermou 5, Volos',
+          area: null,
         },
       }
 
@@ -219,6 +223,7 @@ describe('PartnerAdminRestApiService', () => {
         latitude: 39.363,
         longitude: 22.945,
         formattedAddress: 'Ermou 5, Volos',
+        area: null,
       })
 
       expect(mockPartnerDomainService.createWithLogin).toHaveBeenCalledWith(
@@ -362,6 +367,7 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.362,
           longitude: 22.944,
           formattedAddress: 'Iasonos 12, Volos',
+          area: null,
         },
       }
 
@@ -420,6 +426,7 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.37,
           longitude: 22.944,
           formattedAddress: 'Iasonos 12, Volos',
+          area: null,
         },
       }
 
@@ -454,6 +461,7 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.362,
           longitude: 22.944,
           formattedAddress: 'Iasonos 12, Volos',
+          area: null,
         },
       }
 
@@ -473,6 +481,7 @@ describe('PartnerAdminRestApiService', () => {
         state: null,
         zipCode: null,
         formattedAddress: 'Iasonos, Volos',
+        area: null,
       })
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
       mockLocationDomainService.getById.mockResolvedValue(locationWithNulls)
@@ -486,6 +495,7 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.362,
           longitude: 22.944,
           formattedAddress: 'Iasonos, Volos',
+          area: null,
         },
       }
 
@@ -518,6 +528,7 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.360204381044674, // differs by ~4e-15 degrees
           longitude: 22.94400000000003, // differs by ~2e-14 degrees
           formattedAddress: 'Iasonos 12, Volos',
+          area: null,
         },
       }
 
@@ -548,6 +559,7 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.3621, // moved by 0.0001 degrees
           longitude: 22.944,
           formattedAddress: 'Iasonos 12, Volos',
+          area: null,
         },
       }
 
@@ -583,6 +595,7 @@ describe('PartnerAdminRestApiService', () => {
           countryCode: EnumCountryCode.GR,
           longitude: 22.944,
           formattedAddress: 'Iasonos 12, Volos',
+          area: null,
         } as unknown as PickupAddressAdminInput,
       }
 
@@ -613,6 +626,7 @@ describe('PartnerAdminRestApiService', () => {
           countryCode: EnumCountryCode.GR,
           latitude: 39.362,
           formattedAddress: 'Iasonos 12, Volos',
+          area: null,
         } as unknown as PickupAddressAdminInput,
       }
 
@@ -644,6 +658,7 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.362 + 2e-9,
           longitude: 22.944,
           formattedAddress: 'Iasonos 12, Volos',
+          area: null,
         },
       }
 

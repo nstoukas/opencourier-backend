@@ -103,7 +103,7 @@ describe('EarningsCourierRestApiController (spec 0042 AC-6, AC-17)', () => {
         jobsInNoShift: [],
       })
 
-      const result = await controller.month({ month: '2026-11' }, fakeCourier)
+      const result = await controller.month({ month: '2026-11' }, fakeCourier, { language: 'el' } as never)
 
       expect(mockTimeWorkedService.riderMonth).toHaveBeenCalledWith('courier-session-123', '2026-11')
       expect(result.month).toBe('2026-11')
@@ -140,7 +140,7 @@ describe('EarningsCourierRestApiController (spec 0042 AC-6, AC-17)', () => {
         timeline: [],
       })
 
-      const result = await controller.delivery('del-999', fakeCourier)
+      const result = await controller.delivery('del-999', fakeCourier, { language: 'el' } as never)
 
       expect(mockTimeWorkedService.deliveryDetail).toHaveBeenCalledWith('courier-session-123', 'del-999')
       expect(result.deliveryId).toBe('del-999')

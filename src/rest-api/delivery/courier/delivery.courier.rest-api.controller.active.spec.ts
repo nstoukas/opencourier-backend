@@ -272,7 +272,7 @@ describe('DeliveryCourierRestApiController.getMyNewDeliveries (Spec 0019 AC-1, R
       .mockResolvedValueOnce({ distanceMetres: 800, durationSeconds: 90, points: [] })
       .mockResolvedValueOnce({ distanceMetres: 1500, durationSeconds: 160, points: [] })
 
-    const result = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, courierWithLocation)
+    const result = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, courierWithLocation, { language: 'el' } as never)
 
     expect(mockDeliveryRestApiCourierService.getMyNewDeliveries).toHaveBeenCalledWith(courierWithLocation.id, 1, 10)
 
@@ -332,7 +332,7 @@ describe('DeliveryCourierRestApiController.getMyNewDeliveries (Spec 0019 AC-1, R
 
     mockOsrmRoutingService.getRoute.mockRejectedValue(new Error('OSRM network timeout'))
 
-    const result = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, courierWithLocation)
+    const result = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, courierWithLocation, { language: 'el' } as never)
 
     expect(result).toBeInstanceOf(NewDeliveriesCourierPaginatedDto)
     expect(result.data).toHaveLength(2)
@@ -377,7 +377,7 @@ describe('DeliveryCourierRestApiController.getMyNewDeliveries (Spec 0019 AC-1, R
       points: [],
     })
 
-    const result = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, courierWithoutLocation)
+    const result = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, courierWithoutLocation, { language: 'el' } as never)
 
     // Only 1 call for pickup -> dropoff (rider leg not called because rider location is null)
     expect(mockOsrmRoutingService.getRoute).toHaveBeenCalledTimes(1)
@@ -500,7 +500,7 @@ describe('DeliveryCourierRestApiController: customer details only once accepted 
       },
     })
 
-    const result = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, RIDER)
+    const result = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, RIDER, { language: 'el' } as never)
 
     expect(result.data).toHaveLength(2)
     for (const offer of result.data) expectNone(offer)
@@ -525,7 +525,7 @@ describe('DeliveryCourierRestApiController: customer details only once accepted 
     getMyNewDeliveries.mockResolvedValue({
       data: [delivery('del-r101-a', EnumDeliveryStatus.ASSIGNING_COURIER, { matchedCourierId: RIDER.id })],
     })
-    const offers = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, RIDER)
+    const offers = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, RIDER, { language: 'el' } as never)
     expectNone(offers.data[0]!)
 
     // The rider accepts (no free hand back configured, so handBackUntil is null).

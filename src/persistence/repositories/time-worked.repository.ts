@@ -7,7 +7,6 @@ import {
   EnumEventActor,
   Prisma,
 } from '@prisma/types'
-import { dropoffAreaOf } from 'src/domains/delivery/offer-card-payload'
 import { convertToKM } from 'src/shared-types/distance-unit'
 import { DELIVERY_ONGOING_STATUSES } from 'src/shared-types/stateMachine'
 import { CompensationRow, JobDeliveryRow, JobEventRow, StatusChangeRow } from 'src/domains/time-worked/worked-shifts'
@@ -47,14 +46,9 @@ export interface DeliveryPayRow {
   baseFee: number
   distanceFee: number
   paidKm: number
+  // Spec 0072: the drop off location's stored neighbourhood as it is (raw `Location.area`), or null. The service that
+  // answers the reader applies the town and the language (dropoffAreaFor); no address line is ever read here.
   dropoffArea: string | null
-}
-
-// The street when the house number is kept apart from it, else the town (spec 0042 AC-12); the
-// house number itself never leaves this file.
-function areaOf(location: { street: string | null; houseNumber: string | null; city: string | null } | null) {
-  const area = dropoffAreaOf(location)
-  return area === '' ? null : area
 }
 
 function paidKmOf(quote: { distance: number; distanceUnit: EnumDistanceUnit }): number {
@@ -173,7 +167,8 @@ export class TimeWorkedRepository extends EntityRepository {
               ...(args.withJobDetails
                 ? {
                     delivery: { select: { distance: true, distanceUnit: true } },
-                    dropoffLocation: { select: { street: true, houseNumber: true, city: true } },
+                    // Spec 0072: the neighbourhood only; the street, house number and city are never selected.
+                    dropoffLocation: { select: { area: true } },
                   }
                 : {}),
             },
@@ -182,7 +177,7 @@ export class TimeWorkedRepository extends EntityRepository {
       // The nested selects widen the row type only when set, so they are read through a narrow cast.
       const extra = d as {
         delivery?: { distance: number; distanceUnit: EnumDistanceUnit }
-        dropoffLocation?: { street: string | null; houseNumber: string | null; city: string | null } | null
+        dropoffLocation?: { area: string | null } | null
       }
       return {
         id: d.id,
@@ -194,7 +189,7 @@ export class TimeWorkedRepository extends EntityRepository {
         ...(args.withJobDetails
           ? {
               paidKm: extra.delivery ? paidKmOf(extra.delivery) : null,
-              dropoffArea: areaOf(extra.dropoffLocation ?? null),
+              dropoffArea: extra.dropoffLocation?.area ?? null,
             }
           : {}),
       }
@@ -261,7 +256,7 @@ export class TimeWorkedRepository extends EntityRepository {
         tips: true,
         pickupBusinessName: true,
         delivery: { select: { baseFee: true, distanceFee: true, distance: true, distanceUnit: true } },
-        dropoffLocation: { select: { street: true, houseNumber: true, city: true } },
+        dropoffLocation: { select: { area: true } },
       },
     })
     if (!row) return null
@@ -275,7 +270,7 @@ export class TimeWorkedRepository extends EntityRepository {
       baseFee: row.delivery.baseFee,
       distanceFee: row.delivery.distanceFee,
       paidKm: paidKmOf(row.delivery),
-      dropoffArea: areaOf(row.dropoffLocation),
+      dropoffArea: row.dropoffLocation?.area ?? null,
     }
   }
 

@@ -87,14 +87,14 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
       // reachFrom is 2026-09-20
 
       // Case 1: Wholly before reachFrom (August 2026) -> 400 naming the limit
-      await expect(service.riderMonth(courierId, '2026-08', now)).rejects.toThrow(
+      await expect(service.riderMonth(courierId, '2026-08', 'el', now)).rejects.toThrow(
         new BadRequestException(
           'You can open your work from 2026-09-20 on, 2 months back. For older work, ask the co-op.'
         )
       )
 
       // Case 2: Wholly after today (December 2026) -> 400
-      await expect(service.riderMonth(courierId, '2026-12', now)).rejects.toThrow(
+      await expect(service.riderMonth(courierId, '2026-12', 'el', now)).rejects.toThrow(
         new BadRequestException('That month has not started yet.')
       )
 
@@ -102,7 +102,7 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
       // first is 2026-09-01, last is 2026-09-30.
       // Clamped from should be max(2026-09-01, 2026-09-20) = 2026-09-20!
       // to should be min(2026-09-30, 2026-11-20) = 2026-09-30.
-      const sepResult = await service.riderMonth(courierId, '2026-09', now)
+      const sepResult = await service.riderMonth(courierId, '2026-09', 'el', now)
       expect(sepResult.from).toBe('2026-09-20')
       expect(sepResult.to).toBe('2026-09-30')
       expect(sepResult.reachFrom).toBe('2026-09-20')
@@ -116,7 +116,7 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
 
       // Case 4: Current month (November 2026):
       // Clamped to should be min(2026-11-30, 2026-11-20) = 2026-11-20.
-      const novResult = await service.riderMonth(courierId, '2026-11', now)
+      const novResult = await service.riderMonth(courierId, '2026-11', 'el', now)
       expect(novResult.from).toBe('2026-11-01')
       expect(novResult.to).toBe('2026-11-20')
 
@@ -282,7 +282,7 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
       const result = await service.earnings(
         courierId,
         { from: '2026-11-05', to: '2026-11-05', reachFrom: null },
-        { withAdminLabels: false },
+        { withAdminLabels: false, language: 'el' },
         now
       )
 
@@ -449,7 +449,7 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
         everAccepted: new Set(['del-sep-before', 'del-sep-inside', 'del-sep-noshift-before', 'del-sep-noshift-inside']),
       })
 
-      const sepResult = await service.riderMonth(courierId, '2026-09', now)
+      const sepResult = await service.riderMonth(courierId, '2026-09', 'el', now)
 
       expect(sepResult.shifts).toHaveLength(1)
       const shiftJobs = sepResult.shifts[0]!.jobs
@@ -468,10 +468,10 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
     test('deliveryDetail answers 404 when rider never accepted the delivery', async () => {
       mockTimeWorkedRepository.findAcceptTimes.mockResolvedValue([])
 
-      await expect(service.deliveryDetail(courierId, 'del-never-accepted', now)).rejects.toBeInstanceOf(
+      await expect(service.deliveryDetail(courierId, 'del-never-accepted', 'el', now)).rejects.toBeInstanceOf(
         errors.NotFoundException
       )
-      await expect(service.deliveryDetail(courierId, 'del-never-accepted', now)).rejects.toThrow('Delivery not found')
+      await expect(service.deliveryDetail(courierId, 'del-never-accepted', 'el', now)).rejects.toThrow('Delivery not found')
     })
 
     test('deliveryDetail answers 404 when delivery is missing from repository (AC-18)', async () => {
@@ -518,10 +518,10 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
       mockTimeWorkedRepository.findDeliveryPay.mockResolvedValue(null)
       mockTimeWorkedRepository.findTimelineEvents.mockResolvedValue([])
 
-      await expect(service.deliveryDetail(courierId, 'del-missing', now)).rejects.toBeInstanceOf(
+      await expect(service.deliveryDetail(courierId, 'del-missing', 'el', now)).rejects.toBeInstanceOf(
         errors.NotFoundException
       )
-      await expect(service.deliveryDetail(courierId, 'del-missing', now)).rejects.toThrow('Delivery not found')
+      await expect(service.deliveryDetail(courierId, 'del-missing', 'el', now)).rejects.toThrow('Delivery not found')
     })
 
     test('deliveryDetail answers 404 when rider only (or last) job was accepted before reachFrom (AC-17)', async () => {
@@ -594,8 +594,8 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
       })
       mockTimeWorkedRepository.findTimelineEvents.mockResolvedValue([])
 
-      await expect(service.deliveryDetail(courierId, 'del-old', now)).rejects.toBeInstanceOf(errors.NotFoundException)
-      await expect(service.deliveryDetail(courierId, 'del-old', now)).rejects.toThrow('Delivery not found')
+      await expect(service.deliveryDetail(courierId, 'del-old', 'el', now)).rejects.toBeInstanceOf(errors.NotFoundException)
+      await expect(service.deliveryDetail(courierId, 'del-old', 'el', now)).rejects.toThrow('Delivery not found')
     })
 
     test('deliveryDetail answers 404 when rider held the delivery multiple times but the last hold was before reachFrom (AC-17)', async () => {
@@ -685,10 +685,10 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
       })
       mockTimeWorkedRepository.findTimelineEvents.mockResolvedValue([])
 
-      await expect(service.deliveryDetail(courierId, 'del-multi-old', now)).rejects.toBeInstanceOf(
+      await expect(service.deliveryDetail(courierId, 'del-multi-old', 'el', now)).rejects.toBeInstanceOf(
         errors.NotFoundException
       )
-      await expect(service.deliveryDetail(courierId, 'del-multi-old', now)).rejects.toThrow('Delivery not found')
+      await expect(service.deliveryDetail(courierId, 'del-multi-old', 'el', now)).rejects.toThrow('Delivery not found')
     })
 
     test('a first hold before reach and a second inside it gives 200 with both holds', async () => {
@@ -856,7 +856,7 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
         },
       ])
 
-      const result = await service.deliveryDetail(courierId, 'del-multi-hold', now)
+      const result = await service.deliveryDetail(courierId, 'del-multi-hold', 'el', now)
 
       expect(result).toBeDefined()
       // Both holds must be returned!
@@ -964,7 +964,7 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
         },
       ])
 
-      const result = await service.deliveryDetail(courierId, 'del-mismatch', now)
+      const result = await service.deliveryDetail(courierId, 'del-mismatch', 'el', now)
 
       expect(result.breakdown.deliveryPayCents).toBe(600)
       expect(result.breakdown.baseFeeCents).toBeNull()
@@ -1071,7 +1071,7 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
         },
       ])
 
-      const result = await service.deliveryDetail(courierId, 'del-canc', now)
+      const result = await service.deliveryDetail(courierId, 'del-canc', 'el', now)
 
       expect(result.breakdown.deliveryPayCents).toBe(0)
       expect(result.breakdown.tipsCents).toBe(0)
@@ -1284,7 +1284,7 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
       mockTimeWorkedRepository.findTimelineEvents.mockResolvedValue(allTimelineEvents)
 
       const testNow = new Date('2026-11-20T14:00:00Z')
-      const result = await service.deliveryDetail(courierId, deliveryId, testNow)
+      const result = await service.deliveryDetail(courierId, deliveryId, 'el', testNow)
 
       // 1. Step event carrying courierId null inside hold -> who 'YOU'
       const stepInsideLine = result.timeline.find(
@@ -1514,8 +1514,8 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
         })
       })
 
-      const octResult = await service.riderMonth(courierId, '2026-10', now)
-      const novResult = await service.riderMonth(courierId, '2026-11', now)
+      const octResult = await service.riderMonth(courierId, '2026-10', 'el', now)
+      const novResult = await service.riderMonth(courierId, '2026-11', 'el', now)
 
       const octSharedWeek = octResult.weeks.find((w) => w.weekStart === '2026-10-26')
       const novSharedWeek = novResult.weeks.find((w) => w.weekStart === '2026-10-26')
@@ -1686,7 +1686,7 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
       })
 
       // Rider request for September 2026: reachFrom is 2026-09-20
-      const riderResult = await service.riderMonth(courierId, '2026-09', now)
+      const riderResult = await service.riderMonth(courierId, '2026-09', 'el', now)
       const riderWeek = riderResult.weeks.find((w) => w.weekStart === '2026-09-14')
       expect(riderWeek).toBeDefined()
       expect(riderWeek!.cutAtReach).toBe(true)
@@ -1698,7 +1698,7 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
       const adminResult = await service.earnings(
         courierId,
         { from: '2026-09-14', to: '2026-09-20', reachFrom: null },
-        { withAdminLabels: true },
+        { withAdminLabels: true, language: 'el' },
         now
       )
       const adminWeek = adminResult.weeks.find((w) => w.weekStart === '2026-09-14')

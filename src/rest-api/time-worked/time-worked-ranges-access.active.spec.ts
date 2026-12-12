@@ -119,7 +119,7 @@ describe('Time Worked - Ranges and Access (spec 0040, AC-18)', () => {
       )
 
       await expect(
-        controller.forRider('unknown-courier-id', { from: '2026-01-01', to: '2026-01-10' })
+        controller.forRider('unknown-courier-id', { from: '2026-01-01', to: '2026-01-10' }, { language: 'el' } as never)
       ).rejects.toThrow(new NotFoundException('Courier not found'))
 
       expect(mockTimeWorkedService.forRider).not.toHaveBeenCalled()

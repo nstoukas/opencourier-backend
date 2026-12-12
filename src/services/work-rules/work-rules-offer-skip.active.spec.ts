@@ -70,6 +70,7 @@ describe('How offers and pay work shows offerSkipMinutes setting (row 144, Claus
     shiftsEnabled: false,
     shiftDropNoticeHours: 12,
     dispatchPhoneNumber: '+302421012345',
+    townName: '',
     cancellationPayoutPolicy: 'FULL_COMPENSATION',
     waitPayEnabled: false,
     waitPayFreeMinutes: 5,

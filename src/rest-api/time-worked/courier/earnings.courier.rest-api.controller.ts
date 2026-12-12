@@ -11,6 +11,9 @@ import type { Response } from 'express'
 import { StatementService, formatOf } from 'src/services/statement/statement.service'
 import { langOf } from 'src/domains/statement/statement-labels'
 import { statementResponse } from 'src/rest-api/statement/statement-response'
+import { CurrentUser } from 'src/decorators/currentUser.decorator'
+import { UserEntity } from 'src/domains/user/entities/user.entity'
+import { languageOf } from 'src/localization/translate'
 import {
   EarningsDeliveryDto,
   EarningsMonthArgs,
@@ -70,9 +73,13 @@ export class EarningsCourierRestApiController {
   @Roles(EnumUserRole.COURIER)
   async month(
     @common.Query() args: EarningsMonthArgs,
-    @CurrentUserCourier() courier: CourierEntity
+    @CurrentUserCourier() courier: CourierEntity,
+    // The signed in rider's account: its language writes each job's drop off area (spec 0072, AC-5).
+    @CurrentUser() user: UserEntity
   ): Promise<EarningsMonthDto> {
-    return toEarningsMonthDto(await this.timeWorkedService.riderMonth(courier.id, args.month))
+    return toEarningsMonthDto(
+      await this.timeWorkedService.riderMonth(courier.id, args.month, languageOf(user.language))
+    )
   }
 
   // A delivery this rider never held, or held only before their reach, is the plain 404: its existence
@@ -84,8 +91,12 @@ export class EarningsCourierRestApiController {
   @Roles(EnumUserRole.COURIER)
   async delivery(
     @common.Param('deliveryId') deliveryId: string,
-    @CurrentUserCourier() courier: CourierEntity
+    @CurrentUserCourier() courier: CourierEntity,
+    // As above: the rider's language writes the drop off area (spec 0072, AC-5).
+    @CurrentUser() user: UserEntity
   ): Promise<EarningsDeliveryDto> {
-    return toEarningsDeliveryDto(await this.timeWorkedService.deliveryDetail(courier.id, deliveryId))
+    return toEarningsDeliveryDto(
+      await this.timeWorkedService.deliveryDetail(courier.id, deliveryId, languageOf(user.language))
+    )
   }
 }

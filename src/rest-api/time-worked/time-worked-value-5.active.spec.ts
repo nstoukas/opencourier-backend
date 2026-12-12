@@ -609,7 +609,7 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
         mockCourierRepository as any
       )
 
-      const result = await controller.forRider('courier-1', { from: '2026-11-01', to: '2026-11-19' })
+      const result = await controller.forRider('courier-1', { from: '2026-11-01', to: '2026-11-19' }, { language: 'el' } as never)
 
       expect(mockCourierRepository.findById).toHaveBeenCalledWith('courier-1')
       expect(mockTimeWorkedService.earnings).toHaveBeenCalledWith(

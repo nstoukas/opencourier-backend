@@ -105,7 +105,8 @@ export class StatementService {
     const view = await this.timeWorkedService.earnings(
       courierId,
       { from: first, to: last, reachFrom: null },
-      { withAdminLabels: false },
+      // Spec 0072 (AC-5): the statement's own language choice writes the area column, whoever downloads it.
+      { withAdminLabels: false, language: lang },
       now
     )
     const jobsInShifts = view.shifts.flatMap((shift) => shift.jobs)

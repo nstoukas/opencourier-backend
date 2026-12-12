@@ -4,7 +4,6 @@ import {
   OFFER_ENDED_PUSH_KEYS,
   OfferEndedPushKey,
   buildOfferCardPayload,
-  dropoffAreaOf,
   OfferCardSource,
   OfferCardOptions,
 } from './offer-card-payload'
@@ -24,11 +23,8 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
       legNumber: null,
       legCount: null,
     },
-    dropoffLocation: {
-      street: 'Iasonos',
-      houseNumber: '42',
-      city: 'Volos',
-    },
+    // Spec 0072: the builder sees only the stored neighbourhood.
+    dropoffLocation: { area: null },
     quote: {
       distance: 2.34,
       distanceUnit: EnumDistanceUnit.KILOMETERS,
@@ -40,6 +36,8 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
   const defaultOptions: OfferCardOptions = {
     serverNow: new Date('2026-10-26T12:00:05.000Z'),
     insistent: false,
+    townName: '',
+    language: 'el',
   }
 
   test('payload keys match OFFER_CARD_PAYLOAD_KEYS allow list exactly', () => {
@@ -217,6 +215,8 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
 
     const payload = buildOfferCardPayload(source, {
       serverNow: new Date('2026-10-26T14:30:02.000Z'),
+      townName: '',
+      language: 'el',
       insistent: false,
     })
 
@@ -249,65 +249,6 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
     // Explicitly verify dropoffArea does not contain the house number 7ZZ
     expect(payload.dropoffArea).not.toContain('7ZZ')
     expect(payload.dropoffArea).toBe('Dimitriadis')
-  })
-
-  describe('dropoffArea logic', () => {
-    test('returns street when houseNumber is separate and street does not include houseNumber', () => {
-      const source = createValidSource()
-      source.dropoffLocation = {
-        street: 'Iasonos',
-        houseNumber: '7ZZ',
-        city: 'Volos',
-      }
-
-      const payload = buildOfferCardPayload(source, defaultOptions)
-      expect(payload.dropoffArea).toBe('Iasonos')
-    })
-
-    test('falls back to city when street contains houseNumber', () => {
-      const source = createValidSource()
-      source.dropoffLocation = {
-        street: 'Iasonos 7ZZ',
-        houseNumber: '7ZZ',
-        city: 'Volos',
-      }
-
-      const payload = buildOfferCardPayload(source, defaultOptions)
-      // Must fall back to city to avoid leaking house number on lock screen
-      expect(payload.dropoffArea).toBe('Volos')
-    })
-
-    test('returns empty string when city also contains houseNumber', () => {
-      const source = createValidSource()
-      source.dropoffLocation = {
-        street: 'Iasonos 7ZZ',
-        houseNumber: '7ZZ',
-        city: 'Volos 7ZZ',
-      }
-
-      const payload = buildOfferCardPayload(source, defaultOptions)
-      expect(payload.dropoffArea).toBe('')
-    })
-
-    test('returns empty string when dropoffLocation is null', () => {
-      const source = createValidSource()
-      source.dropoffLocation = null
-
-      const payload = buildOfferCardPayload(source, defaultOptions)
-      expect(payload.dropoffArea).toBe('')
-    })
-
-    test('falls back to city when street is empty', () => {
-      const source = createValidSource()
-      source.dropoffLocation = {
-        street: '',
-        houseNumber: '7ZZ',
-        city: 'Volos',
-      }
-
-      const payload = buildOfferCardPayload(source, defaultOptions)
-      expect(payload.dropoffArea).toBe('Volos')
-    })
   })
 
   describe('distanceKm formatting', () => {
@@ -368,6 +309,8 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
       const source = createValidSource()
       const payload = buildOfferCardPayload(source, {
         serverNow: new Date('2026-10-26T12:00:00.000Z'),
+        townName: '',
+        language: 'el',
         insistent: true,
       })
       expect(payload.insistent).toBe('1')
@@ -377,6 +320,8 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
       const source = createValidSource()
       const payload = buildOfferCardPayload(source, {
         serverNow: new Date('2026-10-26T12:00:00.000Z'),
+        townName: '',
+        language: 'el',
       })
       expect(payload.insistent).toBe('')
     })

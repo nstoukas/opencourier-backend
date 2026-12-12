@@ -75,6 +75,7 @@ describe('WorkRulesService (spec 0038, AC-11, AC-13)', () => {
     shiftsEnabled: true,
     shiftDropNoticeHours: 12,
     dispatchPhoneNumber: '+302421012345',
+    townName: '',
     cancellationPayoutPolicy: 'FULL_COMPENSATION',
     waitPayEnabled: true,
     waitPayFreeMinutes: 5,

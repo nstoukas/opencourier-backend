@@ -43,6 +43,7 @@ describe('PartnerPartnerRestApiController', () => {
     longitude: 22.943,
     latitude: 39.361,
     formattedAddress: 'Koumountourou 15, Volos',
+    area: null,
     createdAt: new Date('2026-07-01T10:00:00Z'),
     updatedAt: new Date('2026-07-01T10:00:00Z'),
   })
@@ -89,6 +90,7 @@ describe('PartnerPartnerRestApiController', () => {
         latitude: 39.361,
         longitude: 22.943,
         formattedAddress: 'Koumountourou 15, Volos',
+        area: null,
       })
     })
 

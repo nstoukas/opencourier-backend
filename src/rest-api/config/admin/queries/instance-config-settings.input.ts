@@ -76,6 +76,7 @@ export class InstanceConfigSettingsInput {
   shiftsEnabled?: boolean
   shiftDropNoticeHours?: number
   dispatchPhoneNumber?: string
+  townName?: string
   cancellationPayoutPolicy?: string
   chatQuickRepliesDispatch?: (ChatPreset | string)[]
   chatQuickRepliesCourier?: (ChatPreset | string)[]

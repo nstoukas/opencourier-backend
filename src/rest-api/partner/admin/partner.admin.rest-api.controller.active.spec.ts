@@ -44,6 +44,7 @@ describe('PartnerAdminRestApiController', () => {
       longitude: 22.944,
       latitude: 39.362,
       formattedAddress: 'Iasonos 12, Volos',
+      area: null,
       createdAt: new Date('2026-07-01T10:00:00Z'),
       updatedAt: new Date('2026-07-01T10:00:00Z'),
     },

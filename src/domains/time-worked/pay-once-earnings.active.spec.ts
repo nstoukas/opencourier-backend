@@ -487,7 +487,7 @@ describe('Spec 0068 AC-4: countedCents, worked-shifts totals, job detail and DTO
       }
       const service = new TimeWorkedService(repo as any, config as any)
 
-      const detail = await service.deliveryDetail(courierId, 'del-detail-1', now)
+      const detail = await service.deliveryDetail(courierId, 'del-detail-1', 'el', now)
       // Total = 500 delivery pay + 100 tips + 0 settled stop payout = 600
       expect(detail.breakdown.totalCents).toBe(600)
       expect(detail.breakdown.compensations).toEqual([

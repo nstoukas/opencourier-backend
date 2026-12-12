@@ -151,6 +151,8 @@ export async function seedInitialInstanceConfig(prisma: PrismaClient) {
     shiftDropNoticeHours: DEFAULT_SHIFT_DROP_NOTICE_HOURS,
     // No dispatch line until a representative types one on Instance configuration (row 72).
     dispatchPhoneNumber: '',
+    // Spec 0072: no town until a representative types one (the Volos instance script sets «Βόλος»).
+    townName: '',
     // Chat (spec 0034): the presets and how long messages are kept.
     chatQuickRepliesDispatch: DEFAULT_CHAT_QUICK_REPLIES_DISPATCH,
     chatQuickRepliesCourier: DEFAULT_CHAT_QUICK_REPLIES_COURIER,

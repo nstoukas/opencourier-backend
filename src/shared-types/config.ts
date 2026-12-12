@@ -99,6 +99,8 @@ export type InstanceConfigSettings = {
   shiftDropNoticeHours: number
   // The co-op's dispatch line riders call from the job screen (row 72); null when none is set.
   dispatchPhoneNumber: string | null
+  // Spec 0072: the town riders see as the drop off area when no neighbourhood is known, in Greek; '' when none is set.
+  townName: string
   // Spec 0015: the payout policy (a key of reassignmentPayoutPolicies) that pays a rider whose
   // job is cancelled after they accepted it. The stored key, or the fallback when none is stored.
   cancellationPayoutPolicy: string
@@ -214,6 +216,7 @@ export enum ConfigKey {
   SHIFTS_ENABLED = 'shiftsEnabled',
   SHIFT_DROP_NOTICE_HOURS = 'shiftDropNoticeHours',
   DISPATCH_PHONE_NUMBER = 'dispatchPhoneNumber',
+  TOWN_NAME = 'townName',
   CANCELLATION_PAYOUT_POLICY = 'cancellationPayoutPolicy',
   CHAT_QUICK_REPLIES_DISPATCH = 'chatQuickRepliesDispatch',
   CHAT_QUICK_REPLIES_COURIER = 'chatQuickRepliesCourier',

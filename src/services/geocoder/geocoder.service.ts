@@ -4,6 +4,7 @@ import { ConfigService } from '@nestjs/config'
 import { GEOCODER_SEARCH_TIMEOUT_MS, GEOCODER_URL } from 'src/constants'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
 import { AddressSearchResult, toAddressSearchResult } from './address-search-result'
+import { LocationRepository } from 'src/persistence/repositories/location.repository'
 
 // What a restaurant reads when the address service gives no usable answer (spec 0073, AC-2). The portal
 // then offers "type the address and place the pin". Coded ADDRESS_SEARCH_UNAVAILABLE (error-sentences.ts).
@@ -16,6 +17,19 @@ export const DEFAULT_SEARCH_TIMEOUT_MS = 4000
 // Volos writes them.
 export const GEOCODER_LANGUAGES = 'el,en'
 
+// Spec 0072 (AC-2): the drop off area lookup waits at most this long, so a slow address service delays an order's
+// creation by 2 seconds at worst and the rider sees the town instead.
+export const REVERSE_TIMEOUT_MS = 2000
+
+// Spec 0072 (AC-1): the answer's place names, smallest first. The first one present is stored.
+export const AREA_PARTS = ['neighbourhood', 'quarter', 'suburb', 'city_district'] as const
+
+// The longest name stored (the column is VarChar(120)).
+export const AREA_MAX_LENGTH = 120
+
+// The fields of a drop off Location the lookup reads. Its coordinates are sent to the address service and nowhere else.
+export type AreaLookupLocation = { id: string; area: string | null; latitude: number; longitude: number }
+
 // The service did not give an answer: no URL set, a timeout, a network error, or a status other than 200.
 // Its message names the cause for the co-op's log, never what was asked.
 export class GeocoderUnavailableError extends Error {
@@ -25,8 +39,8 @@ export class GeocoderUnavailableError extends Error {
   }
 }
 
-// The one place in the backend that knows the co-op's address service (spec 0073; spec 0072 adds its reverse
-// lookup here). Nothing else builds its URL, so a later change of service touches only this file.
+// The one place in the backend that knows the co-op's address service (spec 0073), and since spec 0072 its reverse
+// lookup, which names the neighbourhood of a delivery's drop off point. Nothing else builds its URL, so a later change of service touches only this file.
 // `@Injectable()` lets NestJS create one of these and hand it to any class that lists it in its constructor.
 @Injectable()
 export class GeocoderService {
@@ -34,8 +48,17 @@ export class GeocoderService {
   // Null when GEOCODER_URL is empty: every lookup is then refused at once, and nothing is sent anywhere.
   private readonly baseUrl: string | null
   private readonly searchTimeoutMs: number
+  // Spec 0072 (AC-1): the lookup running now for each location id, so a second creation on the same point waits for
+  // it instead of asking again. Per backend process; the conditional write covers two processes.
+  private readonly areaLookupsInFlight = new Map<string, Promise<void>>()
 
-  constructor(private readonly httpService: HttpService, private readonly configService: ConfigService) {
+  constructor(
+    private readonly httpService: HttpService,
+    private readonly configService: ConfigService,
+    // Spec 0072: `setArea` writes the name found. Optional only so tests that build the search by hand keep compiling;
+    // Nest always injects it (PersistenceModule is global).
+    private readonly locationRepository?: LocationRepository
+  ) {
     const rawUrl = this.configService.get<string>(GEOCODER_URL)?.trim()
     this.baseUrl = rawUrl ? rawUrl.replace(/\/+$/, '') : null
 
@@ -67,6 +90,63 @@ export class GeocoderService {
       .map(toAddressSearchResult)
       .filter((result): result is AddressSearchResult => result !== null)
       .slice(0, limit)
+  }
+
+  // Spec 0072 (AC-1, AC-8): the smallest named place around the point, in Greek, or null when the answer names none.
+  // Only the two coordinates and fixed options are sent. Throws on a timeout, a network error, a status other than
+  // 200 or an answer that is not an object; nameDropoffArea turns a throw into "no area".
+  async reverse(latitude: number, longitude: number): Promise<string | null> {
+    // zoom=18 builds the answer around the point itself (a building), so its address names the point's neighbourhood.
+    const answer = await this.ask(
+      '/reverse',
+      { lat: latitude, lon: longitude, format: 'jsonv2', addressdetails: 1, zoom: 18 },
+      REVERSE_TIMEOUT_MS
+    )
+    if (typeof answer !== 'object' || answer === null || Array.isArray(answer)) {
+      throw new GeocoderUnavailableError('the answer is not an object')
+    }
+    // A point with nothing around it answers 200 with `{ error: "Unable to geocode" }` and no address.
+    const address = (answer as { address?: unknown }).address
+    if (typeof address !== 'object' || address === null) return null
+    for (const part of AREA_PARTS) {
+      const value = (address as Record<string, unknown>)[part]
+      const name = typeof value === 'string' ? value.trim().slice(0, AREA_MAX_LENGTH).trim() : ''
+      if (name) return name
+    }
+    return null
+  }
+
+  // Spec 0072 (AC-1, AC-2, AC-9): names a drop off location's neighbourhood once, when a delivery is created on it. A
+  // location already named, or GEOCODER_URL empty, asks nothing. Never throws and never makes creation fail: every
+  // failure leaves `area` empty (the town shows) and logs one warning with the location id and the reason, never the
+  // coordinates. There is no retry here; a later delivery to the same unnamed point asks again.
+  async nameDropoffArea(location: AreaLookupLocation): Promise<void> {
+    if (location.area || !this.isConfigured() || !this.locationRepository) return
+    const running = this.areaLookupsInFlight.get(location.id)
+    if (running) return running
+    const lookup = this.lookUpAndStoreArea(location).finally(() => this.areaLookupsInFlight.delete(location.id))
+    this.areaLookupsInFlight.set(location.id, lookup)
+    return lookup
+  }
+
+  private async lookUpAndStoreArea(location: AreaLookupLocation): Promise<void> {
+    let name: string | null
+    try {
+      name = await this.reverse(location.latitude, location.longitude)
+    } catch (error: unknown) {
+      this.logger.warn(`Drop off area lookup for location ${location.id} got no answer: ${errorSummaryForLog(error)}`)
+      return
+    }
+    if (!name) {
+      this.logger.warn(`Drop off area lookup for location ${location.id} found no named place`)
+      return
+    }
+    try {
+      // Written only while the row's area is still empty, so a slower lookup never overwrites the first name.
+      await this.locationRepository?.setArea(location.id, name)
+    } catch (error: unknown) {
+      this.logger.warn(`Drop off area for location ${location.id} could not be saved: ${errorSummaryForLog(error)}`)
+    }
   }
 
   // One GET to the service, Greek first, given up after `timeoutMs`, accepting only a 200. Returns the

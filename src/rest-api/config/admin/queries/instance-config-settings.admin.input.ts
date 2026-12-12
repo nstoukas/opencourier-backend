@@ -375,6 +375,14 @@ export class InstanceConfigSettingsAdminInput implements InstanceConfigSettingsI
   @RefuseIfNotSentAsString()
   dispatchPhoneNumber?: string
 
+  // Spec 0072 (AC-6): the town riders see as the drop off area when no neighbourhood is known, in Greek. Trimmed, at
+  // most 60 characters, '' clears it; the length check lives in the domain service (coded TOWN_NAME_TOO_LONG).
+  @ApiProperty({ type: String, required: false })
+  @IsOptional()
+  @IsString()
+  @RefuseIfNotSentAsString()
+  townName?: string
+
   // Spec 0015: which payout policy pays a rider whose job is cancelled. A key of
   // reassignmentPayoutPolicies; the domain service checks it against the menu.
   @ApiProperty({ type: String, required: false })

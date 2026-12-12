@@ -24,6 +24,11 @@ import { NewDeliveriesCourierPaginatedDto } from './dtos/new-deliveries.courier.
 import { InProgressDeliveriesCourierPaginatedDto } from './dtos/in-progress-deliveries.courier.paginated.dto'
 import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
 import { isRecordNotFoundError } from 'src/prisma.util'
+import { CurrentUser } from 'src/decorators/currentUser.decorator'
+import { UserEntity } from 'src/domains/user/entities/user.entity'
+import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { dropoffAreaFor } from 'src/domains/delivery/dropoff-area'
+import { languageOf } from 'src/localization/translate'
 
 @swagger.ApiBearerAuth()
 @swagger.ApiTags('deliveries')
@@ -33,7 +38,10 @@ export class DeliveryCourierRestApiController {
     private readonly deliveryRestApiCourierService: DeliveryRestApiCourierService,
     private readonly deliveryDomainService: DeliveryDomainService,
     // The co-op's road routing, for each offer's trip figures (spec 0019).
-    private readonly osrmRoutingService: OsrmRoutingService
+    private readonly osrmRoutingService: OsrmRoutingService,
+    // Spec 0072: the town name shown when an offer's drop off point has no neighbourhood. Optional only so tests that
+    // build this controller by hand keep compiling; Nest always injects it.
+    private readonly configDomainService?: ConfigDomainService
   ) {}
 
   @common.Get('new')
@@ -46,9 +54,19 @@ export class DeliveryCourierRestApiController {
   @Roles(EnumUserRole.COURIER)
   async getMyNewDeliveries(
     @common.Query() args: DeliveryFindManyCourierArgs,
-    @CurrentUserCourier() courier: CourierEntity
+    @CurrentUserCourier() courier: CourierEntity,
+    // The signed in rider's account (spec 0054's language lives on it, not on the courier row).
+    @CurrentUser() user: UserEntity
   ): Promise<NewDeliveriesCourierPaginatedDto> {
     const deliveries = await this.deliveryRestApiCourierService.getMyNewDeliveries(courier.id, args.page, args.perPage)
+
+    // Spec 0072 (AC-4, AC-5): each offer's area as the push shows it, in this rider's language. The repository gave
+    // the raw `area`; the town and the language are applied here.
+    const language = languageOf(user.language)
+    const townName = this.configDomainService ? await this.configDomainService.instanceConfig.getTownName() : ''
+    const dropoffAreas = deliveries.data.map((delivery) =>
+      dropoffAreaFor(delivery.dropoffLocation.area, townName, language)
+    )
 
     // Every offer's two legs at once, from the location the app last sent for dispatch (the courier
     // the login check loaded). A leg OSRM cannot give is null; no offer waits longer than the OSRM
@@ -67,7 +85,7 @@ export class DeliveryCourierRestApiController {
       )
     )
 
-    const dto = new NewDeliveriesCourierPaginatedDto(deliveries, offerTrips)
+    const dto = new NewDeliveriesCourierPaginatedDto(deliveries, offerTrips, dropoffAreas)
     return dto
   }
 
