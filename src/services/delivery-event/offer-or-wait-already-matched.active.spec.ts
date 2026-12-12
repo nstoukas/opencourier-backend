@@ -85,7 +85,7 @@ describe('Row 200: DeliveryEventService.offerOrWait on already-matched orders', 
       getAddOnOffersEnabled: jest.Mock
     }
   }
-  let mockCacheService: { getOrDefault: jest.Mock; save: jest.Mock }
+  let mockCacheService: { getOrDefault: jest.Mock; save: jest.Mock; membersWithEndsStillCounting: jest.Mock }
   let mockOfferPushService: { newOffer: jest.Mock; offerEnded: jest.Mock }
   let mockDispatchStopRepository: { findOn: jest.Mock }
   let mockOsrmRoutingService: { getRoute: jest.Mock }
@@ -181,6 +181,8 @@ describe('Row 200: DeliveryEventService.offerOrWait on already-matched orders', 
     mockCacheService = {
       getOrDefault: jest.fn().mockResolvedValue([]),
       save: jest.fn().mockResolvedValue(undefined),
+      // Row 262: the no rider record reads the skip list with each entry's end; nobody is skipped here.
+      membersWithEndsStillCounting: jest.fn().mockResolvedValue([]),
     }
     mockOfferPushService = {
       newOffer: jest.fn().mockResolvedValue(undefined),
