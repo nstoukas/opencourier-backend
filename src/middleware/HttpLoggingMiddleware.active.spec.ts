@@ -59,6 +59,20 @@ describe('HttpLoggingMiddleware - Spec 0003 R1 Sensitive Path Redaction in Logs'
       expect(redactSensitivePath('/customersfoo?q=1')).toBe('/customersfoo?q=1')
     })
 
+    test('drops query string for /address-search paths so searched addresses are never logged (Spec 0073, AC-7)', () => {
+      expect(
+        redactSensitivePath(
+          '/api/partner/v1/address-search?q=%CE%9A%CE%BF%CF%85%CE%BC%CE%BF%CF%85%CE%BD%CE%B4%CE%BF%CF%8D%CF%81%CE%BF%CF%85+20&limit=10'
+        )
+      ).toBe('/api/partner/v1/address-search')
+      expect(redactSensitivePath('/address-search?q=Iasonos+15&limit=1')).toBe('/address-search')
+      expect(redactSensitivePath('/api/partner/v1/address-search')).toBe('/api/partner/v1/address-search')
+      // Boundary check: another path that merely starts with /address-search keeps its query string.
+      expect(redactSensitivePath('/api/partner/v1/address-search-status?ok=1')).toBe(
+        '/api/partner/v1/address-search-status?ok=1'
+      )
+    })
+
     describe('search parameter redaction (row 96 review fix)', () => {
       test('redacts search parameter value when it is the first query parameter', () => {
         const input = '/api/admin/v1/deliveries?search=kitchen&state=active'
@@ -300,6 +314,33 @@ describe('HttpLoggingMiddleware - Spec 0003 R1 Sensitive Path Redaction in Logs'
       closeHandler!()
 
       expect(loggerLogSpy).toHaveBeenCalledWith('GET /api/admin/v1/chat/threads/unread-count?poll=30 200 16 - AdminWeb 127.0.0.1')
+    })
+
+    test('HttpLoggerMiddleware drops query string of /address-search requests so query text is never logged (Spec 0073, AC-7)', () => {
+      let closeHandler: (() => void) | undefined
+      const mockRequest = {
+        method: 'GET',
+        originalUrl: '/api/partner/v1/address-search?q=Koumoundourou+20&limit=10',
+        ip: '127.0.0.1',
+        get: jest.fn().mockReturnValue('RequestWeb/1.0'),
+      } as unknown as Request
+      const mockResponse = {
+        statusCode: 200,
+        get: jest.fn().mockReturnValue('256'),
+        on: jest.fn().mockImplementation((event: string, handler: () => void) => {
+          if (event === 'close') closeHandler = handler
+        }),
+      } as unknown as Response
+
+      middleware.use(mockRequest, mockResponse, jest.fn())
+      closeHandler!()
+
+      expect(loggerLogSpy).toHaveBeenCalledTimes(1)
+      const logged = loggerLogSpy.mock.calls[0]![0] as string
+      expect(logged).toBe('GET /api/partner/v1/address-search 200 256 - RequestWeb/1.0 127.0.0.1')
+      expect(logged).not.toContain('q=')
+      expect(logged).not.toContain('Koumoundourou')
+      expect(logged).not.toContain('limit=')
     })
 
     describe('Spec 0037 AC-9: drops query string when query has api_key', () => {

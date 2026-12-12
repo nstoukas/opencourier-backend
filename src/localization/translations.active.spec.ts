@@ -22,6 +22,7 @@ import {
 } from 'src/errors'
 import { RIDER_DEACTIVATED_SENTENCE, RIDER_OFFLINE_SENTENCE } from 'src/domains/courier/account-upkeep'
 import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
+import { ADDRESS_SEARCH_UNAVAILABLE_MESSAGE } from 'src/services/geocoder/geocoder.service'
 import { el } from './el'
 import { en } from './en'
 import { codeForSentence, ERROR_SENTENCE_CODES } from './error-sentences'
@@ -539,5 +540,17 @@ describe('Server translations (spec 0054, AC-8)', () => {
       // Greek copy must actually be in Greek, not left as the English fallback sentence.
       expect(el.server.error[code]).not.toBe(sentence)
     }
+  })
+
+  // Spec 0073 (row 240, AC-2): ADDRESS_SEARCH_UNAVAILABLE sentence maps to its code and matches both languages.
+  test('ADDRESS_SEARCH_UNAVAILABLE maps its sentence to its code and matches spec wording in en and el (Spec 0073, AC-2)', () => {
+    const expectedEnglish = "Search isn't answering. Type the address and place the pin."
+    const expectedGreek = 'Η αναζήτηση δεν απαντά. Γράψτε τη διεύθυνση και βάλτε την καρφίτσα.'
+
+    expect(ADDRESS_SEARCH_UNAVAILABLE_MESSAGE).toBe(expectedEnglish)
+    expect(ERROR_SENTENCE_CODES).toContainEqual([ADDRESS_SEARCH_UNAVAILABLE_MESSAGE, 'ADDRESS_SEARCH_UNAVAILABLE'])
+    expect(codeForSentence(ADDRESS_SEARCH_UNAVAILABLE_MESSAGE)).toBe('ADDRESS_SEARCH_UNAVAILABLE')
+    expect(en.server.error.ADDRESS_SEARCH_UNAVAILABLE).toBe(ADDRESS_SEARCH_UNAVAILABLE_MESSAGE)
+    expect(el.server.error.ADDRESS_SEARCH_UNAVAILABLE).toBe(expectedGreek)
   })
 })
