@@ -88,6 +88,8 @@ export class GeocoderService {
         signal: controller.signal,
         // Any status but 200 is a failure (AC-2), including the 3xx and 2xx the client would accept.
         validateStatus: (status) => status === 200,
+        // Never follow a redirect: a 3xx is a failure above, and the query never goes to another host.
+        maxRedirects: 0,
       })
       return response.data
     } finally {

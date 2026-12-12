@@ -10,18 +10,21 @@
 #      else the dev instance's region polygon from the dev database, plus 0.1 degree on each side;
 #   2. downloads Geofabrik's Greece extract and checks its md5 (or takes --source);
 #   3. cuts the box out with osmium's `smart` strategy, keeping multipolygon and boundary relations
-#      whole, so towns, neighbourhoods and postcode areas survive the cut;
+#      whole, so towns, neighbourhoods and postcode areas survive the cut, then adds the extract's
+#      regions and regional units (admin_level 4 to 6) whole, so an answer carries its `state`;
 #   4. stops the service and starts it on a NEW dated volume, which makes it import the cut;
 #   5. waits for the import, then runs a smoke search (GEOCODER_SMOKE_QUERY must find a street with
 #      a town);
 #   6. on success keeps the new volume and the one before it, and removes older ones; on failure starts
-#      the service on the previous volume again, removes the new one and exits non zero.
+#      the service on the previous volume again, removes the new one and exits non zero. Once the service
+#      is stopped, any exit before the swap finishes (an error, Ctrl C, a kill) rolls back the same way.
 #
 # Search is down for the import's few minutes (the portal then shows "type it and place the pin").
 #
 # Settings (environment), all optional:
 #   GEOCODER_BBOX            west,south,east,north; required where there is no dev database
-#   GEOCODER_DATA_DIR        where the extract, the cut and the state files live (default geocoder/data)
+#   GEOCODER_DATA_DIR        where the extract, the cut and the state files live (default geocoder/data);
+#                            exported, so the Compose file mounts the same folder
 #   GEOCODER_COMPOSE_FILE    the Compose file that runs the service (default docker-compose.geocoder.yml)
 #   GEOCODER_SERVICE         its service name in that file (default geocoder)
 #   GEOCODER_SMOKE_QUERY     the street the smoke search must find (default Κουμουνδούρου, in Volos)
@@ -44,7 +47,7 @@ HEARTBEAT_URL="${GEOCODER_HEARTBEAT_URL:-}"
 DB_CONTAINER="${GEOCODER_DB_CONTAINER:-opencourier-database}"
 
 PBF_URL="https://download.geofabrik.de/europe/greece-latest.osm.pbf"
-# Pinned, like the Nominatim tag in the Compose file: osmium 1.19.0 (libosmium 2.23.1).
+# Pinned by tag and digest, like the Nominatim image in the Compose file: osmium 1.19.0 (libosmium 2.23.1).
 OSMIUM_IMAGE="iboates/osmium:1.19.0@sha256:b051860d7c60841f9cea53a7a2dc61340f042900f0632d5ab9aca78641e16089"
 VOLUME_PREFIX="opencourier-geocoder-"
 
@@ -73,6 +76,10 @@ done
 docker info >/dev/null 2>&1 || die "Docker is not responding"
 [[ -f "$COMPOSE_FILE" ]] || die "no Compose file at $COMPOSE_FILE"
 mkdir -p "$DATA_DIR"
+# Absolute, and handed to Compose, which mounts this folder into the service: the import then reads the
+# cut this run wrote, never one left in the default folder.
+DATA_DIR="$(cd "$DATA_DIR" && pwd)"
+export GEOCODER_DATA_DIR="$DATA_DIR"
 
 # One refresh at a time: a second run waits for none and stops at once.
 exec 9>"$DATA_DIR/.refresh.lock"
@@ -115,7 +122,8 @@ else
   EXTRACT="$DATA_DIR/greece-latest.osm.pbf"
   say "downloading the Greece extract (about 350 MB)"
   curl -fsSL -o "$EXTRACT.part" "$PBF_URL" || { rm -f "$EXTRACT.part"; die "download failed"; }
-  want="$(curl -fsSL "$PBF_URL.md5" | awk '{print $1}')"
+  want="$(curl -fsSL "$PBF_URL.md5")" || { rm -f "$EXTRACT.part"; die "could not download Geofabrik's md5"; }
+  want="${want%% *}"
   got="$(md5sum "$EXTRACT.part" | awk '{print $1}')"
   if [[ -z "$want" || "$want" != "$got" ]]; then rm -f "$EXTRACT.part"; die "the download does not match Geofabrik's md5"; fi
   mv "$EXTRACT.part" "$EXTRACT"
@@ -126,16 +134,31 @@ fi
 
 say "cutting $BBOX (osmium, smart strategy)"
 CUT_NEW="$DATA_DIR/volos.new.osm.pbf"
-rm -f "$CUT_NEW"
-# The extract's folder is mounted read only; the cut is written to the data folder. Capped at 4 GB:
+CUT_BOX="$DATA_DIR/volos.box.osm.pbf"
+CUT_AREAS="$DATA_DIR/volos.areas.osm.pbf"
+rm -f "$CUT_NEW" "$CUT_BOX" "$CUT_AREAS"
+# osmium in a container: the extract's folder read only at /in, the data folder at /out. Capped at 4 GB:
 # osmium keeps bitmaps over the whole range of node ids, so the Greece extract peaks at about 3.5 GB
 # for a few seconds (measured 12 Dec 2026); 2 GB was killed.
-docker run --rm --memory 4g --memory-swap 4g \
-  --user "$(id -u):$(id -g)" \
-  -v "$(dirname "$EXTRACT"):/in:ro" -v "$DATA_DIR:/out" \
-  "$OSMIUM_IMAGE" extract --no-progress --strategy smart --option types=multipolygon,boundary \
-  --set-bounds --bbox "$BBOX" -o /out/volos.new.osm.pbf "/in/$(basename "$EXTRACT")" \
-  || { rm -f "$CUT_NEW"; die "osmium could not cut the extract"; }
+osmium() {
+  docker run --rm --memory 4g --memory-swap 4g --user "$(id -u):$(id -g)" \
+    -v "$(dirname "$EXTRACT"):/in:ro" -v "$DATA_DIR:/out" "$OSMIUM_IMAGE" "$@"
+}
+# `-S types=multipolygon,boundary` completes a boundary only when one of its members lies in the box, so
+# the municipalities come whole but the regions around the whole box do not (their borders are far away).
+osmium extract --no-progress --strategy smart -S types=multipolygon,boundary \
+  --set-bounds --bbox "$BBOX" -o /out/volos.box.osm.pbf "/in/$(basename "$EXTRACT")" \
+  || { rm -f "$CUT_BOX"; die "osmium could not cut the extract"; }
+[[ -s "$CUT_BOX" ]] || die "the cut is empty"
+# So the extract's regions and regional units (admin_level 4 to 6, borders only: about 4 MB for Greece)
+# are added whole. Nominatim then finds the ones around each address and fills `state`, as the public
+# service did. They also make the regions themselves searchable, as they are on the public service.
+osmium tags-filter --no-progress -o /out/volos.areas.osm.pbf "/in/$(basename "$EXTRACT")" r/admin_level=4,5,6 \
+  || { rm -f "$CUT_BOX" "$CUT_AREAS"; die "osmium could not take the regions out of the extract"; }
+# Both come sorted from the same extract, so merge writes an object found in both once.
+osmium merge --no-progress -o /out/volos.new.osm.pbf /out/volos.box.osm.pbf /out/volos.areas.osm.pbf \
+  || { rm -f "$CUT_BOX" "$CUT_AREAS" "$CUT_NEW"; die "osmium could not add the regions to the cut"; }
+rm -f "$CUT_BOX" "$CUT_AREAS"
 [[ -s "$CUT_NEW" ]] || die "the cut is empty"
 say "cut ready ($(du -h "$CUT_NEW" | cut -f1))"
 
@@ -150,19 +173,17 @@ fi
 NEW="${VOLUME_PREFIX}$(date -u +%Y%m%d-%H%M)"
 docker volume inspect "$NEW" >/dev/null 2>&1 && die "the volume $NEW exists already; wait a minute and run again"
 
-say "stopping the service"
-GEOCODER_VOLUME="${PREVIOUS:-$NEW}" compose stop "$SERVICE" >/dev/null 2>&1 || true
-GEOCODER_VOLUME="${PREVIOUS:-$NEW}" compose rm -f "$SERVICE" >/dev/null 2>&1 || true
-
-# The cut the previous volume was made from is kept beside the new one until the end.
-[[ -f "$DATA_DIR/volos.osm.pbf" ]] && mv -f "$DATA_DIR/volos.osm.pbf" "$DATA_DIR/volos.osm.pbf.previous"
-mv -f "$CUT_NEW" "$DATA_DIR/volos.osm.pbf"
-
+# From the stop until volume.current names the new volume, every way out rolls back: the script's own
+# checks call roll_back, and the trap below catches the rest (an unguarded failing line under `set -e`,
+# Ctrl C, a kill or a systemd stop), so search never stays off and the heartbeat always hears /fail.
 roll_back() {
+  ROLLING_BACK=1
   say "the refresh failed: $1"
   GEOCODER_VOLUME="$NEW" compose rm -fs "$SERVICE" >/dev/null 2>&1 || true
   docker volume rm "$NEW" >/dev/null 2>&1 || true
   [[ -f "$DATA_DIR/volos.osm.pbf.previous" ]] && mv -f "$DATA_DIR/volos.osm.pbf.previous" "$DATA_DIR/volos.osm.pbf"
+  # volume.current may already name the new volume when the stop came during the swap's last lines.
+  if [[ -n "$PREVIOUS" ]]; then printf '%s\n' "$PREVIOUS" >"$DATA_DIR/volume.current"; else rm -f "$DATA_DIR/volume.current"; fi
   if [[ -n "$PREVIOUS" ]]; then
     say "starting the service on the previous volume $PREVIOUS again"
     GEOCODER_VOLUME="$PREVIOUS" compose up -d "$SERVICE" >/dev/null 2>&1 \
@@ -172,6 +193,27 @@ roll_back() {
   fi
   die "$1"
 }
+
+SWAPPED=""
+ROLLING_BACK=""
+# Runs on every exit. `$?` is the status the script was leaving with.
+on_exit_before_swap() {
+  local status=$?
+  [[ -n "$SWAPPED" || -n "$ROLLING_BACK" ]] && return "$status"
+  roll_back "the refresh stopped before the swap finished (exit $status)"
+}
+trap on_exit_before_swap EXIT
+# A signal ends the script with the shell's usual status, which runs the EXIT trap above.
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+say "stopping the service"
+GEOCODER_VOLUME="${PREVIOUS:-$NEW}" compose stop "$SERVICE" >/dev/null 2>&1 || true
+GEOCODER_VOLUME="${PREVIOUS:-$NEW}" compose rm -f "$SERVICE" >/dev/null 2>&1 || true
+
+# The cut the previous volume was made from is kept beside the new one until the end.
+[[ -f "$DATA_DIR/volos.osm.pbf" ]] && mv -f "$DATA_DIR/volos.osm.pbf" "$DATA_DIR/volos.osm.pbf.previous"
+mv -f "$CUT_NEW" "$DATA_DIR/volos.osm.pbf"
 
 say "starting the service on the new volume $NEW (it imports first)"
 started=$SECONDS
@@ -203,6 +245,9 @@ say "smoke search found '$SMOKE_QUERY' with a town"
 
 printf '%s\n' "$NEW" >"$DATA_DIR/volume.current"
 if [[ -n "$PREVIOUS" ]]; then printf '%s\n' "$PREVIOUS" >"$DATA_DIR/volume.previous"; else rm -f "$DATA_DIR/volume.previous"; fi
+# The swap is done: from here an exit leaves the service on the new volume, which volume.current names.
+SWAPPED=1
+trap - EXIT INT TERM
 rm -f "$DATA_DIR/volos.osm.pbf.previous"
 for volume in $(docker volume ls -q --filter "name=^${VOLUME_PREFIX}"); do
   [[ "$volume" == "$NEW" || "$volume" == "$PREVIOUS" ]] && continue

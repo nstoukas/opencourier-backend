@@ -12,8 +12,9 @@ services:
   geocoder:
     container_name: opencourier-geocoder
     # One pinned build (Nominatim 5.3.3, built 26 Oct 2026), the same everywhere, so an import made
-    # with it always loads in it. Change the tag only together with a fresh import (refresh.sh).
-    image: mediagis/nominatim:5.3.3-2026-10-26T11-48
+    # with it always loads in it. The digest after the tag pins the exact image even if the tag is
+    # pushed again. Change both only together with a fresh import (refresh.sh).
+    image: mediagis/nominatim:5.3.3-2026-10-26T11-48@sha256:168c30e20fbba0c2e8199fca7a8aa2640e8cc1a62f8b05b1958897796fdb38f1
     environment:
       # The cut made by refresh.sh, mounted read only below (outside /nominatim, which the image's
       # import takes ownership of and would fail on a read only folder).
@@ -38,7 +39,8 @@ services:
       GUNICORN_WORKERS: '2'
     volumes:
       - geocoder-db:/var/lib/postgresql/16/main
-      - ./geocoder/data:/osm:ro
+      # The folder refresh.sh wrote the cut to (it exports GEOCODER_DATA_DIR), else the default one.
+      - ${GEOCODER_DATA_DIR:-./geocoder/data}:/osm:ro
       # Keeps a search's text out of the database's log (AC-7).
       - ./geocoder/postgres-logging.conf:/etc/postgresql/16/main/conf.d/zz-opencourier-logging.conf:ro
     # The database's own log file lives in memory and can never grow past 16 MB. Owned like the image's
