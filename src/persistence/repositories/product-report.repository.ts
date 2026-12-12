@@ -36,8 +36,19 @@ export class ProductReportRepository extends EntityRepository {
 
   // Row 247: the reports one source made on a delivery, newest first, without anyone's email (the
   // restaurant's own list reads only its PARTNER reports).
-  async findForDeliveryFromSource(deliveryId: string, source: EnumProductReportSource): Promise<ProductReport[]> {
-    return this.prisma.productReport.findMany({ where: { deliveryId, source }, orderBy: { createdAt: 'desc' } })
+  // Row 247 review: `delivery: { partnerId }` (a filter through the report's delivery relation) keeps the
+  // read to that restaurant's own order in the query itself, a second lock behind the service's check. At
+  // most the newest 50, so a script sending report after report cannot make the answer grow without end.
+  async findForDeliveryFromSource(
+    deliveryId: string,
+    source: EnumProductReportSource,
+    partnerId: string
+  ): Promise<ProductReport[]> {
+    return this.prisma.productReport.findMany({
+      where: { deliveryId, source, delivery: { partnerId } },
+      orderBy: { createdAt: 'desc' },
+      take: 50,
+    })
   }
 
   async findPage(state: ProductReportState, page?: number, perPage?: number) {

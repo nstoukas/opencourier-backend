@@ -86,8 +86,12 @@ export class ProductReportDomainService {
   }
 
   // Row 247: the restaurant's own reports on its order, so its page shows a report was sent after a reload.
-  async listForDeliveryFromPartner(deliveryId: string) {
-    return this.productReportRepository.findForDeliveryFromSource(deliveryId, EnumProductReportSource.PARTNER)
+  async listForDeliveryFromPartner(deliveryId: string, partnerId: string) {
+    return this.productReportRepository.findForDeliveryFromSource(
+      deliveryId,
+      EnumProductReportSource.PARTNER,
+      partnerId
+    )
   }
 
   async listPage(state: ProductReportState, page?: number, perPage?: number) {

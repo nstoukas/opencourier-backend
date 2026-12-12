@@ -60,7 +60,7 @@ import { LocationDomainService } from 'src/domains/location/location.domain.serv
 import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { describeError } from 'src/utils/errorForLog'
-import { EnumDeliverableAction, EnumUndeliverableAction } from '@prisma/types'
+import { EnumDeliverableAction, EnumUndeliverableAction, ProductReport } from '@prisma/types'
 import { JsonValue } from 'src/shared-types/index'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { DeliveryUpdatePartnerInput } from './queries/delivery-update.partner.input'
@@ -612,10 +612,10 @@ export class DeliveryPartnerRestApiService {
 
   // Row 247: the restaurant's own product reports on its order, behind the same checks as reading the order
   // (404 for another restaurant's delivery and for one past the history period).
-  async listProductReports(deliveryId: string, partnerId: string) {
+  async listProductReports(deliveryId: string, partnerId: string): Promise<ProductReport[]> {
     const delivery = await this.deliveryDomainService.getById(deliveryId)
     await this.assertVisibleToPartner(delivery, partnerId)
-    return this.productReportDomainService.listForDeliveryFromPartner(deliveryId)
+    return this.productReportDomainService.listForDeliveryFromPartner(deliveryId, partnerId)
   }
 
   // `?? RESTAURANT`, not a default parameter: a default applies to undefined only, never to null.
