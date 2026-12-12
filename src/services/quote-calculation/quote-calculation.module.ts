@@ -3,7 +3,6 @@ import { SimpleQuoteCalculationService } from './simple-quote-calculation.servic
 import { GeoCalculationModule } from '../geo-calculation/geo-calculation.module'
 import { EnumQuoteCalculationType } from 'src/shared-types/index'
 import { CustomQuoteCalculationService } from './custom-quote-calculation.service'
-import { SurgeQuoteCalculationService } from './surge-quote-calculation.service'
 import { QuoteCalculationService } from './quote-calculation.service'
 import { useProvideClass } from 'src/core/utils/provider'
 import { ConfigDomainModule } from 'src/domains/config/config.domain.module'
@@ -22,10 +21,6 @@ export class QuoteCalculationModule {
       {
         provide: EnumQuoteCalculationType.CUSTOM,
         useClass: CustomQuoteCalculationService,
-      },
-      {
-        provide: EnumQuoteCalculationType.SURGE,
-        useClass: SurgeQuoteCalculationService,
       },
     ]
 

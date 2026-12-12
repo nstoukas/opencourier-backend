@@ -1298,7 +1298,7 @@
                     "header": [],
                     "body": {
                       "mode": "raw",
-                      "raw": "{\n    \"courierMatcherType\": \"COURIER_SENIORITY\",\n    \"quoteCalculationType\": \"SURGE\",\n    \"geoCalculationType\": \"HAVERSINE\",\n    \"deliveryDurationCalculationType\": \"SIMPLE\",\n    \"courierCompensationCalculationType\": \"SIMPLE\",\n    \"defaultDietaryRestrictions\": [\"NONE\"],\n    \"distanceUnit\": \"MILES\",\n    \"maxAssignmentDistance\": 2,\n    \"defaultCourierPayRate\": 2,\n    \"defaultMinimumCourierPay\": 3,\n    \"defaultMaxWorkingHours\": 4,\n    \"quoteExpirationMinutes\": 10,\n    \"feePercentageAmount\": 5\n}",
+                      "raw": "{\n    \"courierMatcherType\": \"COURIER_SENIORITY\",\n    \"quoteCalculationType\": \"BY_DISTANCE\",\n    \"geoCalculationType\": \"HAVERSINE\",\n    \"deliveryDurationCalculationType\": \"SIMPLE\",\n    \"courierCompensationCalculationType\": \"SIMPLE\",\n    \"defaultDietaryRestrictions\": [\"NONE\"],\n    \"distanceUnit\": \"MILES\",\n    \"maxAssignmentDistance\": 2,\n    \"defaultCourierPayRate\": 2,\n    \"defaultMinimumCourierPay\": 3,\n    \"defaultMaxWorkingHours\": 4,\n    \"quoteExpirationMinutes\": 10,\n    \"feePercentageAmount\": 5\n}",
                       "options": {
                         "raw": {
                           "language": "json"

@@ -95,11 +95,11 @@ The rider is paid `baseFee + distanceFee` (`SimpleCourierCompensationService`), 
 
 Worked example: base 200, 0.71 km at 150 per km, fee 10%. Distance fee 107, rider pay 307, co-op fee 31, customer price 338.
 
-`SURGE` and `CUSTOM` quotes get a base fee of 0, and their whole price is the distance part.
+`CUSTOM` quotes get a base fee of 0, and their whole price is the distance part.
 
 ### Implementations:
 
-Currently we have 3 implementations:
+Currently we have 2 implementations:
 
 - `CustomQuoteCalculationService` -> `EnumQuoteCalculationType.CUSTOM`
   (This is a development stub)
@@ -109,12 +109,10 @@ Currently we have 3 implementations:
   - Calculates the distance between pickup and dropoff locations in `Config.distanceUnit`.
   - Multiplies the distance by `quoteRatePerDistanceUnit` from `Config` (the distance fee).
   - Adds `quoteBaseFee` from `Config` (the base fee), and returns both parts.
-- `SurgeQuoteCalculationService` -> `EnumQuoteCalculationType.SURGE`
-  - Calculates the distance between pickup and dropoff locations in `Config.distanceUnit`.
-  - Multiplies the distance by `quoteRatePerDistanceUnit` from `Config`.
-  - Based on the time of day, readjusts the amount.
-    - From 10PM to 6AM it multiplies the amount by 1.5 (50% more).
-  - Returns the amount.
+
+`SURGE` (1.5 times the price from 22:00 to 06:00) was removed by spec 0074: binding value 5 forbids a price
+that moves on its own. A stored or env `SURGE` is read as `BY_DISTANCE`; at startup a stored one is replaced by
+`BY_DISTANCE` through the settings save (one settings history row, no admin) and a warning is logged.
 
 ### Adding a new implementation
 

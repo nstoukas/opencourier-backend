@@ -530,6 +530,12 @@ export function isSameSettingValue(before: unknown, after: unknown): boolean {
   return stableJson(plain(before)) === stableJson(plain(after))
 }
 
+// Spec 0074: whether a stored or env pricing type is one this server still has (BY_DISTANCE or CUSTOM).
+// `value is ...` is a type guard: where it answers true, TypeScript treats `value` as the enum.
+export function isSupportedQuoteCalculationType(value: unknown): value is EnumQuoteCalculationType {
+  return (Object.values(EnumQuoteCalculationType) as unknown[]).includes(value)
+}
+
 @Injectable()
 export class InstanceConfigDomainService {
   private readonly logger = new Logger(InstanceConfigDomainService.name)
@@ -1201,6 +1207,12 @@ export class InstanceConfigDomainService {
       // values this one wrote, so its "before" is never stale and no change is recorded twice.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('instance-config-save'))`
       const before: Record<string, unknown> = { ...(await this.getInstanceConfigSettings()) }
+      // Spec 0074 (AC-3b): the reader answers BY_DISTANCE for a stored SURGE, which would make the
+      // startup replacement look like no change and leave no history row. Record what is really stored.
+      const storedQuoteCalculationType = await this.getStoredQuoteCalculationType()
+      if (storedQuoteCalculationType !== null) {
+        before.quoteCalculationType = storedQuoteCalculationType
+      }
       // Spec 0041 (AC-2 to AC-5): the fee % may not end up above the ceiling. Checked here, after the
       // lock and before any write, against the values in effect after this save (what it sends, else
       // what is stored), so two saves at once cannot together pass it. A throw rolls back everything.
@@ -1275,12 +1287,50 @@ export class InstanceConfigDomainService {
     return courierMatcherType.value as EnumCourierMatcherType
   }
 
+  // Spec 0074 (AC-3): the one reader of the pricing type. A value no longer supported (a stored or env
+  // SURGE) answers BY_DISTANCE, so quotes, the admin read and /metadata never see it. Silent on purpose:
+  // the warning is logged once at startup (replaceUnsupportedQuoteCalculationType), not on every quote.
   async getQuoteCalculationTypeSetting(): Promise<EnumQuoteCalculationType> {
     const quoteCalculationType = await this.getConfigValueOrDefault(ConfigKey.QUOTE_CALCULATION_TYPE, () =>
       this.fileConfigService.get(DEFAULT_QUOTE_CALCULATION_TYPE).toString()
     )
 
-    return quoteCalculationType.value as EnumQuoteCalculationType
+    return isSupportedQuoteCalculationType(quoteCalculationType.value)
+      ? quoteCalculationType.value
+      : EnumQuoteCalculationType.BY_DISTANCE
+  }
+
+  // The pricing type exactly as stored, unsupported values included; null when no row exists.
+  private async getStoredQuoteCalculationType(): Promise<string | number | boolean | null> {
+    try {
+      const config = await this.configRepository.getByKey(ConfigKey.QUOTE_CALCULATION_TYPE)
+      return config.normalizedValue
+    } catch (error) {
+      if (error instanceof Error && isRecordNotFoundError(error)) return null
+      throw error
+    }
+  }
+
+  // Spec 0074 (AC-3b), run once at startup: a stored pricing type that is no longer supported is
+  // replaced by BY_DISTANCE through the normal settings save, so the settings history records it (with
+  // no admin as its author), and one warning says why. An unsupported env default is only warned about:
+  // nothing is stored, so nothing is written.
+  async replaceUnsupportedQuoteCalculationType(): Promise<void> {
+    const stored = await this.getStoredQuoteCalculationType()
+    if (stored !== null) {
+      if (isSupportedQuoteCalculationType(stored)) return
+      await this.setInstanceConfigSettings({ quoteCalculationType: EnumQuoteCalculationType.BY_DISTANCE }, null)
+      this.logger.warn(
+        `quoteCalculationType ${String(stored)} is no longer supported; replaced by BY_DISTANCE (spec 0074)`
+      )
+      return
+    }
+
+    // `unknown`: ConfigService.get answers undefined when the env variable is not set at all.
+    const envDefault: unknown = this.fileConfigService.get(DEFAULT_QUOTE_CALCULATION_TYPE)
+    if (!isSupportedQuoteCalculationType(envDefault)) {
+      this.logger.warn(`DEFAULT_QUOTE_CALCULATION_TYPE ${String(envDefault)} is not supported; using BY_DISTANCE`)
+    }
   }
 
   async getQuoteToDeliveryConversionTypeSetting(): Promise<EnumQuoteToDeliveryConversionServiceType> {
