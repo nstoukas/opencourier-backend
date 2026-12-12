@@ -527,13 +527,17 @@ export class TimeWorkedService {
     const cheap = await lastShiftReadFrom(today)
     let last = cheap.last
     // A stretch that ended before the read began joins this shift when the gap is under the break limit,
-    // so the first read is only trusted when the shift began more than one break limit after its edge.
+    // so the first read is trusted when the shift began more than one break limit after its edge.
+    // Almost always right, not certain: a job accepted before the edge, held while Offline and dropped
+    // off after it is not in the first read, so an Online time within a break limit of that drop off can
+    // start the shift later here than in Earnings. That needs a job held Offline over the midnight before
+    // yesterday and a shift of 23 h or more; accepted as rare (row 226 review, run 8).
     const breakMs = settings.shiftBreakMinutes * 60 * 1000
     if (last && last.endedAt === null && last.startedAt.getTime() - cheap.windowStart.getTime() <= breakMs) {
-      // The same first day riderMonth gives earnings() for this month, so the same read start.
-      const reachFrom = reachFromOf(today)
-      const monthFrom = maxDate(`${today.slice(0, 7)}-01`, reachFrom)
-      last = (await lastShiftReadFrom(earningsReadFrom(monthFrom, reachFrom))).last
+      // This month's first day, the day riderMonth gives earnings() for this month, so the same read
+      // start. The rider's reach is always two months back, so it never falls after the 1st here.
+      const monthFrom = `${today.slice(0, 7)}-01`
+      last = (await lastShiftReadFrom(earningsReadFrom(monthFrom, reachFromOf(today)))).last
     }
     return {
       asOf: now,
