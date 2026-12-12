@@ -287,6 +287,7 @@ export const en = {
       PERSONAL_DATA_WARNING:
         'Notes describe the place, never the person. This looks like it holds a name, phone or email.',
       INVALID_PHONE: 'This phone number does not look right',
+      CUSTOMER_NAME_LENGTH: 'Write the customer name in 100 characters or fewer.',
       OUTSIDE_SERVICE_AREA: 'This address is outside the area the co-op serves',
       SOS_NOT_FOUND: 'This SOS was not found.',
       SOS_DELIVERY_NOT_YOURS: 'This delivery is not yours.',

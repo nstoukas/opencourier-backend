@@ -32,6 +32,7 @@ import { EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE } from 'src/domains/courier/e
 import { OFFLINE_POSITION_REFUSED_MESSAGE } from 'src/domains/courier/courier.domain.service'
 import { QUOTE_NO_COURIER_SENTENCE, QUOTE_OUTSIDE_AREA_SENTENCE } from 'src/domains/delivery-quote/quote-refusals'
 import { ADD_ON_NOT_AUTOMATIC_SENTENCE } from 'src/domains/delivery/add-on'
+import { CUSTOMER_NAME_LENGTH_SENTENCE } from 'src/domains/delivery/customer-name'
 import { PARTNER_EDIT_SENTENCES } from 'src/domains/delivery/partner-edit'
 import {
   LEG_LABELS_LOCKED_SENTENCE,
@@ -143,6 +144,7 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [THIRD_DELIVERY_REFUSED_SENTENCE, 'THIRD_DELIVERY_REFUSED'],
   [PERSONAL_DATA_WARNING_MESSAGE, 'PERSONAL_DATA_WARNING'],
   [INVALID_PHONE_MESSAGE, 'INVALID_PHONE'],
+  [CUSTOMER_NAME_LENGTH_SENTENCE, 'CUSTOMER_NAME_LENGTH'],
   [OUTSIDE_SERVICE_AREA_MESSAGE, 'OUTSIDE_SERVICE_AREA'],
   [SOS_SENTENCES.notFound, 'SOS_NOT_FOUND'],
   [SOS_SENTENCES.deliveryNotYours, 'SOS_DELIVERY_NOT_YOURS'],

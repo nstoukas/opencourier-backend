@@ -15,6 +15,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common'
 import { eventText } from 'src/domains/delivery-event/event-text'
+import { CUSTOMER_NAME_LENGTH_SENTENCE, isCustomerNameTooLong } from 'src/domains/delivery/customer-name'
 import {
   LEG_LABELS_LOCKED_SENTENCE,
   LEG_REFERENCE_REQUIRED_SENTENCE,
@@ -177,6 +178,10 @@ export class DeliveryPartnerRestApiService {
   }
 
   async create(partnerId: string, input: DeliveryCreatePartnerInput) {
+    // Row 249: a name longer than the limit is refused in the restaurant's words (a 400 with its code), before
+    // anything is read. Without this the database refused it at the write, as a 500 with no words at all.
+    if (isCustomerNameTooLong(input.dropoffName)) throw new BadRequestException(CUSTOMER_NAME_LENGTH_SENTENCE)
+
     const partner = await this.partnerDomainService.getById(partnerId)
 
     if (!partner) {

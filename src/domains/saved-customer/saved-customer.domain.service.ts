@@ -1,6 +1,7 @@
-import { Injectable, Logger } from '@nestjs/common'
+import { BadRequestException, Injectable, Logger } from '@nestjs/common'
 import { SavedCustomer } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { CUSTOMER_NAME_LENGTH_SENTENCE, isCustomerNameTooLong } from 'src/domains/delivery/customer-name'
 import { NotFoundException, SavedCustomerPhoneClashException, SavedCustomerRefusedException } from 'src/errors'
 import { SavedCustomerFields, SavedCustomerRepository } from 'src/persistence/repositories/saved-customer.repository'
 import { isUniqueConstraintError } from 'src/prisma.util'
@@ -83,7 +84,7 @@ export class SavedCustomerDomainService {
     }
 
     const fields: Partial<SavedCustomerFields> = {}
-    if (input.name !== undefined) fields.name = this.checkRequiredText(input.name, 'name')
+    if (input.name !== undefined) fields.name = this.checkName(input.name)
     if (input.phone !== undefined) fields.phone = this.checkPhone(input.phone)
     if (input.notes !== undefined) fields.notes = optionalText(input.notes)
     if (input.addressLine1 !== undefined) fields.addressLine1 = this.checkRequiredText(input.addressLine1, 'street')
@@ -155,7 +156,7 @@ export class SavedCustomerDomainService {
 
   private async checkAll(input: SavedCustomerInput): Promise<SavedCustomerFields> {
     const fields: SavedCustomerFields = {
-      name: this.checkRequiredText(input.name, 'name'),
+      name: this.checkName(input.name),
       phone: this.checkPhone(input.phone),
       notes: optionalText(input.notes),
       addressLine1: this.checkRequiredText(input.addressLine1, 'street'),
@@ -180,6 +181,14 @@ export class SavedCustomerDomainService {
       throw new SavedCustomerRefusedException(`The customer's ${what} cannot be empty`)
     }
     return trimmed
+  }
+
+  // Row 249: the name as the order's is checked, so a customer saved from an order never fails at the write.
+  // The same coded 400 as the order's (not this class's 422), so both are said the same way.
+  private checkName(value: string | null): string {
+    const name = this.checkRequiredText(value, 'name')
+    if (isCustomerNameTooLong(name)) throw new BadRequestException(CUSTOMER_NAME_LENGTH_SENTENCE)
+    return name
   }
 
   private checkPhone(value: string | null): string {
