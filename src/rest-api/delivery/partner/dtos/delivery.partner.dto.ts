@@ -1,6 +1,13 @@
 import { BoxSize } from '@prisma/types'
 import { ApiProperty } from '@nestjs/swagger'
-import { EnumDeliverableAction, EnumDeliveryStatus, EnumUndeliverableAction, Prisma } from '@prisma/types'
+import {
+  EnumCancelledBy,
+  EnumDeliverableAction,
+  EnumDeliveryStatus,
+  EnumPartnerChargeReason,
+  EnumUndeliverableAction,
+  Prisma,
+} from '@prisma/types'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { LocationEntity } from 'src/domains/location/entities/location.entity'
 import { DeliveryPickupPartnerDto } from './delivery-pickup.partner.dto'
@@ -16,6 +23,13 @@ export interface DeliveryPartnerDtoRelations {
   } | null
   pickupLocation?: LocationEntity | null
   dropoffLocation?: LocationEntity | null
+}
+
+// Row 243: what this restaurant was charged for a cancel of its order (amount in cents).
+export interface DeliveryPartnerChargeDto {
+  amount: number
+  currencyCode: string
+  reason: EnumPartnerChargeReason
 }
 
 export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
@@ -58,6 +72,22 @@ export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
   // rider left it unsplit and it was cancelled to send again with the right sizes; null otherwise.
   @ApiProperty({ type: String, nullable: true, enum: ['SPLIT', 'LEFT'] })
   splitOutcome: 'SPLIT' | 'LEFT' | null = null
+
+  // Row 243, matching the admin answer of spec 0015 (AC-13): who asked for the cancel, the status it came
+  // from and when. All three null unless the order was cancelled.
+  @ApiProperty({ enum: EnumCancelledBy, nullable: true })
+  cancelledBy: EnumCancelledBy | null
+
+  @ApiProperty({ enum: EnumDeliveryStatus, nullable: true })
+  cancelledFromStatus: EnumDeliveryStatus | null
+
+  @ApiProperty({ type: Date, nullable: true })
+  cancelledAt: Date | null
+
+  // Row 243: this restaurant's CANCELLATION charge for this order, or null when there is none. The
+  // controller fills it in (one read for a whole list), like splitOutcome above.
+  @ApiProperty({ type: Object, nullable: true })
+  partnerCharge: DeliveryPartnerChargeDto | null = null
 
   @ApiProperty({ type: Date })
   pickupDeadlineAt?: Date | null
@@ -160,6 +190,9 @@ export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
     this.legNumber = data.legNumber ?? null
     this.legCount = data.legCount ?? null
     this.pickupDeadlineAt = data.pickupDeadlineAt
+    this.cancelledBy = data.cancelledBy ?? null
+    this.cancelledFromStatus = data.cancelledFromStatus ?? null
+    this.cancelledAt = data.cancelledAt ?? null
 
     this.dropoffReadyAt = data.dropoffReadyAt
     this.dropoffEta = data.dropoffEta

@@ -1,4 +1,5 @@
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
+import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { DeliveryReadyDelayPartnerInput } from './queries/delivery-ready-delay.partner.input'
 import * as common from '@nestjs/common'
 import * as swagger from '@nestjs/swagger'
@@ -28,7 +29,9 @@ export class DeliveryPartnerRestApiController {
     private readonly deliveryPartnerRestApiService: DeliveryPartnerRestApiService,
     private readonly deliveryEventService: DeliveryEventService,
     // Spec 0047: optional for the tests that build this controller by hand; Nest always injects it.
-    private readonly splitRequestRepository?: SplitRequestRepository
+    private readonly splitRequestRepository?: SplitRequestRepository,
+    // Row 243: optional for the same reason; it reads this restaurant's cancellation charges.
+    private readonly partnerChargeRepository?: PartnerChargeRepository
   ) {}
 
   // Spec 0047 (AC-8, AC-10): tells the restaurant which of these orders were split at pickup or left unsplit.
@@ -40,6 +43,16 @@ export class DeliveryPartnerRestApiController {
       dtos.map((dto) => ({ id: dto.id, deliveryQuoteId: dto.quoteId }))
     )
     for (const dto of dtos) dto.splitOutcome = outcomes.get(dto.id) ?? null
+    return dtos
+  }
+
+  // Row 243: this restaurant's own cancellation charge on each cancelled order, read once for the whole
+  // list. Only cancelled orders are asked about, and the read is limited to this partner's charges.
+  private async withCancellationCharges(dtos: DeliveryPartnerDto[], partnerId: string): Promise<DeliveryPartnerDto[]> {
+    if (!this.partnerChargeRepository) return dtos
+    const cancelledIds = dtos.filter((dto) => dto.cancelledAt !== null).map((dto) => dto.id)
+    const charges = await this.partnerChargeRepository.findCancellationChargesForPartner(partnerId, cancelledIds)
+    for (const dto of dtos) dto.partnerCharge = charges.get(dto.id) ?? null
     return dtos
   }
 
@@ -63,6 +76,7 @@ export class DeliveryPartnerRestApiController {
 
     const dto = new DeliveryPartnerPaginatedDto(result, result.historyDays)
     await this.withSplitOutcomes(dto.data)
+    await this.withCancellationCharges(dto.data, partner.id)
 
     return dto
   }
@@ -92,6 +106,7 @@ export class DeliveryPartnerRestApiController {
       dropoffLocation: result.dropoffLocation,
     })
     await this.withSplitOutcomes([dto])
+    await this.withCancellationCharges([dto], partner.id)
 
     return dto
   }
@@ -119,7 +134,9 @@ export class DeliveryPartnerRestApiController {
           dropoffLocation: leg.dropoffLocation,
         })
     )
-    return { legs: await this.withSplitOutcomes(legs), missingLegNumbers: result.missingLegNumbers }
+    await this.withSplitOutcomes(legs)
+    await this.withCancellationCharges(legs, partner.id)
+    return { legs, missingLegNumbers: result.missingLegNumbers }
   }
 
   @common.Post('')
@@ -193,6 +210,8 @@ export class DeliveryPartnerRestApiController {
     const result = await this.deliveryPartnerRestApiService.cancel(deliveryId, partner.id, data.cancelledBy)
 
     const dto = new DeliveryPartnerDto(result)
+    // Row 243: the charge is written inside the cancel (spec 0015), so the answer can already carry it.
+    await this.withCancellationCharges([dto], partner.id)
 
     return dto
   }

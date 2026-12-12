@@ -26,6 +26,25 @@ export class PartnerChargeRepository extends EntityRepository {
     return this.prisma.partnerCharge.findUnique({ where: { cancellationOf: deliveryId } })
   }
 
+  // Row 243: this restaurant's cancellation charges for these deliveries, by delivery id, in one read
+  // (so a list of orders costs one query). The partnerId condition means a restaurant never reads another
+  // restaurant's charge, even if it named that restaurant's delivery id.
+  async findCancellationChargesForPartner(
+    partnerId: string,
+    deliveryIds: string[]
+  ): Promise<Map<string, { amount: number; currencyCode: string; reason: EnumPartnerChargeReason }>> {
+    const charges = new Map<string, { amount: number; currencyCode: string; reason: EnumPartnerChargeReason }>()
+    if (deliveryIds.length === 0) return charges
+    const rows = await this.prisma.partnerCharge.findMany({
+      where: { partnerId, cancellationOf: { in: deliveryIds }, reason: EnumPartnerChargeReason.CANCELLATION },
+      select: { deliveryId: true, amount: true, currencyCode: true, reason: true },
+    })
+    for (const row of rows) {
+      charges.set(row.deliveryId, { amount: row.amount, currencyCode: row.currencyCode, reason: row.reason })
+    }
+    return charges
+  }
+
   // One cancellation charge per delivery: a second writer hits the unique key and gets the existing row.
   async createOnce(input: IPartnerChargeCreateInput): Promise<PartnerCharge> {
     try {
