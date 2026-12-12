@@ -54,7 +54,7 @@ describe('PartnerAdminDto', () => {
     expect(dto.userId).toBe('user-200')
     expect(dto.email).toBe('taverna@volos.gr')
 
-    // Mapped nested LocationAdminDto assertion
+    // Mapped nested LocationAdminDto assertion (spec 0072: area is a drop off name, not a pickup address field)
     expect(dto.pickupAddress).toEqual(
       expect.objectContaining({
         id: 'loc-300',
@@ -66,9 +66,9 @@ describe('PartnerAdminDto', () => {
         latitude: 39.362,
         longitude: 22.944,
         formattedAddress: 'Iasonos 12, Volos',
-        area: null,
       }),
     )
+    expect('area' in dto.pickupAddress!).toBe(false)
 
     // Verify sensitive keys are strictly absent from DTO (AC-5)
     const keys = Object.keys(dto)

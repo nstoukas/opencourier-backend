@@ -5,8 +5,10 @@ import { EnumDeliveryIssueReason, EnumDeliveryStatus, EnumUserRole } from '@pris
 import { DeliveryCourierRestApiController } from './delivery.courier.rest-api.controller'
 import { DeliveryRestApiCourierService } from './delivery.courier.rest-api.service'
 import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
+import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { OsrmRoutingService } from 'src/services/osrm/osrm-routing.service'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
+import { UserEntity } from 'src/domains/user/entities/user.entity'
 import { DeliveryNotFoundException } from 'src/errors'
 import { ROLES_KEY } from 'src/decorators/roles.decorator'
 import { DeliveryIssueWithCourier } from 'src/persistence/repositories/delivery-issue.repository'
@@ -62,7 +64,8 @@ describe('DeliveryCourierRestApiController.reportIssue (clause 1)', () => {
       mockDeliveryRestApiCourierService,
       mockDeliveryDomainService,
       // Spec 0019: OSRM for the offer trip figures (mechanical fixture for the new argument).
-      { getRoute: jest.fn().mockRejectedValue(new Error('no OSRM in this test')) } as never
+      { getRoute: jest.fn().mockRejectedValue(new Error('no OSRM in this test')) } as never,
+      { instanceConfig: { getTownName: jest.fn().mockResolvedValue('Βόλος') } } as unknown as ConfigDomainService
     )
   })
 
@@ -231,7 +234,8 @@ describe('DeliveryCourierRestApiController.getMyNewDeliveries (Spec 0019 AC-1, R
     controller = new DeliveryCourierRestApiController(
       mockDeliveryRestApiCourierService,
       mockDeliveryDomainService,
-      mockOsrmRoutingService
+      mockOsrmRoutingService,
+      { instanceConfig: { getTownName: jest.fn().mockResolvedValue('Βόλος') } } as unknown as ConfigDomainService
     )
   })
 
@@ -442,6 +446,7 @@ describe('DeliveryCourierRestApiController: customer details only once accepted 
         id: `d-${id}`,
         latitude: 39.375,
         longitude: 22.955,
+        area: 'Νεάπολη',
         street: 'Dimitriadis',
         city: 'Volos',
         state: 'Magnesia',
@@ -453,16 +458,20 @@ describe('DeliveryCourierRestApiController: customer details only once accepted 
   let controller: DeliveryCourierRestApiController
   let getMyNewDeliveries: jest.Mock
   let getByIdOrThrowWithLocation: jest.Mock
+  let getTownName: jest.Mock
+  const RIDER_USER = { id: 'user-r101', language: 'el' } as unknown as UserEntity
 
   beforeEach(() => {
     getMyNewDeliveries = jest.fn()
     getByIdOrThrowWithLocation = jest.fn()
+    getTownName = jest.fn().mockResolvedValue('Βόλος')
     controller = new DeliveryCourierRestApiController(
       { getMyNewDeliveries } as unknown as DeliveryRestApiCourierService,
       { getByIdOrThrowWithLocation } as unknown as DeliveryDomainService,
       {
         getRoute: jest.fn().mockResolvedValue({ distanceMetres: 1000, durationSeconds: 120, points: [] }),
-      } as unknown as OsrmRoutingService
+      } as unknown as OsrmRoutingService,
+      { instanceConfig: { getTownName } } as unknown as ConfigDomainService
     )
   })
 
@@ -500,14 +509,14 @@ describe('DeliveryCourierRestApiController: customer details only once accepted 
       },
     })
 
-    const result = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, RIDER, { language: 'el' } as never)
+    const result = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, RIDER, RIDER_USER)
 
     expect(result.data).toHaveLength(2)
     for (const offer of result.data) expectNone(offer)
     expectNone(result)
-    // The offer card still has what it shows: the restaurant, the area and the pay.
+    // The offer card still has what it shows: the restaurant, the stored neighbourhood (spec 0072), and the pay.
     expect(result.data[0]?.pickupBusinessName).toBe('Volos Test Kitchen')
-    expect(result.data[0]?.dropoffArea).toBeTruthy()
+    expect(result.data[0]?.dropoffArea).toBe('Νεάπολη')
     expect(result.data[0]?.totalCompensation).toBe(500)
   })
 
@@ -516,7 +525,7 @@ describe('DeliveryCourierRestApiController: customer details only once accepted 
       delivery('del-r101-a', EnumDeliveryStatus.ASSIGNING_COURIER, { matchedCourierId: RIDER.id, courierId: null })
     )
 
-    const dto = await controller.getMyDeliveryById('del-r101-a', RIDER)
+    const dto = await controller.getMyDeliveryById('del-r101-a', RIDER, RIDER_USER)
 
     expectNone(dto)
   })
@@ -525,14 +534,14 @@ describe('DeliveryCourierRestApiController: customer details only once accepted 
     getMyNewDeliveries.mockResolvedValue({
       data: [delivery('del-r101-a', EnumDeliveryStatus.ASSIGNING_COURIER, { matchedCourierId: RIDER.id })],
     })
-    const offers = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, RIDER, { language: 'el' } as never)
+    const offers = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, RIDER, RIDER_USER)
     expectNone(offers.data[0]!)
 
     // The rider accepts (no free hand back configured, so handBackUntil is null).
     getByIdOrThrowWithLocation.mockResolvedValue(
       delivery('del-r101-a', EnumDeliveryStatus.ACCEPTED, { courierId: RIDER.id, matchedCourierId: null })
     )
-    const accepted = await controller.getMyDeliveryById('del-r101-a', RIDER)
+    const accepted = await controller.getMyDeliveryById('del-r101-a', RIDER, RIDER_USER)
 
     expect(getByIdOrThrowWithLocation).toHaveBeenCalledWith('del-r101-a', {
       OR: [{ courierId: RIDER.id }, { matchedCourierId: RIDER.id }],
@@ -552,7 +561,7 @@ describe('DeliveryCourierRestApiController: customer details only once accepted 
       })
     )
 
-    const dto = await controller.getMyDeliveryById('del-r101-a', RIDER)
+    const dto = await controller.getMyDeliveryById('del-r101-a', RIDER, RIDER_USER)
 
     const json = JSON.stringify(dto)
     const parsed = JSON.parse(json)
@@ -596,9 +605,12 @@ describe('DeliveryCourierRestApiController.acceptDelivery (Spec 0020 AC-1)', () 
 
     mockDeliveryDomainService = {} as jest.Mocked<DeliveryDomainService>
 
-    controller = new DeliveryCourierRestApiController(mockDeliveryRestApiCourierService, mockDeliveryDomainService, {
-      getRoute: jest.fn(),
-    } as never)
+    controller = new DeliveryCourierRestApiController(
+      mockDeliveryRestApiCourierService,
+      mockDeliveryDomainService,
+      { getRoute: jest.fn() } as never,
+      { instanceConfig: { getTownName: jest.fn().mockResolvedValue('Βόλος') } } as unknown as ConfigDomainService
+    )
   })
 
   test('calls service with automatic: true when input has automatic true', async () => {
@@ -672,6 +684,8 @@ describe('DeliveryCourierRestApiController.getMyDeliveryById (Scope Row 119, Dec
     ...overrides,
   })
 
+  const courierUser = { id: 'user-r119', language: 'el' } as unknown as UserEntity
+
   beforeEach(() => {
     mockDeliveryDomainService = {
       getByIdOrThrowWithLocation: jest.fn(),
@@ -680,7 +694,8 @@ describe('DeliveryCourierRestApiController.getMyDeliveryById (Scope Row 119, Dec
     controller = new DeliveryCourierRestApiController(
       {} as unknown as DeliveryRestApiCourierService,
       mockDeliveryDomainService as unknown as DeliveryDomainService,
-      { getRoute: jest.fn() } as unknown as OsrmRoutingService
+      { getRoute: jest.fn() } as unknown as OsrmRoutingService,
+      { instanceConfig: { getTownName: jest.fn().mockResolvedValue('Βόλος') } } as unknown as ConfigDomainService
     )
   })
 
@@ -702,7 +717,7 @@ describe('DeliveryCourierRestApiController.getMyDeliveryById (Scope Row 119, Dec
       )
       mockDeliveryDomainService.getByIdOrThrowWithLocation.mockRejectedValueOnce(p2025Error)
 
-      const promise = controller.getMyDeliveryById('unknown-delivery-id', courier)
+      const promise = controller.getMyDeliveryById('unknown-delivery-id', courier, courierUser)
 
       await expect(promise).rejects.toThrow(DeliveryNotFoundException)
       const error = await promise.catch((err) => err)
@@ -717,7 +732,7 @@ describe('DeliveryCourierRestApiController.getMyDeliveryById (Scope Row 119, Dec
       notFoundError.name = 'NotFoundError'
       mockDeliveryDomainService.getByIdOrThrowWithLocation.mockRejectedValueOnce(notFoundError)
 
-      const promise = controller.getMyDeliveryById('unknown-delivery-id', courier)
+      const promise = controller.getMyDeliveryById('unknown-delivery-id', courier, courierUser)
 
       await expect(promise).rejects.toThrow(DeliveryNotFoundException)
       const error = await promise.catch((err) => err)
@@ -737,7 +752,7 @@ describe('DeliveryCourierRestApiController.getMyDeliveryById (Scope Row 119, Dec
       })
       mockDeliveryDomainService.getByIdOrThrowWithLocation.mockRejectedValueOnce(p2025Error)
 
-      const promise = controller.getMyDeliveryById(otherDeliveryId, courier)
+      const promise = controller.getMyDeliveryById(otherDeliveryId, courier, courierUser)
 
       await expect(promise).rejects.toThrow(DeliveryNotFoundException)
       const error = await promise.catch((err) => err)
@@ -758,7 +773,7 @@ describe('DeliveryCourierRestApiController.getMyDeliveryById (Scope Row 119, Dec
       notFoundError.name = 'NotFoundError'
       mockDeliveryDomainService.getByIdOrThrowWithLocation.mockRejectedValueOnce(notFoundError)
 
-      const promise = controller.getMyDeliveryById(otherDeliveryId, courier)
+      const promise = controller.getMyDeliveryById(otherDeliveryId, courier, courierUser)
 
       await expect(promise).rejects.toThrow(DeliveryNotFoundException)
       const error = await promise.catch((err) => err)
@@ -782,7 +797,7 @@ describe('DeliveryCourierRestApiController.getMyDeliveryById (Scope Row 119, Dec
       })
       mockDeliveryDomainService.getByIdOrThrowWithLocation.mockResolvedValueOnce(deliveryData)
 
-      const result = await controller.getMyDeliveryById(ownDeliveryId, courier)
+      const result = await controller.getMyDeliveryById(ownDeliveryId, courier, courierUser)
 
       expect(mockDeliveryDomainService.getByIdOrThrowWithLocation).toHaveBeenCalledWith(ownDeliveryId, {
         OR: [{ courierId: courier.id }, { matchedCourierId: courier.id }],
@@ -801,7 +816,7 @@ describe('DeliveryCourierRestApiController.getMyDeliveryById (Scope Row 119, Dec
       })
       mockDeliveryDomainService.getByIdOrThrowWithLocation.mockResolvedValueOnce(deliveryData)
 
-      const result = await controller.getMyDeliveryById(offeredDeliveryId, courier)
+      const result = await controller.getMyDeliveryById(offeredDeliveryId, courier, courierUser)
 
       expect(mockDeliveryDomainService.getByIdOrThrowWithLocation).toHaveBeenCalledWith(offeredDeliveryId, {
         OR: [{ courierId: courier.id }, { matchedCourierId: courier.id }],
@@ -817,7 +832,7 @@ describe('DeliveryCourierRestApiController.getMyDeliveryById (Scope Row 119, Dec
       const dbError = new Error('db down')
       mockDeliveryDomainService.getByIdOrThrowWithLocation.mockRejectedValueOnce(dbError)
 
-      const promise = controller.getMyDeliveryById('del-any', courier)
+      const promise = controller.getMyDeliveryById('del-any', courier, courierUser)
 
       await expect(promise).rejects.toThrow(dbError)
       await expect(promise).rejects.not.toThrow(DeliveryNotFoundException)
@@ -833,12 +848,171 @@ describe('DeliveryCourierRestApiController.getMyDeliveryById (Scope Row 119, Dec
       })
       mockDeliveryDomainService.getByIdOrThrowWithLocation.mockRejectedValueOnce(prismaTimeoutError)
 
-      const promise = controller.getMyDeliveryById('del-any', courier)
+      const promise = controller.getMyDeliveryById('del-any', courier, courierUser)
 
       await expect(promise).rejects.toThrow(prismaTimeoutError)
       await expect(promise).rejects.not.toThrow(DeliveryNotFoundException)
       const caught = await promise.catch((err) => err)
       expect(caught).toBe(prismaTimeoutError)
     })
+  })
+})
+
+describe('DeliveryCourierRestApiController — Spec 0072 dropoffArea on offers, job list, and job by id (AC-4, AC-5, row 236 review)', () => {
+  let controller: DeliveryCourierRestApiController
+  let getMyNewDeliveries: jest.Mock
+  let getMyInProgressDeliveriesWithNotes: jest.Mock
+  let getCourierWaitRules: jest.Mock
+  let getByIdOrThrowWithLocation: jest.Mock
+  let getTownName: jest.Mock
+
+  const rider: CourierEntity = {
+    id: 'courier-236',
+    currentLocation: { latitude: 39.36, longitude: 22.94 },
+  } as CourierEntity
+  const elUser = { id: 'user-el', language: 'el' } as unknown as UserEntity
+  const enUser = { id: 'user-en', language: 'en' } as unknown as UserEntity
+
+  // Full Location row with street, houseNumber, municipality city, formattedAddress and addressLine1.
+  function makeLocation(area: string | null) {
+    return {
+      id: 'loc-d-236',
+      latitude: 39.375,
+      longitude: 22.955,
+      area,
+      street: 'Κουμουνδούρου 20',
+      houseNumber: '20',
+      city: 'Δήμος Βόλου',
+      formattedAddress: 'Κουμουνδούρου 20, Δήμος Βόλου',
+      addressLine1: 'Κουμουνδούρου 20',
+      state: 'Magnesia',
+    }
+  }
+
+  function makeJob(area: string | null, status: EnumDeliveryStatus = EnumDeliveryStatus.ACCEPTED) {
+    return {
+      id: 'del-236',
+      status,
+      courierId: status === EnumDeliveryStatus.ASSIGNING_COURIER ? null : rider.id,
+      matchedCourierId: status === EnumDeliveryStatus.ASSIGNING_COURIER ? rider.id : null,
+      createdAt: new Date('2026-12-12T10:00:00.000Z'),
+      handBackUntil: null,
+      totalCompensation: 500,
+      currencyCode: 'EUR',
+      pickupName: 'Volos Kitchen',
+      pickupBusinessName: 'Volos Kitchen',
+      pickupLocation: {
+        id: 'loc-p-236',
+        latitude: 39.365,
+        longitude: 22.945,
+        street: 'Iasonos',
+        city: 'Volos',
+        state: 'Magnesia',
+      },
+      dropoffLocation: makeLocation(area),
+      pickupLocationNotes: [],
+      dropoffLocationNotes: [],
+      removalRequest: null,
+      splitRequest: null,
+    }
+  }
+
+  beforeEach(() => {
+    getMyNewDeliveries = jest.fn()
+    getMyInProgressDeliveriesWithNotes = jest.fn()
+    getCourierWaitRules = jest.fn().mockResolvedValue({ payOn: false, freeMinutes: 10, leaveMinutes: 20 })
+    getByIdOrThrowWithLocation = jest.fn()
+    getTownName = jest.fn().mockResolvedValue('Βόλος')
+
+    controller = new DeliveryCourierRestApiController(
+      {
+        getMyNewDeliveries,
+        getMyInProgressDeliveriesWithNotes,
+        getCourierWaitRules,
+      } as unknown as DeliveryRestApiCourierService,
+      { getByIdOrThrowWithLocation } as unknown as DeliveryDomainService,
+      {
+        getRoute: jest.fn().mockResolvedValue({ distanceMetres: 1000, durationSeconds: 120, points: [] }),
+      } as unknown as OsrmRoutingService,
+      { instanceConfig: { getTownName } } as unknown as ConfigDomainService
+    )
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  test('AC-4, AC-5: offer list, job list and job by id show stored neighbourhood in Greek for el and ELOT 743 Latin for en', async () => {
+    getMyNewDeliveries.mockResolvedValue({ data: [makeJob('Νεάπολη', EnumDeliveryStatus.ASSIGNING_COURIER)] })
+    getMyInProgressDeliveriesWithNotes.mockResolvedValue({ data: [makeJob('Νεάπολη', EnumDeliveryStatus.ACCEPTED)] })
+    getByIdOrThrowWithLocation.mockResolvedValue(makeJob('Νεάπολη', EnumDeliveryStatus.ACCEPTED))
+
+    expect((await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, rider, elUser)).data[0]?.dropoffArea).toBe(
+      'Νεάπολη'
+    )
+    expect((await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, rider, enUser)).data[0]?.dropoffArea).toBe(
+      'Neapoli'
+    )
+
+    expect(
+      (await controller.getMyInProgressDeliveries({ page: 1, perPage: 10 }, rider, elUser)).data[0]?.dropoffArea
+    ).toBe('Νεάπολη')
+    expect(
+      (await controller.getMyInProgressDeliveries({ page: 1, perPage: 10 }, rider, enUser)).data[0]?.dropoffArea
+    ).toBe('Neapoli')
+
+    expect((await controller.getMyDeliveryById('del-236', rider, elUser)).dropoffArea).toBe('Νεάπολη')
+    expect((await controller.getMyDeliveryById('del-236', rider, enUser)).dropoffArea).toBe('Neapoli')
+  })
+
+  test('AC-4, AC-7 (never the street): unnamed location with street/houseNumber/city shows town setting (or "" when town is empty) on offer list, job list and job by id', async () => {
+    getMyNewDeliveries.mockResolvedValue({ data: [makeJob(null, EnumDeliveryStatus.ASSIGNING_COURIER)] })
+    getMyInProgressDeliveriesWithNotes.mockResolvedValue({ data: [makeJob(null, EnumDeliveryStatus.ACCEPTED)] })
+    getByIdOrThrowWithLocation.mockResolvedValue(makeJob(null, EnumDeliveryStatus.ACCEPTED))
+
+    const offerEl = (await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, rider, elUser)).data[0]!
+    const jobListEl = (await controller.getMyInProgressDeliveries({ page: 1, perPage: 10 }, rider, elUser)).data[0]!
+    const jobByIdEl = await controller.getMyDeliveryById('del-236', rider, elUser)
+
+    for (const area of [offerEl.dropoffArea, jobListEl.dropoffArea, jobByIdEl.dropoffArea]) {
+      expect(area).toBe('Βόλος')
+      expect(area).not.toContain('Κουμουνδούρου')
+      expect(area).not.toContain('20')
+      expect(area).not.toContain('Δήμος Βόλου')
+    }
+
+    // English rider sees ELOT 743 transliterated town.
+    expect((await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, rider, enUser)).data[0]?.dropoffArea).toBe(
+      'Volos'
+    )
+    expect(
+      (await controller.getMyInProgressDeliveries({ page: 1, perPage: 10 }, rider, enUser)).data[0]?.dropoffArea
+    ).toBe('Volos')
+    expect((await controller.getMyDeliveryById('del-236', rider, enUser)).dropoffArea).toBe('Volos')
+
+    // Empty town setting -> empty string, never street or city.
+    getTownName.mockResolvedValue('')
+    expect((await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, rider, elUser)).data[0]?.dropoffArea).toBe('')
+    expect(
+      (await controller.getMyInProgressDeliveries({ page: 1, perPage: 10 }, rider, elUser)).data[0]?.dropoffArea
+    ).toBe('')
+    expect((await controller.getMyDeliveryById('del-236', rider, elUser)).dropoffArea).toBe('')
+  })
+
+  test('row 236 ruling: when getTownName throws, offer list, job list and job by id still answer (no 500) with no town and log one warning each', async () => {
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+    getTownName.mockRejectedValue(new Error('Config DB down'))
+    getMyNewDeliveries.mockResolvedValue({ data: [makeJob(null, EnumDeliveryStatus.ASSIGNING_COURIER)] })
+    getMyInProgressDeliveriesWithNotes.mockResolvedValue({ data: [makeJob(null, EnumDeliveryStatus.ACCEPTED)] })
+    getByIdOrThrowWithLocation.mockResolvedValue(makeJob(null, EnumDeliveryStatus.ACCEPTED))
+
+    const offers = await controller.getMyNewDeliveries({ page: 1, perPage: 10 }, rider, elUser)
+    const jobs = await controller.getMyInProgressDeliveries({ page: 1, perPage: 10 }, rider, elUser)
+    const byId = await controller.getMyDeliveryById('del-236', rider, elUser)
+
+    expect(offers.data[0]?.dropoffArea).toBe('')
+    expect(jobs.data[0]?.dropoffArea).toBe('')
+    expect(byId.dropoffArea).toBe('')
+    expect(warnSpy).toHaveBeenCalledTimes(3)
   })
 })

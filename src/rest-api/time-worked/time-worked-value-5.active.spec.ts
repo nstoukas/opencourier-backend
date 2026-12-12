@@ -615,11 +615,49 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
       expect(mockTimeWorkedService.earnings).toHaveBeenCalledWith(
         'courier-1',
         { from: '2026-11-01', to: '2026-11-19', reachFrom: null },
-        { withAdminLabels: true }
+        { withAdminLabels: true, language: 'el' }
       )
       expect(result).toBeDefined()
       expect(result.from).toBe('2026-11-01')
       expect(result.to).toBe('2026-11-19')
+    })
+
+    test('the admin rider route passes the signed in admin language through languageOf (spec 0072, AC-5)', async () => {
+      const mockCourierRepository = {
+        findById: jest.fn().mockResolvedValue({ id: 'courier-1', firstName: 'Nikos' }),
+      }
+      const mockTimeWorkedService = {
+        earnings: jest.fn().mockResolvedValue({
+          from: '2026-11-01',
+          to: '2026-11-19',
+          recordedFrom: null,
+          currencyCode: 'EUR',
+          days: [],
+          weeks: [],
+          shifts: [],
+          jobsInNoShift: [],
+        }),
+      }
+
+      const controller = new TimeWorkedAdminRestApiController(
+        mockTimeWorkedService as any,
+        mockCourierRepository as any
+      )
+
+      await controller.forRider('courier-1', { from: '2026-11-01', to: '2026-11-19' }, { language: 'en' } as never)
+      expect(mockTimeWorkedService.earnings).toHaveBeenLastCalledWith(
+        'courier-1',
+        { from: '2026-11-01', to: '2026-11-19', reachFrom: null },
+        { withAdminLabels: true, language: 'en' }
+      )
+
+      // Unknown or unset admin language falls back to Greek via languageOf.
+      await controller.forRider('courier-1', { from: '2026-11-01', to: '2026-11-19' }, { language: undefined } as never)
+      expect(mockTimeWorkedService.earnings).toHaveBeenLastCalledWith(
+        'courier-1',
+        { from: '2026-11-01', to: '2026-11-19', reachFrom: null },
+        { withAdminLabels: true, language: 'el' }
+      )
     })
   })
 })

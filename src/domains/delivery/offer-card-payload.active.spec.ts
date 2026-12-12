@@ -187,15 +187,16 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
 
     const fullDropoffLocation = {
       id: 'loc-dropoff-1',
-      street: 'Dimitriadis',
-      city: 'Volos',
+      area: null,
+      street: 'Κουμουνδούρου 20',
+      city: 'Δήμος Βόλου',
       // Row 100: production's source carries coordinates too; none may reach a value.
       latitude: 39.361234,
       longitude: 22.951234,
       // Customer location fields with distinctive marker values
       houseNumber: '7ZZ',
-      formattedAddress: 'ZZADDR',
-      addressLine1: 'ZZADDR',
+      formattedAddress: 'Κουμουνδούρου 20, Δήμος Βόλου ZZADDR',
+      addressLine1: 'Κουμουνδούρου 20 ZZADDR',
       addressLine2: 'ZZADDR',
     }
 
@@ -215,7 +216,7 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
 
     const payload = buildOfferCardPayload(source, {
       serverNow: new Date('2026-10-26T14:30:02.000Z'),
-      townName: '',
+      townName: 'Βόλος',
       language: 'el',
       insistent: false,
     })
@@ -223,7 +224,8 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
     // Output keys must equal OFFER_CARD_PAYLOAD_KEYS exactly
     expect(Object.keys(payload).sort()).toEqual([...OFFER_CARD_PAYLOAD_KEYS].sort())
 
-    // Assert no output value contains any customer marker
+    // Assert no output value or serialised payload text contains any customer marker, street, house number, or municipality city
+    const serialized = JSON.stringify(payload)
     const sensitiveMarkers = [
       'ZZNAME',
       '+30699ZZ',
@@ -231,6 +233,8 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
       'ZZNOTE',
       'ZZITEM',
       'ZZADDR',
+      'Κουμουνδούρου',
+      'Δήμος Βόλου',
       // Value 5: no coordinate (pickup or drop off) in any value, whole or in part.
       '39.36',
       '22.95',
@@ -241,14 +245,54 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
       '944321',
     ]
     for (const marker of sensitiveMarkers) {
-      for (const [key, value] of Object.entries(payload)) {
+      expect(serialized).not.toContain(marker)
+      for (const [, value] of Object.entries(payload)) {
         expect(value).not.toContain(marker)
       }
     }
 
-    // Explicitly verify dropoffArea does not contain the house number 7ZZ
-    expect(payload.dropoffArea).not.toContain('7ZZ')
-    expect(payload.dropoffArea).toBe('Dimitriadis')
+    // Spec 0072 (AC-4, AC-7): never the street, house number, or stored city; falls back to the town setting.
+    expect(payload.dropoffArea).toBe('Βόλος')
+  })
+
+  describe('Spec 0072 (AC-4, AC-5): dropoffArea uses stored area, else town, else empty string, in rider language', () => {
+    test('uses stored neighbourhood over town in Greek and transliterates to ELOT 743 for English', () => {
+      const source = createValidSource()
+      source.dropoffLocation = { area: 'Νεάπολη' }
+
+      const elPayload = buildOfferCardPayload(source, { ...defaultOptions, townName: 'Βόλος', language: 'el' })
+      const enPayload = buildOfferCardPayload(source, { ...defaultOptions, townName: 'Βόλος', language: 'en' })
+
+      expect(elPayload.dropoffArea).toBe('Νεάπολη')
+      expect(enPayload.dropoffArea).toBe('Neapoli')
+    })
+
+    test('falls back to town setting when area is null or dropoffLocation is null, in rider language', () => {
+      const source = createValidSource()
+      source.dropoffLocation = { area: null }
+
+      expect(buildOfferCardPayload(source, { ...defaultOptions, townName: 'Βόλος', language: 'el' }).dropoffArea).toBe(
+        'Βόλος'
+      )
+      expect(buildOfferCardPayload(source, { ...defaultOptions, townName: 'Βόλος', language: 'en' }).dropoffArea).toBe(
+        'Volos'
+      )
+
+      source.dropoffLocation = null
+      expect(buildOfferCardPayload(source, { ...defaultOptions, townName: 'Βόλος', language: 'el' }).dropoffArea).toBe(
+        'Βόλος'
+      )
+    })
+
+    test('answers empty string (never null/undefined) when neither area nor town is set', () => {
+      const source = createValidSource()
+      source.dropoffLocation = { area: null }
+
+      const payload = buildOfferCardPayload(source, { ...defaultOptions, townName: '', language: 'el' })
+
+      expect(payload.dropoffArea).toBe('')
+      expect(typeof payload.dropoffArea).toBe('string')
+    })
   })
 
   describe('distanceKm formatting', () => {

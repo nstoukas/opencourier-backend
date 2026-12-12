@@ -40,20 +40,20 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
     const rangeStart = new Date('2026-11-20T00:00:00Z')
     const rangeEnd = new Date('2026-11-20T23:59:59Z')
 
-    test('with withJobDetails true, includes quote and dropoff location, converts MILES to KM, and computes dropoffArea', async () => {
+    test('with withJobDetails true, selects only dropoffLocation.area (never street, houseNumber, or city), converts MILES to KM, and returns raw area', async () => {
       // Mock event that links delivery
       mockPrisma.deliveryEvent.findMany.mockImplementation(({ where }: any) => {
         if (where?.type === EnumDeliveryEventType.ACCEPTED) {
           return Promise.resolve([
             { id: 'ev-1', deliveryId: 'del-miles', type: EnumDeliveryEventType.ACCEPTED, courierId: 'c-1', occurredAt: rangeStart, createdAt: rangeStart },
-            { id: 'ev-2', deliveryId: 'del-street-with-num', type: EnumDeliveryEventType.ACCEPTED, courierId: 'c-1', occurredAt: rangeStart, createdAt: rangeStart },
+            { id: 'ev-2', deliveryId: 'del-no-area', type: EnumDeliveryEventType.ACCEPTED, courierId: 'c-1', occurredAt: rangeStart, createdAt: rangeStart },
             { id: 'ev-3', deliveryId: 'del-empty-loc', type: EnumDeliveryEventType.ACCEPTED, courierId: 'c-1', occurredAt: rangeStart, createdAt: rangeStart },
           ])
         }
         return Promise.resolve([])
       })
 
-      // Mock delivery.findMany with quote and dropoffLocation
+      // Mock delivery.findMany with quote and dropoffLocation (even if street/city exist on the row, only area is read)
       mockPrisma.delivery.findMany.mockResolvedValue([
         {
           id: 'del-miles',
@@ -63,17 +63,17 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
           tips: 100,
           pickupBusinessName: 'Taverna',
           delivery: { distance: 10, distanceUnit: EnumDistanceUnit.MILES }, // 10 miles = 16.0934 km
-          dropoffLocation: { street: 'Ermou', houseNumber: '42', city: 'Volos' }, // street does not contain houseNumber -> 'Ermou'
+          dropoffLocation: { area: 'Νεάπολη', street: 'Κουμουνδούρου 20', houseNumber: '20', city: 'Δήμος Βόλου' },
         },
         {
-          id: 'del-street-with-num',
+          id: 'del-no-area',
           status: EnumDeliveryStatus.DROPPED_OFF,
           courierId: 'c-1',
           totalCompensation: 500,
           tips: 0,
           pickupBusinessName: 'Bakery',
           delivery: { distance: 2.5, distanceUnit: EnumDistanceUnit.KILOMETERS },
-          dropoffLocation: { street: 'Iasonos 45', houseNumber: '45', city: 'Volos' }, // street contains houseNumber -> city 'Volos'
+          dropoffLocation: { area: null, street: 'Κουμουνδούρου 20', houseNumber: '20', city: 'Δήμος Βόλου' },
         },
         {
           id: 'del-empty-loc',
@@ -83,7 +83,7 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
           tips: 0,
           pickupBusinessName: 'Cafe',
           delivery: { distance: 1.2, distanceUnit: EnumDistanceUnit.KILOMETERS },
-          dropoffLocation: { street: '', houseNumber: '', city: '' }, // empty -> null
+          dropoffLocation: null,
         },
       ])
 
@@ -97,11 +97,12 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
         withJobDetails: true,
       })
 
+      // Spec 0072: repository selects only `area`, never street, houseNumber, or city.
       expect(mockPrisma.delivery.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           select: expect.objectContaining({
             delivery: { select: { distance: true, distanceUnit: true } },
-            dropoffLocation: { select: { street: true, houseNumber: true, city: true } },
+            dropoffLocation: { select: { area: true } },
           }),
         })
       )
@@ -110,15 +111,15 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
 
       const delMiles = records.deliveries.find((d) => d.id === 'del-miles')!
       expect(delMiles.paidKm).toBeCloseTo(16.0934, 4) // MILES converted to KM
-      expect(delMiles.dropoffArea).toBe('Ermou')
+      expect(delMiles.dropoffArea).toBe('Νεάπολη')
 
-      const delStreetWithNum = records.deliveries.find((d) => d.id === 'del-street-with-num')!
-      expect(delStreetWithNum.paidKm).toBe(2.5)
-      expect(delStreetWithNum.dropoffArea).toBe('Volos') // town when street contains house number
+      const delNoArea = records.deliveries.find((d) => d.id === 'del-no-area')!
+      expect(delNoArea.paidKm).toBe(2.5)
+      expect(delNoArea.dropoffArea).toBeNull() // never falls back to street or stored city
 
       const delEmpty = records.deliveries.find((d) => d.id === 'del-empty-loc')!
       expect(delEmpty.paidKm).toBe(1.2)
-      expect(delEmpty.dropoffArea).toBeNull() // empty area gives null
+      expect(delEmpty.dropoffArea).toBeNull()
     })
 
     test('without withJobDetails (default false), does not query quote or dropoff location, and leaves paidKm and dropoffArea undefined', async () => {
@@ -248,7 +249,7 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
       expect(result).toEqual([t1, t2])
     })
 
-    test('findDeliveryPay returns DeliveryPayRow with converted paidKm and area, or null if delivery not found', async () => {
+    test('findDeliveryPay selects only dropoffLocation.area and returns raw area (or null when unnamed, never street/city)', async () => {
       mockPrisma.delivery.findUnique.mockResolvedValue({
         id: 'del-pay-1',
         status: EnumDeliveryStatus.DROPPED_OFF,
@@ -263,14 +264,21 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
           distanceFee: 450,
         },
         dropoffLocation: {
-          street: 'Dimitriadis',
-          houseNumber: '10',
-          city: 'Volos',
+          area: 'Ανάληψη',
+          street: 'Κουμουνδούρου 20',
+          houseNumber: '20',
+          city: 'Δήμος Βόλου',
         },
       })
 
       const pay = await repository.findDeliveryPay('del-pay-1')
 
+      expect(mockPrisma.delivery.findUnique).toHaveBeenCalledWith({
+        where: { id: 'del-pay-1' },
+        select: expect.objectContaining({
+          dropoffLocation: { select: { area: true } },
+        }),
+      })
       expect(pay).not.toBeNull()
       expect(pay!.id).toBe('del-pay-1')
       expect(pay!.pickupName).toBe('Souvlaki Bar')
@@ -279,7 +287,31 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
       expect(pay!.baseFee).toBe(300)
       expect(pay!.distanceFee).toBe(450)
       expect(pay!.paidKm).toBe(5)
-      expect(pay!.dropoffArea).toBe('Dimitriadis')
+      expect(pay!.dropoffArea).toBe('Ανάληψη')
+
+      // Unnamed location with street/city returns raw null (TimeWorkedService applies the town fallback).
+      mockPrisma.delivery.findUnique.mockResolvedValue({
+        id: 'del-pay-2',
+        status: EnumDeliveryStatus.DROPPED_OFF,
+        courierId: 'c-1',
+        totalCompensation: 750,
+        tips: 0,
+        pickupBusinessName: 'Souvlaki Bar',
+        delivery: {
+          distance: 5,
+          distanceUnit: EnumDistanceUnit.KILOMETERS,
+          baseFee: 300,
+          distanceFee: 450,
+        },
+        dropoffLocation: {
+          area: null,
+          street: 'Κουμουνδούρου 20',
+          houseNumber: '20',
+          city: 'Δήμος Βόλου',
+        },
+      })
+      const unnamed = await repository.findDeliveryPay('del-pay-2')
+      expect(unnamed!.dropoffArea).toBeNull()
 
       // Not found case
       mockPrisma.delivery.findUnique.mockResolvedValue(null)

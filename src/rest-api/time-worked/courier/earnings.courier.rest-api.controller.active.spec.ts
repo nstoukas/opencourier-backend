@@ -89,7 +89,7 @@ describe('EarningsCourierRestApiController (spec 0042 AC-6, AC-17)', () => {
   })
 
   describe('Route handlers delegate to TimeWorkedService with session courier (AC-17)', () => {
-    test('month delegates to timeWorkedService.riderMonth with courier.id and args.month', async () => {
+    test('month delegates to timeWorkedService.riderMonth with courier.id, args.month, and rider language (spec 0072, AC-5)', async () => {
       mockTimeWorkedService.riderMonth.mockResolvedValue({
         from: '2026-11-01',
         to: '2026-11-20',
@@ -105,14 +105,35 @@ describe('EarningsCourierRestApiController (spec 0042 AC-6, AC-17)', () => {
 
       const result = await controller.month({ month: '2026-11' }, fakeCourier, { language: 'el' } as never)
 
-      expect(mockTimeWorkedService.riderMonth).toHaveBeenCalledWith('courier-session-123', '2026-11')
+      expect(mockTimeWorkedService.riderMonth).toHaveBeenCalledWith('courier-session-123', '2026-11', 'el')
       expect(result.month).toBe('2026-11')
       expect(result.reachFrom).toBe('2026-09-20')
       expect(result.from).toBe('2026-11-01')
       expect(result.to).toBe('2026-11-20')
     })
 
-    test('delivery delegates to timeWorkedService.deliveryDetail with courier.id and deliveryId', async () => {
+    test('month passes en when the signed in rider uses English, and defaults unknown language to el (spec 0072, AC-5)', async () => {
+      mockTimeWorkedService.riderMonth.mockResolvedValue({
+        from: '2026-11-01',
+        to: '2026-11-20',
+        month: '2026-11',
+        reachFrom: '2026-09-20',
+        recordedFrom: null,
+        currencyCode: 'EUR',
+        days: [],
+        weeks: [],
+        shifts: [],
+        jobsInNoShift: [],
+      })
+
+      await controller.month({ month: '2026-11' }, fakeCourier, { language: 'en' } as never)
+      expect(mockTimeWorkedService.riderMonth).toHaveBeenLastCalledWith('courier-session-123', '2026-11', 'en')
+
+      await controller.month({ month: '2026-11' }, fakeCourier, { language: null } as never)
+      expect(mockTimeWorkedService.riderMonth).toHaveBeenLastCalledWith('courier-session-123', '2026-11', 'el')
+    })
+
+    test('delivery delegates to timeWorkedService.deliveryDetail with courier.id, deliveryId, and rider language (spec 0072, AC-5)', async () => {
       mockTimeWorkedService.deliveryDetail.mockResolvedValue({
         whyYou: null,
         deliveryId: 'del-999',
@@ -142,11 +163,38 @@ describe('EarningsCourierRestApiController (spec 0042 AC-6, AC-17)', () => {
 
       const result = await controller.delivery('del-999', fakeCourier, { language: 'el' } as never)
 
-      expect(mockTimeWorkedService.deliveryDetail).toHaveBeenCalledWith('courier-session-123', 'del-999')
+      expect(mockTimeWorkedService.deliveryDetail).toHaveBeenCalledWith('courier-session-123', 'del-999', 'el')
       expect(result.deliveryId).toBe('del-999')
       expect(result.pickupName).toBe('Souvlaki Bar')
       expect(result.breakdown.totalCents).toBe(550)
       expect(result.jobs).toHaveLength(1)
+    })
+
+    test('delivery passes en when the signed in rider uses English, and defaults unknown language to el (spec 0072, AC-5)', async () => {
+      mockTimeWorkedService.deliveryDetail.mockResolvedValue({
+        whyYou: null,
+        deliveryId: 'del-999',
+        pickupName: 'Souvlaki Bar',
+        dropoffArea: 'Neapoli',
+        currencyCode: 'EUR',
+        paidKm: 3.5,
+        jobs: [],
+        breakdown: {
+          deliveryPayCents: 500,
+          baseFeeCents: 200,
+          distanceFeeCents: 300,
+          tipsCents: 0,
+          compensations: [],
+          totalCents: 500,
+        },
+        timeline: [],
+      })
+
+      await controller.delivery('del-999', fakeCourier, { language: 'en' } as never)
+      expect(mockTimeWorkedService.deliveryDetail).toHaveBeenLastCalledWith('courier-session-123', 'del-999', 'en')
+
+      await controller.delivery('del-999', fakeCourier, { language: 'fr' } as never)
+      expect(mockTimeWorkedService.deliveryDetail).toHaveBeenLastCalledWith('courier-session-123', 'del-999', 'el')
     })
   })
 

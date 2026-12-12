@@ -11,6 +11,7 @@ import { DeliveryRepository } from 'src/persistence/repositories/delivery.reposi
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
 import { TaskBusService } from '../taskBus/taskBus.service'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
+import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { OsrmRoutingService } from 'src/services/osrm/osrm-routing.service'
 import { IOsrmRouteInput } from 'src/services/osrm/interfaces/IOsrmRouteInput'
 import {
@@ -32,6 +33,7 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
   let mockTaskBusService: jest.Mocked<TaskBusService>
   let mockCourierRepository: jest.Mocked<CourierRepository>
   let mockOsrmRoutingService: jest.Mocked<OsrmRoutingService>
+  let mockConfigDomainService: { instanceConfig: { getTownName: jest.Mock } }
 
   // Track the registered task handler for 'offer-insist'
   let registeredTaskHandler: (payload: any) => Promise<void>
@@ -75,6 +77,7 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
       ...overrides?.pickupLocation,
     },
     dropoffLocation: {
+      area: 'Νεάπολη',
       street: 'Argonafton',
       houseNumber: '15',
       city: 'Volos',
@@ -120,9 +123,17 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
 
     // Row 100: the rider's stored location and the co-op's routing, both answering at once by default:
     // 873 m / 120 s to the restaurant, 1014 m / 150 s on to the customer.
+    // Spec 0072: also the rider's language ('el' by default) and the co-op's town name setting ('Βόλος').
     mockCourierRepository = {
       getCurrentLocation: jest.fn().mockResolvedValue(RIDER),
+      findLanguage: jest.fn().mockResolvedValue('el'),
     } as unknown as jest.Mocked<CourierRepository>
+
+    mockConfigDomainService = {
+      instanceConfig: {
+        getTownName: jest.fn().mockResolvedValue('Βόλος'),
+      },
+    }
 
     mockOsrmRoutingService = {
       getRoute: jest.fn().mockImplementation(async (input: IOsrmRouteInput) => {
@@ -140,7 +151,8 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
       mockBullMQService,
       mockTaskBusService,
       mockCourierRepository,
-      mockOsrmRoutingService
+      mockOsrmRoutingService,
+      mockConfigDomainService as unknown as ConfigDomainService
     )
   })
 
@@ -1143,10 +1155,10 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
         expect(data.toPickupMetres).toBe('')
         expect(data.toDropoffMetres).toBe('')
         expect(data.minutes).toBe('')
-        // What the card shows without the trip still goes.
+        // What the card shows without the trip still goes, using the stored area (spec 0072), never the street.
         expect(data.payTotal).toBe('450')
         expect(data.restaurantName).toBe('Volos Tavern')
-        expect(data.dropoffArea).toBe('Argonafton')
+        expect(data.dropoffArea).toBe('Νεάπολη')
 
         await expect(done).resolves.toBeUndefined()
       })
@@ -1782,6 +1794,118 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
       expect(logged).toContain('stop-push-207')
       expect(logged).not.toContain('courier-secret-id')
       expect(logged).not.toContain('Dispatch is stopped')
+    })
+  })
+
+  describe('Spec 0072: dropoffArea neighbourhood, rider language, never the street, and failed-read fallbacks', () => {
+    afterEach(() => {
+      jest.restoreAllMocks()
+    })
+
+    const sentData = (): Record<string, string> => {
+      expect(mockPushNotificationService.sendData).toHaveBeenCalledTimes(1)
+      return mockPushNotificationService.sendData.mock.calls[0]![1]
+    }
+
+    test('AC-4, AC-5: sends stored neighbourhood in Greek to an el rider and ELOT 743 Latin to an en rider', async () => {
+      mockDeliveryRepository.findOfferCardSourceOrThrow.mockResolvedValue(
+        createSampleOfferCardSource({ dropoffLocation: { area: 'Νεάπολη' } })
+      )
+
+      mockCourierRepository.findLanguage.mockResolvedValueOnce('el')
+      await service.sendNewOffer('courier-el', 'del-push-1', false)
+      expect(mockCourierRepository.findLanguage).toHaveBeenCalledWith('courier-el')
+      expect(sentData().dropoffArea).toBe('Νεάπολη')
+
+      mockPushNotificationService.sendData.mockClear()
+      mockCourierRepository.findLanguage.mockResolvedValueOnce('en')
+      await service.sendNewOffer('courier-en', 'del-push-1', false)
+      expect(mockCourierRepository.findLanguage).toHaveBeenCalledWith('courier-en')
+      expect(sentData().dropoffArea).toBe('Neapoli')
+    })
+
+    test('AC-4, AC-7 (never the street): full Location row without area shows the town setting, and whole serialized payload holds none of street, houseNumber or city', async () => {
+      mockDeliveryRepository.findOfferCardSourceOrThrow.mockResolvedValue(
+        createSampleOfferCardSource({
+          dropoffLocation: {
+            area: null,
+            street: 'Κουμουνδούρου 20',
+            houseNumber: '20',
+            city: 'Δήμος Βόλου',
+            formattedAddress: 'Κουμουνδούρου 20, Δήμος Βόλου',
+            addressLine1: 'Κουμουνδούρου 20',
+          },
+        })
+      )
+      mockConfigDomainService.instanceConfig.getTownName.mockResolvedValue('Βόλος')
+
+      mockCourierRepository.findLanguage.mockResolvedValueOnce('el')
+      await service.sendNewOffer('courier-el', 'del-push-1', false)
+      const elData = sentData()
+      const elJson = JSON.stringify(elData)
+      expect(elData.dropoffArea).toBe('Βόλος')
+      expect(elJson).not.toContain('Κουμουνδούρου')
+      expect(elJson).not.toContain('Δήμος Βόλου')
+      expect(elData.dropoffArea).not.toContain('20')
+
+      mockPushNotificationService.sendData.mockClear()
+      mockCourierRepository.findLanguage.mockResolvedValueOnce('en')
+      await service.sendNewOffer('courier-en', 'del-push-1', false)
+      const enData = sentData()
+      const enJson = JSON.stringify(enData)
+      expect(enData.dropoffArea).toBe('Volos')
+      expect(enJson).not.toContain('Κουμουνδούρου')
+      expect(enJson).not.toContain('Δήμος Βόλου')
+      expect(enData.dropoffArea).not.toContain('20')
+
+      // Empty town setting leaves dropoffArea as '' (always a string).
+      mockPushNotificationService.sendData.mockClear()
+      mockConfigDomainService.instanceConfig.getTownName.mockResolvedValue('')
+      mockCourierRepository.findLanguage.mockResolvedValueOnce('el')
+      await service.sendNewOffer('courier-el', 'del-push-1', false)
+      expect(sentData().dropoffArea).toBe('')
+    })
+
+    test('row 236 ruling: failed findLanguage still sends the push in Greek and logs one warning', async () => {
+      const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+      mockDeliveryRepository.findOfferCardSourceOrThrow.mockResolvedValue(
+        createSampleOfferCardSource({ dropoffLocation: { area: 'Νεάπολη' } })
+      )
+      mockCourierRepository.findLanguage.mockRejectedValueOnce(new Error('DB language read failed'))
+
+      await expect(service.sendNewOffer('courier-1', 'del-push-1', false)).resolves.toBeUndefined()
+
+      expect(sentData().dropoffArea).toBe('Νεάπολη')
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+      expect(String(warnSpy.mock.calls[0]?.[0])).toContain('del-push-1')
+    })
+
+    test('row 236 ruling: failed getTownName still sends the push with no town and logs one warning', async () => {
+      const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+      mockDeliveryRepository.findOfferCardSourceOrThrow.mockResolvedValue(
+        createSampleOfferCardSource({ dropoffLocation: { area: null, street: 'Κουμουνδούρου 20', city: 'Δήμος Βόλου' } })
+      )
+      mockConfigDomainService.instanceConfig.getTownName.mockRejectedValueOnce(new Error('Config table unavailable'))
+
+      await expect(service.sendNewOffer('courier-1', 'del-push-1', false)).resolves.toBeUndefined()
+
+      expect(sentData().dropoffArea).toBe('')
+      expect(warnSpy).toHaveBeenCalledTimes(1)
+      expect(String(warnSpy.mock.calls[0]?.[0])).toContain('del-push-1')
+    })
+
+    test('row 236 ruling: when both findLanguage and getTownName throw, push is still sent in Greek with no town and both warnings are logged', async () => {
+      const warnSpy = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+      mockDeliveryRepository.findOfferCardSourceOrThrow.mockResolvedValue(
+        createSampleOfferCardSource({ dropoffLocation: { area: null } })
+      )
+      mockCourierRepository.findLanguage.mockRejectedValueOnce(new Error('lang fail'))
+      mockConfigDomainService.instanceConfig.getTownName.mockRejectedValueOnce(new Error('town fail'))
+
+      await expect(service.sendNewOffer('courier-1', 'del-push-1', false)).resolves.toBeUndefined()
+
+      expect(sentData().dropoffArea).toBe('')
+      expect(warnSpy).toHaveBeenCalledTimes(2)
     })
   })
 })

@@ -206,7 +206,6 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.363,
           longitude: 22.945,
           formattedAddress: 'Ermou 5, Volos',
-          area: null,
         },
       }
 
@@ -223,8 +222,10 @@ describe('PartnerAdminRestApiService', () => {
         latitude: 39.363,
         longitude: 22.945,
         formattedAddress: 'Ermou 5, Volos',
-        area: null,
       })
+      // Spec 0072 invariant: ILocationCreate never accepts area (only LocationRepository.setArea writes it).
+      const createdLocationInput = mockLocationDomainService.create.mock.calls[0]?.[0] as unknown as Record<string, unknown>
+      expect('area' in createdLocationInput).toBe(false)
 
       expect(mockPartnerDomainService.createWithLogin).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -348,6 +349,8 @@ describe('PartnerAdminRestApiService', () => {
       const createPayload = mockLocationDomainService.create.mock.calls[0]?.[0] as unknown as Record<string, unknown>
       // Verify streetAddress key is completely undefined / omitted and street is passed through
       expect('streetAddress' in createPayload).toBe(false)
+      // Spec 0072 invariant: pickup location creation never sends an area key.
+      expect('area' in createPayload).toBe(false)
       expect(createPayload.street).toBe(updateInput.pickupAddress.street)
     })
 
@@ -367,7 +370,6 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.362,
           longitude: 22.944,
           formattedAddress: 'Iasonos 12, Volos',
-          area: null,
         },
       }
 
@@ -426,7 +428,6 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.37,
           longitude: 22.944,
           formattedAddress: 'Iasonos 12, Volos',
-          area: null,
         },
       }
 
@@ -461,7 +462,6 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.362,
           longitude: 22.944,
           formattedAddress: 'Iasonos 12, Volos',
-          area: null,
         },
       }
 
@@ -495,7 +495,6 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.362,
           longitude: 22.944,
           formattedAddress: 'Iasonos, Volos',
-          area: null,
         },
       }
 
@@ -528,7 +527,6 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.360204381044674, // differs by ~4e-15 degrees
           longitude: 22.94400000000003, // differs by ~2e-14 degrees
           formattedAddress: 'Iasonos 12, Volos',
-          area: null,
         },
       }
 
@@ -559,7 +557,6 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.3621, // moved by 0.0001 degrees
           longitude: 22.944,
           formattedAddress: 'Iasonos 12, Volos',
-          area: null,
         },
       }
 
@@ -595,7 +592,6 @@ describe('PartnerAdminRestApiService', () => {
           countryCode: EnumCountryCode.GR,
           longitude: 22.944,
           formattedAddress: 'Iasonos 12, Volos',
-          area: null,
         } as unknown as PickupAddressAdminInput,
       }
 
@@ -626,7 +622,6 @@ describe('PartnerAdminRestApiService', () => {
           countryCode: EnumCountryCode.GR,
           latitude: 39.362,
           formattedAddress: 'Iasonos 12, Volos',
-          area: null,
         } as unknown as PickupAddressAdminInput,
       }
 
@@ -658,7 +653,6 @@ describe('PartnerAdminRestApiService', () => {
           latitude: 39.362 + 2e-9,
           longitude: 22.944,
           formattedAddress: 'Iasonos 12, Volos',
-          area: null,
         },
       }
 

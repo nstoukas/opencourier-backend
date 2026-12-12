@@ -76,7 +76,7 @@ function delivery(id: string, totalCompensation: number, tips: number, paidKm: n
     tips,
     pickupName,
     paidKm,
-    dropoffArea: `Area ${id}`,
+    dropoffArea: `Area ${id}` as string | null,
   }
 }
 
@@ -178,6 +178,7 @@ function setup(
     createdAt?: Date
     firstAccept?: Date | null
     coopName?: unknown
+    townName?: string
     recordedFrom?: Date | null
     // Review fix: hand the statement service the time record's repository, as Nest does. Off by default,
     // so the older tests keep building the service the way they did (the floor is then skipped).
@@ -194,6 +195,7 @@ function setup(
     instanceConfig: {
       getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
       getCurrency: jest.fn().mockResolvedValue('EUR'),
+      getTownName: jest.fn().mockResolvedValue(options.townName ?? ''),
       getDetails: jest
         .fn()
         .mockResolvedValue({ name: options.coopName === undefined ? 'Volos Riders' : options.coopName }),
@@ -601,7 +603,7 @@ describe('StatementService: the statement equals the Earnings screen (spec 0050 
     expect(none.totals.workSeconds).toBeNull()
   })
 
-  test('cross check 6: earnings is asked for the whole month with no reach, without admin labels', async () => {
+  test('cross check 6: earnings is asked for the whole month with no reach, without admin labels, and with the statement lang', async () => {
     const { service, earnings } = setup({ records: octoberRecords() })
 
     await service.model(COURIER, '2026-10', 'el', NOW)
@@ -610,7 +612,7 @@ describe('StatementService: the statement equals the Earnings screen (spec 0050 
     expect(earnings).toHaveBeenCalledWith(
       COURIER,
       { from: '2026-10-01', to: '2026-10-31', reachFrom: null },
-      { withAdminLabels: false },
+      { withAdminLabels: false, language: 'el' },
       NOW
     )
   })
@@ -626,9 +628,25 @@ describe('StatementService: the statement equals the Earnings screen (spec 0050 
     expect(earnings).toHaveBeenCalledWith(
       COURIER,
       { from: '2026-08-01', to: '2026-08-31', reachFrom: null },
-      { withAdminLabels: false },
+      { withAdminLabels: false, language: 'en' },
       NOW
     )
+  })
+
+  test('spec 0072 AC-5: the statement lang choice drives the area column (Greek for el, ELOT 743 for en) regardless of rider account language', async () => {
+    const records = octoberRecords()
+    records.deliveries = records.deliveries.map((d) =>
+      d.id === 'd1' ? { ...d, dropoffArea: 'Νεάπολη' } : d.id === 'd2' ? { ...d, dropoffArea: null } : d
+    )
+    const { service } = setup({ records, townName: 'Βόλος' })
+
+    const elModel = await service.model(COURIER, '2026-10', 'el', NOW)
+    expect(elModel.jobs.find((j) => j.deliveryId === 'd1')?.dropoffArea).toBe('Νεάπολη')
+    expect(elModel.jobs.find((j) => j.deliveryId === 'd2')?.dropoffArea).toBe('Βόλος')
+
+    const enModel = await service.model(COURIER, '2026-10', 'en', NOW)
+    expect(enModel.jobs.find((j) => j.deliveryId === 'd1')?.dropoffArea).toBe('Neapoli')
+    expect(enModel.jobs.find((j) => j.deliveryId === 'd2')?.dropoffArea).toBe('Volos')
   })
 
   // Value 5, cross check 16.

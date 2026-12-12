@@ -90,8 +90,9 @@ describe('PartnerPartnerRestApiController', () => {
         latitude: 39.361,
         longitude: 22.943,
         formattedAddress: 'Koumountourou 15, Volos',
-        area: null,
       })
+      // Spec 0072: area is a drop off name, never exposed on the pickup address DTO.
+      expect('area' in result.pickupAddress!).toBe(false)
     })
 
     test('9. returns pickupAddress: null and skips locationDomainService call when pickupLocationId is null', async () => {
