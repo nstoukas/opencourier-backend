@@ -1836,6 +1836,9 @@ model SettingChange {
   createdAt       DateTime @default(now())
   changedByUserId String?
   changedBy       User?    @relation(fields: [changedByUserId], references: [id], onDelete: SetNull)
+  // Why the app itself made this change, when no admin did (spec 0074, AC-3b: the startup
+  // replacement of a removed pricing type). Null on an admin's save.
+  reason          String?  @postgres.VarChar(200)
 
   @@index([createdAt])
   @@index([key, createdAt])

@@ -47,6 +47,8 @@ export type AdminSettingChange = {
   oldValue: unknown
   newValue: unknown
   changedBy: string | null
+  // Why the app itself made the change, when no admin did (spec 0074, AC-3b); null otherwise.
+  reason: string | null
 }
 
 const nearestSentence = (distance: string) =>
@@ -385,6 +387,7 @@ export class WorkRulesService {
         oldValue: change.oldValue,
         newValue: change.newValue,
         changedBy: change.changedBy ? change.changedBy.email ?? change.changedBy.username ?? change.changedBy.id : null,
+        reason: change.reason,
       })),
       pagination: page.pagination,
       recordedSince: oldest?.createdAt ?? null,

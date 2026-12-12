@@ -20,8 +20,12 @@ export type SettingChangeInput = {
   oldValue: unknown
   // The value after it; null on a removal.
   newValue: unknown
-  // The admin who saved it. Null only when an admin is later deleted (onDelete: SetNull).
+  // The admin who saved it. Null when an admin is later deleted (onDelete: SetNull), or when the app
+  // itself made the change (spec 0074's startup replacement).
   changedByUserId: string | null
+  // Why the app made the change, when no admin did (spec 0074, AC-3b). The `?` makes it optional:
+  // every admin save leaves it out, and it is stored as null.
+  reason?: string | null
 }
 
 // What the admin Change history reads besides the row: who saved it (spec 0038, AC-13).
@@ -50,6 +54,7 @@ export async function writeSettingChange(tx: Prisma.TransactionClient, input: Se
       oldValue: toJsonColumn(input.oldValue),
       newValue: toJsonColumn(input.newValue),
       changedByUserId: input.changedByUserId,
+      reason: input.reason ?? null,
     },
   })
 }

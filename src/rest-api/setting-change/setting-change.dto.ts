@@ -37,6 +37,8 @@ export class SettingChangeAdminDto {
   @ApiProperty({ nullable: true }) oldValue: unknown
   @ApiProperty({ nullable: true }) newValue: unknown
   @ApiProperty({ type: String, nullable: true }) changedBy: string | null
+  // Spec 0074 (AC-3b): why the app itself made the change, when no admin did; null on an admin's save.
+  @ApiProperty({ type: String, nullable: true }) reason: string | null
 }
 
 export class SettingChangeAdminPageDto {

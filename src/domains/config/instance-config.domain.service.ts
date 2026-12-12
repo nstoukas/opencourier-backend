@@ -714,7 +714,10 @@ export class InstanceConfigDomainService {
   // `changedByUserId`: the admin saving, recorded on each SettingChange row (spec 0038, AC-12).
   async setInstanceConfigSettings(
     data: InstanceConfigSettingsInput,
-    changedByUserId: string | null = null
+    changedByUserId: string | null = null,
+    // Spec 0074 (AC-3b): why the app itself made this save, recorded on each history row it writes.
+    // Left out (null) on an admin's save.
+    reason: string | null = null
   ): Promise<InstanceConfigSettings> {
     // Phase 1 — validate everything first. A rejected write must leave the Config table
     // completely untouched, so no saveByKey may run before this block has passed.
@@ -1269,6 +1272,7 @@ export class InstanceConfigDomainService {
             oldValue: before[write.key],
             newValue: write.value,
             changedByUserId,
+            reason,
           })
         }
       }
@@ -1319,7 +1323,11 @@ export class InstanceConfigDomainService {
     const stored = await this.getStoredQuoteCalculationType()
     if (stored !== null) {
       if (isSupportedQuoteCalculationType(stored)) return
-      await this.setInstanceConfigSettings({ quoteCalculationType: EnumQuoteCalculationType.BY_DISTANCE }, null)
+      await this.setInstanceConfigSettings(
+        { quoteCalculationType: EnumQuoteCalculationType.BY_DISTANCE },
+        null,
+        'SURGE pricing removed (spec 0074)'
+      )
       this.logger.warn(
         `quoteCalculationType ${String(stored)} is no longer supported; replaced by BY_DISTANCE (spec 0074)`
       )
