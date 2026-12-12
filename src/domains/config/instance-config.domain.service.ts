@@ -489,12 +489,17 @@ export const NUMERIC_SETTING_RULES: {
 // Exported so the tests can call it directly.
 export function assertFeeWithinCeiling(fee: number | null, ceiling: number, ceilingOnly: boolean): void {
   if (fee === null || !Number.isFinite(fee) || fee <= ceiling) return
+  // Row 252: coded (SETTING_CEILING_BELOW_FEE, SETTING_FEE_ABOVE_CEILING), the English sentences as they were.
   if (ceilingOnly) {
-    throw new BadRequestException(
+    throw settingRefusal(
+      'SETTING_CEILING_BELOW_FEE',
+      { setting: 'feePercentageCeiling', fee },
       `feePercentageCeiling cannot be below the fee % in effect (${fee}). Lower feePercentageAmount first, or in the same save.`
     )
   }
-  throw new BadRequestException(
+  throw settingRefusal(
+    'SETTING_FEE_ABOVE_CEILING',
+    { setting: 'feePercentageAmount', ceiling },
     `feePercentageAmount can be at most ${ceiling}, the co-op's fee ceiling (feePercentageCeiling). Raise the ceiling first if the co-op decided a higher fee.`
   )
 }
@@ -720,7 +725,9 @@ export class InstanceConfigDomainService {
           (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0 && v <= 100
         )
       if (!isObject || !validValues) {
-        throw new BadRequestException(
+        throw settingRefusal(
+          'SETTING_POLICY_VALUES',
+          { setting: 'reassignmentPayoutPolicies' },
           'Invalid reassignmentPayoutPolicies: each policy value must be a finite number between 0 and 100'
         )
       }
@@ -734,7 +741,13 @@ export class InstanceConfigDomainService {
           : await this.getReassignmentPayoutPolicies()
       // Object.prototype.hasOwnProperty.call checks if key is an own property on the object, avoiding inherited prototype properties like 'constructor'
       if (!Object.prototype.hasOwnProperty.call(activePolicies, data.reassignmentPayoutDefaultPolicy)) {
-        throw new BadRequestException(
+        throw settingRefusal(
+          'SETTING_POLICY_NOT_IN_MENU',
+          {
+            setting: 'reassignmentPayoutDefaultPolicy',
+            policy: String(data.reassignmentPayoutDefaultPolicy),
+            allowed: Object.keys(activePolicies).join(', '),
+          },
           `Invalid default policy '${data.reassignmentPayoutDefaultPolicy}': must be a key in reassignmentPayoutPolicies`
         )
       }
@@ -757,7 +770,9 @@ export class InstanceConfigDomainService {
             ? `the stored default policy '${storedDefault}' is not a key in the new menu`
             : `this instance has no stored default policy, so the built-in fallback '${FALLBACK_REASSIGNMENT_PAYOUT_DEFAULT_POLICY}' applies, and it is not a key in the new menu`
 
-        throw new BadRequestException(
+        throw settingRefusal(
+          'SETTING_MENU_DROPS_POLICY',
+          { setting: 'reassignmentPayoutDefaultPolicy', policy: effectiveDefault, allowed: allowedKeys },
           `Cannot save reassignmentPayoutPolicies: ${explanation}. Allowed policies: ${allowedKeys}. ` +
             `Send reassignmentPayoutDefaultPolicy together with reassignmentPayoutPolicies to set both in one request.`
         )
@@ -777,7 +792,13 @@ export class InstanceConfigDomainService {
         typeof data.cancellationPayoutPolicy !== 'string' ||
         !Object.prototype.hasOwnProperty.call(menuAfterSave, data.cancellationPayoutPolicy)
       ) {
-        throw new BadRequestException(
+        throw settingRefusal(
+          'SETTING_POLICY_NOT_IN_MENU',
+          {
+            setting: 'cancellationPayoutPolicy',
+            policy: String(data.cancellationPayoutPolicy),
+            allowed: Object.keys(menuAfterSave).join(', '),
+          },
           `Invalid cancellationPayoutPolicy '${String(data.cancellationPayoutPolicy)}': must be a key in reassignmentPayoutPolicies. ` +
             `Allowed policies: ${Object.keys(menuAfterSave).join(', ')}`
         )
@@ -792,8 +813,11 @@ export class InstanceConfigDomainService {
           storedRule !== null
             ? `the stored cancellationPayoutPolicy '${storedRule}' is not a key in the new menu`
             : `this instance has no stored cancellationPayoutPolicy, so the built-in fallback '${FALLBACK_CANCELLATION_PAYOUT_POLICY}' applies, and it is not a key in the new menu`
-        throw new BadRequestException(
-          `Cannot save reassignmentPayoutPolicies: ${explanation}. Allowed policies: ${Object.keys(data.reassignmentPayoutPolicies).join(', ')}. ` +
+        const allowed = Object.keys(data.reassignmentPayoutPolicies).join(', ')
+        throw settingRefusal(
+          'SETTING_MENU_DROPS_POLICY',
+          { setting: 'cancellationPayoutPolicy', policy: ruleInForce, allowed },
+          `Cannot save reassignmentPayoutPolicies: ${explanation}. Allowed policies: ${allowed}. ` +
             `Send cancellationPayoutPolicy together with reassignmentPayoutPolicies to set both in one request.`
         )
       }
@@ -846,36 +870,37 @@ export class InstanceConfigDomainService {
     }
 
     // The on/off settings. The DTO's @RefuseIfNotSentAsBoolean() already refuses "false" and
+    // (row 252: these and the choices below are coded refusals, their English sentences as they were)
     // friends; this repeats it for any caller that does not come through the ValidationPipe.
     if (data.shiftsEnabled !== undefined && typeof data.shiftsEnabled !== 'boolean') {
-      throw new BadRequestException('shiftsEnabled must be true or false')
+      throw settingRefusal('SETTING_NOT_BOOLEAN', { setting: 'shiftsEnabled' }, 'shiftsEnabled must be true or false')
     }
     if (data.waitPayEnabled !== undefined && typeof data.waitPayEnabled !== 'boolean') {
-      throw new BadRequestException('waitPayEnabled must be a boolean')
+      throw settingRefusal('SETTING_NOT_BOOLEAN', { setting: 'waitPayEnabled' }, 'waitPayEnabled must be a boolean')
     }
     if (data.offerTimingEnabled !== undefined && typeof data.offerTimingEnabled !== 'boolean') {
-      throw new BadRequestException('offerTimingEnabled must be a boolean')
+      throw settingRefusal('SETTING_NOT_BOOLEAN', { setting: 'offerTimingEnabled' }, 'offerTimingEnabled must be a boolean')
     }
     if (data.offerExpiryEnabled !== undefined && typeof data.offerExpiryEnabled !== 'boolean') {
-      throw new BadRequestException('offerExpiryEnabled must be true or false')
+      throw settingRefusal('SETTING_NOT_BOOLEAN', { setting: 'offerExpiryEnabled' }, 'offerExpiryEnabled must be true or false')
     }
     // Spec 0043: repeats the DTO's @IsEnum for any caller that does not come through the ValidationPipe.
     if (data.boxDefaultSize !== undefined && !Object.values(BoxSize).includes(data.boxDefaultSize)) {
-      throw new BadRequestException('boxDefaultSize must be SMALL, MEDIUM or LARGE')
+      throw settingRefusal('SETTING_NOT_A_CHOICE', { setting: 'boxDefaultSize', choices: 'SMALL, MEDIUM, LARGE' }, 'boxDefaultSize must be SMALL, MEDIUM or LARGE')
     }
     // Spec 0048 (AC-1): the same checks as the DTO's, for any caller that does not come through the ValidationPipe.
     if (data.stackingEnabled !== undefined && typeof data.stackingEnabled !== 'boolean') {
-      throw new BadRequestException('stackingEnabled must be true or false')
+      throw settingRefusal('SETTING_NOT_BOOLEAN', { setting: 'stackingEnabled' }, 'stackingEnabled must be true or false')
     }
     if (data.twoOrderPolicy !== undefined && !Object.values(EnumTwoOrderPolicy).includes(data.twoOrderPolicy)) {
-      throw new BadRequestException('twoOrderPolicy must be SHORTAGE_ONLY or WHENEVER_FITS')
+      throw settingRefusal('SETTING_NOT_A_CHOICE', { setting: 'twoOrderPolicy', choices: 'SHORTAGE_ONLY, WHENEVER_FITS' }, 'twoOrderPolicy must be SHORTAGE_ONLY or WHENEVER_FITS')
     }
     // Row 81: the add on settings, checked the same way.
     if (data.addOnOffersEnabled !== undefined && typeof data.addOnOffersEnabled !== 'boolean') {
-      throw new BadRequestException('addOnOffersEnabled must be true or false')
+      throw settingRefusal('SETTING_NOT_BOOLEAN', { setting: 'addOnOffersEnabled' }, 'addOnOffersEnabled must be true or false')
     }
     if (data.addOnMoment !== undefined && !Object.values(EnumAddOnMoment).includes(data.addOnMoment)) {
-      throw new BadRequestException('addOnMoment must be BEFORE_PICKUP, BEFORE_DROPOFF or SAME_RESTAURANT')
+      throw settingRefusal('SETTING_NOT_A_CHOICE', { setting: 'addOnMoment', choices: 'BEFORE_PICKUP, BEFORE_DROPOFF, SAME_RESTAURANT' }, 'addOnMoment must be BEFORE_PICKUP, BEFORE_DROPOFF or SAME_RESTAURANT')
     }
 
     // The dispatch line (row 72): normalized here so the save below writes what was checked.
@@ -906,7 +931,7 @@ export class InstanceConfigDomainService {
     if (data.chatQuickRepliesDispatch !== undefined) {
       const checked = checkChatQuickReplies('chatQuickRepliesDispatch', data.chatQuickRepliesDispatch)
       if ('refusal' in checked) {
-        throw new BadRequestException(checked.refusal)
+        throw new BadRequestException(refusalBody(HttpStatus.BAD_REQUEST, checked.refusal))
       }
       chatQuickRepliesDispatch = checked.replies
     }
@@ -914,7 +939,7 @@ export class InstanceConfigDomainService {
     if (data.chatQuickRepliesCourier !== undefined) {
       const checked = checkChatQuickReplies('chatQuickRepliesCourier', data.chatQuickRepliesCourier)
       if ('refusal' in checked) {
-        throw new BadRequestException(checked.refusal)
+        throw new BadRequestException(refusalBody(HttpStatus.BAD_REQUEST, checked.refusal))
       }
       chatQuickRepliesCourier = checked.replies
     }
@@ -1203,7 +1228,7 @@ export class InstanceConfigDomainService {
           boxUnitsLarge: data.boxUnitsLarge ?? (before.boxUnitsLarge as number),
         })
         if (refusal) {
-          throw new BadRequestException(refusal)
+          throw new BadRequestException(refusalBody(HttpStatus.BAD_REQUEST, refusal))
         }
       }
       // Spec 0044 (AC-5, cross check 12): at least one of the three core weights must stay above 0, on the
@@ -1217,7 +1242,9 @@ export class InstanceConfigDomainService {
         const earnings = data.fairnessWeightEarnings ?? (before.fairnessWeightEarnings as number)
         const waiting = data.fairnessWeightWaiting ?? (before.fairnessWeightWaiting as number)
         if (roadTime === 0 && earnings === 0 && waiting === 0) {
-          throw new BadRequestException(
+          throw settingRefusal(
+            'SETTING_FAIRNESS_ALL_ZERO',
+            {},
             'fairnessWeightRoadTime, fairnessWeightEarnings and fairnessWeightWaiting cannot all be 0: the fairness matcher would have nothing to weigh'
           )
         }

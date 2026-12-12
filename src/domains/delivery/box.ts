@@ -1,4 +1,5 @@
 import { BoxSize, EnumDeliveryStatus } from '@prisma/types'
+import { CodedSentence } from 'src/localization/coded-sentence'
 
 // Spec 0043 (row 9): the box model. A rider's box is 100 units, always (AGENTS.md locks capacity as
 // boxUnits out of 100, never volume or dimensions). Each delivery takes the units its size maps to.
@@ -22,13 +23,33 @@ export function boxUnitsFor(size: BoxSize, settings: BoxUnitsBySize): number {
 // AC-2: Small may not take more room than Medium, nor Medium more than Large. Returns the sentence
 // a representative reads, or null when the order holds. Checked on the values in effect after a
 // save, so a save that sends only one of them is checked against the two stored ones.
-export function boxUnitsOrderRefusal(settings: BoxUnitsBySize): string | null {
+// Row 252: a coded sentence (SETTING_BOX_ORDER, with the two sizes and their units), so the admin's page
+// says it in the reader's language; `message` is the English sentence it always was.
+export function boxUnitsOrderRefusal(settings: BoxUnitsBySize): CodedSentence | null {
   const { boxUnitsSmall, boxUnitsMedium, boxUnitsLarge } = settings
   if (boxUnitsSmall > boxUnitsMedium) {
-    return `Small (${boxUnitsSmall} units) cannot take more room than Medium (${boxUnitsMedium} units).`
+    return {
+      code: 'SETTING_BOX_ORDER',
+      params: {
+        smaller: BoxSize.SMALL,
+        smallerUnits: boxUnitsSmall,
+        larger: BoxSize.MEDIUM,
+        largerUnits: boxUnitsMedium,
+      },
+      message: `Small (${boxUnitsSmall} units) cannot take more room than Medium (${boxUnitsMedium} units).`,
+    }
   }
   if (boxUnitsMedium > boxUnitsLarge) {
-    return `Medium (${boxUnitsMedium} units) cannot take more room than Large (${boxUnitsLarge} units).`
+    return {
+      code: 'SETTING_BOX_ORDER',
+      params: {
+        smaller: BoxSize.MEDIUM,
+        smallerUnits: boxUnitsMedium,
+        larger: BoxSize.LARGE,
+        largerUnits: boxUnitsLarge,
+      },
+      message: `Medium (${boxUnitsMedium} units) cannot take more room than Large (${boxUnitsLarge} units).`,
+    }
   }
   return null
 }

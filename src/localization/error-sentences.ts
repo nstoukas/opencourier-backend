@@ -29,6 +29,7 @@ import {
   RIDER_OFFLINE_SENTENCE,
 } from 'src/domains/courier/account-upkeep'
 import { EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE } from 'src/domains/courier/emergency-contact-phone'
+import { DISPATCH_PHONE_NUMBER_REFUSAL } from 'src/domains/config/dispatch-phone-number'
 import { OFFLINE_POSITION_REFUSED_MESSAGE } from 'src/domains/courier/courier.domain.service'
 import { QUOTE_NO_COURIER_SENTENCE, QUOTE_OUTSIDE_AREA_SENTENCE } from 'src/domains/delivery-quote/quote-refusals'
 import { ADD_ON_NOT_AUTOMATIC_SENTENCE } from 'src/domains/delivery/add-on'
@@ -132,6 +133,8 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [QUOTE_OUTSIDE_AREA_SENTENCE, 'QUOTE_OUTSIDE_AREA'],
   [QUOTE_NO_COURIER_SENTENCE, 'QUOTE_NO_COURIER'],
   [OFFLINE_POSITION_REFUSED_MESSAGE, 'OFFLINE_POSITION_REFUSED'],
+  // Row 252: the settings save's one fixed refusal.
+  [DISPATCH_PHONE_NUMBER_REFUSAL, 'SETTING_DISPATCH_PHONE'],
   [ADD_ON_NOT_AUTOMATIC_SENTENCE, 'ADD_ON_NOT_AUTOMATIC'],
   [LEG_LABELS_LOCKED_SENTENCE, 'LEG_LABELS_LOCKED'],
   [PARTNER_EDIT_SENTENCES.ended, 'PARTNER_EDIT_ORDER_ENDED'],

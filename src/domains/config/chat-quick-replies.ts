@@ -1,4 +1,5 @@
 import { CHAT_QUICK_REPLIES_MAX_ENTRIES, CHAT_QUICK_REPLY_MAX_LENGTH } from 'src/constants'
+import { CodedSentence } from 'src/localization/coded-sentence'
 import { Language } from 'src/localization/translate'
 import { ChatPreset } from 'src/shared-types/config'
 
@@ -6,27 +7,59 @@ import { ChatPreset } from 'src/shared-types/config'
 // 100 characters after trimming. Since spec 0054 (AC-7) each entry is `{ el, en }`: one of the two may be
 // empty, never both. An entry sent as plain text (an admin page from before spec 0054) is the Greek one,
 // as the stored presets were written in Greek. Returns the trimmed list, or the sentence that refuses it.
+// Row 252: the refusal is a coded sentence (code, values, and the English sentence it always was), so the
+// admin's page says it in the reader's language.
 export function checkChatQuickReplies(
   key: 'chatQuickRepliesDispatch' | 'chatQuickRepliesCourier',
   value: unknown
-): { replies: ChatPreset[] } | { refusal: string } {
+): { replies: ChatPreset[] } | { refusal: CodedSentence } {
   if (!Array.isArray(value)) {
-    return { refusal: `${key} must be a list of presets` }
+    return {
+      refusal: {
+        code: 'SETTING_PRESETS_NOT_LIST',
+        params: { setting: key },
+        message: `${key} must be a list of presets`,
+      },
+    }
   }
   if (value.length > CHAT_QUICK_REPLIES_MAX_ENTRIES) {
-    return { refusal: `${key} can have at most ${CHAT_QUICK_REPLIES_MAX_ENTRIES} presets` }
+    return {
+      refusal: {
+        code: 'SETTING_PRESETS_TOO_MANY',
+        params: { setting: key, max: CHAT_QUICK_REPLIES_MAX_ENTRIES },
+        message: `${key} can have at most ${CHAT_QUICK_REPLIES_MAX_ENTRIES} presets`,
+      },
+    }
   }
   const replies: ChatPreset[] = []
   for (const entry of value) {
     const preset = asPreset(entry)
     if (!preset) {
-      return { refusal: `${key} must be a list of presets, each a text or { el, en }` }
+      return {
+        refusal: {
+          code: 'SETTING_PRESET_SHAPE',
+          params: { setting: key },
+          message: `${key} must be a list of presets, each a text or { el, en }`,
+        },
+      }
     }
     if (preset.el === '' && preset.en === '') {
-      return { refusal: `${key} cannot have an empty preset` }
+      return {
+        refusal: {
+          code: 'SETTING_PRESET_EMPTY',
+          params: { setting: key },
+          message: `${key} cannot have an empty preset`,
+        },
+      }
     }
     if (preset.el.length > CHAT_QUICK_REPLY_MAX_LENGTH || preset.en.length > CHAT_QUICK_REPLY_MAX_LENGTH) {
-      return { refusal: `${key}: each preset can be at most ${CHAT_QUICK_REPLY_MAX_LENGTH} characters` }
+      return {
+        refusal: {
+          code: 'SETTING_PRESET_TOO_LONG',
+          params: { setting: key, max: CHAT_QUICK_REPLY_MAX_LENGTH },
+          message: `${key}: each preset can be at most ${CHAT_QUICK_REPLY_MAX_LENGTH} characters`,
+        },
+      }
     }
     replies.push(preset)
   }

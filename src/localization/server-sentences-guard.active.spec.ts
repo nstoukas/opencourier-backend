@@ -3,6 +3,9 @@
 //   1. Partner quote controller (src/rest-api/delivery-quote/partner/delivery-quote.partner.rest-api.controller.ts)
 //   2. Instance config numeric setting validation (NUMERIC_SETTING_RULES loop in src/domains/config/instance-config.domain.service.ts)
 //   3. Delivery issue report chat line (src/domains/delivery-issue/delivery-issue.domain.service.ts)
+// Row 252 widened it: every throw in the instance config service (the whole settings save, not only the
+// number loop), plain strings hidden behind `??`, `||` or one branch of `? :`, a thrown constant that has no
+// code in error-sentences.ts, and a coded refusal whose code has no words in en.ts and el.ts.
 //
 // Uses the TypeScript AST parser (like event-message-guard.active.spec.ts) so multiline strings,
 // template literals and concatenations are all caught reliably.
@@ -41,11 +44,33 @@ function isPlainStringOrTemplate(node: ts.Expression): boolean {
   if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr) || ts.isTemplateExpression(expr)) {
     return true
   }
-  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+  // Row 252: `a ?? 'plain'` and `a || 'plain'` can still send the plain string, like `+` always does.
+  if (
+    ts.isBinaryExpression(expr) &&
+    (expr.operatorToken.kind === ts.SyntaxKind.PlusToken ||
+      expr.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken ||
+      expr.operatorToken.kind === ts.SyntaxKind.BarBarToken)
+  ) {
     return isPlainStringOrTemplate(expr.left) || isPlainStringOrTemplate(expr.right)
   }
+  // Row 252: one plain branch is enough for a person to read it.
   if (ts.isConditionalExpression(expr)) {
-    return isPlainStringOrTemplate(expr.whenTrue) && isPlainStringOrTemplate(expr.whenFalse)
+    return isPlainStringOrTemplate(expr.whenTrue) || isPlainStringOrTemplate(expr.whenFalse)
+  }
+  return false
+}
+
+// Row 252: the text of error-sentences.ts, where every fixed sentence is imported and mapped to its code.
+const ERROR_SENTENCES_TEXT = fs.readFileSync(path.join(ROOT, 'src', 'localization', 'error-sentences.ts'), 'utf8')
+
+// Row 252: a thrown constant (`X` or `GROUP.key`) is fine only when error-sentences.ts maps it to a code;
+// anything else of that shape (a variable holding an English sentence, `checked.refusal`) is an offence.
+// A call (`refusalBody(...)`) passes: it carries its own code.
+function isUnmappedConstant(node: ts.Expression, mappedText: string): boolean {
+  const expr = unwrapParens(node)
+  if (ts.isIdentifier(expr) || ts.isPropertyAccessExpression(expr)) {
+    const name = expr.getText()
+    return !new RegExp(`\\[${name.replace(/[.$]/g, '\\$&')},`).test(mappedText)
   }
   return false
 }
@@ -63,15 +88,24 @@ function isNestExceptionConstructor(expr: ts.Expression): boolean {
   return false
 }
 
-// Finds `throw new *Exception(<plain string or template literal>)` inside a given AST subtree.
-function plainStringExceptionThrowsInNode(name: string, source: ts.SourceFile, root: ts.Node): string[] {
+// Finds `throw new *Exception(<plain string or template literal>)` inside a given AST subtree. Row 252: with
+// `mappedText` (error-sentences.ts), also a thrown constant that is not mapped to a code there.
+function plainStringExceptionThrowsInNode(
+  name: string,
+  source: ts.SourceFile,
+  root: ts.Node,
+  mappedText?: string
+): string[] {
   const offences: string[] = []
   const visit = (node: ts.Node) => {
     if (ts.isThrowStatement(node) && node.expression) {
       const thrown = unwrapParens(node.expression)
       if (ts.isNewExpression(thrown) && isNestExceptionConstructor(thrown.expression)) {
         const firstArg = thrown.arguments?.[0]
-        if (firstArg && isPlainStringOrTemplate(firstArg)) {
+        if (
+          firstArg &&
+          (isPlainStringOrTemplate(firstArg) || (mappedText !== undefined && isUnmappedConstant(firstArg, mappedText)))
+        ) {
           const { line } = source.getLineAndCharacterOfPosition(node.getStart())
           offences.push(`${name}:${line + 1}`)
         }
@@ -83,7 +117,11 @@ function plainStringExceptionThrowsInNode(name: string, source: ts.SourceFile, r
   return offences
 }
 
-function scanPartnerQuoteController(name: string, text: string): { throwCount: number; offences: string[] } {
+function scanPartnerQuoteController(
+  name: string,
+  text: string,
+  mappedText: string = ERROR_SENTENCES_TEXT
+): { throwCount: number; offences: string[] } {
   const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true)
   let throwCount = 0
   const countThrows = (node: ts.Node) => {
@@ -94,8 +132,46 @@ function scanPartnerQuoteController(name: string, text: string): { throwCount: n
 
   return {
     throwCount,
-    offences: plainStringExceptionThrowsInNode(name, source, source),
+    offences: plainStringExceptionThrowsInNode(name, source, source, mappedText),
   }
+}
+
+// Row 252: the whole settings save. Every `throw new *Exception(...)` in the file must carry a code (a call such
+// as refusalBody, or a mapped constant), and every code a coded refusal names (`settingRefusal('CODE', ...)`, or
+// a `code: 'CODE'` in a returned sentence) must have words in both languages.
+function scanCodedRefusalFile(
+  name: string,
+  text: string,
+  mappedText: string = ERROR_SENTENCES_TEXT
+): { exceptionThrows: number; codes: string[]; offences: string[] } {
+  const source = ts.createSourceFile(name, text, ts.ScriptTarget.Latest, true)
+  let exceptionThrows = 0
+  const codes: string[] = []
+  const visit = (node: ts.Node) => {
+    if (ts.isThrowStatement(node) && node.expression) {
+      const thrown = unwrapParens(node.expression)
+      if (ts.isNewExpression(thrown) && isNestExceptionConstructor(thrown.expression)) exceptionThrows += 1
+    }
+    if (ts.isCallExpression(node) && node.expression.getText() === 'settingRefusal') {
+      const first = node.arguments[0]
+      if (first && ts.isStringLiteral(first)) codes.push(first.text)
+    }
+    if (ts.isPropertyAssignment(node) && node.name.getText() === 'code' && ts.isStringLiteral(node.initializer)) {
+      codes.push(node.initializer.text)
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(source)
+  // The `server.error` texts of one language, read as a plain lookup by code.
+  const hasWords = (errors: Record<string, string>, code: string) =>
+    typeof errors[code] === 'string' && errors[code].trim().length > 0
+  const offences = [
+    ...plainStringExceptionThrowsInNode(name, source, source, mappedText),
+    ...codes
+      .filter((code) => !hasWords(en.server.error, code) || !hasWords(el.server.error, code))
+      .map((code) => `${name}: ${code} has no words`),
+  ]
+  return { exceptionThrows, codes, offences }
 }
 
 function scanNumericSettingValidation(
@@ -228,6 +304,19 @@ describe('Row 251 guard: no plain English refusals or chat lines on these paths'
     expect(result.offences).toEqual([])
   })
 
+  // Row 252: the whole settings save, and the two helpers that build its returned refusals.
+  test.each([
+    [INSTANCE_CONFIG_SERVICE_REL, 4, 25],
+    [path.join('src', 'domains', 'delivery', 'box.ts'), 0, 1],
+    [path.join('src', 'domains', 'config', 'chat-quick-replies.ts'), 0, 5],
+  ])('%s throws no plain or unmapped refusal, and every code it names has words', (rel, minThrows, minCodes) => {
+    const result = scanCodedRefusalFile(rel, fs.readFileSync(path.join(ROOT, rel), 'utf8'))
+    // Floors, so the scan cannot pass on a file it did not read.
+    expect(result.exceptionThrows).toBeGreaterThanOrEqual(minThrows)
+    expect(result.codes.length).toBeGreaterThanOrEqual(minCodes)
+    expect(result.offences).toEqual([])
+  })
+
   test('delivery-issue.domain.service.ts translates the chat line without DELIVERY_ISSUE_REASON_TO_HUMAN or English literals', () => {
     const fullPath = path.join(ROOT, DELIVERY_ISSUE_SERVICE_REL)
     const content = fs.readFileSync(fullPath, 'utf8')
@@ -248,11 +337,47 @@ describe('Row 251 guard: no plain English refusals or chat lines on these paths'
         'throw new ConflictException(sentence ? refusalBody(409, sentence) : fallback)',
       ].join('\n')
 
-      const result = scanPartnerQuoteController('sample-controller.ts', sample)
+      const result = scanPartnerQuoteController('sample-controller.ts', sample, '  [QUOTE_OUTSIDE_AREA_SENTENCE, ')
       expect(result.offences).toEqual([
         'sample-controller.ts:1',
         'sample-controller.ts:2',
         'sample-controller.ts:3',
+      ])
+    })
+
+    test('row 252: catches a plain string behind ?? or ||, in one branch of ? :, and an unmapped constant', () => {
+      const sample = [
+        "throw new ConflictException(sentence ? refusalBody(409, sentence) : message ?? 'Plain English.')",
+        "throw new ConflictException(message || 'Plain English.')",
+        "throw new ConflictException(sentence ? refusalBody(409, sentence) : 'Plain English.')",
+        'throw new BadRequestException(SOME_UNMAPPED_SENTENCE)',
+        'throw new BadRequestException(checked.refusal)',
+        'throw new BadRequestException(MAPPED_SENTENCE)',
+        'throw new BadRequestException(refusalBody(400, checked.refusal))',
+      ].join('\n')
+
+      const result = scanCodedRefusalFile('sample-config.ts', sample, '  [MAPPED_SENTENCE, ')
+      expect(result.offences).toEqual([
+        'sample-config.ts:1',
+        'sample-config.ts:2',
+        'sample-config.ts:3',
+        'sample-config.ts:4',
+        'sample-config.ts:5',
+      ])
+    })
+
+    test('row 252: catches a coded refusal whose code has no words', () => {
+      const sample = [
+        "throw settingRefusal('SETTING_MAX', { setting: 'x', max: 1 }, 'x must be 1 or less')",
+        "throw settingRefusal('SETTING_NO_SUCH_CODE', { setting: 'x' }, 'x is wrong')",
+        "return { code: 'SETTING_ALSO_MISSING', params: {}, message: 'wrong' }",
+      ].join('\n')
+
+      const result = scanCodedRefusalFile('sample-config.ts', sample, '')
+      expect(result.codes).toEqual(['SETTING_MAX', 'SETTING_NO_SUCH_CODE', 'SETTING_ALSO_MISSING'])
+      expect(result.offences).toEqual([
+        'sample-config.ts: SETTING_NO_SUCH_CODE has no words',
+        'sample-config.ts: SETTING_ALSO_MISSING has no words',
       ])
     })
 

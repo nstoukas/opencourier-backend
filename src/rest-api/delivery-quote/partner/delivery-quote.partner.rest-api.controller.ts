@@ -65,17 +65,16 @@ export class DeliveryQuotePartnerRestApiController {
       if (creationResult.failureReason === DeliveryQuoteCreationFailureReason.PARTNER_NOT_ACCEPTING) {
         // Spec 0029: this restaurant's state, not the service being down, so 409 and not 503 (decision 34.8).
         const sentence = creationResult.failureSentence
-        throw new ConflictException(
-          sentence
-            ? refusalBody(HttpStatus.CONFLICT, sentence)
-            : creationResult.failureMessage ?? 'This restaurant cannot place orders right now.'
-        )
+        // Row 252: the service always sets the coded sentence for this reason, so there is no plain English
+        // fallback to show. A result without one is a bug in the service, answered as a server error.
+        if (!sentence) throw new Error('A PARTNER_NOT_ACCEPTING quote refusal came without its sentence')
+        throw new ConflictException(refusalBody(HttpStatus.CONFLICT, sentence))
       }
       if (creationResult.failureReason === DeliveryQuoteCreationFailureReason.DISPATCH_STOPPED) {
         const sentence = creationResult.failureSentence
-        throw new ServiceUnavailableException(
-          sentence ? refusalBody(HttpStatus.SERVICE_UNAVAILABLE, sentence) : creationResult.failureMessage ?? 'Delivery is stopped.'
-        )
+        // Row 252: as above, the service always sets it.
+        if (!sentence) throw new Error('A DISPATCH_STOPPED quote refusal came without its sentence')
+        throw new ServiceUnavailableException(refusalBody(HttpStatus.SERVICE_UNAVAILABLE, sentence))
       }
       if (creationResult.failureReason === DeliveryQuoteCreationFailureReason.OUTSIDE_SERVICE_AREA) {
         // Row 251: a fixed sentence, so the answer carries its code (QUOTE_OUTSIDE_AREA).

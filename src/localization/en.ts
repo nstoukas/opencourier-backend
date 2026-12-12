@@ -258,6 +258,28 @@ export const en = {
       SETTING_MIN: '{{setting}} must be {{min}} or more',
       SETTING_MIN_OR_OFF: '{{setting}} must be {{min}} or more, or 0 to switch it off',
       SETTING_MAX: '{{setting}} must be {{max}} or less',
+      // Row 252: the settings save's other refusals, coded like the number ones above.
+      SETTING_NOT_BOOLEAN: '{{setting}} must be true or false',
+      SETTING_NOT_A_CHOICE: '{{setting}} must be one of: {{choices}}',
+      SETTING_FEE_ABOVE_CEILING:
+        "{{setting}} can be at most {{ceiling}}, the co-op's fee ceiling. Raise the ceiling first if the co-op decided a higher fee.",
+      SETTING_CEILING_BELOW_FEE:
+        '{{setting}} cannot be below the fee % in effect ({{fee}}). Lower the fee first, or in the same save.',
+      SETTING_BOX_ORDER:
+        '$t(server.enum.boxSize.{{smaller}}) ({{smallerUnits}} units) cannot take more room than $t(server.enum.boxSize.{{larger}}) ({{largerUnits}} units).',
+      SETTING_FAIRNESS_ALL_ZERO:
+        'The three core fairness weights (road time, earnings, waiting) cannot all be 0: the fairness matcher would have nothing to weigh.',
+      SETTING_POLICY_VALUES: '{{setting}}: each payout policy must be a number from 0 to 100',
+      SETTING_POLICY_NOT_IN_MENU: "{{setting}} '{{policy}}' is not in the payout policy menu. Allowed: {{allowed}}",
+      SETTING_MENU_DROPS_POLICY:
+        "The new payout policy menu leaves out '{{policy}}', the {{setting}} in force. Allowed: {{allowed}}. Send {{setting}} in the same save.",
+      SETTING_PRESETS_NOT_LIST: '{{setting}} must be a list of presets',
+      SETTING_PRESETS_TOO_MANY: '{{setting}} can have at most {{max}} presets',
+      SETTING_PRESET_SHAPE: '{{setting}} must be a list of presets, each a text or { el, en }',
+      SETTING_PRESET_EMPTY: '{{setting}} cannot have an empty preset',
+      SETTING_PRESET_TOO_LONG: '{{setting}}: each preset can be at most {{max}} characters',
+      SETTING_DISPATCH_PHONE:
+        'dispatchPhoneNumber must be a phone number: digits, optionally starting with +, for example +30 24210 12345',
       OFFLINE_POSITION_REFUSED: 'You are Offline, so no position is stored',
       ADD_ON_NOT_AUTOMATIC: 'One more order on the way is never accepted automatically. Open it and choose.',
       LEG_LABELS_LOCKED: 'This delivery is one leg of an order: its order reference and leg numbers cannot change.',
