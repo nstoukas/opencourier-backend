@@ -71,7 +71,7 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
 
       expect(mockPrisma.savedCustomer.findMany).toHaveBeenCalledWith({
         where: { partnerId },
-        orderBy: [{ lastUsedAt: 'desc' }, { id: 'desc' }],
+        orderBy: [{ lastUsedAt: { sort: 'desc', nulls: 'first' } }, { createdAt: 'desc' }, { id: 'desc' }],
         skip: 10,
         take: 10,
       })
@@ -173,9 +173,9 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
     it('creates customer record with partnerId in data', async () => {
       mockPrisma.savedCustomer.create.mockResolvedValue({ id: customerId, partnerId, ...sampleFields })
 
-      const result = await repository.create(partnerId, sampleFields)
+      const result = await repository.create(partnerId, sampleFields, false)
       expect(mockPrisma.savedCustomer.create).toHaveBeenCalledWith({
-        data: { ...sampleFields, partnerId },
+        data: { ...sampleFields, partnerId, lastUsedAt: null },
       })
       expect(result.id).toBe(customerId)
     })
@@ -190,7 +190,7 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
 
       expect(mockPrisma.savedCustomer.upsert).toHaveBeenCalledWith({
         where: { partnerId_phone: { partnerId, phone: sampleFields.phone } },
-        create: { ...sampleFields, partnerId },
+        create: { ...sampleFields, partnerId, lastUsedAt: null },
         update: sampleFields,
       })
       expect(mockPrisma.$executeRaw).not.toHaveBeenCalled()
@@ -220,7 +220,7 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
       const result = await repository.upsertByPhone(partnerId, sampleFields, true)
 
       expect(mockPrisma.savedCustomer.upsert).toHaveBeenCalled()
-      // Does not call markUsedInTransaction ($executeRaw) because lastUsedAt starts at now
+      // Does not call markUsedInTransaction ($executeRaw): the insert already set lastUsedAt
       expect(mockPrisma.$executeRaw).not.toHaveBeenCalled()
       expect(result.created).toBe(true)
       expect(result.customer.id).toBe(customerId)
@@ -364,7 +364,7 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
       const rawStrings = mockPrisma.$executeRaw.mock.calls[0][0]
       const sqlText = Array.isArray(rawStrings) ? rawStrings.join('?') : String(rawStrings)
       expect(sqlText).toContain('DELETE FROM "SavedCustomer"')
-      expect(sqlText).toContain('WHERE "lastUsedAt" < (now() AT TIME ZONE \'UTC\') - make_interval(months =>')
+      expect(sqlText).toContain('WHERE COALESCE("lastUsedAt", "createdAt") < (now() AT TIME ZONE \'UTC\') - make_interval(months =>')
       expect(count).toBe(5)
     })
   })

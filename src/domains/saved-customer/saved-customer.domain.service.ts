@@ -62,9 +62,9 @@ export class SavedCustomerDomainService {
       return this.savedCustomerRepository.upsertByPhone(partnerId, fields, markUsed)
     }
 
-    // A new row's lastUsedAt starts at now, so `markUsed` needs nothing more here.
+    // Row 245: a new customer is "used" only when an order made it.
     const customer = await this.writeOrClash(partnerId, fields.phone, () =>
-      this.savedCustomerRepository.create(partnerId, fields)
+      this.savedCustomerRepository.create(partnerId, fields, markUsed)
     )
     return { customer, created: true }
   }

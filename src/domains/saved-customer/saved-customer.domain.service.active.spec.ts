@@ -115,7 +115,7 @@ describe('SavedCustomerDomainService (AC-4, AC-5, AC-6, AC-7, AC-9, AC-10)', () 
         latitude: 39.362,
         longitude: 22.945,
         formattedAddress: 'Iasonos 10, Volos',
-      })
+      }, false)
       expect(result).toEqual({ customer: existingCustomerRecord, created: true })
     })
 
@@ -134,7 +134,8 @@ describe('SavedCustomerDomainService (AC-4, AC-5, AC-6, AC-7, AC-9, AC-10)', () 
         expect.objectContaining({
           floor: '3rd floor',
           doorbell: 'Papadopoulou',
-        })
+        }),
+        false
       )
 
       // 2. Whitespace-only floor and empty doorbell stored as null
@@ -149,7 +150,8 @@ describe('SavedCustomerDomainService (AC-4, AC-5, AC-6, AC-7, AC-9, AC-10)', () 
         expect.objectContaining({
           floor: null,
           doorbell: null,
-        })
+        }),
+        false
       )
     })
 

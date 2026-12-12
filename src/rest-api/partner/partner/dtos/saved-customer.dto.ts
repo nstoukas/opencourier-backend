@@ -18,7 +18,8 @@ export class SavedCustomerDto {
   @ApiProperty() latitude: number
   @ApiProperty() longitude: number
   @ApiProperty({ type: String, nullable: true }) formattedAddress: string | null
-  @ApiProperty() lastUsedAt: Date
+  // Row 245: null until an order uses the customer ("never used").
+  @ApiProperty({ type: Date, nullable: true }) lastUsedAt: Date | null
   // Row 99: when a rider last moved this customer's pin, or null.
   @ApiProperty({ type: Date, nullable: true }) pinMovedByRiderAt: Date | null
   @ApiProperty() createdAt: Date

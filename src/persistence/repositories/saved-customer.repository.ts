@@ -29,7 +29,8 @@ export class SavedCustomerRepository extends EntityRepository {
     super(prisma)
   }
 
-  // A page of the restaurant's customers, most recently used first. `search` matches the name
+  // A page of the restaurant's customers: those never used first (newest first), then the rest most
+  // recently used first. `search` matches the name
   // anywhere (case insensitive), or, when it holds 2 or more digits, the phone's digits.
   async list(
     partnerId: string,
@@ -55,8 +56,10 @@ export class SavedCustomerRepository extends EntityRepository {
     const [items, total] = await this.prisma.$transaction([
       this.prisma.savedCustomer.findMany({
         where,
-        // `id` breaks ties, so paging never shows a customer twice or skips one.
-        orderBy: [{ lastUsedAt: 'desc' }, { id: 'desc' }],
+        // Row 245: lastUsedAt is null until an order uses the customer. `nulls: 'first'` keeps a
+        // customer just added by hand at the top, where it was when its last used time was its
+        // creation time. `id` breaks ties, so paging never shows a customer twice or skips one.
+        orderBy: [{ lastUsedAt: { sort: 'desc', nulls: 'first' } }, { createdAt: 'desc' }, { id: 'desc' }],
         skip: (page - 1) * perPage,
         take: perPage,
       }),
@@ -100,8 +103,9 @@ export class SavedCustomerRepository extends EntityRepository {
   }
 
   // A new customer. Throws Prisma's unique error (P2002) when the restaurant already has this phone.
-  async create(partnerId: string, fields: SavedCustomerFields): Promise<SavedCustomer> {
-    return this.prisma.savedCustomer.create({ data: { ...fields, partnerId } })
+  // Row 245: it counts as used only when an order made it (`markUsed`); one added by hand is never used.
+  async create(partnerId: string, fields: SavedCustomerFields, markUsed: boolean): Promise<SavedCustomer> {
+    return this.prisma.savedCustomer.create({ data: { ...fields, partnerId, lastUsedAt: firstUse(markUsed) } })
   }
 
   // Saves a customer from an order: a new one, or the one with this phone updated (AC-1, AC-4).
@@ -124,10 +128,10 @@ export class SavedCustomerRepository extends EntityRepository {
       // hold the point from before the rider's move, so only a deliberate edit (`update`) clears it.
       const saved = await tx.savedCustomer.upsert({
         where: { partnerId_phone: { partnerId, phone: fields.phone } },
-        create: { ...fields, partnerId },
+        create: { ...fields, partnerId, lastUsedAt: firstUse(markUsed) },
         update: fields,
       })
-      // A customer created just now already has lastUsedAt = now, so only an existing one is touched.
+      // A customer created just now got its last used time in the insert, so only an existing one is touched.
       const customer = markUsed && existing !== null ? await markUsedInTransaction(tx, partnerId, saved.id) : saved
       return { customer: customer ?? saved, created: existing === null }
     })
@@ -187,14 +191,17 @@ export class SavedCustomerRepository extends EntityRepository {
 
   // The retention rule (AC-7): deletes every customer nobody has ordered for in `months` months, in
   // one statement, so a customer used while it runs is judged on its new date and survives.
+  // Row 245: a customer never used (lastUsedAt null) is judged on the day it was added, so it is kept
+  // exactly as long as one used on that day. COALESCE takes the first value that is not null.
   async deleteUnusedForMonths(months: number): Promise<number> {
     return this.prisma.$executeRaw`
       DELETE FROM "SavedCustomer"
-      WHERE "lastUsedAt" < (now() AT TIME ZONE 'UTC') - make_interval(months => ${months}::int)`
+      WHERE COALESCE("lastUsedAt", "createdAt") < (now() AT TIME ZONE 'UTC') - make_interval(months => ${months}::int)`
   }
 }
 
-// `lastUsedAt` only ever moves forward (GREATEST), even if two writes land out of order.
+// `lastUsedAt` only ever moves forward (GREATEST), even if two writes land out of order. PostgreSQL's
+// GREATEST skips nulls, so a customer never used before gets now.
 // The column is a timestamp without time zone holding UTC, as Prisma writes it, hence AT TIME ZONE.
 // Returns the row as it now is, or null if it is not this restaurant's.
 async function markUsedInTransaction(
@@ -207,6 +214,12 @@ async function markUsedInTransaction(
     SET "lastUsedAt" = GREATEST("lastUsedAt", now() AT TIME ZONE 'UTC')
     WHERE "id" = ${id} AND "partnerId" = ${partnerId}`
   return tx.savedCustomer.findFirst({ where: { id, partnerId } })
+}
+
+// Row 245: the last used time a new customer starts with: now when an order made it, else null
+// (never used).
+function firstUse(markUsed: boolean): Date | null {
+  return markUsed ? new Date() : null
 }
 
 // Makes `%`, `_` and `\` match themselves in a LIKE pattern (backslash is PostgreSQL's default

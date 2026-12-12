@@ -322,8 +322,10 @@ model SavedCustomer {
   // request-web; the migration moved its values into doorbell.
   floor            String?  @postgres.VarChar(20)
   doorbell         String?  @postgres.VarChar(60)
-  // Moved only by an order using this customer, and never backwards. The retention job reads it.
-  lastUsedAt       DateTime @default(now())
+  // Moved only by an order using this customer, and never backwards. Null until an order first uses
+  // it (row 245: a customer added by hand is "never used"). The retention job reads it, falling back
+  // to createdAt while it is null.
+  lastUsedAt       DateTime?
   // Row 99: when a rider last moved this customer's pin (spec 0016), shown to the restaurant; cleared
   // when the restaurant itself sets a different point.
   pinMovedByRiderAt DateTime? @postgres.Timestamptz(6)
