@@ -610,6 +610,14 @@ export class DeliveryPartnerRestApiService {
     return this.productReportDomainService.report(delivery, EnumProductReportSource.PARTNER, partner.userId, input)
   }
 
+  // Row 247: the restaurant's own product reports on its order, behind the same checks as reading the order
+  // (404 for another restaurant's delivery and for one past the history period).
+  async listProductReports(deliveryId: string, partnerId: string) {
+    const delivery = await this.deliveryDomainService.getById(deliveryId)
+    await this.assertVisibleToPartner(delivery, partnerId)
+    return this.productReportDomainService.listForDeliveryFromPartner(deliveryId)
+  }
+
   // `?? RESTAURANT`, not a default parameter: a default applies to undefined only, never to null.
   async cancel(deliveryId: string, partnerId: string, cancelledBy?: EnumCancelledBy | null) {
     const delivery = await this.deliveryDomainService.getByIdOrThrow(deliveryId)

@@ -8,6 +8,7 @@ import { EnumUserRole } from '@prisma/types'
 import { Roles } from 'src/decorators/roles.decorator'
 import { PARTNER_API_V1_PREFIX } from 'src/constants'
 import { ProductReportCreatePartnerInput } from './queries/product-report-create.partner.input'
+import { ProductReportPartnerDto } from './dtos/product-report.partner.dto'
 import { DeliveryCreatePartnerInput } from './queries/delivery-create.partner.input'
 import { DeliveryPartnerRestApiService } from './delivery.partner.rest-api.service'
 import { CurrentUserPartner } from 'src/decorators/currentUserPartner.decorator'
@@ -273,6 +274,23 @@ export class DeliveryPartnerRestApiController {
   ): Promise<{ id: string }> {
     const report = await this.deliveryPartnerRestApiService.reportProduct(deliveryId, partner, input)
     return { id: report.id }
+  }
+
+  // Row 247 (decision run8.29): the restaurant's own reports on this order, newest first, so its page still
+  // shows a report was sent after a reload. Same checks as reading the order: 404 for another restaurant's
+  // delivery and for an own ended one past the history period.
+  @common.Get(':deliveryId/product-reports')
+  @swagger.ApiOkResponse({ type: ProductReportPartnerDto, isArray: true })
+  @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiOperation({ summary: "List this restaurant's product reports on a delivery" })
+  @ApiKeyAuth()
+  @Roles(EnumUserRole.PARTNER)
+  async listProductReports(
+    @common.Param('deliveryId') deliveryId: string,
+    @CurrentUserPartner() partner: PartnerEntity
+  ): Promise<ProductReportPartnerDto[]> {
+    const reports = await this.deliveryPartnerRestApiService.listProductReports(deliveryId, partner.id)
+    return reports.map((report) => new ProductReportPartnerDto(report))
   }
 
   @common.Post('test/:deliveryId/assign-courier')

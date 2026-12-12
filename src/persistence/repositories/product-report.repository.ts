@@ -34,6 +34,12 @@ export class ProductReportRepository extends EntityRepository {
     return this.withReporters(rows)
   }
 
+  // Row 247: the reports one source made on a delivery, newest first, without anyone's email (the
+  // restaurant's own list reads only its PARTNER reports).
+  async findForDeliveryFromSource(deliveryId: string, source: EnumProductReportSource): Promise<ProductReport[]> {
+    return this.prisma.productReport.findMany({ where: { deliveryId, source }, orderBy: { createdAt: 'desc' } })
+  }
+
   async findPage(state: ProductReportState, page?: number, perPage?: number) {
     const where: Prisma.ProductReportWhereInput =
       state === 'all' ? {} : { resolvedAt: state === 'open' ? null : { not: null } }
