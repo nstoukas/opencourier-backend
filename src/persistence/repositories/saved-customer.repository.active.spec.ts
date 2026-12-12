@@ -633,7 +633,8 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
         const result = await repository.upsertByPhone(partnerId, sampleFields, true)
 
         const args = upsertArgs()
-        expect(args.create).toEqual({ ...sampleFields, partnerId })
+        // Row 245: an order made this customer, so it starts used (a time, not null).
+        expect(args.create).toEqual({ ...sampleFields, partnerId, lastUsedAt: expect.any(Date) })
         expect(args.create).not.toHaveProperty('pinMovedByRiderAt')
         expect(args.update).not.toHaveProperty('pinMovedByRiderAt')
         expect(result.created).toBe(true)
