@@ -116,6 +116,7 @@ import { IDeliveryUpdate } from 'src/domains/delivery/interfaces/IDeliveryUpdate
 // `cuid` 3 (already a dependency): the id format Prisma makes for DeliveryEvent rows. Deprecated on npm for cuid2, kept
 // because it is the format this column holds.
 import cuid from 'cuid'
+import { isUniqueConstraintError } from 'src/prisma.util'
 import { resolveReassignmentPayout } from 'src/domains/delivery/utils/reassignment-payout.util'
 import { COMMIT_LOOKUP_GAP_MS, COMMIT_LOOKUP_TRIES, COMMIT_LOOKUP_WAIT_MS } from 'src/constants'
 import { IDeliveryEventCreateInput } from 'src/domains/delivery-event/interfaces/IDeliveryEventCreateInput'
@@ -2370,24 +2371,36 @@ export class DeliveryEventService {
       const events = await this.deliveryEventRepository.findWaitEvents(deliveryId)
       const newest = latestCompletedWait(events, delivery.promisedReadyAt, delivery.foodReadyAt, freeMinutes)
 
-      const awards = await this.courierCompensationRepository.findWaitAwards(deliveryId)
+      let awards = await this.courierCompensationRepository.findWaitAwards(deliveryId)
       // A rate set to 0 since the wait ended writes nothing (decision 23.10).
       if (newest && centsPerMinute > 0 && !awards.some((award) => award.waitOf === waitOfKey(deliveryId, newest.endEventId))) {
         if (newest.courierId) {
-          awards.push(
-            await this.courierCompensationRepository.createWaitPayOnce({
-              amount: newest.minutes * centsPerMinute,
-              currencyCode: delivery.currencyCode,
-              reason: EnumCourierCompensationReason.WAITING,
-              policy: 'WAIT_PAY',
-              message: `Waited ${newest.minutes} min at ${centsPerMinute} cents a minute`,
-              // Spec 0036: the same minutes as a number, so a restaurant's charge can say them.
-              waitMinutes: newest.minutes,
-              courierId: newest.courierId,
-              deliveryId,
-              waitOf: waitOfKey(deliveryId, newest.endEventId),
-            })
+          const courierId = newest.courierId
+          const waitOf = waitOfKey(deliveryId, newest.endEventId)
+          // Row 265: the rider's row and its COURIER_PAID_FOR_WAIT event in one transaction.
+          const written = await this.savePayoutWithRecord(
+            delivery.status,
+            (tx) =>
+              this.courierCompensationRepository.create(
+                {
+                  amount: newest.minutes * centsPerMinute,
+                  currencyCode: delivery.currencyCode,
+                  reason: EnumCourierCompensationReason.WAITING,
+                  policy: 'WAIT_PAY',
+                  message: `Waited ${newest.minutes} min at ${centsPerMinute} cents a minute`,
+                  // Spec 0036: the same minutes as a number, so a restaurant's charge can say them.
+                  waitMinutes: newest.minutes,
+                  courierId,
+                  deliveryId,
+                  waitOf,
+                },
+                tx
+              ),
+            (row) => waitPaidEvent(deliveryId, row, waitOf)
           )
+          // Saved: add it. Refused as a duplicate (another writer got there first): read every award again.
+          if (written) awards.push(written)
+          else awards = await this.courierCompensationRepository.findWaitAwards(deliveryId)
         } else {
           // Only a PICKED_UP saved before spec 0033 can have no rider.
           this.logger.warn(`Delivery ${deliveryId}: a wait ended with no rider on record, so it was not paid`)
@@ -2419,7 +2432,8 @@ export class DeliveryEventService {
   }
 
   // The event and the restaurant's charge of one paid wait, each read from what the rider was paid, so
-  // the three always agree. Check, then write, as the cancellation award does (single worker).
+  // the three always agree. Check, then write, as the cancellation award does (single worker). Row 265: a
+  // new award already has its event (saved with it); the check still completes one saved before row 265.
   private async finishWaitPayment(delivery: DeliveryEntity, award: CourierCompensation): Promise<void> {
     const waitOf = award.waitOf
     if (!waitOf) return
@@ -2427,15 +2441,7 @@ export class DeliveryEventService {
     // The event's message carries `wait <waitOf>` below and this check reads it: keep that part as is.
     const paidMessages = await this.deliveryEventRepository.findWaitPaidMessages(delivery.id)
     if (!paidMessages.some((message) => message.includes(waitOf))) {
-      const event: DeliveryCourierPaidForWaitEvent = {
-        deliveryId: delivery.id,
-        type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT,
-        actor: EnumEventActor.SYSTEM,
-        source: EnumDeliveryEventSource.OPENCOURIER,
-        courierId: award.courierId,
-        ...waitPaidText(award, waitOf),
-      }
-      await this.saveDeliveryEvent(event, {
+      await this.saveDeliveryEvent(waitPaidEvent(delivery.id, award, waitOf), {
         transitionSuccessful: true,
         oldStatus: delivery.status,
         newStatus: delivery.status,
@@ -3389,9 +3395,10 @@ export class DeliveryEventService {
     }
   }
 
-  // Two halves, each written only if missing: the CourierCompensation row (unique by delivery), then
-  // its COURIER_PAID_FOR_CANCELLATION event, which reads what the row paid (AC-1, AC-2). Never throws:
-  // a failure is logged with ids and amount only, and the sweep completes the missing half (AC-10).
+  // The CourierCompensation row (unique by delivery) and its COURIER_PAID_FOR_CANCELLATION event, which reads what
+  // the row paid (AC-1, AC-2). Row 265: a new row is saved with its event in one transaction (savePayoutWithRecord).
+  // A row already there (an earlier call, the sweep, or a row saved before row 265 in two steps) gets its event only
+  // if it has none. Never throws: a failure is logged with ids and amount only, and the sweep tries again (AC-10).
   // `approved`, when set (spec 0035), is the removal approval whose fixed amount pays this cancellation.
   // Returns whether the row and its event are both written.
   private async awardCancellationPay(
@@ -3415,44 +3422,43 @@ export class DeliveryEventService {
             : await this.cancellationPayoutNow(delivery)
         logContext.amount = amount
         logContext.policy = policy
-        award = await this.courierCompensationRepository.createCancellationAwardOnce({
-          amount,
-          currencyCode: delivery.currencyCode,
-          reason: EnumCourierCompensationReason.CANCELLATION,
-          policy,
-          message: approved
-            ? `Paid for a job cancelled after a removal was approved (${approved.label})`
-            : `Paid for a job cancelled by ${delivery.cancelledBy ?? EnumCancelledBy.COOP}`,
-          courierId,
-          deliveryId: delivery.id,
-          cancellationOf: delivery.id,
-        })
+        const written = await this.savePayoutWithRecord(
+          delivery.status,
+          (tx) =>
+            this.courierCompensationRepository.create(
+              {
+                amount,
+                currencyCode: delivery.currencyCode,
+                reason: EnumCourierCompensationReason.CANCELLATION,
+                policy,
+                message: approved
+                  ? `Paid for a job cancelled after a removal was approved (${approved.label})`
+                  : `Paid for a job cancelled by ${delivery.cancelledBy ?? EnumCancelledBy.COOP}`,
+                courierId,
+                deliveryId: delivery.id,
+                cancellationOf: delivery.id,
+              },
+              tx
+            ),
+          (row) => cancellationPaidEvent(delivery, row)
+        )
+        // Saved with its event: nothing is missing.
+        if (written) return true
+        // Another writer saved it first: read that row, and give it its event below if it has none.
+        award = await this.courierCompensationRepository.findCancellationAward(delivery.id)
+        if (!award) throw new Error(`The cancellation award of delivery ${delivery.id} was refused as a duplicate but is not there`)
       }
       logContext.amount = award.amount
       logContext.policy = award.policy
 
-      // Check, then write: safe with one worker (BullMQ runs the sweep one job at a time, and the
-      // sweep leaves the newest minute to this inline call). A second backend instance would want a
-      // unique key on the event, due with the payments rows (row 32 review).
+      // A row already there: its event, if missing. Check, then write: safe with one worker (BullMQ runs the sweep
+      // one job at a time, and the sweep leaves the newest minute to this inline call). A second backend instance
+      // would want a unique key on the event, due with the payments rows (row 32 review).
       const paidEvent = await this.deliveryEventRepository.findLatestOfTypes(delivery.id, [
         EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
       ])
       if (!paidEvent) {
-        const event: DeliveryCourierPaidForCancellationEvent = {
-          deliveryId: delivery.id,
-          type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
-          actor: EnumEventActor.SYSTEM,
-          source: EnumDeliveryEventSource.OPENCOURIER,
-          courierId: award.courierId,
-          ...eventText('CANCELLATION_PAY', {
-            courierId: award.courierId,
-            amount: award.amount,
-            currency: award.currencyCode,
-            policy: award.policy,
-            cancelledBy: delivery.cancelledBy ?? EnumCancelledBy.COOP,
-          }),
-        }
-        await this.recordCancellationEvent(event, delivery.status)
+        await this.recordCancellationEvent(cancellationPaidEvent(delivery, award), delivery.status)
       }
       return true
     } catch (error) {
@@ -3590,40 +3596,41 @@ export class DeliveryEventService {
       const minutes = splitWaitMinutes(request.createdAt, endedAt)
       if (centsPerMinute > 0 && minutes > 0) {
         const delivery = await this.deliveryRepository.findByIdOrThrow(request.deliveryId)
-        const award = await this.courierCompensationRepository.createSplitWaitPayOnce({
-          amount: minutes * centsPerMinute,
-          currencyCode: delivery.currencyCode,
-          reason: EnumCourierCompensationReason.WAITING,
-          policy: 'SPLIT_WAIT',
-          message: `Waited ${minutes} min while dispatch split the order, at ${centsPerMinute} cents a minute`,
-          waitMinutes: minutes,
-          courierId: request.courierId,
-          deliveryId: delivery.id,
-          splitWaitOf: request.id,
-        })
-        // Found by the split request's id alone, so rewording the English template (en.ts) cannot hide the
-        // first event and write a second (review of 2026-11-22). The id is a cuid: no other line carries it.
-        const paidMessages = await this.deliveryEventRepository.findWaitPaidMessages(delivery.id)
-        if (!paidMessages.some((message) => message.includes(request.id))) {
-          const event: DeliveryCourierPaidForWaitEvent = {
-            deliveryId: delivery.id,
-            type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT,
-            actor: EnumEventActor.SYSTEM,
-            source: EnumDeliveryEventSource.OPENCOURIER,
-            courierId: award.courierId,
-            // The figures as the award stores them (review of 2026-11-22): on a retry createSplitWaitPayOnce
-            // returns the first attempt's award, and the rate may have changed since, so the local values
-            // could state a rate the rider was not paid at. The award's own minutes are the source.
-            ...eventText('COURIER_PAID_FOR_SPLIT_WAIT', {
-              courierId: award.courierId,
-              amount: award.amount,
-              currency: award.currencyCode,
-              minutes: award.waitMinutes || minutes,
-              centsPerMinute: award.waitMinutes ? Math.round(award.amount / award.waitMinutes) : centsPerMinute,
-              splitId: request.id,
-            }),
+        // Row 265: the rider's row and its COURIER_PAID_FOR_WAIT event in one transaction.
+        const written = await this.savePayoutWithRecord(
+          delivery.status,
+          (tx) =>
+            this.courierCompensationRepository.create(
+              {
+                amount: minutes * centsPerMinute,
+                currencyCode: delivery.currencyCode,
+                reason: EnumCourierCompensationReason.WAITING,
+                policy: 'SPLIT_WAIT',
+                message: `Waited ${minutes} min while dispatch split the order, at ${centsPerMinute} cents a minute`,
+                waitMinutes: minutes,
+                courierId: request.courierId,
+                deliveryId: delivery.id,
+                splitWaitOf: request.id,
+              },
+              tx
+            ),
+          (row) => splitWaitPaidEvent(delivery.id, row, request.id, minutes, centsPerMinute)
+        )
+        // Refused as a duplicate: an earlier try saved it. Read that award, the source of the charge below.
+        const award = written ?? (await this.courierCompensationRepository.findSplitWaitPay(request.id))
+        if (!award) throw new Error(`The split wait pay of request ${request.id} was refused as a duplicate but is not there`)
+        if (!written) {
+          // An award saved before row 265, in two steps, may lack its event. Found by the split request's id alone,
+          // so rewording the English template (en.ts) cannot hide the first event and write a second (review of
+          // 2026-11-22). The id is a cuid: no other line carries it.
+          const paidMessages = await this.deliveryEventRepository.findWaitPaidMessages(delivery.id)
+          if (!paidMessages.some((message) => message.includes(request.id))) {
+            await this.saveDeliveryEvent(splitWaitPaidEvent(delivery.id, award, request.id, minutes, centsPerMinute), {
+              transitionSuccessful: true,
+              oldStatus: delivery.status,
+              newStatus: delivery.status,
+            })
           }
-          await this.saveDeliveryEvent(event, { transitionSuccessful: true, oldStatus: delivery.status, newStatus: delivery.status })
         }
         if (chargeRestaurant && delivery.partnerId) {
           await this.partnerChargeRepository.createSplitWaitChargeOnce({
@@ -3846,18 +3853,29 @@ export class DeliveryEventService {
   }
 
   // AC-14, before pickup: one CourierCompensation (unique removalOf) and its event, for the amount
-  // fixed at the approve. Check, then write, as the cancellation award does (single worker).
+  // fixed at the approve. Row 265: saved together in one transaction. A row already there (refused as a
+  // duplicate) gets its event only if it has none: check, then write, as the cancellation award does (single
+  // worker), which completes a row saved before row 265 in two steps.
   private async payRiderForRemoval(delivery: DeliveryEntity, request: DeliveryRemovalRequest): Promise<void> {
-    await this.courierCompensationRepository.createRemovalPayOnce({
-      amount: request.payAmount ?? 0,
-      currencyCode: delivery.currencyCode,
-      reason: EnumCourierCompensationReason.REMOVAL,
-      policy: request.payPolicy ?? 'REMOVAL',
-      message: `Paid for coming off a delivery: ${request.label}`,
-      courierId: request.courierId,
-      deliveryId: delivery.id,
-      removalOf: request.id,
-    })
+    const written = await this.savePayoutWithRecord(
+      delivery.status,
+      (tx) =>
+        this.courierCompensationRepository.create(
+          {
+            amount: request.payAmount ?? 0,
+            currencyCode: delivery.currencyCode,
+            reason: EnumCourierCompensationReason.REMOVAL,
+            policy: request.payPolicy ?? 'REMOVAL',
+            message: `Paid for coming off a delivery: ${request.label}`,
+            courierId: request.courierId,
+            deliveryId: delivery.id,
+            removalOf: request.id,
+          },
+          tx
+        ),
+      () => removalPaidEvent(delivery, request)
+    )
+    if (written) return
 
     // The event's message carries the request's id (`removal <request id>`) and this check reads it: keep the
     // id in the template. Found by the id alone, so rewording the rest cannot write a second event.
@@ -3866,22 +3884,7 @@ export class DeliveryEventService {
       EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL
     )
     if (!paid.some((message) => message.includes(request.id))) {
-      const event: DeliveryCourierPaidForRemovalEvent = {
-        deliveryId: delivery.id,
-        type: EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL,
-        actor: EnumEventActor.SYSTEM,
-        source: EnumDeliveryEventSource.OPENCOURIER,
-        courierId: request.courierId,
-        ...eventText('COURIER_PAID_FOR_REMOVAL', {
-          courierId: request.courierId,
-          amount: request.payAmount ?? 0,
-          currency: delivery.currencyCode,
-          policy: request.payPolicy,
-          ...removalLabels(request),
-          requestId: request.id,
-        }),
-      }
-      await this.recordRemovalEvent(event, delivery.status)
+      await this.recordRemovalEvent(removalPaidEvent(delivery, request), delivery.status)
     }
   }
 
@@ -3936,35 +3939,38 @@ export class DeliveryEventService {
         const percent = await this.configDomainService.instanceConfig.getReturnTripPayPercent()
         const amount = roundMoney((quote.distanceFee * percent) / 100)
         if (amount <= 0) return
-        award = await this.courierCompensationRepository.createReturnTripPayOnce({
-          amount,
-          currencyCode: delivery.currencyCode,
-          reason: EnumCourierCompensationReason.RETURN_TRIP,
-          policy: 'RETURN_TRIP',
-          message: `The trip back to the restaurant, at ${percent}% of the distance fee`,
-          courierId: delivery.courierId,
-          deliveryId,
-          returnOf: deliveryId,
-        })
+        const courierId = delivery.courierId
+        // Row 265: the row and its COURIER_PAID_FOR_RETURN_TRIP event in one transaction.
+        const written = await this.savePayoutWithRecord(
+          delivery.status,
+          (tx) =>
+            this.courierCompensationRepository.create(
+              {
+                amount,
+                currencyCode: delivery.currencyCode,
+                reason: EnumCourierCompensationReason.RETURN_TRIP,
+                policy: 'RETURN_TRIP',
+                message: `The trip back to the restaurant, at ${percent}% of the distance fee`,
+                courierId,
+                deliveryId,
+                returnOf: deliveryId,
+              },
+              tx
+            ),
+          (row) => returnTripPaidEvent(deliveryId, row)
+        )
+        if (written) return
+        // Another writer saved it first: read that row, and give it its event below if it has none.
+        award = await this.courierCompensationRepository.findReturnTripAward(deliveryId)
+        if (!award) throw new Error(`The return trip pay of delivery ${deliveryId} was refused as a duplicate but is not there`)
       }
 
+      // A row already there (saved before row 265 in two steps, or by another writer): its event, if missing.
       const paidEvent = await this.deliveryEventRepository.findLatestOfTypes(deliveryId, [
         EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP,
       ])
       if (!paidEvent) {
-        const event: DeliveryCourierPaidForReturnTripEvent = {
-          deliveryId,
-          type: EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP,
-          actor: EnumEventActor.SYSTEM,
-          source: EnumDeliveryEventSource.OPENCOURIER,
-          courierId: award.courierId,
-          ...eventText('COURIER_PAID_FOR_RETURN_TRIP', {
-            courierId: award.courierId,
-            amount: award.amount,
-            currency: award.currencyCode,
-          }),
-        }
-        await this.recordRemovalEvent(event, delivery.status)
+        await this.recordRemovalEvent(returnTripPaidEvent(deliveryId, award), delivery.status)
       }
     } catch (error) {
       this.logger.error(
@@ -4466,6 +4472,46 @@ export class DeliveryEventService {
     return false
   }
 
+  // Row 265 (spec 0068's follow up): a payout row and its pay record in one database transaction, so rider pay never
+  // lands without its line on the trail (binding value 1), nor the line without the pay. Rows 201, 205 and 210 did
+  // the same for acts that take a rider off; this is the same idea for the older payouts (cancellation, wait, split
+  // wait, removal, return trip). `writePayout` writes the row through `tx`; `recordOf` builds the record from the row
+  // as written, so the amount on the trail is the amount paid. The record is saved with the delivery's status as both
+  // old and new (a pay record changes no status) and its after save work runs once the transaction has committed, as
+  // saveDeliveryEvent always did for these records.
+  // The record's id is chosen first, so after a throw it is looked up (spec 0063): found means the transaction
+  // committed and the answer was lost, so the payout goes on as after a success. A unique key refusing the row means
+  // the payout is already there (written by an earlier call or by a sweep at the same moment): nothing was written,
+  // and null tells the caller to read that row and add its record if an older two step write left it without one.
+  // Any other error goes on to the caller, whose catch logs it for the sweep.
+  private async savePayoutWithRecord(
+    status: EnumDeliveryStatus,
+    writePayout: (tx: Prisma.TransactionClient) => Promise<CourierCompensation>,
+    recordOf: (payout: CourierCompensation) => DeliveryEvent
+  ): Promise<CourierCompensation | null> {
+    const outcome: EventOutcome = { transitionSuccessful: true, oldStatus: status, newStatus: status }
+    const recordId = cuid()
+    // Filled inside the transaction, read after it. An object, so its fields are still known after a lost answer.
+    const saved: { payout?: CourierCompensation; record?: DeliveryEvent } = {}
+    try {
+      await this.deliveryRepository.inTransaction(async (tx) => {
+        saved.payout = await writePayout(tx)
+        saved.record = recordOf(saved.payout)
+        await this.deliveryEventRepository.create({ ...this.eventRow(saved.record, outcome), id: recordId }, tx)
+      })
+    } catch (error) {
+      if (error instanceof Error && isUniqueConstraintError(error)) return null
+      if (!(await this.eventRowCommitted(recordId))) throw error
+      this.logger.warn(
+        `The ${saved.record?.type ?? 'pay'} record ${recordId} committed though its answer was lost; the payout goes on: ${errorSummaryForLog(error)}`
+      )
+    }
+    // Only for the type checker: both are set before the record's row is written, and that row is there.
+    if (!saved.payout || !saved.record) throw new Error(`Pay record ${recordId} was saved without its payout`)
+    await this.afterEventSaved(saved.record, outcome)
+    return saved.payout
+  }
+
   // The three trailing values used to be positional parameters. Two of them were
   // EnumDeliveryStatus, so passing them in the wrong order still compiled — and the
   // failure path did exactly that, writing every failed row's statuses backwards.
@@ -4787,6 +4833,114 @@ function stackVariantOf(text: EventText): EventText {
 // Spec 0054: the wait pay event's text, from what the rider's award row says. The minutes and rate are
 // numbers on the award (spec 0036), so the record can be shown in any language; an award from before those
 // columns keeps its English sentence as a note.
+// Row 265: the cancellation's pay record, from the award as written, shared by the save with the award and the
+// sweep's completion of an older award saved without one.
+function cancellationPaidEvent(
+  delivery: { id: string; cancelledBy: EnumCancelledBy | null },
+  award: { courierId: string; amount: number; currencyCode: string; policy: string }
+): DeliveryCourierPaidForCancellationEvent {
+  return {
+    deliveryId: delivery.id,
+    type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
+    actor: EnumEventActor.SYSTEM,
+    source: EnumDeliveryEventSource.OPENCOURIER,
+    courierId: award.courierId,
+    ...eventText('CANCELLATION_PAY', {
+      courierId: award.courierId,
+      amount: award.amount,
+      currency: award.currencyCode,
+      policy: award.policy,
+      cancelledBy: delivery.cancelledBy ?? EnumCancelledBy.COOP,
+    }),
+  }
+}
+
+// Row 265: a wait's pay record, from the award as written, shared by the save with the award and the completion
+// of an older award saved without one. The message carries `wait <waitOf>`, which finishWaitPayment's check reads.
+function waitPaidEvent(
+  deliveryId: string,
+  award: { courierId: string; amount: number; currencyCode: string; message: string | null; waitMinutes: number | null },
+  waitOf: string
+): DeliveryCourierPaidForWaitEvent {
+  return {
+    deliveryId,
+    type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT,
+    actor: EnumEventActor.SYSTEM,
+    source: EnumDeliveryEventSource.OPENCOURIER,
+    courierId: award.courierId,
+    ...waitPaidText(award, waitOf),
+  }
+}
+
+// Row 265: a split wait's pay record, from the award as written. The figures are the award's own (review of
+// 2026-11-22): on a retry the award is the first attempt's, and the rate may have changed since, so the local
+// values could state a rate the rider was not paid at. The local values only fill in an award with no minutes.
+function splitWaitPaidEvent(
+  deliveryId: string,
+  award: { courierId: string; amount: number; currencyCode: string; waitMinutes: number | null },
+  splitId: string,
+  minutes: number,
+  centsPerMinute: number
+): DeliveryCourierPaidForWaitEvent {
+  return {
+    deliveryId,
+    type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT,
+    actor: EnumEventActor.SYSTEM,
+    source: EnumDeliveryEventSource.OPENCOURIER,
+    courierId: award.courierId,
+    ...eventText('COURIER_PAID_FOR_SPLIT_WAIT', {
+      courierId: award.courierId,
+      amount: award.amount,
+      currency: award.currencyCode,
+      minutes: award.waitMinutes || minutes,
+      centsPerMinute: award.waitMinutes ? Math.round(award.amount / award.waitMinutes) : centsPerMinute,
+      splitId,
+    }),
+  }
+}
+
+// Row 265: a removal's pay record. Its figures are the request's, fixed at the approve, as they always were. The
+// message carries `removal <request id>`, which payRiderForRemoval's check reads.
+function removalPaidEvent(
+  delivery: { id: string; currencyCode: string },
+  request: DeliveryRemovalRequest
+): DeliveryCourierPaidForRemovalEvent {
+  return {
+    deliveryId: delivery.id,
+    type: EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL,
+    actor: EnumEventActor.SYSTEM,
+    source: EnumDeliveryEventSource.OPENCOURIER,
+    courierId: request.courierId,
+    ...eventText('COURIER_PAID_FOR_REMOVAL', {
+      courierId: request.courierId,
+      amount: request.payAmount ?? 0,
+      currency: delivery.currencyCode,
+      policy: request.payPolicy,
+      ...removalLabels(request),
+      requestId: request.id,
+    }),
+  }
+}
+
+// Row 265: the return trip's pay record, from the award as written.
+function returnTripPaidEvent(
+  deliveryId: string,
+  award: { courierId: string; amount: number; currencyCode: string }
+): DeliveryCourierPaidForReturnTripEvent {
+  return {
+    deliveryId,
+    type: EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP,
+    actor: EnumEventActor.SYSTEM,
+    source: EnumDeliveryEventSource.OPENCOURIER,
+    courierId: award.courierId,
+    ...eventText('COURIER_PAID_FOR_RETURN_TRIP', {
+      courierId: award.courierId,
+      amount: award.amount,
+      currency: award.currencyCode,
+    }),
+  }
+}
+
 function waitPaidText(
   award: { courierId: string; amount: number; currencyCode: string; message: string | null; waitMinutes: number | null },
   waitOf: string

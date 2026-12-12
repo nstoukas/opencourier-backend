@@ -102,6 +102,16 @@ export class CourierCompensationRepository extends EntityRepository implements I
     return this.prisma.courierCompensation.findUnique({ where: { cancellationOf: deliveryId } })
   }
 
+  // Spec 0047 (AC-3), row 265: the split wait's pay for one split request, or null. The save itself is
+  // DeliveryEventService.savePayoutWithRecord, with its event; this reads the row a refused duplicate points at.
+  async findSplitWaitPay(splitWaitOf: string): Promise<CourierCompensation | null> {
+    return this.prisma.courierCompensation.findUnique({ where: { splitWaitOf } })
+  }
+
+  // Row 265: the five `create...Once` methods below have no caller in the server any more. Each payout is now
+  // saved with its event in one transaction (DeliveryEventService.savePayoutWithRecord, through `create` with
+  // `tx`), and a refused duplicate is read back there. They stay only because existing tests call them and
+  // this build writes no tests; delete them with those tests when row 265's tests are written.
   // Writes the cancellation award once. A second writer (the sweep racing the inline award) hits
   // the unique key and gets the row that is already there instead.
   async createCancellationAwardOnce(input: ICourierCompensationCreateInput & { cancellationOf: string }) {

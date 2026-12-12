@@ -144,17 +144,52 @@ export class ReviewRequestService {
 
     if (request.status !== EnumReviewRequestStatus.OPEN) throw new ConflictException(REVIEW_NOT_OPEN_MESSAGE)
 
-    const answered = await this.reviewRequestRepository.answer(id, {
-      outcome: input.outcome,
-      answer,
-      answeredByUserId,
-      correction,
-    })
+    let answered: { courierId: string } | null
+    try {
+      answered = await this.reviewRequestRepository.answer(id, {
+        outcome: input.outcome,
+        answer,
+        answeredByUserId,
+        correction,
+      })
+    } catch (error) {
+      // Row 265: the answer, its event and any correction with its pay event commit together or not at all (one
+      // transaction). An error can still come after the commit (the database's answer was lost). Then the request
+      // reads ANSWERED by this admin with this very answer, and the answer goes on as after a success: the rider
+      // gets the push, and the admin is not shown a failure for an answer that was saved.
+      answered = await this.answerThatCommitted(id, answeredByUserId, input.outcome, answer)
+      if (!answered) throw error
+      this.logger.warn(`The answer to review request ${id} committed though its reply was lost: ${errorSummaryForLog(error)}`)
+    }
     // Another admin answered it, or the rider withdrew it, after it was read above.
     if (!answered) throw new ConflictException(REVIEW_NOT_OPEN_MESSAGE)
 
     await this.pushAnswerUnlessOffline(answered.courierId, id)
     return this.get(id)
+  }
+
+  // Row 265: after a failed answer, whether it was saved anyway: the request ANSWERED by this admin, with this
+  // outcome and this text. One read; if that read fails too, the answer counts as not saved and the error stands.
+  private async answerThatCommitted(
+    id: string,
+    answeredByUserId: string,
+    outcome: EnumReviewOutcome,
+    answer: string
+  ): Promise<{ courierId: string } | null> {
+    try {
+      const request = await this.reviewRequestRepository.findById(id)
+      if (
+        request?.status === EnumReviewRequestStatus.ANSWERED &&
+        request.answeredByUserId === answeredByUserId &&
+        request.outcome === outcome &&
+        request.answer === answer
+      ) {
+        return { courierId: request.courierId }
+      }
+    } catch (error) {
+      this.logger.error(`Could not read review request ${id} after its answer failed: ${errorSummaryForLog(error)}`)
+    }
+    return null
   }
 
   // AC-9: only while the rider is not Offline at this moment; an Offline rider never gets a push for
