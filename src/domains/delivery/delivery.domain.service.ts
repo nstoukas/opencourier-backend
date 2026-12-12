@@ -64,6 +64,7 @@ import {
 import {
   ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE,
   ADMIN_REJECTED_REFUSED_MESSAGE,
+  ADMIN_STEP_NEEDS_RIDER_MESSAGE,
   BOX_SIZE_LOCKED_MESSAGE,
   BoxOverCapacityException,
   CantUpdateDeliveryStatusError,
@@ -1444,6 +1445,15 @@ export class DeliveryDomainService {
     return this.getByIdOrThrow(deliveryId)
   }
 
+  // Row 254: a step only a rider takes (DISPATCHED, PICKED_UP) is refused with a coded 400 while no rider holds the
+  // delivery. The state machine allows DISPATCHED from ASSIGNING_COURIER (an offered order has no rider yet), and its side
+  // effect then failed on the missing rider: the admin route answered 200 with nothing moved and a failed row on the
+  // trail. Refusing here records nothing and tells the admin why. A rider's own taps use other routes and are not touched.
+  private async refuseStepWithoutRider(deliveryId: string): Promise<void> {
+    const delivery = await this.getByIdOrThrow(deliveryId)
+    if (!delivery.courierId) throw new BadRequestException(ADMIN_STEP_NEEDS_RIDER_MESSAGE)
+  }
+
   // `admin`: who submitted it, named on a box over capacity record (spec 0043, AC-6).
   async submitDeliveryEvent(event: ISubmitDeliveryEvent, message?: string, admin?: AdminRef) {
     const actor = EnumEventActor.ADMIN
@@ -1521,6 +1531,8 @@ export class DeliveryDomainService {
         break
       }
       case EnumDeliveryEventType.DISPATCHED:
+        // Row 254: refused before anything is recorded when no rider holds the delivery (see refuseStepWithoutRider).
+        await this.refuseStepWithoutRider(event.deliveryId)
         const dispatchedEvent: DeliveryDispatchedEvent = {
           deliveryId: event.deliveryId,
           type: EnumDeliveryEventType.DISPATCHED,
@@ -1536,6 +1548,7 @@ export class DeliveryDomainService {
       case EnumDeliveryEventType.REJECTED:
         throw new BadRequestException(ADMIN_REJECTED_REFUSED_MESSAGE)
       case EnumDeliveryEventType.PICKED_UP:
+        await this.refuseStepWithoutRider(event.deliveryId)
         const pickedUpEvent: DeliveryPickedUpEvent = {
           deliveryId: event.deliveryId,
           type: EnumDeliveryEventType.PICKED_UP,

@@ -385,6 +385,9 @@ export const ADMIN_REJECTED_REFUSED_MESSAGE = "Declining is the rider's answer t
 // Row 253: the admin's written reason belongs only to a cancel; no other admin step records it, so it is refused rather
 // than dropped without a word.
 export const ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE = 'A written reason can only be sent with a cancel.'
+// Row 254: a step only a rider can take (set off for the restaurant, picked up) needs a rider on the delivery. Before this
+// refusal an admin's DISPATCHED on an order with no rider answered 200 and left only a failed row on the trail.
+export const ADMIN_STEP_NEEDS_RIDER_MESSAGE = 'This step needs a rider on the delivery. Give it to a rider first.'
 
 // Spec 0058 (AC-6): the offer the admin asked to withdraw is not the open one (none is open, or it changed).
 export const OFFER_NOT_OPEN_SENTENCE = 'This offer has already ended or changed.'

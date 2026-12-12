@@ -306,6 +306,7 @@ export const en = {
       FINISH_FAILED: 'The finish could not be saved. Check the delivery before trying again.',
       ADMIN_REJECTED_REFUSED: "Declining is the rider's answer to an offer. To move it, hand it to another rider.",
       ADMIN_REASON_ONLY_ON_CANCEL: 'A written reason can only be sent with a cancel.',
+      ADMIN_STEP_NEEDS_RIDER: 'This step needs a rider on the delivery. Give it to a rider first.',
       THIRD_DELIVERY_REFUSED:
         'This rider already holds two orders. A third is never allowed; move one of theirs first.',
       PERSONAL_DATA_WARNING:
