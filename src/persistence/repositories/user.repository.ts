@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { Prisma, User } from '@prisma/types'
+import { EnumUserRole, Prisma, User } from '@prisma/types'
 import { Language } from 'src/localization/translate'
 import { assign } from 'lodash'
 import { UserEntity } from '../../domains/user/entities/user.entity'
@@ -216,6 +216,16 @@ export class UserRepository extends EntityRepository implements IUserRepository 
 
   async countAll() {
     return this.prisma.user.count()
+  }
+
+  // Row 255: the login fields of the admins among `ids`, for naming who acted on a record that keeps only a user id
+  // (a dispatch stop, a shift slot change, a hand offer's reason). Only admins: a rider's or a restaurant's id gets nothing.
+  async findAdminLogins(ids: string[]): Promise<{ id: string; email: string | null; username: string | null }[]> {
+    if (ids.length === 0) return []
+    return this.prisma.user.findMany({
+      where: { id: { in: ids }, role: { has: EnumUserRole.ADMIN } },
+      select: { id: true, email: true, username: true },
+    })
   }
 
   private toDomain(data: User) {

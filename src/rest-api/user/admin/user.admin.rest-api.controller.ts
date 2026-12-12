@@ -5,6 +5,10 @@ import { EnumUserRole } from '@prisma/types'
 import { ADMIN_API_V1_PREFIX } from 'src/constants'
 import { UserDomainService } from 'src/domains/user/user.domain.service'
 import { UserCountDto } from './dtos/user-count.dto'
+import { AdminLabelDto } from './dtos/admin-label.dto'
+
+// Row 255: at most this many ids in one ask; a page names a handful of admins.
+const MAX_ADMIN_LABEL_IDS = 100
 
 @swagger.ApiBearerAuth()
 @swagger.ApiTags('users')
@@ -18,5 +22,21 @@ export class UserAdminRestApiController {
   async getUserCount(): Promise<UserCountDto> {
     const count = await this.userDomainService.countAll()
     return new UserCountDto(count)
+  }
+
+  // Row 255: names the admins behind ids a record keeps (dispatch stops, shift slot changes, hand offers), so the
+  // dashboard shows a person, not "4celkq". `ids` is a comma separated list; ids that are not admins' are left out.
+  @common.Get('admin-labels')
+  @swagger.ApiQuery({ name: 'ids', type: String, description: 'Comma separated user ids, at most 100' })
+  @swagger.ApiOkResponse({ type: AdminLabelDto, isArray: true })
+  @Roles(EnumUserRole.ADMIN)
+  async getAdminLabels(@common.Query('ids') ids?: string): Promise<AdminLabelDto[]> {
+    // Each id once, blanks dropped, and no more than the limit.
+    const wanted = [...new Set((ids ?? '').split(',').map((id) => id.trim()).filter((id) => id !== ''))].slice(
+      0,
+      MAX_ADMIN_LABEL_IDS
+    )
+    const labels = await this.userDomainService.adminLabels(wanted)
+    return labels.map((admin) => new AdminLabelDto(admin))
   }
 }

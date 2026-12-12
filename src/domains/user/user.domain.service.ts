@@ -10,6 +10,13 @@ export class UserDomainService {
   private readonly logger = new Logger(UserDomainService.name)
   constructor(private userRepository: UserRepository) {}
 
+  // Row 255: each admin among `ids` with their label, by the spec 0036 rule (email, else username, else id), the label
+  // every admin record already shows. An id that is not an admin's is left out.
+  async adminLabels(ids: string[]): Promise<{ id: string; label: string }[]> {
+    const admins = await this.userRepository.findAdminLogins(ids)
+    return admins.map((admin) => ({ id: admin.id, label: admin.email ?? admin.username ?? admin.id }))
+  }
+
   async create(data: IUserCreate) {
     return await this.userRepository.create(data)
   }
