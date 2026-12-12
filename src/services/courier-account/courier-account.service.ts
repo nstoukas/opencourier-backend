@@ -15,6 +15,10 @@ import { resetKeys } from 'src/domains/auth/password-reset.service'
 import { PasswordService } from 'src/domains/auth/password.service'
 import { ACCOUNT_SENTENCES, RIDER_DEACTIVATED_SENTENCE } from 'src/domains/courier/account-upkeep'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
+import {
+  EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE,
+  normalizeEmergencyContactPhone,
+} from 'src/domains/courier/emergency-contact-phone'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { UserDomainService } from 'src/domains/user/user.domain.service'
 import {
@@ -314,10 +318,14 @@ export class CourierAccountService {
   }
 
   // Cross check 12: the rider's own emergency contact, saved on the server; not recorded (the rider's own).
+  // Row 227: the phone must be + and the country code (400, coded EMERGENCY_PHONE_NOT_INTERNATIONAL), stored
+  // without spaces, dashes, dots or brackets; an empty phone still clears it. Checked before anything is written.
   async setOwnEmergencyContact(courierId: string, name: string | null, phone: string | null): Promise<void> {
+    const storedPhone = normalizeEmergencyContactPhone(phone ?? '')
+    if (storedPhone === null) throw new BadRequestException(EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE)
     await this.prisma.courier.update({
       where: { id: courierId },
-      data: { emergencyContactName: blankToNull(name) ?? null, emergencyContactPhone: blankToNull(phone) ?? null },
+      data: { emergencyContactName: blankToNull(name) ?? null, emergencyContactPhone: storedPhone || null },
     })
   }
 

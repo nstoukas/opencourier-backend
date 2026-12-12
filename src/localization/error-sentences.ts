@@ -28,6 +28,7 @@ import {
   RIDER_HAS_JOB_SENTENCE,
   RIDER_OFFLINE_SENTENCE,
 } from 'src/domains/courier/account-upkeep'
+import { EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE } from 'src/domains/courier/emergency-contact-phone'
 import { OFFLINE_POSITION_REFUSED_MESSAGE } from 'src/domains/courier/courier.domain.service'
 import { QUOTE_NO_COURIER_SENTENCE, QUOTE_OUTSIDE_AREA_SENTENCE } from 'src/domains/delivery-quote/quote-refusals'
 import { ADD_ON_NOT_AUTOMATIC_SENTENCE } from 'src/domains/delivery/add-on'
@@ -117,6 +118,7 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [ACCOUNT_SENTENCES.wrongCurrentPassword, 'ACCOUNT_WRONG_CURRENT_PASSWORD'],
   [ACCOUNT_SENTENCES.samePassword, 'ACCOUNT_SAME_PASSWORD'],
   [ACCOUNT_SENTENCES.tooManyTries, 'ACCOUNT_TOO_MANY_TRIES'],
+  [EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE, 'EMERGENCY_PHONE_NOT_INTERNATIONAL'],
   [RIDER_DEACTIVATED_SENTENCE, 'RIDER_DEACTIVATED'],
   [RIDER_OFFLINE_SENTENCE, 'RIDER_OFFLINE'],
   [RIDER_HAS_JOB_SENTENCE, 'RIDER_HAS_JOB'],

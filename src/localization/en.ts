@@ -244,6 +244,7 @@ export const en = {
       ACCOUNT_WRONG_CURRENT_PASSWORD: 'Your current password is not right.',
       ACCOUNT_SAME_PASSWORD: 'Your new password must be different from the current one.',
       ACCOUNT_TOO_MANY_TRIES: 'Too many wrong passwords. Try again in an hour.',
+      EMERGENCY_PHONE_NOT_INTERNATIONAL: 'Write the number with + and the country code, for example +30 691 234 5678.',
       RIDER_DEACTIVATED: "This rider's account is deactivated.",
       RIDER_OFFLINE: 'This rider is Offline, so they cannot be given a job.',
       RIDER_HAS_JOB: 'This rider has a job in progress, so they are not set Offline.',
