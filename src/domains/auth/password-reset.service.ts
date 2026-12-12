@@ -31,6 +31,9 @@ export const RESET_TRIES_PER_CODE = 5
 // guesser gets about 3650 guesses a year out of a million codes instead of about 219000.
 export const RESET_TRIES_PER_DAY = 10
 const HOUR_SECONDS = 3600
+// Row 246: where the person types the emailed code. A rider types it in the app, a restaurant on the website's
+// sign in page; the mail says which. A union of two strings is a type that allows only those two values.
+export type ResetCodeTypedIn = 'app' | 'website'
 const DAY_SECONDS = 86400
 
 // The Redis keys of spec 0039's data model table. Each holds one account's state, by user id.
@@ -141,25 +144,26 @@ export class PasswordResetService implements OnModuleInit {
   // the two guards (AC-8), stores a new code and mails it (AC-9). Every refusal is silent: the answer
   // already went out, and it was the same whatever happens here.
   async sendCodeIfRider(email: string): Promise<void> {
-    await this.sendCodeTo(await this.findRider(email))
+    await this.sendCodeTo(await this.findRider(email), 'app')
   }
 
-  // Row 153: the same for a restaurant, from request-web's sign in card. Same limits, same mail.
+  // Row 153: the same for a restaurant, from request-web's sign in card. Same limits; row 246: the mail
+  // names the sign in page, since a restaurant uses a website, not the app.
   async sendCodeIfRestaurant(email: string): Promise<void> {
-    await this.sendCodeTo(await this.findRestaurant(email))
+    await this.sendCodeTo(await this.findRestaurant(email), 'website')
   }
 
-  private async sendCodeTo(account: { user: UserEntity } | null): Promise<void> {
+  private async sendCodeTo(account: { user: UserEntity } | null, typedIn: ResetCodeTypedIn): Promise<void> {
     if (!account) return
     try {
-      await this.makeAndSendCode(account)
+      await this.makeAndSendCode(account, typedIn)
     } catch (error) {
       // Redis or the settings failed. The user id and the kind of error, never its message (AC-13).
       this.logger.error(`Password reset for user ${account.user.id} failed: ${describeError(error)}`)
     }
   }
 
-  private async makeAndSendCode(account: { user: UserEntity }): Promise<void> {
+  private async makeAndSendCode(account: { user: UserEntity }, typedIn: ResetCodeTypedIn): Promise<void> {
     const userId = account.user.id
     const keys = resetKeys(userId)
 
@@ -188,7 +192,7 @@ export class PasswordResetService implements OnModuleInit {
       // Sent to the stored address, never the typed one (they can differ in capitals).
       await this.mailService.send({
         to: account.user.email as string,
-        ...buildResetEmail(code, name, account.user.language),
+        ...buildResetEmail(code, name, account.user.language, typedIn),
       })
     } catch (error) {
       // AC-12 and AC-13: the user id and what kind of failure, never the error's message, which can
@@ -267,18 +271,21 @@ function hashesMatch(stored: string, expected: string): boolean {
 // AC-9: the reset email in both languages, the rider's own first (spec 0054, cross check 8: User.language;
 // Greek first when they never chose). Both stay, because a rider who forgot a password may also have a
 // phone in the other language. The words are in src/localization (server.mail). The code is never in the
-// subject (it shows on lock screens and in mail lists).
+// subject (it shows on lock screens and in mail lists). Row 246: `typedIn` says where the code is typed, so a
+// restaurant's mail names the sign in page instead of "the app"; a rider's mail is as before.
 export function buildResetEmail(
   code: string,
   coopName: string,
-  language: Language = DEFAULT_LANGUAGE
+  language: Language = DEFAULT_LANGUAGE,
+  typedIn: ResetCodeTypedIn = 'app'
 ): { subject: string; text: string; html: string } {
   const other: Language = language === 'el' ? 'en' : 'el'
   const subjectIn = (lang: Language) =>
     translate(lang, 'server.mail.resetSubject', { coop: coopName || translate(lang, 'server.mail.coopFallback') })
   const subject = `${subjectIn(language)} / ${subjectIn(other)}`
-  const first = translate(language, 'server.mail.resetBody')
-  const second = translate(other, 'server.mail.resetBody')
+  const bodyKey = typedIn === 'website' ? 'server.mail.resetBodyWebsite' : 'server.mail.resetBody'
+  const first = translate(language, bodyKey)
+  const second = translate(other, bodyKey)
 
   const text = `${code}\n\n${first}\n\n${second}\n`
   // The code in large type first (AC-9), then the two sentences. Only fixed text goes in the HTML.

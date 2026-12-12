@@ -419,6 +419,9 @@ export const en = {
       resetSubject: 'Password reset code for {{coop}}',
       resetBody:
         "Type this code in the app to set a new password. It works for 15 minutes. If you didn't ask for it, ignore this email.",
+      // Row 246: a restaurant's reset, typed on the website's sign in page.
+      resetBodyWebsite:
+        "Type this code on the sign in page to set a new password. It works for 15 minutes. If you didn't ask for it, ignore this email.",
       emailChangedSubject: 'Your login email for {{coop}} was changed',
       emailChangedBody:
         'Your login email for {{coop}} was changed to {{newEmail}}. If you did not expect this, contact the co-op.',
