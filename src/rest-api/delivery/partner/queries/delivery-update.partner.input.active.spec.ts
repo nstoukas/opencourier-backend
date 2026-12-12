@@ -6,6 +6,7 @@ import { DeliveryPartnerRestApiController } from '../delivery.partner.rest-api.c
 import { DeliveryPartnerRestApiService } from '../delivery.partner.rest-api.service'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
+import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { TIP_CENTS_CEILING } from 'src/domains/delivery/partner-edit'
 
 describe('DeliveryUpdatePartnerInput class-validator validation', () => {
@@ -598,6 +599,10 @@ describe('Row 198 route level: POST partner deliveries/:deliveryId', () => {
         { provide: DeliveryPartnerRestApiService, useValue: mockService },
         { provide: DeliveryEventService, useValue: {} },
         { provide: SplitRequestRepository, useValue: {} },
+        {
+          provide: PartnerChargeRepository,
+          useValue: { findCancellationChargesForPartner: jest.fn().mockResolvedValue(new Map()) },
+        },
       ],
     }).compile()
 

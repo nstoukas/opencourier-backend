@@ -4,6 +4,7 @@ import { EnumCountryCode, EnumDeliverableAction } from '@prisma/types'
 import request from 'supertest'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
+import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { DeliveryPartnerRestApiController } from '../delivery.partner.rest-api.controller'
 import { DeliveryPartnerRestApiService } from '../delivery.partner.rest-api.service'
 import { DeliveryAddressInput } from './delivery-address-input'
@@ -563,6 +564,10 @@ describe('Row 202: partner delivery create and nested text fields must be sent a
           { provide: DeliveryPartnerRestApiService, useValue: mockService },
           { provide: DeliveryEventService, useValue: {} },
           { provide: SplitRequestRepository, useValue: {} },
+          {
+            provide: PartnerChargeRepository,
+            useValue: { findCancellationChargesForPartner: jest.fn().mockResolvedValue(new Map()) },
+          },
         ],
       }).compile()
 

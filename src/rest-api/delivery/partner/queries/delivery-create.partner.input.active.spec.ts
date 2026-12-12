@@ -6,6 +6,7 @@ import { DeliveryPartnerRestApiController } from '../delivery.partner.rest-api.c
 import { DeliveryPartnerRestApiService } from '../delivery.partner.rest-api.service'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
+import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { EnumDeliverableAction } from '@prisma/types'
 import { ORDER_TOTAL_CENTS_CEILING, TIP_CENTS_CEILING } from 'src/domains/delivery/partner-edit'
@@ -531,6 +532,10 @@ describe('DeliveryCreatePartnerInput and partner create (Spec 0016 AC-2)', () =>
           { provide: DeliveryPartnerRestApiService, useValue: mockService },
           { provide: DeliveryEventService, useValue: {} },
           { provide: SplitRequestRepository, useValue: {} },
+          {
+            provide: PartnerChargeRepository,
+            useValue: { findCancellationChargesForPartner: jest.fn().mockResolvedValue(new Map()) },
+          },
         ],
       }).compile()
 
