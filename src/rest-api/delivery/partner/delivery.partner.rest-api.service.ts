@@ -5,6 +5,7 @@ import {
   riderVisibleEdits,
   tipAfterPartnerEdit,
 } from 'src/domains/delivery/partner-edit'
+import { sellerNoteAfterEdit } from 'src/domains/delivery/dropoff-notes'
 import {
   BadRequestException,
   ConflictException,
@@ -587,6 +588,11 @@ export class DeliveryPartnerRestApiService {
         // Row 164 (Fable review, minor 1): the rider as read, so the notice below goes to the rider who holds the
         // order now; a reassignment in between makes this try lose and read again. `null` means "no rider" here.
         courierId: delivery.courierId,
+        // Row 266: the rider's note is decided from both notes as read, so they join the condition when the note is
+        // sent. A null here is a real "is null" condition, never undefined.
+        ...(input.dropoffNotes !== undefined
+          ? { dropoffNotes: delivery.dropoffNotes ?? null, dropoffSellerNotes: delivery.dropoffSellerNotes ?? null }
+          : {}),
         ...sizeChange?.where,
         ...sizeConfirm?.where,
       },
@@ -606,6 +612,9 @@ export class DeliveryPartnerRestApiService {
         pickupDeadlineAt: input.pickupDeadlineAt,
 
         dropoffNotes: input.dropoffNotes,
+        // Row 266: the rider's job card shows dropoffSellerNotes, so an edited note follows it there (undefined, left
+        // as it is, when the note is left out or the two notes were not the same note before).
+        dropoffSellerNotes: sellerNoteAfterEdit(delivery, input.dropoffNotes),
         dropoffReadyAt: input.dropoffReadyAt,
         dropoffDeadlineAt: input.dropoffDeadlineAt,
         dropoffVerification: input.dropoffVerification as any as JsonValue,

@@ -514,6 +514,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
       orderReference: 'ORD-102',
       tips: 150,
     }
+    // Row 266: a sent drop off note is also written as the rider's note (the fixture's two notes were both empty).
+    const writtenFields = { ...otherUpdateFields, dropoffSellerNotes: 'Leave with the concierge' }
 
     beforeEach(() => {
       mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue(ownDelivery())
@@ -563,12 +565,19 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
         expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-own',
-          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 150, dropoffLocationId: 'loc-shared', courierId: null },
+          {
+            status: EnumDeliveryStatus.ASSIGNING_COURIER,
+            tips: 150,
+            dropoffLocationId: 'loc-shared',
+            courierId: null,
+            dropoffNotes: null,
+            dropoffSellerNotes: null,
+          },
           {
             dropoffLocationId: 'loc-new',
             dropoffCorrectedLatitude: null,
             dropoffCorrectedLongitude: null,
-            ...otherUpdateFields,
+            ...writtenFields,
           },
           expect.any(Array)
         )
@@ -578,7 +587,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           dropoffLocationId: 'loc-new',
           dropoffCorrectedLatitude: null,
           dropoffCorrectedLongitude: null,
-          ...otherUpdateFields,
+          ...writtenFields,
         })
       })
 
@@ -682,10 +691,17 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
         expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-own',
-          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 150, dropoffLocationId: 'loc-shared', courierId: null },
+          {
+            status: EnumDeliveryStatus.ASSIGNING_COURIER,
+            tips: 150,
+            dropoffLocationId: 'loc-shared',
+            courierId: null,
+            dropoffNotes: null,
+            dropoffSellerNotes: null,
+          },
           {
             dropoffLocationId: 'loc-shared',
-            ...otherUpdateFields,
+            ...writtenFields,
           },
           []
         )
@@ -735,7 +751,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           expect.anything(),
           {
             dropoffLocationId: 'loc-current-far',
-            ...otherUpdateFields,
+            ...writtenFields,
           },
           []
         )
@@ -1522,6 +1538,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
               tips: 100,
               dropoffLocationId: 'loc-shared',
               courierId: null,
+              dropoffNotes: null,
+              dropoffSellerNotes: null,
             },
             expect.anything(),
             []
@@ -1599,6 +1617,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
               tips: 150,
               dropoffLocationId: 'loc-shared',
               courierId: null,
+              dropoffNotes: null,
+              dropoffSellerNotes: null,
             },
             expect.anything(),
             expect.any(Array)
@@ -1608,7 +1628,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
             2,
             'del-161',
-            { status: heldStatus, tips: 150, dropoffLocationId: 'loc-shared', courierId: null },
+            { status: heldStatus, tips: 150, dropoffLocationId: 'loc-shared', courierId: null, dropoffNotes: null, dropoffSellerNotes: null },
             expect.objectContaining({
               tips: 150,
               pickupNotes: 'Safe notes update',
@@ -1644,7 +1664,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
         expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-161',
-          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 100, dropoffLocationId: 'loc-shared', courierId: null },
+          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 100, dropoffLocationId: 'loc-shared', courierId: null, dropoffNotes: null, dropoffSellerNotes: null },
           expect.objectContaining({
             dropoffLocationId: 'loc-new',
             dropoffCorrectedLatitude: null,
@@ -1689,6 +1709,8 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
           tips: 250,
           dropoffLocationId: 'loc-specific',
           courierId: null,
+          dropoffNotes: null,
+          dropoffSellerNotes: null,
         })
         expect(calledInput).toBeDefined()
         // Plain unconditional update must never be called
@@ -1731,7 +1753,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
           1,
           'del-161',
-          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 100, dropoffLocationId: 'loc-shared', courierId: null },
+          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 100, dropoffLocationId: 'loc-shared', courierId: null, dropoffNotes: null, dropoffSellerNotes: null },
           expect.anything(),
           expect.any(Array)
         )
@@ -1739,7 +1761,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
           2,
           'del-161',
-          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 200, dropoffLocationId: 'loc-shared', courierId: null },
+          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 200, dropoffLocationId: 'loc-shared', courierId: null, dropoffNotes: null, dropoffSellerNotes: null },
           expect.anything(),
           []
         )
@@ -1820,7 +1842,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
           1,
           'del-161',
-          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 150, dropoffLocationId: 'loc-A', courierId: null },
+          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 150, dropoffLocationId: 'loc-A', courierId: null, dropoffNotes: null, dropoffSellerNotes: null },
           expect.anything(),
           expect.any(Array)
         )
@@ -1829,7 +1851,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockDeliveryEventService.writeWithEvents).toHaveBeenNthCalledWith(
           2,
           'del-161',
-          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 150, dropoffLocationId: 'loc-B', courierId: null },
+          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 150, dropoffLocationId: 'loc-B', courierId: null, dropoffNotes: null, dropoffSellerNotes: null },
           expect.objectContaining({
             dropoffLocationId: 'loc-C',
             dropoffCorrectedLatitude: null,
@@ -1938,7 +1960,14 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
         expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledWith(
           'del-161',
-          { status: EnumDeliveryStatus.ASSIGNING_COURIER, tips: 150, dropoffLocationId: 'loc-shared', courierId: null },
+          {
+            status: EnumDeliveryStatus.ASSIGNING_COURIER,
+            tips: 150,
+            dropoffLocationId: 'loc-shared',
+            courierId: null,
+            dropoffNotes: null,
+            dropoffSellerNotes: null,
+          },
           expect.anything(),
           []
         )
