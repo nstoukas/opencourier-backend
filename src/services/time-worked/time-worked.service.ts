@@ -8,6 +8,7 @@ import { dayjs } from 'src/core/utils/time'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { dropoffAreaFor } from 'src/domains/delivery/dropoff-area'
 import { Language } from 'src/localization/translate'
+import { errorSummaryForLog } from 'src/utils/errorForLog'
 import { TimelineLine, buildTimeline } from 'src/domains/time-worked/delivery-timeline'
 import { PeriodFigures, summarisePeriod } from 'src/domains/time-worked/period-figures'
 import {
@@ -294,9 +295,15 @@ export class TimeWorkedService {
 
   // Spec 0072 (AC-4, AC-5): the drop off area as this reader sees it, from the raw `area` the repository read: the
   // neighbourhood, else the co-op's town, in the reader's language; null when there is neither. The town is read
-  // once per answer.
+  // once per answer. A failed town read shows no town, with one warning, and never fails Earnings or a statement
+  // (decision run9.4): the area is a display line, the rider's money is what the answer is for (value 4).
   private async areaShownTo(language: Language): Promise<(area: string | null | undefined) => string | null> {
-    const townName = await this.configDomainService.instanceConfig.getTownName()
+    let townName = ''
+    try {
+      townName = await this.configDomainService.instanceConfig.getTownName()
+    } catch (error) {
+      this.logger.warn(`Town name read failed, showing no town: ${errorSummaryForLog(error)}`)
+    }
     return (area) => dropoffAreaFor(area, townName, language) || null
   }
 
