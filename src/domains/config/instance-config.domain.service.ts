@@ -1295,8 +1295,12 @@ export class InstanceConfigDomainService {
   // SURGE) answers BY_DISTANCE, so quotes, the admin read and /metadata never see it. Silent on purpose:
   // the warning is logged once at startup (replaceUnsupportedQuoteCalculationType), not on every quote.
   async getQuoteCalculationTypeSetting(): Promise<EnumQuoteCalculationType> {
-    const quoteCalculationType = await this.getConfigValueOrDefault(ConfigKey.QUOTE_CALCULATION_TYPE, () =>
-      this.fileConfigService.get(DEFAULT_QUOTE_CALCULATION_TYPE).toString()
+    // Review ruling (run 9): with no stored row and no env default, `?.` gives undefined instead of the
+    // old `.toString()` crash, and `??` falls back to BY_DISTANCE, as the startup warning says.
+    const quoteCalculationType = await this.getConfigValueOrDefault(
+      ConfigKey.QUOTE_CALCULATION_TYPE,
+      () =>
+        this.fileConfigService.get(DEFAULT_QUOTE_CALCULATION_TYPE)?.toString() ?? EnumQuoteCalculationType.BY_DISTANCE
     )
 
     return isSupportedQuoteCalculationType(quoteCalculationType.value)
@@ -1326,7 +1330,8 @@ export class InstanceConfigDomainService {
       await this.setInstanceConfigSettings(
         { quoteCalculationType: EnumQuoteCalculationType.BY_DISTANCE },
         null,
-        'SURGE pricing removed (spec 0074)'
+        // The reason names what was really stored, as the warning below does.
+        `${String(stored)} pricing removed (spec 0074)`
       )
       this.logger.warn(
         `quoteCalculationType ${String(stored)} is no longer supported; replaced by BY_DISTANCE (spec 0074)`
