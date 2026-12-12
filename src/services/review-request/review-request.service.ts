@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common'
 import { EnumCourierStatus, EnumReviewOutcome, EnumReviewRequestStatus, EnumReviewTopic } from '@prisma/types'
 import { PaginatedResult } from 'src/core/models/Pagination'
+import { COMMIT_LOOKUP_GAP_MS } from 'src/constants'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { NotFoundException } from 'src/errors'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
@@ -155,9 +156,9 @@ export class ReviewRequestService {
     } catch (error) {
       // Row 265: the answer, its event and any correction with its pay event commit together or not at all (one
       // transaction). An error can still come after the commit (the database's answer was lost). Then the request
-      // reads ANSWERED by this admin with this very answer, and the answer goes on as after a success: the rider
-      // gets the push, and the admin is not shown a failure for an answer that was saved.
-      answered = await this.answerThatCommitted(id, answeredByUserId, input.outcome, answer)
+      // reads ANSWERED by this admin with this very answer and correction, and the answer goes on as after a
+      // success: the rider gets the push, and the admin is not shown a failure for an answer that was saved.
+      answered = await this.answerThatCommitted(id, answeredByUserId, input.outcome, answer, correctionCents)
       if (!answered) throw error
       this.logger.warn(`The answer to review request ${id} committed though its reply was lost: ${errorSummaryForLog(error)}`)
     }
@@ -169,25 +170,36 @@ export class ReviewRequestService {
   }
 
   // Row 265: after a failed answer, whether it was saved anyway: the request ANSWERED by this admin, with this
-  // outcome and this text. One read; if that read fails too, the answer counts as not saved and the error stands.
+  // outcome, this text and this correction (null for none), so an answer saved with a different amount is never
+  // read as this one. Read once, and once more after a short wait (COMMIT_LOOKUP_GAP_MS) unless the first read
+  // matched, because the database just failed to answer. If neither read matches, the answer counts as not saved
+  // and the error stands.
   private async answerThatCommitted(
     id: string,
     answeredByUserId: string,
     outcome: EnumReviewOutcome,
-    answer: string
+    answer: string,
+    correctionCents: number | null
   ): Promise<{ courierId: string } | null> {
-    try {
-      const request = await this.reviewRequestRepository.findById(id)
-      if (
-        request?.status === EnumReviewRequestStatus.ANSWERED &&
-        request.answeredByUserId === answeredByUserId &&
-        request.outcome === outcome &&
-        request.answer === answer
-      ) {
-        return { courierId: request.courierId }
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      // `new Promise((resolve) => setTimeout(resolve, ms))`: a pause of `ms` milliseconds that `await` can wait on.
+      if (attempt > 1) await new Promise((resolve) => setTimeout(resolve, COMMIT_LOOKUP_GAP_MS))
+      try {
+        const request = await this.reviewRequestRepository.findById(id)
+        if (
+          request?.status === EnumReviewRequestStatus.ANSWERED &&
+          request.answeredByUserId === answeredByUserId &&
+          request.outcome === outcome &&
+          request.answer === answer &&
+          request.correctionCents === correctionCents
+        ) {
+          return { courierId: request.courierId }
+        }
+      } catch (error) {
+        this.logger.error(
+          `Could not read review request ${id} after its answer failed (try ${attempt} of 2): ${errorSummaryForLog(error)}`
+        )
       }
-    } catch (error) {
-      this.logger.error(`Could not read review request ${id} after its answer failed: ${errorSummaryForLog(error)}`)
     }
     return null
   }
