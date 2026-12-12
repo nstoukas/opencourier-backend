@@ -82,6 +82,20 @@ export class CacheService {
     return this.redisClient.zrangebyscore(key, `(${nowMs}`, '+inf')
   }
 
+  // Row 262: the same members with their own ends (the score each was written with), for a record that says until when.
+  public async membersWithEndsStillCounting(key: string, nowMs: number): Promise<{ member: string; endsAtMs: number }[]> {
+    // WITHSCORES answers one flat list, member then score, member then score.
+    const flat = await this.redisClient.zrangebyscore(key, `(${nowMs}`, '+inf', 'WITHSCORES')
+    const pairs: { member: string; endsAtMs: number }[] = []
+    for (let i = 0; i + 1 < flat.length; i += 2) {
+      // An index can read past the end as far as TypeScript knows, so each value is checked before use.
+      const member = flat[i]
+      const score = flat[i + 1]
+      if (member !== undefined && score !== undefined) pairs.push({ member, endsAtMs: Number(score) })
+    }
+    return pairs
+  }
+
   // Takes one member out and leaves the rest with their own ends. Redis deletes a set left empty.
   public async removeMember(key: string, member: string): Promise<void> {
     await this.redisClient.zrem(key, member)

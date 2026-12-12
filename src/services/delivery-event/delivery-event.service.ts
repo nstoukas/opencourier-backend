@@ -134,6 +134,7 @@ import {
   SkipListClaim,
   addCourierToRejectedList,
   courierIdFromSkipListMember,
+  getSkippedCouriersWithEnds,
   takeBackSkipListEntry,
 } from '../cache/rejected-couriers'
 import { OfferPushService } from '../pushNotification/offer-push.service'
@@ -3097,6 +3098,18 @@ export class DeliveryEventService {
     return count > 0 ? { leftOutNoRecentPosition: count } : {}
   }
 
+  // Row 262: the riders skipped for this order, as SKIPPED_UNTIL parts. Never throws: a skip list that cannot be read
+  // leaves the plain "no rider free" sentence, as before, and the record is still written.
+  private async skippedForRecord(deliveryId: string): Promise<EventPart[]> {
+    try {
+      const skipped = await getSkippedCouriersWithEnds(this.cacheService, deliveryId)
+      return skipped.map(({ courierId, until }) => eventPart('SKIPPED_UNTIL', { courierId, until: until.toISOString() }))
+    } catch (error) {
+      this.logger.error(`Could not read the skip list of delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
+      return []
+    }
+  }
+
   // Matching found nobody (flow 4): one NO_COURIER_AVAILABLE per waiting spell, then the backstop.
   // A spell starts when nobody is found and ends when an offer goes out, so a new
   // NO_COURIER_AVAILABLE is written unless the newer of the two is already NO_COURIER_AVAILABLE.
@@ -3109,18 +3122,23 @@ export class DeliveryEventService {
     ])
 
     if (latest?.type !== EnumDeliveryEventType.NO_COURIER_AVAILABLE) {
+      // Spec 0066 (row 209, AC-4): riders in range left out only for an old position, a count that only adminweb
+      // shows; the sentence is today's for everyone.
+      const recordOnly = countLeftOut ? await this.leftOutRecord(deliveryId) : {}
+      // Row 262: after a hand back (or a decline, or a missed offer) the rider who gave it up sits out this order for
+      // offerSkipMinutes. "No rider free" alone read as if nobody could take it, so while anyone is skipped the record
+      // names them and says until when.
+      const skipped = await this.skippedForRecord(deliveryId)
+      const text =
+        skipped.length > 0
+          ? eventText('NO_COURIER_AVAILABLE_SKIPPING', { skipped }, recordOnly)
+          : eventText('NO_COURIER_AVAILABLE', {}, recordOnly)
       const noCourierEvent: DeliveryNoCourierAvailableEvent = {
         deliveryId,
         type: EnumDeliveryEventType.NO_COURIER_AVAILABLE,
         actor: EnumEventActor.SYSTEM,
         source: EnumDeliveryEventSource.OPENCOURIER,
-        // Spec 0066 (row 209, AC-4): riders in range left out only for an old position, a count that only adminweb
-        // shows; the sentence is today's for everyone.
-        ...eventText(
-          'NO_COURIER_AVAILABLE',
-          {},
-          countLeftOut ? await this.leftOutRecord(deliveryId) : {}
-        ),
+        ...text,
       }
       await this.saveDeliveryEvent(noCourierEvent, {
         transitionSuccessful: true,

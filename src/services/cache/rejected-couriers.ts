@@ -63,3 +63,24 @@ export async function getRejectedCourierIds(cacheService: CacheService, delivery
   // A Set keeps each id once: one rider can hold several entries, one per act.
   return [...new Set(members.map(courierIdFromSkipListMember))]
 }
+
+// Row 262: each rider still skipped for this delivery, with the end of their latest entry, earliest end first. Read for the
+// "no other rider free" record after a hand back or a decline, so the trail says who is left out and until when.
+export async function getSkippedCouriersWithEnds(
+  cacheService: CacheService,
+  deliveryId: string
+): Promise<{ courierId: string; until: Date }[]> {
+  const members = await cacheService.membersWithEndsStillCounting(
+    CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId),
+    Date.now()
+  )
+  // A Map keeps one end per rider: the latest, since that is when the rider counts again.
+  const latestEnd = new Map<string, number>()
+  for (const { member, endsAtMs } of members) {
+    const courierId = courierIdFromSkipListMember(member)
+    latestEnd.set(courierId, Math.max(latestEnd.get(courierId) ?? 0, endsAtMs))
+  }
+  return [...latestEnd.entries()]
+    .sort((a, b) => a[1] - b[1])
+    .map(([courierId, endsAtMs]) => ({ courierId, until: new Date(endsAtMs) }))
+}
