@@ -151,6 +151,14 @@ export function reachFromOf(today: string): string {
   return dayjs.utc(today).subtract(RIDER_REACH_MONTHS, 'month').format('YYYY-MM-DD')
 }
 
+// Spec 0042 (decision 75.25): Earnings reads records from the Monday of `from`'s week, never before the
+// rider's reach (null for an admin). Shared with `current` (row 226), so the home counter and Earnings
+// read the same shift from the same start and cannot disagree.
+function earningsReadFrom(from: string, reachFrom: string | null): string {
+  const firstWeek = weekStartOf(from)
+  return reachFrom ? maxDate(firstWeek, reachFrom) : firstWeek
+}
+
 function maxDate(a: string, b: string): string {
   return a > b ? a : b
 }
@@ -320,9 +328,8 @@ export class TimeWorkedService {
   ): Promise<EarningsView> {
     const { from, to, reachFrom } = days
     const today = todayIn(now)
-    const firstWeek = weekStartOf(from)
     const lastWeekEnd = dayjs.utc(weekStartOf(to)).add(6, 'day').format('YYYY-MM-DD')
-    const readFrom = reachFrom ? maxDate(firstWeek, reachFrom) : firstWeek
+    const readFrom = earningsReadFrom(from, reachFrom)
     const result = await this.forRider(
       courierId,
       { rangeStart: dayStart(readFrom), rangeEnd: dayStart(nextDate(lastWeekEnd)) },
@@ -498,17 +505,36 @@ export class TimeWorkedService {
   }
 
   // The open shift, or the one on a break, for the home counter (AC-10). Null once a break reaches the limit.
-  // It reads from the start of yesterday (36.39), so a shift left Online longer than that shows less
-  // work time here than in the full list. Accepted: the counter is for the shift in hand.
+  // Row 226: the counter shows the same work time and money as Earnings for the same shift. A first,
+  // cheap read starts at yesterday's start (36.39). When the open shift reaches back to that edge (it
+  // began there, or so near it that an earlier stretch could belong to it), the shift is read again from
+  // where this month's Earnings reads, so both are worked out from the same records with the same
+  // function. Before, a shift left Online for days showed only its last day or two here.
   async current(courierId: string, now = new Date()) {
     const settings = await this.settings()
     const recordedFrom = await this.timeWorkedRepository.findRecordedFrom()
     const today = todayIn(now)
-    const range = { rangeStart: dayjs.tz(today, INSTANCE_TIMEZONE).toDate(), rangeEnd: now }
-    const window = { ...this.windowFor(range, now), windowEnd: now }
-    const records = await this.timeWorkedRepository.findRecords({ courierId, ...window, withAdminLabels: false })
-    const result = this.computePerRider(records, [courierId], window, now, settings, recordedFrom).get(courierId)
-    const last = result?.allShifts[result.allShifts.length - 1]
+
+    // One read from `fromDate`'s start (less the 24 h look back) to now; returns the newest shift found.
+    const lastShiftReadFrom = async (fromDate: string) => {
+      const range = { rangeStart: dayStart(fromDate), rangeEnd: now }
+      const window = { ...this.windowFor(range, now), windowEnd: now }
+      const records = await this.timeWorkedRepository.findRecords({ courierId, ...window, withAdminLabels: false })
+      const result = this.computePerRider(records, [courierId], window, now, settings, recordedFrom).get(courierId)
+      return { windowStart: window.windowStart, last: result?.allShifts[result.allShifts.length - 1] }
+    }
+
+    const cheap = await lastShiftReadFrom(today)
+    let last = cheap.last
+    // A stretch that ended before the read began joins this shift when the gap is under the break limit,
+    // so the first read is only trusted when the shift began more than one break limit after its edge.
+    const breakMs = settings.shiftBreakMinutes * 60 * 1000
+    if (last && last.endedAt === null && last.startedAt.getTime() - cheap.windowStart.getTime() <= breakMs) {
+      // The same first day riderMonth gives earnings() for this month, so the same read start.
+      const reachFrom = reachFromOf(today)
+      const monthFrom = maxDate(`${today.slice(0, 7)}-01`, reachFrom)
+      last = (await lastShiftReadFrom(earningsReadFrom(monthFrom, reachFrom))).last
+    }
     return {
       asOf: now,
       shiftBreakMinutes: settings.shiftBreakMinutes,
