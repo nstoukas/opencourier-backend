@@ -25,11 +25,17 @@ export interface DeliveryPartnerDtoRelations {
   dropoffLocation?: LocationEntity | null
 }
 
-// Row 243: what this restaurant was charged for a cancel of its order (amount in cents).
-export interface DeliveryPartnerChargeDto {
-  amount: number
-  currencyCode: string
-  reason: EnumPartnerChargeReason
+// Row 243: what this restaurant was charged for a cancel of its order. A class rather than an interface,
+// because Swagger can only read @ApiProperty lines off a class, so the partner API documents its shape.
+export class DeliveryPartnerChargeDto {
+  @ApiProperty({ type: Number, description: 'Amount in cents' })
+  amount!: number
+
+  @ApiProperty({ type: String })
+  currencyCode!: string
+
+  @ApiProperty({ enum: EnumPartnerChargeReason })
+  reason!: EnumPartnerChargeReason
 }
 
 export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
@@ -86,7 +92,8 @@ export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
 
   // Row 243: this restaurant's CANCELLATION charge for this order, or null when there is none. The
   // controller fills it in (one read for a whole list), like splitOutcome above.
-  @ApiProperty({ type: Object, nullable: true })
+  // `type: () => ...` (a function) lets Swagger read the class above lazily, after it is defined.
+  @ApiProperty({ type: () => DeliveryPartnerChargeDto, nullable: true })
   partnerCharge: DeliveryPartnerChargeDto | null = null
 
   @ApiProperty({ type: Date })

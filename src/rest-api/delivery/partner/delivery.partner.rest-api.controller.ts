@@ -162,6 +162,8 @@ export class DeliveryPartnerRestApiController {
     const delivery = await this.deliveryPartnerRestApiService.create(partner.id, data)
 
     const dto = new DeliveryPartnerDto(delivery)
+    // Row 243 review: every answer carrying a delivery reads its charge, so null always means "no charge".
+    await this.withCancellationCharges([dto], partner.id)
     return dto
   }
 
@@ -189,6 +191,8 @@ export class DeliveryPartnerRestApiController {
     const delivery = await this.deliveryPartnerRestApiService.update(deliveryId, partner.id, data)
 
     const dto = new DeliveryPartnerDto(delivery)
+    // Row 243 review: every answer carrying a delivery reads its charge, so null always means "no charge".
+    await this.withCancellationCharges([dto], partner.id)
     return dto
   }
 
@@ -230,7 +234,10 @@ export class DeliveryPartnerRestApiController {
   ): Promise<DeliveryPartnerDto> {
     const expected = data.expectedReadyAt === null ? null : new Date(data.expectedReadyAt)
     const result = await this.deliveryPartnerRestApiService.delayReady(deliveryId, partner.id, data.minutes, expected)
-    return new DeliveryPartnerDto(result)
+    // Row 243 review: read the charge here too, so null in any partner answer always means "no charge".
+    const dto = new DeliveryPartnerDto(result)
+    await this.withCancellationCharges([dto], partner.id)
+    return dto
   }
 
   // Spec 0023 (AC-4): "Food ready". A repeat answers the delivery as it is.
@@ -245,7 +252,11 @@ export class DeliveryPartnerRestApiController {
     @CurrentUserPartner() partner: PartnerEntity
   ): Promise<DeliveryPartnerDto> {
     const result = await this.deliveryPartnerRestApiService.markFoodReady(deliveryId, partner.id)
-    return new DeliveryPartnerDto(result)
+    // Row 243 review: a repeat "Food ready" answers the order as it is, before any status check, so a
+    // cancelled and charged order can come back here; reading the charge keeps null meaning "no charge".
+    const dto = new DeliveryPartnerDto(result)
+    await this.withCancellationCharges([dto], partner.id)
+    return dto
   }
 
   // Spec 0032, AC-3.
