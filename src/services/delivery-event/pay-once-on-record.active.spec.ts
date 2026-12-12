@@ -426,6 +426,7 @@ describe('Spec 0068: Pay once on record (AC-1, AC-2, AC-3, AC-7, AC-8)', () => {
 
     offerPushService = {
       newOffer: jest.fn().mockResolvedValue(undefined),
+      jobTakenAway: jest.fn(),
       offerEnded: jest.fn().mockResolvedValue(undefined),
       jobCancelled: jest.fn().mockResolvedValue(undefined),
     }

@@ -205,6 +205,7 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       newOffer: jest.fn((riderId: string, delId: string) => {
         order.push(`offerPush:${riderId}:${delId}`)
       }),
+      jobTakenAway: jest.fn(),
       offerEnded: jest.fn(),
     }
 

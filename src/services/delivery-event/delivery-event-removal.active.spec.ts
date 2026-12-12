@@ -182,6 +182,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
 
     mockOfferPushService = {
       newOffer: jest.fn().mockResolvedValue(undefined),
+      jobTakenAway: jest.fn(),
       offerEnded: jest.fn().mockResolvedValue(undefined),
       jobCancelled: jest.fn().mockResolvedValue(undefined),
       removalRequestDecided: jest.fn().mockResolvedValue(undefined),

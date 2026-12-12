@@ -161,6 +161,7 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
     }
     mockOfferPushService = {
       newOffer: jest.fn().mockResolvedValue(undefined),
+      jobTakenAway: jest.fn(),
       offerEnded: jest.fn().mockResolvedValue(undefined),
     }
     mockDispatchStopRepository = {

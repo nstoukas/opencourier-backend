@@ -191,6 +191,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
 
     offerPushService = {
       newOffer: jest.fn(),
+      jobTakenAway: jest.fn(),
       offerEnded: jest.fn((_courierId: string, msg: { deliveryId: string }) => {
         order.push(`pushOfferEnded:${msg.deliveryId}`)
       }),

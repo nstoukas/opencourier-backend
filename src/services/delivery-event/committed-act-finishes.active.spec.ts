@@ -210,6 +210,7 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
 
     offerPushService = {
       newOffer: jest.fn(),
+      jobTakenAway: jest.fn(),
       offerEnded: jest.fn(),
       jobCancelled: jest.fn(),
       removalRequestDecided: jest.fn(),

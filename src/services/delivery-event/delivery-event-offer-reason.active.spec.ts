@@ -116,7 +116,7 @@ describe('Offer Reasons across matchers and admin offers (Spec 0044: AC-6)', () 
       { removeJob: jest.fn() } as any, // bullMQService
       mockConfigDomainService,
       { get: jest.fn(), save: jest.fn() } as any, // cacheService
-      { sendPushToCourier: jest.fn(), newOffer: jest.fn(), offerEnded: jest.fn() } as any, // offerPushService
+      { sendPushToCourier: jest.fn(), newOffer: jest.fn(), jobTakenAway: jest.fn(), offerEnded: jest.fn() } as any, // offerPushService
       mockDispatchStopRepository,
       { getRoute: jest.fn() } as any, // osrmRoutingService
       {} as any, // courierCompensationRepository

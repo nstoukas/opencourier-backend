@@ -74,6 +74,7 @@ describe('DeliveryEventService - Spec 0003 AC-2, AC-6 Socket Before Push & Send 
       newOffer: jest.fn().mockImplementation(() => {
         callOrder.push('push:newOffer')
       }),
+      jobTakenAway: jest.fn(),
       offerEnded: jest.fn().mockImplementation(() => {
         callOrder.push('push:offerEnded')
       }),

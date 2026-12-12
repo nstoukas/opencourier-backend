@@ -303,7 +303,7 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
         mockBullMQService as any,
         { instanceConfig: mockInstanceConfig } as any,
         { get: jest.fn(), save: jest.fn() } as any,
-        { sendPushToCourier: jest.fn(), newOffer: jest.fn(), offerEnded: jest.fn() } as any,
+        { sendPushToCourier: jest.fn(), newOffer: jest.fn(), jobTakenAway: jest.fn(), offerEnded: jest.fn() } as any,
         { findOn: jest.fn().mockResolvedValue(null) } as any,
         { getRoute: jest.fn() } as any,
         {} as any,
