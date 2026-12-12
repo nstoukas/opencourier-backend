@@ -7,6 +7,7 @@ import { ICourierFindNearestArgs } from './interfaces/ICourierFindNearestArgs'
 import { ICourierFindBySeniorityArgs } from './interfaces/ICourierFindBySeniorityArgs'
 import { EnumCourierDeliverySetting, EnumCourierStatus, EnumCourierStatusChangeCause, Prisma } from '@prisma/types'
 import { ICourierStatusChangeResult } from './interfaces/ICourierStatusChangeResult'
+import { crossScriptKey } from 'src/rest-api/common/cross-script'
 
 // The 409 a phone gets for a position sent while Offline with no job (spec 0038, AC-14).
 export const OFFLINE_POSITION_REFUSED_MESSAGE = 'You are Offline, so no position is stored'
@@ -65,6 +66,19 @@ export class CourierDomainService {
     const couriers = await this.courierRepository.findManyPaginated(where, page, perPage)
 
     return couriers
+  }
+
+  // Row 261: for each typed search word, the riders whose name matches it in the other script
+  // ("sofia" and "Σοφία"). A word with no letters (a phone number) is left out: its digits already
+  // match, and the key of a number is the number. Words are looked up one by one, since each must match.
+  async crossScriptMatches(words: string[]): Promise<Map<string, string[]>> {
+    const matches = new Map<string, string[]>()
+    for (const word of words) {
+      const key = crossScriptKey(word)
+      if (!/[a-z]/.test(key) || matches.has(word)) continue
+      matches.set(word, await this.courierRepository.findIdsByCrossScriptKey(key))
+    }
+    return matches
   }
 
   // Spec 0069 (AC-5): the rider's open offers (oldest first) and whether they hold a job, for their admin page.

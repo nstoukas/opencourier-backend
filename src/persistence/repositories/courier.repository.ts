@@ -28,6 +28,8 @@ import { ICourierFindNearestArgs } from 'src/domains/courier/interfaces/ICourier
 import { ICourierFindBySeniorityArgs } from 'src/domains/courier/interfaces/ICourierFindBySeniorityArgs'
 import { DELIVERY_ONGOING_STATUSES, GeoPosition } from 'src/shared-types'
 import { DELIVERY_PICKED_UP_STATUSES } from 'src/shared-types/stateMachine'
+import { crossScriptKeySql } from 'src/rest-api/common/cross-script'
+import { escapeLikeText } from 'src/rest-api/common/search-fold'
 import { BOX_HELD_STATUSES, RIDER_BOX_UNITS } from 'src/domains/delivery/box'
 import { ACTIVE_SOS_WHERE } from 'src/domains/sos/sos-incident-state'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
@@ -714,6 +716,19 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
       ...result,
       data: this.toDomainMany(result.data),
     }
+  }
+
+  // Row 261: the ids of the riders whose name or phone holds `key` once both sides are turned into the
+  // cross script key (`crossScriptKey`), so "sofia" finds "Σοφία". Ids only: the list query then loads
+  // the riders with every other filter, as before. The rider table is small (one co-op's fleet), so
+  // working out the key on every row at read time needs no stored column.
+  async findIdsByCrossScriptKey(key: string): Promise<string[]> {
+    const like = `%${escapeLikeText(key)}%`
+    const rows = await this.prisma.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT "id" FROM "Courier"
+      WHERE ${crossScriptKeySql(Prisma.sql`"searchFold"`)} LIKE ${like}
+    `)
+    return rows.map((row) => row.id)
   }
 
   // id -> "First Last" for the given couriers, for the admin Offer column (spec 0002). Unknown ids

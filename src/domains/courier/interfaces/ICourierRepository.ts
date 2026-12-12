@@ -30,6 +30,7 @@ export interface ICourierRepository {
   findById(courierId: string): Promise<CourierEntity | null>
   findByIdOrThrow(courierId: string): Promise<CourierEntity>
   findManyPaginated(where: Prisma.CourierWhereInput, page?: number, perPage?: number): Promise<PaginatedResult<CourierEntity>>
+  findIdsByCrossScriptKey(key: string): Promise<string[]>
   findNearestAvailableCourier(args: ICourierFindNearestArgs): Promise<ICourierFindNearestResult | null>
   findMostSeniorAvailableCourier(args: ICourierFindBySeniorityArgs): Promise<ICourierFindBySeniorityResult | null>
   findByIdWithSettings(courierId: string): Promise<{

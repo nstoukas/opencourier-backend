@@ -8,6 +8,7 @@ import { EnumCourierDeliverySetting, EnumCourierStatus, EnumUserRole } from '@pr
 import { CourierPaginatedAdminDto } from './dtos/courier.admin.paginated.dto'
 import { CourierFindManyAdminArgs } from './queries/courier-find-many.admin.args'
 import { adminCourierListWhere } from './queries/courier-list-filter'
+import { searchWords } from 'src/rest-api/common/search-fold'
 import { CourierAdminDto, CourierOpenOfferAdminDto } from './dtos/courier.admin.dto'
 import { CourierUpdateAdminInput } from './queries/courier-update.admin.input'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
@@ -153,9 +154,11 @@ export class CourierAdminRestApiController {
   @swagger.ApiOperation({ summary: 'Get many couriers' })
   @Roles(EnumUserRole.ADMIN)
   async getManyCouriers(@common.Query() args: CourierFindManyAdminArgs): Promise<CourierPaginatedAdminDto> {
+    // Row 261: the riders each search word finds in the other script, looked up first.
+    const crossScriptIds = await this.courierDomainService.crossScriptMatches(searchWords(args.search))
     // The tab and the search, as one Prisma where (row 97).
     const couriers = await this.courierDomainService.getManyCouriers(
-      adminCourierListWhere({ status: args.status, search: args.search }),
+      adminCourierListWhere({ status: args.status, search: args.search, crossScriptIds }),
       args.page,
       args.perPage
     )

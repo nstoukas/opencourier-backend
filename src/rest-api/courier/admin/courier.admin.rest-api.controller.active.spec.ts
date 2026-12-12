@@ -75,6 +75,8 @@ describe('CourierAdminRestApiController (scope row 97 & row 16 Spec 0013)', () =
   beforeEach(() => {
     mockCourierDomainService = {
       getManyCouriers: jest.fn().mockResolvedValue(mockPaginatedCouriers),
+      // Row 261: the cross script lookup the list runs first; no matches, so the where is as before.
+      crossScriptMatches: jest.fn().mockResolvedValue(new Map()),
       getByIdOrThrow: jest.fn(),
       update: jest.fn(),
     } as unknown as jest.Mocked<CourierDomainService>

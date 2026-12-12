@@ -16,7 +16,13 @@ const WORKING = [EnumCourierStatus.ONLINE, EnumCourierStatus.LAST_CALL]
 // The longest search text the list accepts; longer is refused with a 400.
 export const MAX_COURIER_SEARCH_LENGTH = 100
 
-export function adminCourierListWhere(filter: { status?: AdminCourierStatus; search?: string }): Prisma.CourierWhereInput {
+// `crossScriptIds` (row 261): for a search word, the riders whose name matches it in the other script,
+// from `CourierDomainService.crossScriptMatches`. Optional, so a caller without it searches as before.
+export function adminCourierListWhere(filter: {
+  status?: AdminCourierStatus
+  search?: string
+  crossScriptIds?: Map<string, string[]>
+}): Prisma.CourierWhereInput {
   const where: Prisma.CourierWhereInput = {}
 
   switch (filter.status) {
@@ -41,10 +47,15 @@ export function adminCourierListWhere(filter: { status?: AdminCourierStatus; sea
   // word that is a phone typed with separators ("24210-10009") also matches by its digits.
   const words = searchWords(filter.search)
   if (words.length > 0) {
+    // A word also matches the riders found by its cross script key ("sofia" finds "Σοφία", row 261).
     where.AND = words.map((word) => {
-      const asText = { searchFold: { contains: escapeLikeText(word) } }
+      const asText: Prisma.CourierWhereInput = { searchFold: { contains: escapeLikeText(word) } }
+      const ways = [asText]
       const digits = searchDigits(word)
-      return digits ? { OR: [asText, { searchFold: { contains: digits } }] } : asText
+      if (digits) ways.push({ searchFold: { contains: digits } })
+      const ids = filter.crossScriptIds?.get(word) ?? []
+      if (ids.length > 0) ways.push({ id: { in: ids } })
+      return ways.length === 1 ? asText : { OR: ways }
     })
   }
   return where
