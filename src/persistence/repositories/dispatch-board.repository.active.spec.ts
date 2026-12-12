@@ -59,7 +59,51 @@ describe('DispatchBoardRepository (spec 0034)', () => {
   })
 
   describe('findDroppedOffBetween (AC-2)', () => {
-    test('queries DROPPED_OFF events distinct by deliveryId and maps createdAt from delivery relation', async () => {
+    type StoredDeliveryEvent = {
+      deliveryId: string
+      type: EnumDeliveryEventType
+      oldStatus: EnumDeliveryStatus | null
+      newStatus: EnumDeliveryStatus
+      transitionSuccessful: boolean
+      occurredAt: Date
+      delivery: { createdAt: Date }
+    }
+
+    // Evaluates the Prisma `where` and `distinct` clauses against in-memory rows the way PostgreSQL does:
+    // Prisma compiles `{ not: X }` to SQL `<> X`, so a row with `oldStatus: null` does not match.
+    const evaluateFindMany = (
+      storedEvents: StoredDeliveryEvent[],
+      { where = {}, distinct }: { where?: Record<string, any>; distinct?: string[] }
+    ): StoredDeliveryEvent[] => {
+      const matched = storedEvents.filter((row) => {
+        if (where.oldStatus !== undefined) {
+          if (typeof where.oldStatus === 'object' && where.oldStatus !== null && 'not' in where.oldStatus) {
+            if (row.oldStatus === null || row.oldStatus === where.oldStatus.not) return false
+          } else if (row.oldStatus !== where.oldStatus) {
+            return false
+          }
+        }
+        if (where.type !== undefined && row.type !== where.type) return false
+        if (where.newStatus !== undefined && row.newStatus !== where.newStatus) return false
+        if (where.transitionSuccessful !== undefined && row.transitionSuccessful !== where.transitionSuccessful) {
+          return false
+        }
+        if (where.occurredAt?.gte && row.occurredAt < where.occurredAt.gte) return false
+        if (where.occurredAt?.lt && row.occurredAt >= where.occurredAt.lt) return false
+        return true
+      })
+      if (Array.isArray(distinct) && distinct.includes('deliveryId')) {
+        const seen = new Set<string>()
+        return matched.filter((row) => {
+          if (seen.has(row.deliveryId)) return false
+          seen.add(row.deliveryId)
+          return true
+        })
+      }
+      return matched
+    }
+
+    test('queries moves into DROPPED_OFF distinct by deliveryId and maps createdAt from delivery relation', async () => {
       const start = new Date('2026-11-08T22:00:00.000Z')
       const end = new Date('2026-11-09T22:00:00.000Z')
       const mockEvents = [
@@ -75,7 +119,7 @@ describe('DispatchBoardRepository (spec 0034)', () => {
 
       expect(mockPrisma.deliveryEvent.findMany).toHaveBeenCalledWith({
         where: {
-          type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: { not: EnumDeliveryStatus.DROPPED_OFF },
           newStatus: EnumDeliveryStatus.DROPPED_OFF,
           transitionSuccessful: true,
           occurredAt: { gte: start, lt: end },
@@ -103,11 +147,12 @@ describe('DispatchBoardRepository (spec 0034)', () => {
       const end = new Date('2026-11-09T22:00:00.000Z')
       const now = new Date('2026-11-09T14:00:00.000Z')
 
-      const storedEvents = [
+      const storedEvents: StoredDeliveryEvent[] = [
         // Delivered yesterday (before start), settled today (inside [start, end))
         {
           deliveryId: 'del-yesterday',
           type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
           newStatus: EnumDeliveryStatus.DROPPED_OFF,
           transitionSuccessful: true,
           occurredAt: new Date('2026-11-08T21:55:00.000Z'),
@@ -116,6 +161,7 @@ describe('DispatchBoardRepository (spec 0034)', () => {
         {
           deliveryId: 'del-yesterday',
           type: EnumDeliveryEventType.COURIER_PAY_SETTLED,
+          oldStatus: EnumDeliveryStatus.DROPPED_OFF,
           newStatus: EnumDeliveryStatus.DROPPED_OFF,
           transitionSuccessful: true,
           occurredAt: new Date('2026-11-09T00:05:00.000Z'),
@@ -125,6 +171,7 @@ describe('DispatchBoardRepository (spec 0034)', () => {
         {
           deliveryId: 'del-today',
           type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
           newStatus: EnumDeliveryStatus.DROPPED_OFF,
           transitionSuccessful: true,
           occurredAt: new Date('2026-11-09T10:30:00.000Z'),
@@ -132,34 +179,270 @@ describe('DispatchBoardRepository (spec 0034)', () => {
         },
       ]
 
-      // Evaluates the Prisma `where` clause so omitting `type: DROPPED_OFF` leaks the COURIER_PAY_SETTLED row.
-      mockPrisma.deliveryEvent.findMany.mockImplementation(async ({ where, distinct }: any) => {
-        const matched = storedEvents.filter((row) => {
-          if (where.type !== undefined && row.type !== where.type) return false
-          if (where.newStatus !== undefined && row.newStatus !== where.newStatus) return false
-          if (where.transitionSuccessful !== undefined && row.transitionSuccessful !== where.transitionSuccessful) {
-            return false
-          }
-          if (where.occurredAt?.gte && row.occurredAt < where.occurredAt.gte) return false
-          if (where.occurredAt?.lt && row.occurredAt >= where.occurredAt.lt) return false
-          return true
-        })
-        if (Array.isArray(distinct) && distinct.includes('deliveryId')) {
-          const seen = new Set<string>()
-          return matched.filter((row) => {
-            if (seen.has(row.deliveryId)) return false
-            seen.add(row.deliveryId)
-            return true
-          })
-        }
-        return matched
-      })
+      mockPrisma.deliveryEvent.findMany.mockImplementation(async (args) => evaluateFindMany(storedEvents, args))
 
       const delivered = await repository.findDroppedOffBetween(start, end)
       const cards = buildCards([], [], delivered, now)
 
       expect(delivered.map((d) => d.deliveryId)).toEqual(['del-today'])
       expect(cards.deliveredToday.total).toBe(1)
+      expect(cards.deliveredToday.medianMinutes).toBe(30)
+    })
+
+    // Row 222: later records saved on an already-dropped-off delivery (e.g. a product report, its resolution,
+    // or a payout settle) carry oldStatus=DROPPED_OFF and newStatus=DROPPED_OFF and must never inflate count or median.
+    test('leaves out later reports (PRODUCT_REPORTED, PRODUCT_REPORT_RESOLVED, COURIER_PAY_SETTLED) on an old delivery and keeps deliveredToday total and median unchanged (row 222)', async () => {
+      const start = new Date('2026-12-11T22:00:00.000Z')
+      const end = new Date('2026-12-12T22:00:00.000Z')
+      const now = new Date('2026-12-12T14:00:00.000Z')
+
+      const storedEvents: StoredDeliveryEvent[] = [
+        // Old delivery from 19 Nov (row 214 scenario): dropped off weeks ago, then reported/resolved/settled today
+        {
+          deliveryId: 'del-nov-19',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-11-19T12:25:00.000Z'),
+          delivery: { createdAt: new Date('2026-11-19T12:00:00.000Z') },
+        },
+        {
+          deliveryId: 'del-nov-19',
+          type: EnumDeliveryEventType.PRODUCT_REPORTED,
+          oldStatus: EnumDeliveryStatus.DROPPED_OFF,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-12T10:00:00.000Z'),
+          delivery: { createdAt: new Date('2026-11-19T12:00:00.000Z') },
+        },
+        {
+          deliveryId: 'del-nov-19',
+          type: EnumDeliveryEventType.PRODUCT_REPORT_RESOLVED,
+          oldStatus: EnumDeliveryStatus.DROPPED_OFF,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-12T10:15:00.000Z'),
+          delivery: { createdAt: new Date('2026-11-19T12:00:00.000Z') },
+        },
+        {
+          deliveryId: 'del-nov-19',
+          type: EnumDeliveryEventType.COURIER_PAY_SETTLED,
+          oldStatus: EnumDeliveryStatus.DROPPED_OFF,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-12T10:30:00.000Z'),
+          delivery: { createdAt: new Date('2026-11-19T12:00:00.000Z') },
+        },
+        // Yesterday's delivery that gets a PRODUCT_REPORTED today
+        {
+          deliveryId: 'del-yesterday',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: EnumDeliveryStatus.ON_THE_WAY,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-11T21:50:00.000Z'),
+          delivery: { createdAt: new Date('2026-12-11T21:20:00.000Z') },
+        },
+        {
+          deliveryId: 'del-yesterday',
+          type: EnumDeliveryEventType.PRODUCT_REPORTED,
+          oldStatus: EnumDeliveryStatus.DROPPED_OFF,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-12T09:00:00.000Z'),
+          delivery: { createdAt: new Date('2026-12-11T21:20:00.000Z') },
+        },
+        // Today's real drop-off: 25 minutes door to door
+        {
+          deliveryId: 'del-today',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-12T11:25:00.000Z'),
+          delivery: { createdAt: new Date('2026-12-12T11:00:00.000Z') },
+        },
+      ]
+
+      mockPrisma.deliveryEvent.findMany.mockImplementation(async (args) => evaluateFindMany(storedEvents, args))
+
+      const delivered = await repository.findDroppedOffBetween(start, end)
+      const cards = buildCards([], [], delivered, now)
+
+      expect(delivered.map((d) => d.deliveryId)).toEqual(['del-today'])
+      expect(cards.deliveredToday.total).toBe(1)
+      expect(cards.deliveredToday.medianMinutes).toBe(25)
+    })
+
+    // Row 222: when no delivery was dropped off today and only an old delivery got a report,
+    // deliveredToday must stay at total 0 and medianMinutes null (not 1 and 32161 min).
+    test('returns 0 total and null medianMinutes when today has only a later PRODUCT_REPORTED on an old delivery (row 222)', async () => {
+      const start = new Date('2026-12-11T22:00:00.000Z')
+      const end = new Date('2026-12-12T22:00:00.000Z')
+      const now = new Date('2026-12-12T14:00:00.000Z')
+
+      const storedEvents: StoredDeliveryEvent[] = [
+        {
+          deliveryId: 'del-nov-19',
+          type: EnumDeliveryEventType.PRODUCT_REPORTED,
+          oldStatus: EnumDeliveryStatus.DROPPED_OFF,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-12T10:00:00.000Z'),
+          delivery: { createdAt: new Date('2026-11-19T12:00:00.000Z') },
+        },
+      ]
+
+      mockPrisma.deliveryEvent.findMany.mockImplementation(async (args) => evaluateFindMany(storedEvents, args))
+
+      const delivered = await repository.findDroppedOffBetween(start, end)
+      const cards = buildCards([], [], delivered, now)
+
+      expect(delivered).toEqual([])
+      expect(cards.deliveredToday.total).toBe(0)
+      expect(cards.deliveredToday.medianMinutes).toBeNull()
+    })
+
+    // Row 222: the rule is the move into DROPPED_OFF (oldStatus !== DROPPED_OFF, newStatus === DROPPED_OFF),
+    // not the event type, so a non-DROPPED_OFF event type that performs that transition still counts.
+    test('counts an event whose type is not DROPPED_OFF when it moves the delivery into DROPPED_OFF (row 222)', async () => {
+      const start = new Date('2026-12-11T22:00:00.000Z')
+      const end = new Date('2026-12-12T22:00:00.000Z')
+      const now = new Date('2026-12-12T14:00:00.000Z')
+
+      const storedEvents: StoredDeliveryEvent[] = [
+        {
+          deliveryId: 'del-fulfilled',
+          type: EnumDeliveryEventType.FULFILLED,
+          oldStatus: EnumDeliveryStatus.ON_THE_WAY,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-12T12:20:00.000Z'),
+          delivery: { createdAt: new Date('2026-12-12T12:00:00.000Z') },
+        },
+      ]
+
+      mockPrisma.deliveryEvent.findMany.mockImplementation(async (args) => evaluateFindMany(storedEvents, args))
+
+      const delivered = await repository.findDroppedOffBetween(start, end)
+      const cards = buildCards([], [], delivered, now)
+
+      expect(delivered.map((d) => d.deliveryId)).toEqual(['del-fulfilled'])
+      expect(cards.deliveredToday.total).toBe(1)
+      expect(cards.deliveredToday.medianMinutes).toBe(20)
+    })
+
+    // Row 222: each delivery counts once, even if two qualifying moves into DROPPED_OFF exist in the window.
+    test('counts a delivery only once when two qualifying moves into DROPPED_OFF exist for the same delivery (row 222)', async () => {
+      const start = new Date('2026-12-11T22:00:00.000Z')
+      const end = new Date('2026-12-12T22:00:00.000Z')
+      const now = new Date('2026-12-12T14:00:00.000Z')
+
+      const storedEvents: StoredDeliveryEvent[] = [
+        {
+          deliveryId: 'del-dup',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-12T10:20:00.000Z'),
+          delivery: { createdAt: new Date('2026-12-12T10:00:00.000Z') },
+        },
+        {
+          deliveryId: 'del-dup',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: EnumDeliveryStatus.ON_THE_WAY,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-12T10:50:00.000Z'),
+          delivery: { createdAt: new Date('2026-12-12T10:00:00.000Z') },
+        },
+      ]
+
+      mockPrisma.deliveryEvent.findMany.mockImplementation(async (args) => evaluateFindMany(storedEvents, args))
+
+      const delivered = await repository.findDroppedOffBetween(start, end)
+      const cards = buildCards([], [], delivered, now)
+
+      expect(delivered.map((d) => d.deliveryId)).toEqual(['del-dup'])
+      expect(cards.deliveredToday.total).toBe(1)
+      expect(cards.deliveredToday.medianMinutes).toBe(20)
+    })
+
+    // Row 222: verifies every remaining clause of the filter (newStatus, transitionSuccessful, null oldStatus, [start, end)).
+    test('excludes non-DROPPED_OFF newStatus, failed transitions, null oldStatus, and events outside [start, end) (row 222)', async () => {
+      const start = new Date('2026-12-11T22:00:00.000Z')
+      const end = new Date('2026-12-12T22:00:00.000Z')
+
+      const storedEvents: StoredDeliveryEvent[] = [
+        // Exact start boundary is included (gte)
+        {
+          deliveryId: 'del-at-start',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: EnumDeliveryStatus.PICKED_UP,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-11T22:00:00.000Z'),
+          delivery: { createdAt: new Date('2026-12-11T21:40:00.000Z') },
+        },
+        // 1ms before start is excluded
+        {
+          deliveryId: 'del-before-start',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: EnumDeliveryStatus.PICKED_UP,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-11T21:59:59.999Z'),
+          delivery: { createdAt: new Date('2026-12-11T21:30:00.000Z') },
+        },
+        // Exact end boundary is excluded (lt)
+        {
+          deliveryId: 'del-at-end',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: EnumDeliveryStatus.PICKED_UP,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-12T22:00:00.000Z'),
+          delivery: { createdAt: new Date('2026-12-12T21:40:00.000Z') },
+        },
+        // Failed transition into DROPPED_OFF is excluded
+        {
+          deliveryId: 'del-failed',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: false,
+          occurredAt: new Date('2026-12-12T10:00:00.000Z'),
+          delivery: { createdAt: new Date('2026-12-12T09:40:00.000Z') },
+        },
+        // Transition to a non-DROPPED_OFF status is excluded
+        {
+          deliveryId: 'del-on-the-way',
+          type: EnumDeliveryEventType.ON_THE_WAY,
+          oldStatus: EnumDeliveryStatus.PICKED_UP,
+          newStatus: EnumDeliveryStatus.ON_THE_WAY,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-12T10:00:00.000Z'),
+          delivery: { createdAt: new Date('2026-12-12T09:45:00.000Z') },
+        },
+        // Null oldStatus does not satisfy SQL `oldStatus <> 'DROPPED_OFF'`
+        {
+          deliveryId: 'del-null-old',
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          oldStatus: null,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-12-12T10:00:00.000Z'),
+          delivery: { createdAt: new Date('2026-12-12T09:40:00.000Z') },
+        },
+      ]
+
+      mockPrisma.deliveryEvent.findMany.mockImplementation(async (args) => evaluateFindMany(storedEvents, args))
+
+      const delivered = await repository.findDroppedOffBetween(start, end)
+
+      expect(delivered.map((d) => d.deliveryId)).toEqual(['del-at-start'])
     })
   })
 
@@ -320,9 +603,7 @@ describe('DispatchBoardRepository (spec 0034)', () => {
       expect(reachableExpr).toContain('"currentLocation" IS NOT NULL')
       // Must embed the exact same SQL fragment every automatic rider read uses (row 209).
       expect(reachableExpr).toContain(expectedCondition)
-      expect(reachableExpr).toContain(
-        'AND "currentLocationAt" >= (NOW() AT TIME ZONE \'UTC\') - make_interval(mins =>'
-      )
+      expect(reachableExpr).toContain('AND "currentLocationAt" >= (NOW() AT TIME ZONE \'UTC\') - make_interval(mins =>')
       expect(reachableExpr).toContain('::int)')
       expect(sqlObj.values).toContain(maxAgeMinutes)
       // Because freshPositionCondition begins with a `--` SQL comment, a newline must precede the closing `)`.
