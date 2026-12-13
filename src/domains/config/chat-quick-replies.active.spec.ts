@@ -17,56 +17,125 @@ import {
 
 describe('chat-quick-replies and chat config settings (spec 0034, AC-13, AC-18)', () => {
   describe('checkChatQuickReplies', () => {
-    test('refuses by name when value is not a list', () => {
+    test('refuses by name when value is not a list (SETTING_PRESETS_NOT_LIST)', () => {
       expect(checkChatQuickReplies('chatQuickRepliesDispatch', 'not-a-list')).toEqual({
-        refusal: 'chatQuickRepliesDispatch must be a list of presets',
+        refusal: {
+          code: 'SETTING_PRESETS_NOT_LIST',
+          params: { setting: 'chatQuickRepliesDispatch' },
+          message: 'chatQuickRepliesDispatch must be a list of presets',
+        },
       })
       expect(checkChatQuickReplies('chatQuickRepliesCourier', null)).toEqual({
-        refusal: 'chatQuickRepliesCourier must be a list of presets',
+        refusal: {
+          code: 'SETTING_PRESETS_NOT_LIST',
+          params: { setting: 'chatQuickRepliesCourier' },
+          message: 'chatQuickRepliesCourier must be a list of presets',
+        },
       })
       expect(checkChatQuickReplies('chatQuickRepliesCourier', { 0: 'a' })).toEqual({
-        refusal: 'chatQuickRepliesCourier must be a list of presets',
+        refusal: {
+          code: 'SETTING_PRESETS_NOT_LIST',
+          params: { setting: 'chatQuickRepliesCourier' },
+          message: 'chatQuickRepliesCourier must be a list of presets',
+        },
       })
     })
 
-    test('refuses by name when list contains non-text entries', () => {
+    test('refuses by name when list contains non-text entries (SETTING_PRESET_SHAPE)', () => {
       expect(checkChatQuickReplies('chatQuickRepliesDispatch', [123])).toEqual({
-        refusal: 'chatQuickRepliesDispatch must be a list of presets, each a text or { el, en }',
+        refusal: {
+          code: 'SETTING_PRESET_SHAPE',
+          params: { setting: 'chatQuickRepliesDispatch' },
+          message: 'chatQuickRepliesDispatch must be a list of presets, each a text or { el, en }',
+        },
       })
       expect(checkChatQuickReplies('chatQuickRepliesCourier', ['ok', false])).toEqual({
-        refusal: 'chatQuickRepliesCourier must be a list of presets, each a text or { el, en }',
+        refusal: {
+          code: 'SETTING_PRESET_SHAPE',
+          params: { setting: 'chatQuickRepliesCourier' },
+          message: 'chatQuickRepliesCourier must be a list of presets, each a text or { el, en }',
+        },
+      })
+      expect(checkChatQuickReplies('chatQuickRepliesDispatch', [{ el: 42, en: 'hi' }])).toEqual({
+        refusal: {
+          code: 'SETTING_PRESET_SHAPE',
+          params: { setting: 'chatQuickRepliesDispatch' },
+          message: 'chatQuickRepliesDispatch must be a list of presets, each a text or { el, en }',
+        },
       })
     })
 
-    test('refuses by name more than 8 entries', () => {
+    test('refuses by name more than 8 entries (SETTING_PRESETS_TOO_MANY)', () => {
       const nineEntries = ['1', '2', '3', '4', '5', '6', '7', '8', '9']
       expect(checkChatQuickReplies('chatQuickRepliesDispatch', nineEntries)).toEqual({
-        refusal: 'chatQuickRepliesDispatch can have at most 8 presets',
+        refusal: {
+          code: 'SETTING_PRESETS_TOO_MANY',
+          params: { setting: 'chatQuickRepliesDispatch', max: 8 },
+          message: 'chatQuickRepliesDispatch can have at most 8 presets',
+        },
       })
       expect(checkChatQuickReplies('chatQuickRepliesCourier', nineEntries)).toEqual({
-        refusal: 'chatQuickRepliesCourier can have at most 8 presets',
+        refusal: {
+          code: 'SETTING_PRESETS_TOO_MANY',
+          params: { setting: 'chatQuickRepliesCourier', max: 8 },
+          message: 'chatQuickRepliesCourier can have at most 8 presets',
+        },
       })
     })
 
-    test('refuses by name an empty or blank entry', () => {
+    test('refuses by name an empty or blank entry (SETTING_PRESET_EMPTY)', () => {
       expect(checkChatQuickReplies('chatQuickRepliesDispatch', [''])).toEqual({
-        refusal: 'chatQuickRepliesDispatch cannot have an empty preset',
+        refusal: {
+          code: 'SETTING_PRESET_EMPTY',
+          params: { setting: 'chatQuickRepliesDispatch' },
+          message: 'chatQuickRepliesDispatch cannot have an empty preset',
+        },
       })
       expect(checkChatQuickReplies('chatQuickRepliesCourier', ['   ', 'Valid'])).toEqual({
-        refusal: 'chatQuickRepliesCourier cannot have an empty preset',
+        refusal: {
+          code: 'SETTING_PRESET_EMPTY',
+          params: { setting: 'chatQuickRepliesCourier' },
+          message: 'chatQuickRepliesCourier cannot have an empty preset',
+        },
       })
       expect(checkChatQuickReplies('chatQuickRepliesCourier', ['\t\n'])).toEqual({
-        refusal: 'chatQuickRepliesCourier cannot have an empty preset',
+        refusal: {
+          code: 'SETTING_PRESET_EMPTY',
+          params: { setting: 'chatQuickRepliesCourier' },
+          message: 'chatQuickRepliesCourier cannot have an empty preset',
+        },
+      })
+      expect(checkChatQuickReplies('chatQuickRepliesDispatch', [{ el: '  ', en: '' }])).toEqual({
+        refusal: {
+          code: 'SETTING_PRESET_EMPTY',
+          params: { setting: 'chatQuickRepliesDispatch' },
+          message: 'chatQuickRepliesDispatch cannot have an empty preset',
+        },
       })
     })
 
-    test('refuses by name an entry over 100 characters', () => {
+    test('refuses by name an entry over 100 characters (SETTING_PRESET_TOO_LONG)', () => {
       const longEntry = 'a'.repeat(101)
       expect(checkChatQuickReplies('chatQuickRepliesDispatch', [longEntry])).toEqual({
-        refusal: 'chatQuickRepliesDispatch: each preset can be at most 100 characters',
+        refusal: {
+          code: 'SETTING_PRESET_TOO_LONG',
+          params: { setting: 'chatQuickRepliesDispatch', max: 100 },
+          message: 'chatQuickRepliesDispatch: each preset can be at most 100 characters',
+        },
       })
       expect(checkChatQuickReplies('chatQuickRepliesCourier', ['Short', longEntry])).toEqual({
-        refusal: 'chatQuickRepliesCourier: each preset can be at most 100 characters',
+        refusal: {
+          code: 'SETTING_PRESET_TOO_LONG',
+          params: { setting: 'chatQuickRepliesCourier', max: 100 },
+          message: 'chatQuickRepliesCourier: each preset can be at most 100 characters',
+        },
+      })
+      expect(checkChatQuickReplies('chatQuickRepliesDispatch', [{ el: 'ok', en: longEntry }])).toEqual({
+        refusal: {
+          code: 'SETTING_PRESET_TOO_LONG',
+          params: { setting: 'chatQuickRepliesDispatch', max: 100 },
+          message: 'chatQuickRepliesDispatch: each preset can be at most 100 characters',
+        },
       })
     })
 

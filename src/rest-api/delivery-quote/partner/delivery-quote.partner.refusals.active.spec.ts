@@ -1,5 +1,5 @@
 import 'reflect-metadata'
-import { INestApplication } from '@nestjs/common'
+import { HttpException, INestApplication } from '@nestjs/common'
 import { HttpAdapterHost } from '@nestjs/core'
 import { Test, TestingModule } from '@nestjs/testing'
 import { EnumDispatchStopReason, EnumDistanceUnit } from '@prisma/types'
@@ -8,6 +8,7 @@ import request from 'supertest'
 import { QUOTE_NO_COURIER_SENTENCE, QUOTE_OUTSIDE_AREA_SENTENCE } from 'src/domains/delivery-quote/quote-refusals'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
+import { UnknownErrorsFilter } from 'src/filters/UnknownErrors.filter'
 import { el } from 'src/localization/el'
 import { en } from 'src/localization/en'
 import { codeForSentence, ERROR_SENTENCE_CODES } from 'src/localization/error-sentences'
@@ -58,7 +59,9 @@ describe('DeliveryQuotePartnerRestApiController refusals through HttpExceptionFi
       next()
     })
     const { httpAdapter } = app.get(HttpAdapterHost)
-    app.useGlobalFilters(new HttpExceptionFilter(httpAdapter))
+    // Register in main.ts order: UnknownErrorsFilter first, HttpExceptionFilter second, so HTTP
+    // exceptions keep their coded body and plain Errors answer 500 without leaking text.
+    app.useGlobalFilters(new UnknownErrorsFilter(), new HttpExceptionFilter(httpAdapter))
     await app.init()
   })
 
@@ -216,5 +219,89 @@ describe('DeliveryQuotePartnerRestApiController refusals through HttpExceptionFi
       expect(el.server.error[code]).not.toBe(sentence)
       expect(el.server.error[code]).toMatch(/[Α-Ωα-ωΆ-Ώά-ώ]/)
     }
+  })
+
+  // Row 252: the two plain-English fallbacks (`?? 'English'`) for PARTNER_NOT_ACCEPTING and
+  // DISPATCH_STOPPED are gone; a broken service result missing its sentence throws a plain Error (500).
+  describe('missing failureSentence fails as a plain Error / 500, never plain English (Row 252)', () => {
+    test('PARTNER_NOT_ACCEPTING without failureSentence throws a plain Error directly and answers 500 over HTTP', async () => {
+      const controller = app.get(DeliveryQuotePartnerRestApiController)
+      mockService.create.mockResolvedValue({
+        deliveryQuote: null,
+        failureReason: DeliveryQuoteCreationFailureReason.PARTNER_NOT_ACCEPTING,
+        failureMessage: 'This restaurant is not taking orders.',
+      })
+
+      let caught: unknown
+      try {
+        await controller.createDeliveryQuote(quotePayload as any, mockPartner)
+      } catch (error) {
+        caught = error
+      }
+      expect(caught).toBeInstanceOf(Error)
+      expect(caught).not.toBeInstanceOf(HttpException)
+
+      const res = await request(app.getHttpServer()).post('/api/partner/v1/delivery-quotes').send(quotePayload)
+      expect(res.status).toBe(500)
+      expect(res.body).toEqual({
+        statusCode: 500,
+        message: 'Internal server error',
+      })
+    })
+
+    test('DISPATCH_STOPPED without failureSentence throws a plain Error directly and answers 500 over HTTP', async () => {
+      const controller = app.get(DeliveryQuotePartnerRestApiController)
+      mockService.create.mockResolvedValue({
+        deliveryQuote: null,
+        failureReason: DeliveryQuoteCreationFailureReason.DISPATCH_STOPPED,
+        failureMessage: 'Delivery is stopped.',
+      })
+
+      let caught: unknown
+      try {
+        await controller.createDeliveryQuote(quotePayload as any, mockPartner)
+      } catch (error) {
+        caught = error
+      }
+      expect(caught).toBeInstanceOf(Error)
+      expect(caught).not.toBeInstanceOf(HttpException)
+
+      const res = await request(app.getHttpServer()).post('/api/partner/v1/delivery-quotes').send(quotePayload)
+      expect(res.status).toBe(500)
+      expect(res.body).toEqual({
+        statusCode: 500,
+        message: 'Internal server error',
+      })
+    })
+
+    test('also throws a plain Error / 500 when both failureSentence and failureMessage are omitted', async () => {
+      const controller = app.get(DeliveryQuotePartnerRestApiController)
+
+      for (const failureReason of [
+        DeliveryQuoteCreationFailureReason.PARTNER_NOT_ACCEPTING,
+        DeliveryQuoteCreationFailureReason.DISPATCH_STOPPED,
+      ]) {
+        mockService.create.mockResolvedValue({
+          deliveryQuote: null,
+          failureReason,
+        })
+
+        let caught: unknown
+        try {
+          await controller.createDeliveryQuote(quotePayload as any, mockPartner)
+        } catch (error) {
+          caught = error
+        }
+        expect(caught).toBeInstanceOf(Error)
+        expect(caught).not.toBeInstanceOf(HttpException)
+
+        const res = await request(app.getHttpServer()).post('/api/partner/v1/delivery-quotes').send(quotePayload)
+        expect(res.status).toBe(500)
+        expect(res.body).toEqual({
+          statusCode: 500,
+          message: 'Internal server error',
+        })
+      }
+    })
   })
 })
