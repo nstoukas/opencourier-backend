@@ -1,5 +1,5 @@
 import { EnumChatSenderKind } from '@prisma/types'
-import { ChatMessageRow } from 'src/persistence/repositories/chat.repository'
+import { CHAT_MESSAGE_INCLUDE, ChatMessageRow } from 'src/persistence/repositories/chat.repository'
 import {
   ChatMessageAdminDto,
   ChatMessagePartyDto,
@@ -228,6 +228,51 @@ describe('ChatMessage DTOs (spec 0034, AC-5 & AC-6)', () => {
           }
         }
       }
+    })
+  })
+
+  // Row 268: the admin view names a dispatch colleague "Name (login)" (spec 0034's login: username, else email);
+  // riders and restaurants still read "Dispatch" and nothing else.
+  describe('row 268: the dispatch sender\'s display name', () => {
+    const named = (senderUser: { username: string | null; email: string | null; displayName: string | null }) =>
+      createMessageRow({ senderKind: EnumChatSenderKind.DISPATCH, senderUser } as Partial<ChatMessageRow>)
+
+    test('every message is read with the writer\'s display name', () => {
+      expect(CHAT_MESSAGE_INCLUDE.senderUser).toEqual({ select: { username: true, email: true, displayName: true } })
+    })
+
+    test('ChatMessageAdminDto: "Name (username)" when a name is set', () => {
+      const dto = new ChatMessageAdminDto(
+        named({ username: 'elena_disp', email: 'elena@opencourier.org', displayName: 'Elena' }),
+        'Rider Nikos'
+      )
+      expect(dto.senderName).toBe('Elena (elena_disp)')
+    })
+
+    test('ChatMessageAdminDto: "Name (email)" when a name is set and there is no username', () => {
+      const dto = new ChatMessageAdminDto(
+        named({ username: '', email: 'elena@opencourier.org', displayName: 'Elena' }),
+        'Rider Nikos'
+      )
+      expect(dto.senderName).toBe('Elena (elena@opencourier.org)')
+    })
+
+    test('ChatMessageAdminDto: a name of only spaces is not set, the login alone', () => {
+      const dto = new ChatMessageAdminDto(
+        named({ username: 'elena_disp', email: 'elena@opencourier.org', displayName: '   ' }),
+        'Rider Nikos'
+      )
+      expect(dto.senderName).toBe('elena_disp')
+    })
+
+    test('ChatMessagePartyDto (riders and restaurants) never carries the name, the username or the email', () => {
+      const row = named({ username: 'elena_disp', email: 'elena@opencourier.org', displayName: 'Elena Dispatcher' })
+      const json = JSON.stringify(new ChatMessagePartyDto(row, null))
+
+      expect(new ChatMessagePartyDto(row, null).senderName).toBe('Dispatch')
+      expect(json).not.toContain('Elena')
+      expect(json).not.toContain('elena')
+      expect(json).not.toContain('displayName')
     })
   })
 })

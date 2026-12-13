@@ -530,6 +530,26 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
 
       expect(changes).toHaveLength(1)
       expect(changes[0]?.actorEmail).toBeNull()
+      expect(changes[0]?.actorName).toBeNull()
+    })
+
+    // Row 268: the acting admin's display name is sent beside the email (null when not set, or for the rider's row).
+    test("row 268: gives each admin's row the admin's display name beside the email", async () => {
+      prisma.courierAccountChange.findMany.mockResolvedValue([
+        row('change-2', { actorUserId: 'admin-a' }),
+        row('change-1', { actorUserId: 'admin-b' }),
+        row('change-0', { actorIsRider: true, kind: EnumCourierAccountChangeKind.PASSWORD_CHANGED }),
+      ])
+      prisma.user.findMany.mockResolvedValue([
+        { id: 'admin-a', email: 'anna@coop.gr', displayName: 'Anna' },
+        { id: 'admin-b', email: 'babis@coop.gr', displayName: null },
+      ])
+
+      const changes = await repository.listFor(COURIER_ID)
+
+      expect(changes.map((change) => change.actorName)).toEqual(['Anna', null, null])
+      expect(changes.map((change) => change.actorEmail)).toEqual(['anna@coop.gr', 'babis@coop.gr', null])
+      expect(prisma.user.findMany.mock.calls[0][0].select).toEqual({ id: true, email: true, displayName: true })
     })
   })
 })

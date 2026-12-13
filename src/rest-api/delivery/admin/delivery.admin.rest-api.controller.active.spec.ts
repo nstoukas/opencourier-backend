@@ -8,6 +8,7 @@ import { DeliveryIssueForAdmin } from 'src/persistence/repositories/delivery-iss
 import { DeliveryEventEntity } from 'src/domains/delivery-event/entities/delivery-event.entity'
 import { ApiException, DeliveryNotFoundException, ErrorCode, OFFER_NOT_OPEN_SENTENCE } from 'src/errors'
 import { ROLES_KEY } from 'src/decorators/roles.decorator'
+import { UserEntity } from 'src/domains/user/entities/user.entity'
 import {
   EnumCancelledBy,
   EnumCourierCompensationReason,
@@ -891,6 +892,67 @@ describe('DeliveryAdminRestApiController', () => {
       expect(notFoundErr).toBeInstanceOf(ApiException)
       expect(notFoundErr.code).toBe(ErrorCode.DELIVERY_NOT_FOUND)
       expect(notFoundErr.getStatus()).toBe(404)
+    })
+  })
+
+  // Row 268: an admin's display name is sent beside their email when they report a product, and handledBy carries it.
+  describe('row 268: the acting admin\'s display name', () => {
+    const report = {
+      id: 'rep-9',
+      deliveryId: mockDeliveryId,
+      kind: 'WRONG_ITEM',
+      source: 'ADMIN',
+      reporterUserId: 'admin-maria',
+      itemName: 'Salad',
+      note: null,
+      resolvedAt: null,
+      resolvedByUserId: null,
+      resolution: null,
+      createdAt: new Date('2026-11-09T08:00:00.000Z'),
+    }
+    const admin = (displayName: string | null) =>
+      new UserEntity({ id: 'admin-maria', email: 'maria@coop.gr', username: 'maria', displayName } as any)
+    const withReports = () => {
+      const productReportDomainService = { report: jest.fn().mockResolvedValue(report) }
+      mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue({ id: mockDeliveryId } as any)
+      return new DeliveryAdminRestApiController(
+        mockDeliveryDomainService,
+        mockDeliveryEventDomainService,
+        mockDeliveryIssueDomainService,
+        productReportDomainService as any
+      )
+    }
+
+    test('POST product report answers reporterName (the signed in admin\'s name) beside reporterEmail', async () => {
+      const dto = await withReports().reportProduct(mockDeliveryId, { kind: 'WRONG_ITEM' } as any, admin('Maria'))
+
+      expect(dto.reporterEmail).toBe('maria@coop.gr')
+      expect(dto.reporterName).toBe('Maria')
+    })
+
+    test('POST product report: no name set, reporterName null', async () => {
+      const dto = await withReports().reportProduct(mockDeliveryId, { kind: 'WRONG_ITEM' } as any, admin(null))
+
+      expect(dto.reporterName).toBeNull()
+    })
+
+    test('markDeliveryIssueHandled answers handledBy with the admin\'s display name', async () => {
+      mockDeliveryIssueDomainService.markHandled.mockResolvedValue({
+        id: 'issue-2',
+        deliveryId: mockDeliveryId,
+        courierId: 'courier-1',
+        reason: EnumDeliveryIssueReason.WRONG_ADDRESS,
+        note: null,
+        createdAt: new Date('2026-10-27T08:00:00.000Z'),
+        handledAt: new Date('2026-11-09T14:00:00.000Z'),
+        handledByUserId: 'admin-maria',
+        handledBy: { id: 'admin-maria', email: 'maria@coop.gr', username: 'maria', displayName: 'Maria' },
+        courier: { firstName: 'Nikos', lastName: 'Papastamou' },
+      })
+
+      const dto = await controller.markDeliveryIssueHandled(mockDeliveryId, 'issue-2', { id: 'admin-maria' } as any)
+
+      expect(dto.handledBy).toEqual({ id: 'admin-maria', email: 'maria@coop.gr', username: 'maria', displayName: 'Maria' })
     })
   })
 })

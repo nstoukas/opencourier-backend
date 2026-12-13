@@ -423,4 +423,16 @@ describe('ReviewRequestRepository (spec 0038, AC-1 to AC-7, AC-16)', () => {
       )
     })
   })
+
+  // Row 268: the answering admin is read with their display name, so the label can put it first.
+  describe('answeredBy reads the display name (row 268)', () => {
+    test('findById reads answeredBy with the display name', async () => {
+      mockPrisma.reviewRequest.findUnique.mockResolvedValue(null)
+
+      await repository.findById('review-1')
+
+      const include = mockPrisma.reviewRequest.findUnique.mock.calls[0][0].include
+      expect(include.answeredBy).toEqual({ select: { id: true, email: true, username: true, displayName: true } })
+    })
+  })
 })

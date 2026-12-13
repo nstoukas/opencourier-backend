@@ -76,8 +76,9 @@ describe('DeliveryIssueRepository (clause 4)', () => {
           courier: {
             select: { firstName: true, lastName: true },
           },
+          // Row 268: with the admin's display name, sent on handledBy.
           handledBy: {
-            select: { id: true, email: true, username: true },
+            select: { id: true, email: true, username: true, displayName: true },
           },
         },
       })
@@ -152,7 +153,7 @@ describe('DeliveryIssueRepository (clause 4)', () => {
         where: { id: 'issue-1', deliveryId: 'del-1' },
         include: {
           courier: { select: { firstName: true, lastName: true } },
-          handledBy: { select: { id: true, email: true, username: true } },
+          handledBy: { select: { id: true, email: true, username: true, displayName: true } },
         },
       })
       expect(result).toEqual(handledIssue)

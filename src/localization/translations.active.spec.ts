@@ -33,6 +33,7 @@ import {
 import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 import { ADDRESS_SEARCH_UNAVAILABLE_MESSAGE } from 'src/services/geocoder/geocoder.service'
 import * as complaintRules from 'src/domains/complaint/complaint-rules'
+import { ADMIN_DISPLAY_NAME_LENGTH_MESSAGE, ADMIN_DISPLAY_NAME_MISSING_MESSAGE } from 'src/domains/user/admin-label'
 import { el } from './el'
 import { en } from './en'
 import { codeForSentence, ERROR_SENTENCE_CODES } from './error-sentences'
@@ -756,5 +757,31 @@ describe('Server translations (spec 0054, AC-8)', () => {
     expect(Object.keys(en.server.error)).not.toContain('COMPLAINT_OUTCOME_LENGTH')
     expect(Object.keys(el.server.error)).not.toContain('COMPLAINT_OUTCOME_LENGTH')
     expect(ERROR_SENTENCE_CODES.map(([, code]) => code)).not.toContain('COMPLAINT_OUTCOME_LENGTH')
+  })
+
+  // Row 268: the two refusals of an admin's display name carry codes, worded in English and really in Greek.
+  test('ADMIN_DISPLAY_NAME_LENGTH and ADMIN_DISPLAY_NAME_MISSING map their sentences to codes, in English and Greek (Row 268)', () => {
+    expect(ADMIN_DISPLAY_NAME_LENGTH_MESSAGE).toBe('Write your name in 60 characters or fewer.')
+    expect(ADMIN_DISPLAY_NAME_MISSING_MESSAGE).toBe('Send a name, or an empty one to clear it.')
+
+    const cases = [
+      [ADMIN_DISPLAY_NAME_LENGTH_MESSAGE, 'ADMIN_DISPLAY_NAME_LENGTH'],
+      [ADMIN_DISPLAY_NAME_MISSING_MESSAGE, 'ADMIN_DISPLAY_NAME_MISSING'],
+    ] as const
+
+    for (const [sentence, code] of cases) {
+      expect(ERROR_SENTENCE_CODES).toContainEqual([sentence, code])
+      expect(codeForSentence(sentence)).toBe(code)
+      // The English copy is the server's sentence word for word (an app without the code falls back to it).
+      expect(en.server.error[code]).toBe(sentence)
+      const greek = el.server.error[code]
+      expect(typeof greek).toBe('string')
+      expect(greek).not.toBe(sentence)
+      // Really Greek: Greek letters, and no English word left in it.
+      expect(greek).toMatch(/[\u0370-\u03FF\u1F00-\u1FFF]{3,}/)
+      expect(greek).not.toMatch(/[A-Za-z]{2,}/)
+    }
+    // The limit the length sentence names is the one the rule applies.
+    expect(el.server.error.ADMIN_DISPLAY_NAME_LENGTH).toContain('60')
   })
 })

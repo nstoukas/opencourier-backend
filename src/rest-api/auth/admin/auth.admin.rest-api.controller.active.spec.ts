@@ -81,6 +81,14 @@ describe('AuthAdminRestApiController (spec 0054, AC-2)', () => {
       expect(Reflect.getMetadata(ROLES_KEY, proto.setLanguage)).toEqual([EnumUserRole.ADMIN])
     })
 
+    // Row 268: an admin names only their own account; riders and restaurants cannot set a name.
+    test('PUT display-name has @Roles(ADMIN) (row 268)', () => {
+      expect(Reflect.getMetadata(PATH_METADATA, proto.setDisplayName)).toBe('display-name')
+      expect(Reflect.getMetadata(METHOD_METADATA, proto.setDisplayName)).toBe(RequestMethod.PUT)
+      expect(Reflect.getMetadata(ROLES_KEY, proto.setDisplayName)).toEqual([EnumUserRole.ADMIN])
+      expect(Reflect.getMetadata(IS_PUBLIC_KEY, proto.setDisplayName)).toBeUndefined()
+    })
+
     test('GET me has GET method metadata', () => {
       expect(Reflect.getMetadata(PATH_METADATA, proto.getMe)).toBe('me')
       expect(Reflect.getMetadata(METHOD_METADATA, proto.getMe)).toBe(RequestMethod.GET)

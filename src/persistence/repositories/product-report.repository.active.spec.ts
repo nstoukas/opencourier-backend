@@ -85,14 +85,27 @@ describe('ProductReportRepository (Spec 0032, AC-6, AC-7)', () => {
       })
       expect(mockPrisma.user.findMany).toHaveBeenCalledWith({
         where: { id: { in: ['user-courier-1'] } },
-        select: { id: true, email: true },
+        // Row 268: with the display name, sent beside the email.
+        select: { id: true, email: true, displayName: true },
       })
       expect(result).toEqual([
         {
           ...mockReportRow,
           reporterEmail: 'courier@example.com',
+          reporterName: null,
         },
       ])
+    })
+
+    test('row 268: sends the reporting admin\'s display name beside the email', async () => {
+      mockPrisma.user.findMany.mockResolvedValueOnce([
+        { id: 'user-courier-1', email: 'admin@coop.gr', displayName: 'Maria' },
+      ])
+
+      const result = await repository.findForDelivery('del-100')
+
+      expect(result[0]?.reporterEmail).toBe('admin@coop.gr')
+      expect(result[0]?.reporterName).toBe('Maria')
     })
 
     test('sets reporterEmail to null if user not found in User table', async () => {
@@ -101,6 +114,7 @@ describe('ProductReportRepository (Spec 0032, AC-6, AC-7)', () => {
       const result = await repository.findForDelivery('del-100')
 
       expect(result[0]?.reporterEmail).toBeNull()
+      expect(result[0]?.reporterName).toBeNull()
     })
   })
 

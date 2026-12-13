@@ -371,4 +371,50 @@ describe('Complaint DTOs (Spec 0052, AC-4, AC-6, AC-7, cross check 7)', () => {
       expect(new ComplaintAdminDto(decided).decidedBy).toBe('admin@coop.gr')
     })
   })
+
+  // Row 268 (review ruling): each admin a complaint names reads "Name (login)" when they set a name, so every line
+  // stays tied to one account; riders and restaurants still never see an admin's name or login.
+  describe('row 268: admins named by display name and login', () => {
+    const maria = { id: 'admin-maria', email: 'maria@coop.gr', username: 'maria', displayName: 'Maria Admin' }
+    const babis = { id: 'admin-babis', email: 'babis@coop.gr', username: 'babis', displayName: 'Babis Admin' }
+    const eleni = { id: 'admin-eleni', email: null, username: 'eleni', displayName: 'Eleni Admin' }
+    const named: ComplaintRecord = {
+      ...baseRecord,
+      filedBy: EnumComplaintFiledBy.ADMIN,
+      filerPartnerId: null,
+      filerPartner: null,
+      filerAdminId: maria.id,
+      filerAdmin: maria,
+      riderReply: 'Traffic on Iolkou',
+      repliedAt: new Date('2026-11-20T14:00:00Z'),
+      replyEnteredByUserId: babis.id,
+      replyEnteredBy: babis,
+      replyEnteredForRider: true,
+      decidedAt: new Date('2026-11-20T15:00:00Z'),
+      decidedByUserId: eleni.id,
+      decidedBy: eleni,
+      withdrawnAt: new Date('2026-11-20T16:00:00Z'),
+      withdrawnByUserId: maria.id,
+      withdrawnBy: maria,
+    }
+
+    it('the admin view labels filer, reply enterer, decider and withdrawer "Name (login)"', () => {
+      const dto = new ComplaintAdminDto(named)
+      expect(dto.filerName).toBe('Maria Admin (maria@coop.gr)')
+      expect(dto.replyEnteredBy).toBe('Babis Admin (babis@coop.gr)')
+      expect(dto.decidedBy).toBe('Eleni Admin (eleni)')
+      expect(dto.withdrawnBy).toBe('Maria Admin (maria@coop.gr)')
+    })
+
+    it('the rider\'s and the restaurant\'s answers carry no admin name, email or username', () => {
+      const asRider = JSON.stringify(new ComplaintCourierDto(named, 'courier-1'))
+      const asRestaurant = JSON.stringify(new ComplaintPartnerDto(named))
+      for (const json of [asRider, asRestaurant]) {
+        for (const secret of ['Maria Admin', 'Babis Admin', 'Eleni Admin', 'maria@coop.gr', 'babis@coop.gr', 'eleni']) {
+          expect(json).not.toContain(secret)
+        }
+        expect(json).not.toContain('displayName')
+      }
+    })
+  })
 })

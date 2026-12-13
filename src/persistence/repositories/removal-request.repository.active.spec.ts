@@ -348,4 +348,14 @@ describe('RemovalRequestRepository', () => {
       })
     })
   })
+
+  // Row 268: the admin's delivery page reads the deciding admin with their display name (sent on decidedBy).
+  describe('decidedBy reads the display name (row 268)', () => {
+    test('findForDelivery reads decidedBy with the display name', async () => {
+      await repository.findForDelivery('del-1')
+
+      const include = mockPrisma.deliveryRemovalRequest.findMany.mock.calls[0][0].include
+      expect(include.decidedBy).toEqual({ select: { id: true, email: true, username: true, displayName: true } })
+    })
+  })
 })

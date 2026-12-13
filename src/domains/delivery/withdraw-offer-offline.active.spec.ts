@@ -202,6 +202,23 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
       expect(eventService.offerOrWait).toHaveBeenCalledWith(deliveryId)
     })
 
+    // Row 268 (review ruling): the stored OFFER_WITHDRAWN text names the admin "Name (login)" when they set a name.
+    it('row 268: the OFFER_WITHDRAWN event names the admin "Name (login)"', async () => {
+      const { domainService, savedEvents } = buildWiredServices()
+
+      await domainService.withdrawOffer(
+        deliveryId,
+        { courierId, offeredAt, reason: 'Phone silent', setRiderOffline: false },
+        { ...admin, displayName: 'Nikos' }
+      )
+
+      expect(savedEvents).toHaveLength(1)
+      expect((savedEvents[0] as { messageParams?: { admin?: string } }).messageParams?.admin).toBe(
+        'Nikos (nikos@coop.gr)'
+      )
+      expect(String(savedEvents[0]!.message)).toContain('Nikos (nikos@coop.gr)')
+    })
+
     it('refuses with 409 RIDER_HAS_JOB BEFORE writing anything when the rider holds another job', async () => {
       const { domainService, courierRepository, eventService, callOrder, savedEvents } = buildWiredServices({
         riderHasJob: true,

@@ -461,6 +461,30 @@ describe('WorkRulesService (spec 0038, AC-11, AC-13)', () => {
         reason: 'SURGE pricing removed (spec 0074)',
       })
     })
+
+    // Row 268 (review ruling): the settings history names who saved a value "Name (login)" when they set a name,
+    // so a pay or matcher change stays tied to one account (binding value 1).
+    it('row 268: names the saving admin "Name (login)" when they set a display name', async () => {
+      mockSettingChangeRepository.findOldest.mockResolvedValue(null)
+      mockSettingChangeRepository.findPage.mockResolvedValue({
+        data: [
+          {
+            id: 'change-admin-2',
+            key: 'chatRetentionDays',
+            subject: null,
+            oldValue: 60,
+            newValue: 30,
+            createdAt: new Date('2026-11-19T09:30:00Z'),
+            changedBy: { id: 'admin-1', email: 'nikos@coop.gr', username: 'nikos', displayName: 'Nikos' },
+          } as any,
+        ],
+        pagination: { totalPages: 1 } as any,
+      })
+
+      const result = await service.adminChanges({ page: 1, perPage: 20 })
+
+      expect(result.data[0]?.changedBy).toBe('Nikos (nikos@coop.gr)')
+    })
   })
 
   describe('RIDER_FACING_SETTINGS completeness (AC-13)', () => {

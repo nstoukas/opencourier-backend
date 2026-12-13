@@ -130,4 +130,35 @@ describe('ReviewRequestDto (spec 0038, AC-5, AC-8)', () => {
       expect(dto.overdue).toBe(false)
     })
   })
+
+  // Row 268 (review ruling): the answering admin reads "Name (login)" when they set a name; the rider's own
+  // answer never carries an admin's name or login.
+  describe('row 268: answeredBy by display name and login', () => {
+    const answered: ReviewRequestRecord = {
+      ...baseRecord,
+      status: EnumReviewRequestStatus.ANSWERED,
+      outcome: EnumReviewOutcome.CHANGED,
+      answer: 'Adjusted pay',
+      answeredAt: new Date('2026-11-16T10:00:00.000Z'),
+      answeredByUserId: 'admin-1',
+      answeredBy: { id: 'admin-1', email: 'maria@coop.gr', username: 'maria', displayName: 'Maria Admin' },
+    }
+
+    it('the admin view labels the answering admin "Name (login)"', () => {
+      expect(new ReviewRequestAdminDto(answered, fixedNow).answeredBy).toBe('Maria Admin (maria@coop.gr)')
+    })
+
+    it('with no name set, the login alone', () => {
+      const record = { ...answered, answeredBy: { ...answered.answeredBy!, displayName: null } }
+      expect(new ReviewRequestAdminDto(record, fixedNow).answeredBy).toBe('maria@coop.gr')
+    })
+
+    it('the rider\'s answer carries no admin name, email or username', () => {
+      const json = JSON.stringify(new ReviewRequestCourierDto(answered, fixedNow))
+      expect(json).not.toContain('Maria Admin')
+      expect(json).not.toContain('maria@coop.gr')
+      expect(json).not.toContain('"maria"')
+      expect(json).not.toContain('displayName')
+    })
+  })
 })

@@ -158,6 +158,7 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
           action: EnumPartnerAvailabilityAction.PAUSED,
           actorRole: EnumUserRole.PARTNER,
           actorEmail: 'kitchen@volos.gr',
+          actorName: null,
           extraMinutes: null,
           pausedUntil: new Date(NOW.getTime() + 30 * 60_000),
           reason: null,
@@ -168,6 +169,8 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
           action: EnumPartnerAvailabilityAction.DISABLED,
           actorRole: EnumUserRole.ADMIN,
           actorEmail: 'rep@opencourier.coop',
+          // Row 268: the representative set a display name.
+          actorName: 'Eleni',
           extraMinutes: null,
           pausedUntil: null,
           reason: 'Disciplinary hearing',
@@ -186,6 +189,10 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
       expect(first?.actorEmail).toBe('kitchen@volos.gr')
       expect(second?.action).toBe(EnumPartnerAvailabilityAction.DISABLED)
       expect(second?.reason).toBe('Disciplinary hearing')
+      // Row 268: the acting admin's display name beside the email; null when not sent.
+      expect(second?.actorName).toBe('Eleni')
+      expect(second?.actorEmail).toBe('rep@opencourier.coop')
+      expect(first?.actorName).toBeNull()
     })
 
     test('throws 404 NotFoundException when partner id is unknown (AC-9)', async () => {

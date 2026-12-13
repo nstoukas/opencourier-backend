@@ -657,6 +657,39 @@ describe('Box Model: Delivery Domain & Partner/Admin Lifecycle (AC-1, AC-3, AC-6
       )
     })
 
+    // Row 268 (review ruling): the stored BOX_OVER_CAPACITY_CONFIRMED text names the admin "Name (login)".
+    test('row 268: the confirmed override names an admin with a display name "Name (login)"', async () => {
+      mockCourierRepository.heldBoxUnits.mockResolvedValue(60)
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-admin-over',
+        status: EnumDeliveryStatus.CREATED,
+        matchedCourierId: null,
+        courierId: null,
+        boxUnits: 50,
+      })
+      mockDeliveryEventService.offerDeliveryToCourierAsAdmin.mockResolvedValue({ heldUnits: 60, deliveryUnits: 50 })
+
+      await service.submitDeliveryEvent(
+        {
+          deliveryId: 'del-admin-over',
+          eventType: EnumDeliveryEventType.ACCEPTED,
+          courierId: 'courier-busy',
+          confirmOverCapacity: true,
+        },
+        'Admin manual offer',
+        { ...adminUser, displayName: 'Anna' }
+      )
+
+      expect(mockDeliveryEventService.recordBoxEvent).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: EnumDeliveryEventType.BOX_OVER_CAPACITY_CONFIRMED,
+          messageParams: expect.objectContaining({ admin: 'Anna (admin@coop.gr)' }),
+          message: expect.stringMatching(/^Anna \(admin@coop\.gr\) confirmed giving this order/),
+        }),
+        EnumDeliveryStatus.CREATED
+      )
+    })
+
     test('admin hand offer within 100 records no BOX_OVER_CAPACITY_CONFIRMED event', async () => {
       // Rider holds 40 units, delivery takes 50 units (40 + 50 = 90 <= 100)
       mockCourierRepository.heldBoxUnits.mockResolvedValue(40)

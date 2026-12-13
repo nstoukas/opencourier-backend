@@ -428,4 +428,18 @@ describe('ComplaintRepository (Spec 0052, AC-1, AC-3, AC-5, AC-6, AC-7)', () => 
       expect(mockPrisma.complaint.findMany.mock.calls[0][0].where).toEqual({ status: EnumComplaintStatus.DECIDED })
     })
   })
+
+  // Row 268: every admin a complaint names is read with their display name, so the label can put it first.
+  describe('admin labels read the display name (row 268)', () => {
+    test('findById reads filer, reply enterer, decider and withdrawer with the display name', async () => {
+      mockPrisma.complaint.findUnique.mockResolvedValue(null)
+
+      await repository.findById(complaintId)
+
+      const include = mockPrisma.complaint.findUnique.mock.calls[0][0].include
+      for (const who of ['filerAdmin', 'replyEnteredBy', 'decidedBy', 'withdrawnBy']) {
+        expect(include[who]).toEqual({ select: { id: true, email: true, username: true, displayName: true } })
+      }
+    })
+  })
 })

@@ -24,6 +24,8 @@ describe('ProductReportAdminRestApiController (Spec 0032, AC-6, AC-7)', () => {
     source: EnumProductReportSource.COURIER,
     reporterUserId: 'user-courier-1',
     reporterEmail: 'courier@coop.gr',
+    // Row 268: the reporter's display name (an admin's; null for a rider).
+    reporterName: null,
     itemName: 'Salad',
     note: 'Wrong dressing',
     resolvedAt: null,
@@ -64,6 +66,18 @@ describe('ProductReportAdminRestApiController (Spec 0032, AC-6, AC-7)', () => {
       expect(result.data[0]?.id).toBe('rep-1')
       expect(result.data[0]?.reporterEmail).toBe('courier@coop.gr')
       expect(result.pagination?.totalItems).toBe(1)
+    })
+
+    test('row 268: sends a reporting admin\'s display name beside the email', async () => {
+      mockProductReportDomainService.listPage.mockResolvedValueOnce({
+        data: [{ ...mockReport, reporterEmail: 'maria@coop.gr', reporterName: 'Maria' }],
+        pagination: { totalItems: 1, totalPages: 1, currentPage: 1, perPage: 20 },
+      })
+
+      const result = await controller.list({})
+
+      expect(result.data[0]?.reporterName).toBe('Maria')
+      expect(result.data[0]?.reporterEmail).toBe('maria@coop.gr')
     })
 
     test.each(['open', 'resolved', 'all'] as const)(

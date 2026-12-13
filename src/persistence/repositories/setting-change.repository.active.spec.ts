@@ -176,4 +176,14 @@ describe('SettingChangeRepository (spec 0038, AC-12, AC-13)', () => {
       expect(result).toBe(earliest)
     })
   })
+
+  // Row 268: the Change history reads the saving admin with their display name, so the label can put it first.
+  describe('changedBy reads the display name (row 268)', () => {
+    it('the history page reads changedBy with the display name', async () => {
+      await repository.findPage({})
+
+      const include = mockPrisma.settingChange.findMany.mock.calls[0][0].include
+      expect(include.changedBy).toEqual({ select: { id: true, email: true, username: true, displayName: true } })
+    })
+  })
 })

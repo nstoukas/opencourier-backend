@@ -138,6 +138,7 @@ describe('ShiftOfflineAdminRestApiController (spec 0049)', () => {
         causeText: 'The rider switched to Offline',
         followedUpAt: null,
         followedUpByEmail: null,
+        followedUpByName: null,
       })
     })
 
@@ -200,6 +201,7 @@ describe('ShiftOfflineAdminRestApiController (spec 0049)', () => {
           'courierName',
           'followedUpAt',
           'followedUpByEmail',
+          'followedUpByName',
           'id',
           'offlineAt',
           'offlineTime',
@@ -242,6 +244,19 @@ describe('ShiftOfflineAdminRestApiController (spec 0049)', () => {
         })
       )
       expect(dto.followedUpAt).toEqual(new Date('2026-11-20T19:41:00.000Z'))
+      expect(dto.followedUpByEmail).toBe('admin@example.org')
+    })
+
+    // Row 268: the admin's display name is sent beside the email, which an older dashboard still reads.
+    it('row 268: carries the following-up admin\'s display name beside the email', () => {
+      const dto = new ShiftOfflineEventAdminDto(
+        item({
+          followedUpAt: new Date('2026-11-20T19:41:00.000Z'),
+          followedUpByEmail: 'admin@example.org',
+          followedUpByName: 'Eleni',
+        })
+      )
+      expect(dto.followedUpByName).toBe('Eleni')
       expect(dto.followedUpByEmail).toBe('admin@example.org')
     })
 

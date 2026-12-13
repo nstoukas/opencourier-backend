@@ -217,6 +217,27 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
       })
     })
 
+    // Row 268 (review ruling): the stored DROPPED_OFF_BY_ADMIN text names the admin "Name (login)" when they set a name.
+    test('row 268: the drop off event names an admin with a display name "Name (login)"', async () => {
+      mockDeliveryRepository.findByIdOrThrow
+        .mockResolvedValueOnce(pickedUpDelivery())
+        .mockResolvedValueOnce(pickedUpDelivery({ status: EnumDeliveryStatus.DROPPED_OFF }))
+
+      await service.finishForRider(
+        deliveryId,
+        { reason: 'No signal', deliveredAt: validDeliveredAt },
+        { ...admin, displayName: 'Nikos' }
+      )
+
+      expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenLastCalledWith(
+        expect.objectContaining({
+          messageCode: 'DROPPED_OFF_BY_ADMIN',
+          messageParams: { admin: 'Nikos (nikos@coop.gr)', note: 'No signal' },
+          message: expect.stringContaining('Nikos (nikos@coop.gr)'),
+        })
+      )
+    })
+
     describe('AC-5: deliveredAt range checks (floor and 60 s clock grace)', () => {
       test('refuses an unparseable deliveredAt (Invalid Date) with 400 FINISH_TIME_OUT_OF_RANGE before the Offline step (decision 182.6)', async () => {
         // An Invalid Date has NaN getTime(), which compares false against both floor and latest without an explicit guard.

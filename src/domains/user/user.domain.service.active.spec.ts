@@ -1,15 +1,21 @@
 import { UserDomainService } from './user.domain.service'
 import { UserRepository } from 'src/persistence/repositories/user.repository'
+import { BadRequestException } from '@nestjs/common'
+import { ADMIN_DISPLAY_NAME_LENGTH_MESSAGE } from './admin-label'
 
 describe('UserDomainService (Row 153)', () => {
   let service: UserDomainService
   let mockUserRepository: {
     setPasswordAndRemoveApiKey: jest.Mock
+    setDisplayName: jest.Mock
+    findAdminLogins: jest.Mock
   }
 
   beforeEach(() => {
     mockUserRepository = {
       setPasswordAndRemoveApiKey: jest.fn(),
+      setDisplayName: jest.fn().mockResolvedValue(undefined),
+      findAdminLogins: jest.fn(),
     }
     service = new UserDomainService(mockUserRepository as unknown as UserRepository)
   })
@@ -23,6 +29,48 @@ describe('UserDomainService (Row 153)', () => {
 
       expect(mockUserRepository.setPasswordAndRemoveApiKey).toHaveBeenCalledWith('user-1', 'hashed-pw', changedAt)
       expect(result).toEqual({ apiKeyRemoved: true })
+    })
+  })
+
+  // Row 268: an admin's display name, and the labels row 255's admin-labels route answers.
+  describe('setDisplayName (row 268)', () => {
+    test('stores the name folded and trimmed, and answers what was stored', async () => {
+      const stored = await service.setDisplayName('admin-1', '  Maria \n Papa  ')
+
+      expect(stored).toBe('Maria Papa')
+      expect(mockUserRepository.setDisplayName).toHaveBeenCalledWith('admin-1', 'Maria Papa')
+    })
+
+    test('an empty name clears it (null stored)', async () => {
+      expect(await service.setDisplayName('admin-1', '')).toBeNull()
+      expect(mockUserRepository.setDisplayName).toHaveBeenCalledWith('admin-1', null)
+    })
+
+    test('a name over 60 characters is refused before anything is written', async () => {
+      await expect(service.setDisplayName('admin-1', 'x'.repeat(61))).rejects.toThrow(BadRequestException)
+      await expect(service.setDisplayName('admin-1', 'x'.repeat(61))).rejects.toThrow(
+        ADMIN_DISPLAY_NAME_LENGTH_MESSAGE
+      )
+      expect(mockUserRepository.setDisplayName).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('adminLabels (row 255, row 268)', () => {
+    test('labels an admin with a name "Name (login)", and one without by the login alone', async () => {
+      mockUserRepository.findAdminLogins.mockResolvedValue([
+        { id: 'admin-1', email: 'maria@coop.gr', username: 'maria', displayName: 'Maria' },
+        { id: 'admin-2', email: 'babis@coop.gr', username: 'babis', displayName: null },
+        { id: 'admin-3', email: null, username: 'eleni', displayName: 'Eleni' },
+      ])
+
+      const labels = await service.adminLabels(['admin-1', 'admin-2', 'admin-3'])
+
+      expect(mockUserRepository.findAdminLogins).toHaveBeenCalledWith(['admin-1', 'admin-2', 'admin-3'])
+      expect(labels).toEqual([
+        { id: 'admin-1', label: 'Maria (maria@coop.gr)' },
+        { id: 'admin-2', label: 'babis@coop.gr' },
+        { id: 'admin-3', label: 'Eleni (eleni)' },
+      ])
     })
   })
 })

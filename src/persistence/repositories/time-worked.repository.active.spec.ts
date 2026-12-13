@@ -358,4 +358,58 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
       expect((events[0] as any).message).toBeUndefined()
     })
   })
+
+  // Row 268 (review ruling): time worked names the admin who changed a rider's status by the one label rule,
+  // "Name (login)" when a name is set, else the login alone; only the admin view asks for it.
+  describe('findRecords withAdminLabels (row 268)', () => {
+    const windowStart = new Date('2026-11-20T00:00:00Z')
+    const windowEnd = new Date('2026-11-20T23:59:59Z')
+    const change = (id: string, adminUserId: string | null, adminUser: unknown) => ({
+      id,
+      courierId: 'c-1',
+      createdAt: new Date('2026-11-20T10:00:00Z'),
+      fromStatus: 'ONLINE',
+      toStatus: 'OFFLINE',
+      cause: adminUserId ? 'ADMIN' : 'RIDER',
+      adminUserId,
+      adminUser,
+    })
+    const read = (withAdminLabels: boolean) =>
+      repository.findRecords({
+        courierId: 'c-1',
+        windowStart,
+        windowEnd,
+        rangeStart: windowStart,
+        rangeEnd: windowEnd,
+        withAdminLabels,
+      })
+
+    test('reads the admin with the display name and labels them "Name (login)", else by the login', async () => {
+      mockPrisma.courierStatusChange.findMany.mockResolvedValue([
+        change('sc-1', 'admin-1', { id: 'admin-1', email: 'maria@coop.gr', username: 'maria', displayName: 'Maria' }),
+        change('sc-2', 'admin-2', { id: 'admin-2', email: null, username: 'babis', displayName: null }),
+        change('sc-3', null, null),
+      ])
+
+      const records = await read(true)
+
+      expect(mockPrisma.courierStatusChange.findMany.mock.calls[0][0].include).toEqual({
+        adminUser: { select: { id: true, email: true, username: true, displayName: true } },
+      })
+      expect(records.statusChanges.map((c: { adminLabel?: string | null }) => c.adminLabel)).toEqual([
+        'Maria (maria@coop.gr)',
+        'babis',
+        null,
+      ])
+    })
+
+    test("the rider's own view reads no admin and sends no label", async () => {
+      mockPrisma.courierStatusChange.findMany.mockResolvedValue([change('sc-1', 'admin-1', undefined)])
+
+      const records = await read(false)
+
+      expect(mockPrisma.courierStatusChange.findMany.mock.calls[0][0].include).toBeUndefined()
+      expect(records.statusChanges[0]).not.toHaveProperty('adminLabel')
+    })
+  })
 })

@@ -257,7 +257,8 @@ describe('ShiftBookingRepository (spec 0049)', () => {
           offlineAt: new Date('2026-11-20T19:10:00.000Z'),
           cause: 'ADMIN',
           followedUpAt: new Date('2026-11-20T19:41:00.000Z'),
-          followedUpBy: { email: 'admin@example.org' },
+          // Row 268: the admin who followed it up set a display name.
+          followedUpBy: { email: 'admin@example.org', displayName: 'Eleni' },
           shiftBooking: {
             courierId: 'r1',
             startsAt: new Date('2026-11-20T18:00:00.000Z'),
@@ -290,6 +291,7 @@ describe('ShiftBookingRepository (spec 0049)', () => {
           cause: 'ADMIN',
           followedUpAt: new Date('2026-11-20T19:41:00.000Z'),
           followedUpByEmail: 'admin@example.org',
+          followedUpByName: 'Eleni',
           courierId: 'r1',
           courierName: 'Maria Papadopoulou',
           shiftStartsAt: new Date('2026-11-20T18:00:00.000Z'),
@@ -302,6 +304,7 @@ describe('ShiftBookingRepository (spec 0049)', () => {
           cause: 'RIDER',
           followedUpAt: null,
           followedUpByEmail: null,
+          followedUpByName: null,
           courierId: 'r1',
           courierName: 'Maria Papadopoulou',
           shiftStartsAt: new Date('2026-11-19T18:00:00.000Z'),
@@ -312,6 +315,11 @@ describe('ShiftBookingRepository (spec 0049)', () => {
       for (const item of items) {
         expect(Object.keys(item).join(' ')).not.toMatch(/count|total|times|rank/i)
       }
+    })
+
+    it('row 268: reads the following-up admin\'s display name beside the email, so the item can name them', async () => {
+      await repository.offlineEventsForAdmin(keepSince)
+      expect(query().select.followedUpBy).toEqual({ select: { email: true, displayName: true } })
     })
   })
 

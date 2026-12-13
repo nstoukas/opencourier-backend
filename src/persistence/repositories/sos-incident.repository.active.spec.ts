@@ -304,7 +304,7 @@ describe('SosIncidentRepository', () => {
         where: { closedAt: null },
         include: {
           courier: { select: { id: true, firstName: true, lastName: true } },
-          closedBy: { select: { id: true, email: true, username: true } },
+          closedBy: { select: { id: true, email: true, username: true, displayName: true } },
         },
         orderBy: { startedAt: 'desc' },
       })
@@ -323,7 +323,7 @@ describe('SosIncidentRepository', () => {
         where: { closedAt: { not: null } },
         include: {
           courier: { select: { id: true, firstName: true, lastName: true } },
-          closedBy: { select: { id: true, email: true, username: true } },
+          closedBy: { select: { id: true, email: true, username: true, displayName: true } },
         },
         orderBy: { startedAt: 'desc' },
         skip: 10,

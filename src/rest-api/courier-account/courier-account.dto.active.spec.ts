@@ -197,6 +197,15 @@ describe('Rider account upkeep inputs and answers (spec 0051)', () => {
         }
       )
 
+      // Row 268: the rider's view never carries the admin's display name either.
+      test('row 268: an admin\'s row never carries the admin\'s display name to the rider', () => {
+        const dto = new CourierAccountChangeCourierDto(change({ actorName: 'Anna Admin' }))
+        const sent = JSON.stringify(dto)
+        expect(sent).not.toContain('Anna Admin')
+        expect(dto).not.toHaveProperty('actorName')
+        expect(dto.by).toBe('the co-op')
+      })
+
       test('carries what changed, when, the values in full and the reason', () => {
         const createdAt = new Date('2026-11-21T10:00:00Z')
         expect({ ...new CourierAccountChangeCourierDto(change({ createdAt })) }).toEqual({
@@ -227,6 +236,14 @@ describe('Rider account upkeep inputs and answers (spec 0051)', () => {
         )
         expect(byRider.actorEmail).toBeNull()
         expect(byRider.actorIsRider).toBe(true)
+      })
+
+      // Row 268: the acting admin's display name is sent beside the email.
+      test('row 268: carries the acting admin\'s display name beside the email', () => {
+        const dto = new CourierAccountChangeAdminDto(change({ actorName: 'Anna' }))
+        expect(dto.actorName).toBe('Anna')
+        expect(dto.actorEmail).toBe('anna.admin@coop.gr')
+        expect(new CourierAccountChangeAdminDto(change()).actorName).toBeNull()
       })
 
       test('carries the kind, the field, both values, the reason and the time', () => {

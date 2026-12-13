@@ -25,6 +25,9 @@ describe('UserRepository', () => {
       user: {
         findFirst: jest.fn(),
         findUnique: jest.fn(),
+        // Row 268: the reads the display name tests below use.
+        findUniqueOrThrow: jest.fn(),
+        findMany: jest.fn(),
         update: jest.fn(),
         updateMany: jest.fn(),
       },
@@ -359,6 +362,65 @@ describe('UserRepository', () => {
         data: { language: 'en' },
         select: { id: true },
       })
+    })
+  })
+
+  // Row 268: an admin's display name, stored on their own account and read wherever they are named.
+  describe('Row 268: display name', () => {
+    test('setDisplayName writes only the displayName column of that user', async () => {
+      mockPrisma.user.update.mockResolvedValue({ id: 'admin-1' })
+
+      await repository.setDisplayName('admin-1', 'Maria')
+
+      expect(mockPrisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'admin-1' },
+        data: { displayName: 'Maria' },
+        select: { id: true },
+      })
+    })
+
+    test('setDisplayName with null clears the name', async () => {
+      mockPrisma.user.update.mockResolvedValue({ id: 'admin-1' })
+
+      await repository.setDisplayName('admin-1', null)
+
+      expect(mockPrisma.user.update).toHaveBeenCalledWith({
+        where: { id: 'admin-1' },
+        data: { displayName: null },
+        select: { id: true },
+      })
+    })
+
+    test('findAdminLogins reads only admins, with the display name the label puts first', async () => {
+      mockPrisma.user.findMany.mockResolvedValue([])
+
+      await repository.findAdminLogins(['admin-1', 'rider-1'])
+
+      expect(mockPrisma.user.findMany).toHaveBeenCalledWith({
+        where: { id: { in: ['admin-1', 'rider-1'] }, role: { has: EnumUserRole.ADMIN } },
+        select: { id: true, email: true, username: true, displayName: true },
+      })
+    })
+
+    test('findById (what auth/me answers from) carries the stored display name', async () => {
+      mockPrisma.user.findUniqueOrThrow.mockResolvedValue({
+        ...sampleUserRecord,
+        role: [EnumUserRole.ADMIN],
+        displayName: 'Maria',
+      })
+
+      const user = await repository.findById('user-123')
+
+      expect(user).toBeInstanceOf(UserEntity)
+      expect(user.displayName).toBe('Maria')
+    })
+
+    test('a user with no display name reads as null, not undefined', async () => {
+      mockPrisma.user.findUniqueOrThrow.mockResolvedValue({ ...sampleUserRecord })
+
+      const user = await repository.findById('user-123')
+
+      expect(user.displayName).toBeNull()
     })
   })
 })

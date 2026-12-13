@@ -1161,7 +1161,8 @@ describe('StatementService.downloads (spec 0050 AC-9)', () => {
         month: '2026-10',
         format: 'pdf',
         createdAt: at('2026-11-20T09:00:00Z'),
-        admin: { email: 'anna@coop.gr' },
+        // Row 268: Anna set a display name; it is sent beside the email.
+        admin: { email: 'anna@coop.gr', displayName: 'Anna' },
       },
       {
         id: 'dl-1',
@@ -1170,7 +1171,7 @@ describe('StatementService.downloads (spec 0050 AC-9)', () => {
         month: '2026-09',
         format: 'csv',
         createdAt: at('2026-11-01T09:00:00Z'),
-        admin: { email: null },
+        admin: { email: null, displayName: null },
       },
     ])
 
@@ -1183,10 +1184,20 @@ describe('StatementService.downloads (spec 0050 AC-9)', () => {
         format: 'pdf',
         createdAt: at('2026-11-20T09:00:00Z'),
         adminEmail: 'anna@coop.gr',
+        adminName: 'Anna',
       },
-      { id: 'dl-1', month: '2026-09', format: 'csv', createdAt: at('2026-11-01T09:00:00Z'), adminEmail: null },
+      {
+        id: 'dl-1',
+        month: '2026-09',
+        format: 'csv',
+        createdAt: at('2026-11-01T09:00:00Z'),
+        adminEmail: null,
+        adminName: null,
+      },
     ])
     const args = prisma.statementDownload.findMany.mock.calls[0][0]
+    // Row 268: the admin is read with their display name, or the name could never be sent.
+    expect(args.include).toEqual({ admin: { select: { email: true, displayName: true } } })
     expect(args.where).toEqual({ courierId: COURIER })
     expect(args.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }])
   })

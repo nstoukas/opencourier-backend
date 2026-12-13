@@ -177,8 +177,9 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
 
       mockPrisma.partnerAvailabilityChange.findMany.mockResolvedValue(rows)
       mockPrisma.user.findMany.mockResolvedValue([
-        { id: 'user-kitchen', email: 'kitchen@volos.gr' },
-        { id: 'user-admin', email: 'admin@opencourier.coop' },
+        { id: 'user-kitchen', email: 'kitchen@volos.gr', displayName: null },
+        // Row 268: an admin who set a display name.
+        { id: 'user-admin', email: 'admin@opencourier.coop', displayName: 'Anna Admin' },
       ])
 
       const result = await repository.findLatest('partner-1', 50)
@@ -192,7 +193,8 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
       // Unique user ids queried
       expect(mockPrisma.user.findMany).toHaveBeenCalledWith({
         where: { id: { in: ['user-kitchen', 'user-admin', 'user-unknown'] } },
-        select: { id: true, email: true },
+        // Row 268: with the display name, which the dashboard shows before the email.
+        select: { id: true, email: true, displayName: true },
       })
 
       expect(result).toHaveLength(3)
@@ -200,6 +202,10 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
       expect(first?.actorEmail).toBe('kitchen@volos.gr')
       expect(second?.actorEmail).toBe('admin@opencourier.coop')
       expect(third?.actorEmail).toBeNull() // When user not found in User table
+      // Row 268: the acting admin's display name beside the email; null when not set or not found.
+      expect(first?.actorName).toBeNull()
+      expect(second?.actorName).toBe('Anna Admin')
+      expect(third?.actorName).toBeNull()
     })
   })
 })

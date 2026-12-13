@@ -447,6 +447,54 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
     })
   })
 
+  // Row 268 (review ruling): a bill stores a copy of who billed or undid it, "Name (login)" when the admin set a
+  // name, so the stored line stays tied to one account whatever the name becomes later.
+  describe('stored labels carry the display name (row 268)', () => {
+    const NAMED_ADMIN = { ...ADMIN, displayName: 'Maria' }
+
+    it('createBill stores billedByLabel "Name (login)"', async () => {
+      mockRepo.findPartner.mockResolvedValue(mockPartner as any)
+      mockRepo.findChargesByIds.mockResolvedValue([
+        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
+      ] as any)
+      mockRepo.createBillIfAllUnbilled.mockResolvedValue(
+        makeBillRow({ id: 'bill-100', lines: [{ charge: { id: 'c-1', amount: 300, currencyCode: 'EUR' } }] as any })
+      )
+
+      await service.createBill(
+        { partnerId: PARTNER_ID, month: MONTH, chargeIds: ['c-1'], reference: 'ΤΠΥ 42' } as any,
+        NAMED_ADMIN
+      )
+
+      expect(mockRepo.createBillIfAllUnbilled).toHaveBeenCalledWith(
+        expect.objectContaining({ billedByUserId: 'admin-1', billedByLabel: 'Maria (admin@coop.gr)' })
+      )
+    })
+
+    it('undoBill stores undoneByLabel "Name (login)"', async () => {
+      mockRepo.undoBill.mockResolvedValue('UNDONE')
+      mockRepo.findBill.mockResolvedValue(makeBillRow({ id: 'bill-1', undoneAt: new Date('2026-11-18T15:00:00Z') }))
+
+      await service.undoBill('bill-1', 'Duplicate', NAMED_ADMIN)
+
+      expect(mockRepo.undoBill).toHaveBeenCalledWith({
+        billId: 'bill-1',
+        undoneByUserId: 'admin-1',
+        undoneByLabel: 'Maria (admin@coop.gr)',
+        undoReason: 'Duplicate',
+      })
+    })
+
+    it('an admin with no name is stored by the login alone, as before', async () => {
+      mockRepo.undoBill.mockResolvedValue('UNDONE')
+      mockRepo.findBill.mockResolvedValue(makeBillRow({ id: 'bill-1', undoneAt: new Date('2026-11-18T15:00:00Z') }))
+
+      await service.undoBill('bill-1', 'Duplicate', { ...ADMIN, displayName: null })
+
+      expect(mockRepo.undoBill).toHaveBeenCalledWith(expect.objectContaining({ undoneByLabel: 'admin@coop.gr' }))
+    })
+  })
+
   describe('undoBill (AC-7, AC-14)', () => {
     it('refuses empty reason or reason > 300 characters after trim with BadRequestException', async () => {
       await expect(service.undoBill('bill-1', '   ', ADMIN)).rejects.toThrow(
