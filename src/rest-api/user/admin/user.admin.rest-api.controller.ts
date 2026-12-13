@@ -30,9 +30,11 @@ export class UserAdminRestApiController {
   @swagger.ApiQuery({ name: 'ids', type: String, description: 'Comma separated user ids, at most 100' })
   @swagger.ApiOkResponse({ type: AdminLabelDto, isArray: true })
   @Roles(EnumUserRole.ADMIN)
-  async getAdminLabels(@common.Query('ids') ids?: string): Promise<AdminLabelDto[]> {
+  async getAdminLabels(@common.Query('ids') ids?: string | string[]): Promise<AdminLabelDto[]> {
+    // `?ids=a&ids=b` arrives as an array and `?ids=a,b` as one string; both are read the same way, so neither gives a 500.
+    const raw = Array.isArray(ids) ? ids.join(',') : ids ?? ''
     // Each id once, blanks dropped, and no more than the limit.
-    const wanted = [...new Set((ids ?? '').split(',').map((id) => id.trim()).filter((id) => id !== ''))].slice(
+    const wanted = [...new Set(raw.split(',').map((id) => id.trim()).filter((id) => id !== ''))].slice(
       0,
       MAX_ADMIN_LABEL_IDS
     )

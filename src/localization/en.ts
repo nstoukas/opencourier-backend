@@ -85,11 +85,11 @@ export const en = {
         'Courier {{courierId}} paid {{amount}} {{currency}} (cents): {{note}}; wait {{waitOf}}',
 
       CANCELED_BY_PARTNER:
-        'Delivery {{deliveryId}} was canceled by partner {{partnerId}} (cancelled by: {{cancelledBy}})',
-      CANCELED_BY_ADMIN: 'order canceled by admin (cancelled by: {{cancelledBy}})',
-      CANCELED_BY_ADMIN_WITH_NOTE: 'order canceled by admin (cancelled by: {{cancelledBy}}): {{note}}',
+        'Delivery {{deliveryId}} was canceled by partner {{partnerId}} (cancelled by: $t(server.enum.cancelledBy.{{cancelledBy}}))',
+      CANCELED_BY_ADMIN: 'order canceled by admin (cancelled by: $t(server.enum.cancelledBy.{{cancelledBy}}))',
+      CANCELED_BY_ADMIN_WITH_NOTE: 'order canceled by admin (cancelled by: $t(server.enum.cancelledBy.{{cancelledBy}})): {{note}}',
       CANCELLATION_PAY:
-        'Courier {{courierId}} paid {{amount}} {{currency}} (cents) under {{policy}} for cancellation by {{cancelledBy}}',
+        'Courier {{courierId}} paid {{amount}} {{currency}} (cents) under {{policy}} for cancellation by $t(server.enum.cancelledBy.{{cancelledBy}})',
       FOOD_RETURNED: 'Food returned to the restaurant',
 
       ADMIN_NOTE: '{{note}}',
