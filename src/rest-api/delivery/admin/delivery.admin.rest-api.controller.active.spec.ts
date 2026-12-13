@@ -9,11 +9,14 @@ import { DeliveryEventEntity } from 'src/domains/delivery-event/entities/deliver
 import { ApiException, DeliveryNotFoundException, ErrorCode, OFFER_NOT_OPEN_SENTENCE } from 'src/errors'
 import { ROLES_KEY } from 'src/decorators/roles.decorator'
 import {
+  EnumCancelledBy,
+  EnumCourierCompensationReason,
   EnumDeliveryEventSource,
   EnumDeliveryEventType,
   EnumDeliveryIssueReason,
   EnumDeliveryStatus,
   EnumEventActor,
+  EnumPartnerChargeReason,
   EnumUserRole,
 } from '@prisma/types'
 import { adminDeliveryListWhere } from './queries/delivery-list-filter'
@@ -496,6 +499,27 @@ describe('DeliveryAdminRestApiController', () => {
       expect(mockDeliveryDomainService.getMany).toHaveBeenCalledWith({}, undefined, undefined)
     })
 
+    // Row 253 ruling: list rows do not load payments/charges, so they stay undefined (not []) even for cancelled orders.
+    test('leaves payments and charges undefined on cancelled deliveries returned by getDeliveries (Row 253 ruling)', async () => {
+      mockDeliveryDomainService.getMany.mockResolvedValue({
+        data: [
+          {
+            id: 'del-cancelled-list',
+            status: EnumDeliveryStatus.CANCELED,
+            cancelledAt: new Date('2026-12-13T10:00:00Z'),
+            createdAt: new Date('2026-12-13T09:00:00Z'),
+            updatedAt: new Date('2026-12-13T10:00:00Z'),
+          } as any,
+        ],
+      })
+
+      const result = await controller.getDeliveries({})
+
+      expect(mockDeliveryDomainService.getPaymentsAndCharges).not.toHaveBeenCalled()
+      expect(result.data[0]?.payments).toBeUndefined()
+      expect(result.data[0]?.charges).toBeUndefined()
+    })
+
     test('getDeliveries handler carries @Roles(ADMIN)', () => {
       const roles = Reflect.getMetadata(ROLES_KEY, controller.getDeliveries)
       expect(roles).toEqual([EnumUserRole.ADMIN])
@@ -575,6 +599,131 @@ describe('DeliveryAdminRestApiController', () => {
 
       expect(mockDeliveryDomainService.getWaitCharges).toHaveBeenCalledWith(mockDeliveryId)
       expect(dto.waitCharges).toEqual(mockWaitCharges)
+    })
+
+    // Row 253: cancelled delivery answer carries every payment and charge, including earlier reassign/split items.
+    it('loads and attaches all payments and charges for a cancelled delivery, including reassign awards and split leg charges (Row 253)', async () => {
+      const cancelledAt = new Date('2026-12-13T11:00:00Z')
+      const settledAt = new Date('2026-12-13T10:30:00Z')
+      const mockCancelledDelivery = {
+        id: mockDeliveryId,
+        cancelledAt,
+        status: EnumDeliveryStatus.CANCELED,
+      }
+      const payments = [
+        {
+          reason: EnumCourierCompensationReason.REASSIGNMENT,
+          amount: 400,
+          currencyCode: 'EUR',
+          courierId: 'courier-1',
+          courierName: 'Nikos K',
+          settledAt,
+          createdAt: new Date('2026-12-13T10:15:00Z'),
+        },
+        {
+          reason: EnumCourierCompensationReason.CANCELLATION,
+          amount: 550,
+          currencyCode: 'EUR',
+          courierId: 'courier-2',
+          courierName: 'Maria P',
+          settledAt: null,
+          createdAt: new Date('2026-12-13T11:00:02Z'),
+        },
+      ]
+      const charges = [
+        {
+          reason: EnumPartnerChargeReason.SPLIT_LEG,
+          amount: 250,
+          currencyCode: 'EUR',
+          createdAt: new Date('2026-12-13T10:20:00Z'),
+        },
+        {
+          reason: EnumPartnerChargeReason.CANCELLATION,
+          amount: 700,
+          currencyCode: 'EUR',
+          createdAt: new Date('2026-12-13T11:00:03Z'),
+        },
+      ]
+
+      mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({
+        delivery: mockCancelledDelivery as any,
+        quote: null as any,
+      })
+      mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
+      mockDeliveryDomainService.getPartnerCharge.mockResolvedValue(null)
+      mockDeliveryDomainService.getPaymentsAndCharges.mockResolvedValue({ payments, charges })
+
+      const dto = await controller.getDelivery(mockDeliveryId)
+
+      expect(mockDeliveryDomainService.getPaymentsAndCharges).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryDomainService.getPaymentsAndCharges).toHaveBeenCalledWith(mockDeliveryId)
+      expect(dto.payments).toEqual(payments)
+      expect(dto.charges).toEqual(charges)
+    })
+
+    it('returns empty payments and charges arrays (distinct from undefined) for a cancelled delivery where no money moved (Row 253)', async () => {
+      mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({
+        delivery: {
+          id: mockDeliveryId,
+          cancelledAt: new Date('2026-12-13T11:00:00Z'),
+          status: EnumDeliveryStatus.CANCELED,
+        } as any,
+        quote: null as any,
+      })
+      mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
+      mockDeliveryDomainService.getPartnerCharge.mockResolvedValue(null)
+      mockDeliveryDomainService.getPaymentsAndCharges.mockResolvedValue({ payments: [], charges: [] })
+
+      const dto = await controller.getDelivery(mockDeliveryId)
+
+      expect(mockDeliveryDomainService.getPaymentsAndCharges).toHaveBeenCalledWith(mockDeliveryId)
+      expect(dto.payments).toEqual([])
+      expect(dto.charges).toEqual([])
+    })
+
+    it('does not call getPaymentsAndCharges and leaves payments and charges undefined on a non-cancelled delivery (Row 253 ruling)', async () => {
+      mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({
+        delivery: {
+          id: mockDeliveryId,
+          cancelledAt: null,
+          status: EnumDeliveryStatus.ACCEPTED,
+        } as any,
+        quote: null as any,
+      })
+      mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
+
+      const dto = await controller.getDelivery(mockDeliveryId)
+
+      expect(mockDeliveryDomainService.getPaymentsAndCharges).not.toHaveBeenCalled()
+      expect(dto.payments).toBeUndefined()
+      expect(dto.charges).toBeUndefined()
+    })
+  })
+
+  describe('submitOrderEvent (Row 253)', () => {
+    const mockAdmin = { id: 'admin-1', email: 'dispatch@coop.gr' } as any
+
+    test('forwards reason on CANCELED and leaves payments and charges undefined on the returned DTO', async () => {
+      const cancelledDelivery = {
+        id: mockDeliveryId,
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledAt: new Date('2026-12-13T11:05:00Z'),
+      }
+      mockDeliveryDomainService.submitDeliveryEvent.mockResolvedValue(cancelledDelivery as any)
+
+      const input = {
+        deliveryId: mockDeliveryId,
+        eventType: EnumDeliveryEventType.CANCELED,
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        reason: 'Kitchen closed early',
+      }
+
+      const dto = await controller.submitOrderEvent(mockDeliveryId, input, mockAdmin)
+
+      expect(mockDeliveryDomainService.submitDeliveryEvent).toHaveBeenCalledWith(input, undefined, mockAdmin)
+      expect(mockDeliveryDomainService.getPaymentsAndCharges).not.toHaveBeenCalled()
+      expect(dto.payments).toBeUndefined()
+      expect(dto.charges).toBeUndefined()
     })
   })
 

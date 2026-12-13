@@ -133,4 +133,49 @@ describe('DeliveryAdminDto (AC-7, AC-13)', () => {
       expect(dto.waitCharges).toEqual(waitCharges)
     })
   })
+
+  // Row 253 ruling: payments and charges must stay undefined (omitted from JSON) when not loaded,
+  // so adminweb can tell "not sent" (undefined) apart from "loaded and empty" ([]).
+  describe('Payments and charges omission when not loaded (Row 253 ruling)', () => {
+    it('leaves payments and charges undefined (not []) on a newly constructed DeliveryAdminDto', () => {
+      const dto = new DeliveryAdminDto(sampleDelivery, sampleQuote)
+
+      expect(dto.payments).toBeUndefined()
+      expect(dto.charges).toBeUndefined()
+
+      // JSON.stringify drops undefined properties so the wire response does not send empty arrays.
+      const serialized = JSON.parse(JSON.stringify(dto))
+      expect(serialized).not.toHaveProperty('payments')
+      expect(serialized).not.toHaveProperty('charges')
+    })
+
+    it('keeps payments and charges undefined even for a cancelled delivery until the controller loads them', () => {
+      const cancelledDelivery = new DeliveryEntity({
+        ...sampleDelivery,
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledAt: new Date('2026-12-13T10:00:00Z'),
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+      } as any)
+
+      const dto = new DeliveryAdminDto(cancelledDelivery, sampleQuote)
+
+      expect(dto.payments).toBeUndefined()
+      expect(dto.charges).toBeUndefined()
+      const serialized = JSON.parse(JSON.stringify(dto))
+      expect(serialized).not.toHaveProperty('payments')
+      expect(serialized).not.toHaveProperty('charges')
+    })
+
+    it('keeps empty arrays distinct from undefined once explicitly assigned', () => {
+      const dto = new DeliveryAdminDto(sampleDelivery)
+      dto.payments = []
+      dto.charges = []
+
+      expect(dto.payments).toEqual([])
+      expect(dto.charges).toEqual([])
+      const serialized = JSON.parse(JSON.stringify(dto))
+      expect(serialized.payments).toEqual([])
+      expect(serialized.charges).toEqual([])
+    })
+  })
 })

@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common'
+import { BadRequestException, ConflictException, NotFoundException, ValidationPipe } from '@nestjs/common'
 import {
   EnumDeliveryEventSource,
   EnumDeliveryEventType,
@@ -16,7 +16,12 @@ import { DeliveryEventService } from 'src/services/delivery-event/delivery-event
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
 import { ConfigDomainService } from '../config/config.domain.service'
-import { ADMIN_REJECTED_REFUSED_MESSAGE, CantUpdateDeliveryStatusError } from 'src/errors'
+import {
+  ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE,
+  ADMIN_REJECTED_REFUSED_MESSAGE,
+  CantUpdateDeliveryStatusError,
+} from 'src/errors'
+import { DeliverySubmitEventAdminInput } from 'src/rest-api/delivery/admin/queries/delivery-submit-event.admin.input'
 import { RIDER_OFFLINE_SENTENCE } from 'src/domains/courier/account-upkeep'
 import { eventText } from 'src/domains/delivery-event/event-text'
 
@@ -42,6 +47,7 @@ describe('DeliveryDomainService', () => {
       updateIfMatches: jest.fn().mockResolvedValue(true),
       create: jest.fn(),
       findPartnerCharge: jest.fn(),
+      findPaymentsAndCharges: jest.fn(),
     } as unknown as jest.Mocked<DeliveryRepository>
 
     mockEventEmitter = {
@@ -2061,8 +2067,154 @@ describe('DeliveryDomainService', () => {
             actor: EnumEventActor.ADMIN,
             cancelledBy: EnumCancelledBy.CUSTOMER,
             message: 'order canceled by admin (cancelled by: CUSTOMER)',
+            messageCode: 'CANCELED_BY_ADMIN',
+            messageParams: { cancelledBy: EnumCancelledBy.CUSTOMER },
           })
         )
+      })
+
+      // Row 253: a reason with CANCELED rides on the cancel's own DeliveryEvent as CANCELED_BY_ADMIN_WITH_NOTE.
+      it('emits CANCELED_BY_ADMIN_WITH_NOTE carrying the reason when admin cancels with a reason (Row 253)', async () => {
+        await service.submitDeliveryEvent({
+          deliveryId,
+          eventType: EnumDeliveryEventType.CANCELED,
+          cancelledBy: EnumCancelledBy.RESTAURANT,
+          reason: 'Kitchen closed early',
+        })
+
+        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledTimes(1)
+        const emitted = mockDeliveryEventService.processDeliveryEvent.mock.calls[0]?.[0]
+        expect(emitted).toEqual({
+          deliveryId,
+          type: EnumDeliveryEventType.CANCELED,
+          actor: EnumEventActor.ADMIN,
+          source: EnumDeliveryEventSource.OPENCOURIER,
+          cancelledBy: EnumCancelledBy.RESTAURANT,
+          message: 'order canceled by admin (cancelled by: RESTAURANT): Kitchen closed early',
+          messageCode: 'CANCELED_BY_ADMIN_WITH_NOTE',
+          messageParams: {
+            cancelledBy: EnumCancelledBy.RESTAURANT,
+            note: 'Kitchen closed early',
+          },
+        })
+      })
+
+      it('defaults cancelledBy to COOP when cancelling with a reason and no cancelledBy (Row 253)', async () => {
+        await service.submitDeliveryEvent({
+          deliveryId,
+          eventType: EnumDeliveryEventType.CANCELED,
+          reason: 'Heavy rain stopped dispatch',
+        })
+
+        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            deliveryId,
+            type: EnumDeliveryEventType.CANCELED,
+            cancelledBy: EnumCancelledBy.COOP,
+            message: 'order canceled by admin (cancelled by: COOP): Heavy rain stopped dispatch',
+            messageCode: 'CANCELED_BY_ADMIN_WITH_NOTE',
+            messageParams: {
+              cancelledBy: EnumCancelledBy.COOP,
+              note: 'Heavy rain stopped dispatch',
+            },
+          })
+        )
+      })
+
+      it('treats an empty or whitespace-only reason through ValidationPipe as no reason on CANCELED (Row 253)', async () => {
+        // Mirrors Nest's global ValidationPipe: trims whitespace-only text to '' before it reaches the service.
+        const pipe = new ValidationPipe({ transform: true, transformOptions: { enableImplicitConversion: true } })
+        const input = (await pipe.transform(
+          {
+            deliveryId,
+            eventType: EnumDeliveryEventType.CANCELED,
+            cancelledBy: EnumCancelledBy.CUSTOMER,
+            reason: '   \t\n  ',
+          },
+          { type: 'body', metatype: DeliverySubmitEventAdminInput }
+        )) as DeliverySubmitEventAdminInput
+
+        await service.submitDeliveryEvent(input)
+
+        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledTimes(1)
+        const emitted = mockDeliveryEventService.processDeliveryEvent.mock.calls[0]?.[0]
+        expect(emitted?.messageCode).toBe('CANCELED_BY_ADMIN')
+        expect(emitted?.messageParams).toEqual({ cancelledBy: EnumCancelledBy.CUSTOMER })
+        expect(emitted?.message).toBe('order canceled by admin (cancelled by: CUSTOMER)')
+      })
+
+      it.each([
+        EnumDeliveryEventType.CONFIRMED,
+        EnumDeliveryEventType.ACCEPTED,
+        EnumDeliveryEventType.DISPATCHED,
+        EnumDeliveryEventType.PICKED_UP,
+        EnumDeliveryEventType.FAILED,
+        EnumDeliveryEventType.REJECTED,
+        EnumDeliveryEventType.REASSIGNED,
+        EnumDeliveryEventType.DROPPED_OFF,
+      ])(
+        'refuses a reason sent with %s using BadRequestException(ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE) and emits no event (Row 253)',
+        async (eventType) => {
+          const call = service.submitDeliveryEvent({
+            deliveryId,
+            eventType,
+            courierId: 'courier-1',
+            reason: 'Should only be allowed on cancel',
+          })
+
+          await expect(call).rejects.toBeInstanceOf(BadRequestException)
+          await expect(call).rejects.toThrow(ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE)
+          expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+          expect(mockDeliveryEventService.offerDeliveryToCourierAsAdmin).not.toHaveBeenCalled()
+          expect(mockDeliveryRepository.findByIdOrThrow).not.toHaveBeenCalled()
+        }
+      )
+
+      it('does not refuse a whitespace-only reason (trimmed to empty by ValidationPipe) on a non-CANCELED step (Row 253)', async () => {
+        const pipe = new ValidationPipe({ transform: true, transformOptions: { enableImplicitConversion: true } })
+        const input = (await pipe.transform(
+          {
+            deliveryId,
+            eventType: EnumDeliveryEventType.DISPATCHED,
+            reason: '   ',
+          },
+          { type: 'body', metatype: DeliverySubmitEventAdminInput }
+        )) as DeliverySubmitEventAdminInput
+
+        await service.submitDeliveryEvent(input)
+
+        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            deliveryId,
+            type: EnumDeliveryEventType.DISPATCHED,
+          })
+        )
+      })
+    })
+
+    describe('getPaymentsAndCharges (Row 253)', () => {
+      it('delegates to deliveryRepository.findPaymentsAndCharges with the delivery id', async () => {
+        const summary = {
+          payments: [
+            {
+              reason: EnumCourierCompensationReason.REASSIGNMENT,
+              amount: 350,
+              currencyCode: 'EUR',
+              courierId: 'c-1',
+              courierName: 'Nikos K',
+              settledAt: null,
+              createdAt: new Date('2026-12-13T10:00:00Z'),
+            },
+          ],
+          charges: [],
+        }
+        ;(mockDeliveryRepository as any).findPaymentsAndCharges.mockResolvedValue(summary)
+
+        const result = await service.getPaymentsAndCharges(deliveryId)
+
+        expect((mockDeliveryRepository as any).findPaymentsAndCharges).toHaveBeenCalledWith(deliveryId)
+        expect(result).toBe(summary)
       })
     })
 

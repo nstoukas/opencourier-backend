@@ -27,6 +27,7 @@ import { CourierCompensationRepository } from 'src/persistence/repositories/cour
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { DeliveryCanceledEvent, DELIVERY_ONGOING_STATUSES } from 'src/shared-types'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
+import { eventText } from 'src/domains/delivery-event/event-text'
 
 describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
   let service: DeliveryEventService
@@ -1243,5 +1244,73 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
         fakeTx
       )
     })
+  })
+
+  describe('Admin cancel reason persistence and silent drop (Row 253)', () => {
+    it('persists CANCELED_BY_ADMIN_WITH_NOTE and the reason on the cancel DeliveryEvent row', async () => {
+      const delivery = makeDelivery({ status: EnumDeliveryStatus.ACCEPTED })
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce(delivery)
+
+      const cancelEvent: DeliveryCanceledEvent = {
+        deliveryId,
+        type: EnumDeliveryEventType.CANCELED,
+        actor: EnumEventActor.ADMIN,
+        source: EnumDeliveryEventSource.OPENCOURIER,
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        ...eventText('CANCELED_BY_ADMIN_WITH_NOTE', {
+          cancelledBy: EnumCancelledBy.RESTAURANT,
+          note: 'Kitchen closed early',
+        }),
+      }
+
+      await service.processDeliveryEvent(cancelEvent)
+
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.CANCELED,
+          actor: EnumEventActor.ADMIN,
+          transitionSuccessful: true,
+          message: 'order canceled by admin (cancelled by: RESTAURANT): Kitchen closed early',
+          messageCode: 'CANCELED_BY_ADMIN_WITH_NOTE',
+          messageParams: {
+            cancelledBy: EnumCancelledBy.RESTAURANT,
+            note: 'Kitchen closed early',
+          },
+        })
+      )
+    })
+
+    // Row 253 ruling: a CANCELED with a reason from a status with no legal cancel transition
+    // (such as DROPPED_OFF or already CANCELED) is dropped silently by the state machine with no error.
+    it.each([EnumDeliveryStatus.DROPPED_OFF, EnumDeliveryStatus.CANCELED])(
+      'silently drops an admin CANCELED carrying a reason when the delivery is already %s (no error, no event saved)',
+      async (terminalStatus) => {
+        const loggerSpy = jest.spyOn((service as any).logger, 'warn')
+        const delivery = makeDelivery({ status: terminalStatus })
+        mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce(delivery)
+
+        const cancelEvent: DeliveryCanceledEvent = {
+          deliveryId,
+          type: EnumDeliveryEventType.CANCELED,
+          actor: EnumEventActor.ADMIN,
+          source: EnumDeliveryEventSource.OPENCOURIER,
+          cancelledBy: EnumCancelledBy.COOP,
+          ...eventText('CANCELED_BY_ADMIN_WITH_NOTE', {
+            cancelledBy: EnumCancelledBy.COOP,
+            note: 'Arrived too late after drop off',
+          }),
+        }
+
+        await expect(service.processDeliveryEvent(cancelEvent)).resolves.toBeUndefined()
+
+        expect(loggerSpy).toHaveBeenCalledWith(
+          `No transition exists for delivery ${deliveryId} from status ${terminalStatus} via event ${EnumDeliveryEventType.CANCELED}`
+        )
+        expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
+        expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
+        expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      }
+    )
   })
 })

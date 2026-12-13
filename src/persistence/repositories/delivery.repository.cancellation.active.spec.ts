@@ -226,6 +226,185 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
     })
   })
 
+  describe('DeliveryRepository.findPaymentsAndCharges (Row 253)', () => {
+    let repository: DeliveryRepository
+    let mockPrisma: {
+      courierCompensation: { findMany: jest.Mock }
+      partnerCharge: { findMany: jest.Mock }
+    }
+
+    const t1 = new Date('2026-12-13T10:00:00Z')
+    const t2 = new Date('2026-12-13T10:15:00Z')
+    const t3 = new Date('2026-12-13T10:30:00Z')
+    const settledAt = new Date('2026-12-13T10:20:00Z')
+
+    // Small fixture with rows across two deliveries and multiple reasons so any extra reason filter
+    // or missing deliveryId scope causes the returned list itself to go wrong.
+    const storedCompensations = [
+      {
+        deliveryId: 'del-target',
+        cancellationOf: null,
+        reason: EnumCourierCompensationReason.REASSIGNMENT,
+        amount: 350,
+        currencyCode: 'EUR',
+        courierId: 'courier-1',
+        settledAt,
+        createdAt: t1,
+        courier: { firstName: 'Nikos', lastName: 'Papadopoulos' },
+      },
+      {
+        deliveryId: 'del-target',
+        cancellationOf: 'del-target',
+        reason: EnumCourierCompensationReason.CANCELLATION,
+        amount: 500,
+        currencyCode: 'EUR',
+        courierId: 'courier-2',
+        settledAt: null,
+        createdAt: t2,
+        courier: { firstName: 'Maria', lastName: '' },
+      },
+      {
+        deliveryId: 'del-other',
+        cancellationOf: 'del-other',
+        reason: EnumCourierCompensationReason.CANCELLATION,
+        amount: 900,
+        currencyCode: 'EUR',
+        courierId: 'courier-3',
+        settledAt: null,
+        createdAt: t3,
+        courier: { firstName: 'Other', lastName: 'Rider' },
+      },
+    ]
+
+    const storedCharges = [
+      {
+        deliveryId: 'del-target',
+        cancellationOf: null,
+        reason: EnumPartnerChargeReason.SPLIT_LEG,
+        amount: 250,
+        currencyCode: 'EUR',
+        createdAt: t1,
+      },
+      {
+        deliveryId: 'del-target',
+        cancellationOf: 'del-target',
+        reason: EnumPartnerChargeReason.CANCELLATION,
+        amount: 700,
+        currencyCode: 'EUR',
+        createdAt: t2,
+      },
+      {
+        deliveryId: 'del-other',
+        cancellationOf: 'del-other',
+        reason: EnumPartnerChargeReason.CANCELLATION,
+        amount: 999,
+        currencyCode: 'EUR',
+        createdAt: t3,
+      },
+    ]
+
+    // Evaluates every key in Prisma's `where` object against the in-memory rows.
+    const filterByWhere = <T extends Record<string, unknown>>(rows: T[], where?: Record<string, unknown>) => {
+      if (!where) return rows
+      return rows.filter((row) => Object.entries(where).every(([key, value]) => row[key] === value))
+    }
+
+    beforeEach(() => {
+      mockPrisma = {
+        courierCompensation: {
+          findMany: jest.fn(({ where }) =>
+            Promise.resolve(
+              filterByWhere(storedCompensations, where).map(({ deliveryId: _d, cancellationOf: _c, ...rest }) => rest)
+            )
+          ),
+        },
+        partnerCharge: {
+          findMany: jest.fn(({ where }) =>
+            Promise.resolve(
+              filterByWhere(storedCharges, where).map(({ deliveryId: _d, cancellationOf: _c, ...rest }) => rest)
+            )
+          ),
+        },
+      }
+      repository = new DeliveryRepository(mockPrisma as unknown as PrismaService)
+    })
+
+    it('reads every payment (including REASSIGNMENT with settledAt) and every charge (including SPLIT_LEG) scoped to the one delivery id, oldest first', async () => {
+      const result = await repository.findPaymentsAndCharges('del-target')
+
+      // Both Prisma reads must be scoped strictly to { deliveryId } with no reason/cancellationOf filter.
+      expect(mockPrisma.courierCompensation.findMany).toHaveBeenCalledWith({
+        where: { deliveryId: 'del-target' },
+        select: {
+          reason: true,
+          amount: true,
+          currencyCode: true,
+          courierId: true,
+          settledAt: true,
+          createdAt: true,
+          courier: { select: { firstName: true, lastName: true } },
+        },
+        orderBy: { createdAt: 'asc' },
+      })
+      expect(mockPrisma.partnerCharge.findMany).toHaveBeenCalledWith({
+        where: { deliveryId: 'del-target' },
+        select: { reason: true, amount: true, currencyCode: true, createdAt: true },
+        orderBy: { createdAt: 'asc' },
+      })
+
+      // Returns both payments for del-target (not del-other), with courierName flattened and nested courier omitted.
+      expect(result.payments).toEqual([
+        {
+          reason: EnumCourierCompensationReason.REASSIGNMENT,
+          amount: 350,
+          currencyCode: 'EUR',
+          courierId: 'courier-1',
+          courierName: 'Nikos Papadopoulos',
+          settledAt,
+          createdAt: t1,
+        },
+        {
+          reason: EnumCourierCompensationReason.CANCELLATION,
+          amount: 500,
+          currencyCode: 'EUR',
+          courierId: 'courier-2',
+          courierName: 'Maria',
+          settledAt: null,
+          createdAt: t2,
+        },
+      ])
+      expect(result.payments[0]).not.toHaveProperty('courier')
+
+      // Returns both charges for del-target (not del-other): SPLIT_LEG and CANCELLATION.
+      expect(result.charges).toEqual([
+        {
+          reason: EnumPartnerChargeReason.SPLIT_LEG,
+          amount: 250,
+          currencyCode: 'EUR',
+          createdAt: t1,
+        },
+        {
+          reason: EnumPartnerChargeReason.CANCELLATION,
+          amount: 700,
+          currencyCode: 'EUR',
+          createdAt: t2,
+        },
+      ])
+    })
+
+    it('returns empty lists for a delivery id with no payments or charges', async () => {
+      const result = await repository.findPaymentsAndCharges('del-none')
+
+      expect(mockPrisma.courierCompensation.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { deliveryId: 'del-none' } })
+      )
+      expect(mockPrisma.partnerCharge.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ where: { deliveryId: 'del-none' } })
+      )
+      expect(result).toEqual({ payments: [], charges: [] })
+    })
+  })
+
   describe('CourierCompensationRepository (cancellation pay, row 265)', () => {
     let repository: CourierCompensationRepository
     let mockPrisma: any

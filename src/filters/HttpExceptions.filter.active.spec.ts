@@ -16,6 +16,7 @@ import { Response } from 'express'
 import request from 'supertest'
 import { HttpExceptionFilter } from './HttpExceptions.filter'
 import {
+  ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE,
   ADMIN_REJECTED_REFUSED_MESSAGE,
   ApiException,
   CantUpdateDeliveryStatusError,
@@ -80,6 +81,11 @@ class TestFilterController {
   @Get('admin-rejected-refused')
   throwAdminRejectedRefused() {
     throw new BadRequestException(ADMIN_REJECTED_REFUSED_MESSAGE)
+  }
+
+  @Get('admin-reason-only-on-cancel')
+  throwAdminReasonOnlyOnCancel() {
+    throw new BadRequestException(ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE)
   }
 
   @Get('finish-not-after-pickup')
@@ -386,6 +392,19 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         })
       })
 
+      it('answers HTTP 400 with code ADMIN_REASON_ONLY_ON_CANCEL for BadRequestException carrying ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE (Row 253)', () => {
+        const error = new BadRequestException(ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE)
+        filter.catch(error, mockHost)
+
+        expect(mockResponse.status).toHaveBeenCalledWith(400)
+        expect(mockResponse.json).toHaveBeenCalledWith({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE,
+          code: 'ADMIN_REASON_ONLY_ON_CANCEL',
+        })
+      })
+
       it('answers FINISH_NOT_AFTER_PICKUP, FINISH_NO_RIDER and FINISH_TIME_OUT_OF_RANGE codes (Spec 0055, AC-5, AC-6)', () => {
         filter.catch(new ConflictException(FINISH_NOT_AFTER_PICKUP_MESSAGE), mockHost)
         expect(mockResponse.status).toHaveBeenLastCalledWith(409)
@@ -639,6 +658,17 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         error: 'Bad Request',
         message: ADMIN_REJECTED_REFUSED_MESSAGE,
         code: 'ADMIN_REJECTED_REFUSED',
+      })
+    })
+
+    it('answers HTTP 400 with code ADMIN_REASON_ONLY_ON_CANCEL through global filter (Row 253)', async () => {
+      const res = await request(app.getHttpServer()).get('/test-errors/admin-reason-only-on-cancel')
+      expect(res.status).toBe(400)
+      expect(res.body).toEqual({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE,
+        code: 'ADMIN_REASON_ONLY_ON_CANCEL',
       })
     })
 

@@ -13,6 +13,7 @@ import {
   EnumReviewTopic,
 } from '@prisma/types'
 import {
+  ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE,
   ADMIN_REJECTED_REFUSED_MESSAGE,
   FINISH_ALREADY_MOVED_MESSAGE,
   FINISH_NO_RIDER_MESSAGE,
@@ -644,5 +645,65 @@ describe('Server translations (spec 0054, AC-8)', () => {
       expect(en.server.error[code]).toBe(expectedEn)
       expect(el.server.error[code]).toBe(expectedEl)
     }
+  })
+
+  // Row 253: admin cancel with reason (CANCELED_BY_ADMIN_WITH_NOTE) and non-cancel reason refusal (ADMIN_REASON_ONLY_ON_CANCEL).
+  test('CANCELED_BY_ADMIN_WITH_NOTE renders in English and Greek with the admin reason verbatim (Row 253)', () => {
+    expect(EVENT_MESSAGE_CODES.CANCELED_BY_ADMIN_WITH_NOTE).toEqual(['cancelledBy', 'note'])
+
+    expect(
+      renderEventMessage('en', 'CANCELED_BY_ADMIN_WITH_NOTE', {
+        cancelledBy: 'RESTAURANT',
+        note: 'Kitchen closed early',
+      })
+    ).toBe('order canceled by admin (cancelled by: RESTAURANT): Kitchen closed early')
+
+    expect(
+      renderEventMessage('el', 'CANCELED_BY_ADMIN_WITH_NOTE', {
+        cancelledBy: 'RESTAURANT',
+        note: 'Kitchen closed early',
+      })
+    ).toBe('Ο διαχειριστής ακύρωσε την παραγγελία (ακύρωση από: το κατάστημα): Kitchen closed early')
+
+    expect(
+      renderEventMessage('el', 'CANCELED_BY_ADMIN_WITH_NOTE', {
+        cancelledBy: 'COOP',
+        note: 'Έντονη βροχή',
+      })
+    ).toBe('Ο διαχειριστής ακύρωσε την παραγγελία (ακύρωση από: τον συνεταιρισμό): Έντονη βροχή')
+
+    expect(
+      renderEventMessage('el', 'CANCELED_BY_ADMIN_WITH_NOTE', {
+        cancelledBy: 'CUSTOMER',
+        note: 'Customer called',
+      })
+    ).toBe('Ο διαχειριστής ακύρωσε την παραγγελία (ακύρωση από: τον πελάτη): Customer called')
+  })
+
+  test('CANCELED_BY_ADMIN_WITH_NOTE prints template syntax inside the admin note verbatim, never interpolated (Row 253)', () => {
+    const noteWithTokens = '{{cancelledBy}} $t(server.enum.cancelledBy.COOP)'
+
+    expect(
+      renderEventMessage('en', 'CANCELED_BY_ADMIN_WITH_NOTE', {
+        cancelledBy: 'RESTAURANT',
+        note: noteWithTokens,
+      })
+    ).toBe(`order canceled by admin (cancelled by: RESTAURANT): ${noteWithTokens}`)
+
+    expect(
+      renderEventMessage('el', 'CANCELED_BY_ADMIN_WITH_NOTE', {
+        cancelledBy: 'RESTAURANT',
+        note: noteWithTokens,
+      })
+    ).toBe(`Ο διαχειριστής ακύρωσε την παραγγελία (ακύρωση από: το κατάστημα): ${noteWithTokens}`)
+  })
+
+  test('ADMIN_REASON_ONLY_ON_CANCEL maps its sentence to code and has English and Greek wording (Row 253)', () => {
+    const expectedEnglish = 'A written reason can only be sent with a cancel.'
+    expect(ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE).toBe(expectedEnglish)
+    expect(ERROR_SENTENCE_CODES).toContainEqual([ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE, 'ADMIN_REASON_ONLY_ON_CANCEL'])
+    expect(codeForSentence(ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE)).toBe('ADMIN_REASON_ONLY_ON_CANCEL')
+    expect(en.server.error.ADMIN_REASON_ONLY_ON_CANCEL).toBe(expectedEnglish)
+    expect(el.server.error.ADMIN_REASON_ONLY_ON_CANCEL).toBe('Γραπτός λόγος στέλνεται μόνο με ακύρωση.')
   })
 })
