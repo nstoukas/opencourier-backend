@@ -4,8 +4,8 @@
 // `composeAdminNote`), then a line break, then the note cut to fit the column. A restaurant's edit sends only
 // `dropoffNotes`, so these rules keep the rider's copy following it.
 //
-// ⚠ The line's shape is a copy of request-web's `composeAdminNote` (src/modules/manual-request/utils/orderForm.ts)
-// and of the rider app's `customerNoteOf` (src/utilities/jobCard.ts). Change all three together.
+// ⚠ The line is a copy of request-web's `composeAdminNote` (src/modules/manual-request/utils/orderForm.ts) and of the
+// rider app's `adminFloorLine` (src/utilities/jobCard.ts). Change all three together.
 
 type DropoffNoteFields = {
   dropoffNotes: string | null
@@ -13,12 +13,6 @@ type DropoffNoteFields = {
   dropoffFloor: string | null
   dropoffDoorbell: string | null
 }
-
-// Delivery.dropoffSellerNotes is a VarChar(255).
-const SELLER_NOTE_MAX = 255
-
-// "Floor: 3", "Doorbell: Papadopoulou" or both joined by " · ", as the whole first line.
-const FLOOR_LINE_SHAPE = /^(?:Floor: .+?(?: · Doorbell: .+)?|Doorbell: .+)$/
 
 const clean = (text: string | null | undefined): string => text?.trim() ?? ''
 
@@ -30,9 +24,10 @@ function floorLineOf(order: Pick<DropoffNoteFields, 'dropoffFloor' | 'dropoffDoo
 }
 
 // The note in a `dropoffNotes` text with admin's floor and doorbell line taken off the front, and whether a line was
-// there. The line comes off only when the order has a floor or a doorbell of its own (so the rider reads them in the
-// address), and when it is this order's line or has its shape: an admin may have changed the floor since, which
-// leaves the old floor in the text. An order with neither keeps the whole text, as that line is then the only place
+// there. The line comes off only when it is exactly this order's own line, made again from its floor and doorbell,
+// which the rider already reads in the address. A first line that differs (the restaurant corrected the floor by hand
+// in its edit, or a note that merely starts with "Floor: ") is the restaurant's words and stays, so the rider reads
+// it (row 266's review). An order with no floor or doorbell keeps the whole text, as that line is then the only place
 // its floor is said.
 export function noteBehindFloorLine(
   notes: string | null | undefined,
@@ -43,14 +38,15 @@ export function noteBehindFloorLine(
   if (!ownLine) return { note: text, hadLine: false }
   const breakAt = text.indexOf('\n')
   const firstLine = breakAt === -1 ? text : text.slice(0, breakAt)
-  if (firstLine !== ownLine && !FLOOR_LINE_SHAPE.test(firstLine.trim())) return { note: text, hadLine: false }
+  if (firstLine !== ownLine) return { note: text, hadLine: false }
   return { note: breakAt === -1 ? '' : text.slice(breakAt + 1).trim(), hadLine: true }
 }
 
 // What a restaurant's edit writes to `dropoffSellerNotes`: undefined (Prisma then leaves the column as it is) when
-// the edit leaves the note out, or when the two fields did not say the same note before it (a restaurant system
-// that keeps a customer's note and its own apart, so the edit is the customer's note only). Otherwise the edited
-// note without the floor line, so the rider reads the note the restaurant now sees.
+// the edit leaves the note out, when it leaves the note as it was, or when the two fields did not say the same note
+// before it (a restaurant system that keeps a customer's note and its own apart, so the edit is the customer's note
+// only). Otherwise the edited note without this order's floor line, whole, so the rider reads the note the restaurant
+// now sees.
 export function sellerNoteAfterEdit(
   order: DropoffNoteFields,
   sentDropoffNotes: string | undefined
@@ -61,6 +57,11 @@ export function sellerNoteAfterEdit(
   // Behind a line the note may have been cut to fit the column, so the rider's copy then starts with it.
   const sameNote = before.note === seller || (before.hadLine && before.note !== '' && seller.startsWith(before.note))
   if (!sameNote) return undefined
-  // `Array.from` splits by character (code point), the way Postgres counts a VarChar, so an emoji is never cut in half.
-  return Array.from(noteBehindFloorLine(sentDropoffNotes, order).note).slice(0, SELLER_NOTE_MAX).join('')
+  const after = noteBehindFloorLine(sentDropoffNotes, order)
+  // An edit that sends the note back as it was (it changed some other field) keeps the rider's copy, which may hold
+  // more than the admin text had room for behind the line: only a changed note replaces it.
+  if (after.note === before.note) return undefined
+  // Never cut: both columns are VarChar(255) and the text sent must fit `dropoffNotes`, so what is left of it always
+  // fits the rider's copy. A longer text is refused by the database as a whole, never saved shortened.
+  return after.note
 }

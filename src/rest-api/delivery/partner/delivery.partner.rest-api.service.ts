@@ -613,7 +613,7 @@ export class DeliveryPartnerRestApiService {
 
         dropoffNotes: input.dropoffNotes,
         // Row 266: the rider's job card shows dropoffSellerNotes, so an edited note follows it there (undefined, left
-        // as it is, when the note is left out or the two notes were not the same note before).
+        // as it is, when the note is left out or unchanged, or the two notes were not the same note before).
         dropoffSellerNotes: sellerNoteAfterEdit(delivery, input.dropoffNotes),
         dropoffReadyAt: input.dropoffReadyAt,
         dropoffDeadlineAt: input.dropoffDeadlineAt,
