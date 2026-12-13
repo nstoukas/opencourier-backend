@@ -96,6 +96,12 @@ export class DeliveryAdminRestApiController {
     const order = await this.deliveryDomainService.getOrderLegs(delivery)
     dto.orderLegs = order.legs.map((leg) => new OrderLegAdminDto(leg))
     dto.missingLegNumbers = order.missingLegNumbers
+    // Row 253: the cancel summary lists every payment and charge, not only the cancellation's own.
+    if (delivery.cancelledAt) {
+      const { payments, charges } = await this.deliveryDomainService.getPaymentsAndCharges(delivery.id)
+      dto.payments = payments
+      dto.charges = charges
+    }
     // Spec 0069 (AC-4): the Withdraw dialog's Offline tick.
     dto.offeredRiderHasJob = await this.deliveryDomainService.offeredRiderHasJob(delivery)
     return dto

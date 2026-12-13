@@ -5,9 +5,11 @@ import { StackStopKind, stackStopsOf } from 'src/domains/delivery/stack'
 import { addOnFigures, isAddOnOffer } from 'src/domains/delivery/add-on'
 import {
   EnumCancelledBy,
+  EnumCourierCompensationReason,
   EnumDeliverableAction,
   EnumDeliveryStatus,
   EnumFoodOutcome,
+  EnumPartnerChargeReason,
   EnumUndeliverableAction,
   Prisma,
 } from '@prisma/types'
@@ -24,6 +26,46 @@ export class StackStopAdminDto {
 
   @ApiProperty({ enum: ['PICKUP', 'DROPOFF'] })
   stop: StackStopKind
+}
+
+// Row 253: one payment to a rider on this delivery, whatever its reason, as the cancel summary lists it.
+export class DeliveryPaymentAdminDto {
+  @ApiProperty({ enum: EnumCourierCompensationReason })
+  reason: EnumCourierCompensationReason
+
+  @ApiProperty({ type: Number, description: 'cents' })
+  amount: number
+
+  @ApiProperty({ type: String })
+  currencyCode: string
+
+  @ApiProperty({ type: String })
+  courierId: string
+
+  @ApiProperty({ type: String, nullable: true })
+  courierName: string | null
+
+  // Spec 0068: a payout for a job taken away that was later counted inside the same rider's pay for this delivery.
+  @ApiProperty({ type: Date, nullable: true })
+  settledAt: Date | null
+
+  @ApiProperty({ type: Date })
+  createdAt: Date
+}
+
+// Row 253: one charge to the restaurant on this delivery, whatever its reason.
+export class DeliveryChargeAdminDto {
+  @ApiProperty({ enum: EnumPartnerChargeReason })
+  reason: EnumPartnerChargeReason
+
+  @ApiProperty({ type: Number, description: 'cents' })
+  amount: number
+
+  @ApiProperty({ type: String })
+  currencyCode: string
+
+  @ApiProperty({ type: Date })
+  createdAt: Date
 }
 
 export class OrderLegAdminDto {
@@ -104,6 +146,15 @@ export class DeliveryAdminDto implements Partial<DeliveryEntity> {
 
   @ApiProperty({ type: Number, isArray: true })
   missingLegNumbers: number[] = []
+
+  // Row 253: every payment to a rider and every charge to the restaurant on this delivery, oldest first, so the cancel
+  // summary shows money that moved before the cancel (a reassign's award, a split leg's charge). Only the delivery page
+  // sends them, and only for a cancelled delivery; empty elsewhere.
+  @ApiProperty({ type: () => DeliveryPaymentAdminDto, isArray: true })
+  payments: DeliveryPaymentAdminDto[] = []
+
+  @ApiProperty({ type: () => DeliveryChargeAdminDto, isArray: true })
+  charges: DeliveryChargeAdminDto[] = []
 
   @ApiProperty({ type: String })
   dropoffName: string

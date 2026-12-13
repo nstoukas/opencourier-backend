@@ -90,6 +90,8 @@ export const el: Translations = {
         'Η παραγγελία {{deliveryId}} ακυρώθηκε από το κατάστημα {{partnerId}} (ακύρωση από: $t(server.enum.cancelledBy.{{cancelledBy}}))',
       CANCELED_BY_ADMIN:
         'Ο διαχειριστής ακύρωσε την παραγγελία (ακύρωση από: $t(server.enum.cancelledBy.{{cancelledBy}}))',
+      CANCELED_BY_ADMIN_WITH_NOTE:
+        'Ο διαχειριστής ακύρωσε την παραγγελία (ακύρωση από: $t(server.enum.cancelledBy.{{cancelledBy}})): {{note}}',
       CANCELLATION_PAY:
         'Ο διανομέας {{courierId}} πληρώθηκε {{amount, money}} με τον κανόνα {{policy}} για ακύρωση από $t(server.enum.cancelledBy.{{cancelledBy}})',
       FOOD_RETURNED: 'Το φαγητό επιστράφηκε στο κατάστημα',
@@ -324,6 +326,7 @@ export const el: Translations = {
       FINISH_FAILED: 'Η ολοκλήρωση δεν αποθηκεύτηκε. Ελέγξτε την παραγγελία πριν δοκιμάσετε ξανά.',
       ADMIN_REJECTED_REFUSED:
         'Η απόρριψη είναι απάντηση του διανομέα. Για να μετακινήσετε την πρόταση, δώστε τη σε άλλον διανομέα.',
+      ADMIN_REASON_ONLY_ON_CANCEL: 'Γραπτός λόγος στέλνεται μόνο με ακύρωση.',
       THIRD_DELIVERY_REFUSED:
         'Ο διανομέας έχει ήδη δύο παραγγελίες. Τρίτη δεν επιτρέπεται ποτέ· μεταφέρετε πρώτα μία από αυτές.',
       PERSONAL_DATA_WARNING:

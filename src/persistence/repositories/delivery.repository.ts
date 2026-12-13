@@ -692,6 +692,39 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     })
   }
 
+  // Row 253: every payment to a rider and every charge to the restaurant on this delivery, each list oldest first.
+  // `Promise.all` runs the two reads at the same time and waits for both.
+  async findPaymentsAndCharges(deliveryId: string) {
+    const [payments, charges] = await Promise.all([
+      this.prisma.courierCompensation.findMany({
+        where: { deliveryId },
+        select: {
+          reason: true,
+          amount: true,
+          currencyCode: true,
+          courierId: true,
+          settledAt: true,
+          createdAt: true,
+          courier: { select: { firstName: true, lastName: true } },
+        },
+        orderBy: { createdAt: 'asc' },
+      }),
+      this.prisma.partnerCharge.findMany({
+        where: { deliveryId },
+        select: { reason: true, amount: true, currencyCode: true, createdAt: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+    ])
+    return {
+      // The rider named as the rest of this file does; the nested courier is left out of the answer.
+      payments: payments.map(({ courier, ...payment }) => ({
+        ...payment,
+        courierName: `${courier.firstName} ${courier.lastName}`.trim(),
+      })),
+      charges,
+    }
+  }
+
   // Spec 0015: the restaurant's charge for this delivery's cancellation, or null.
   async findPartnerCharge(deliveryId: string) {
     return this.prisma.partnerCharge.findUnique({

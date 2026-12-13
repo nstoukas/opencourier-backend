@@ -382,6 +382,10 @@ export class SavedCustomerPhoneClashException extends common.ConflictException {
 // anything is recorded; an admin moves an offer with the hand offer instead.
 export const ADMIN_REJECTED_REFUSED_MESSAGE = "Declining is the rider's answer to an offer. To move it, hand it to another rider."
 
+// Row 253: the admin's written reason belongs only to a cancel; no other admin step records it, so it is refused rather
+// than dropped without a word.
+export const ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE = 'A written reason can only be sent with a cancel.'
+
 // Spec 0058 (AC-6): the offer the admin asked to withdraw is not the open one (none is open, or it changed).
 export const OFFER_NOT_OPEN_SENTENCE = 'This offer has already ended or changed.'
 

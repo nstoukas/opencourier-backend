@@ -62,6 +62,7 @@ import {
   takeBackSkipListEntry,
 } from 'src/services/cache/rejected-couriers'
 import {
+  ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE,
   ADMIN_REJECTED_REFUSED_MESSAGE,
   BOX_SIZE_LOCKED_MESSAGE,
   BoxOverCapacityException,
@@ -767,6 +768,11 @@ export class DeliveryDomainService {
     return delivery
   }
 
+  // Row 253: every payment and charge on this delivery, for the admin's cancel summary.
+  async getPaymentsAndCharges(deliveryId: string) {
+    return this.deliveryRepository.findPaymentsAndCharges(deliveryId)
+  }
+
   // Spec 0015: what the restaurant was charged for this delivery's cancellation, if anything.
   async getPartnerCharge(deliveryId: string) {
     return this.deliveryRepository.findPartnerCharge(deliveryId)
@@ -1448,6 +1454,11 @@ export class DeliveryDomainService {
     if (event.cancelledBy !== undefined && event.eventType !== EnumDeliveryEventType.CANCELED) {
       throw new BadRequestException('cancelledBy can only be sent with eventType CANCELED')
     }
+    // Row 253: so is the admin's written reason. An empty one (only spaces, trimmed away) counts as none.
+    const reason = event.reason ? event.reason : undefined
+    if (reason !== undefined && event.eventType !== EnumDeliveryEventType.CANCELED) {
+      throw new BadRequestException(ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE)
+    }
 
     switch (event.eventType) {
       case EnumDeliveryEventType.REASSIGNED:
@@ -1534,18 +1545,24 @@ export class DeliveryDomainService {
         }
         await this.deliveryEventService.processDeliveryEvent(pickedUpEvent)
         break
-      case EnumDeliveryEventType.CANCELED:
+      case EnumDeliveryEventType.CANCELED: {
+        // An admin acting on the co-op's own decision unless they say the restaurant or customer asked.
+        const cancelledBy = event.cancelledBy ?? EnumCancelledBy.COOP
         const canceledEvent: DeliveryCanceledEvent = {
           deliveryId: event.deliveryId,
           type: EnumDeliveryEventType.CANCELED,
           actor,
           source: EnumDeliveryEventSource.OPENCOURIER,
-          // An admin acting on the co-op's own decision unless they say the restaurant or customer asked.
-          cancelledBy: event.cancelledBy ?? EnumCancelledBy.COOP,
-          ...eventText('CANCELED_BY_ADMIN', { cancelledBy: event.cancelledBy ?? EnumCancelledBy.COOP }),
+          cancelledBy,
+          // Row 253: the admin's reason rides on the cancel's own record (the trail), as a reassign's note does. Before
+          // this the reason was never sent, and the admin note this route builds was left off a cancel.
+          ...(reason
+            ? eventText('CANCELED_BY_ADMIN_WITH_NOTE', { cancelledBy, note: reason })
+            : eventText('CANCELED_BY_ADMIN', { cancelledBy })),
         }
         await this.deliveryEventService.processDeliveryEvent(canceledEvent)
         break
+      }
       // Spec 0055 (AC-6): an admin finishes a delivery only through its own route, with a reason and a time.
       case EnumDeliveryEventType.DROPPED_OFF:
         throw new BadRequestException('Use POST /api/admin/v1/deliveries/:id/finish-for-rider to finish a delivery')

@@ -87,6 +87,7 @@ export const en = {
       CANCELED_BY_PARTNER:
         'Delivery {{deliveryId}} was canceled by partner {{partnerId}} (cancelled by: {{cancelledBy}})',
       CANCELED_BY_ADMIN: 'order canceled by admin (cancelled by: {{cancelledBy}})',
+      CANCELED_BY_ADMIN_WITH_NOTE: 'order canceled by admin (cancelled by: {{cancelledBy}}): {{note}}',
       CANCELLATION_PAY:
         'Courier {{courierId}} paid {{amount}} {{currency}} (cents) under {{policy}} for cancellation by {{cancelledBy}}',
       FOOD_RETURNED: 'Food returned to the restaurant',
@@ -304,6 +305,7 @@ export const en = {
       OFFER_NOT_OPEN: 'This offer has already ended or changed.',
       FINISH_FAILED: 'The finish could not be saved. Check the delivery before trying again.',
       ADMIN_REJECTED_REFUSED: "Declining is the rider's answer to an offer. To move it, hand it to another rider.",
+      ADMIN_REASON_ONLY_ON_CANCEL: 'A written reason can only be sent with a cancel.',
       THIRD_DELIVERY_REFUSED:
         'This rider already holds two orders. A third is never allowed; move one of theirs first.',
       PERSONAL_DATA_WARNING:

@@ -96,6 +96,8 @@ export const EVENT_MESSAGE_CODES = {
   // Cancelling (spec 0015)
   CANCELED_BY_PARTNER: ['deliveryId', 'partnerId', 'cancelledBy'],
   CANCELED_BY_ADMIN: ['cancelledBy'],
+  // Row 253: an admin's cancel with their written reason; `note` is the admin's words, never translated.
+  CANCELED_BY_ADMIN_WITH_NOTE: ['cancelledBy', 'note'],
   CANCELLATION_PAY: ['courierId', 'amount', 'currency', 'policy', 'cancelledBy'],
   FOOD_RETURNED: [],
 
