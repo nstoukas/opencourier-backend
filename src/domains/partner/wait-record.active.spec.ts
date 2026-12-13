@@ -618,6 +618,193 @@ describe('wait-record domain logic (spec 0030)', () => {
     })
   })
 
+  describe('waitRecordOf: excluding negative prep times (row 244)', () => {
+    // Helper for a completed delivery with a given prep offset in minutes (negative means foodReadyAt < createdAt).
+    const makeDeliveryWithPrep = (id: string, prepMinutes: number): WaitRecordDelivery => ({
+      id,
+      createdAt: at(0),
+      readyAt: at(30),
+      foodReadyAt: at(prepMinutes),
+      events: [
+        { type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, occurredAt: at(30) },
+        { type: EnumDeliveryEventType.PICKED_UP, occurredAt: at(35) },
+      ],
+    })
+
+    test('leaves out a delivery whose foodReadyAt is 12 minutes before createdAt from prepSamples and medianPrepMinutes', () => {
+      // Three good deliveries (10, 20, 30 min -> median 20) plus one negative (-12 min).
+      // Dropping it gives prepSamples = 3 and median = 20; keeping or clamping it to 0 would give 4 and 15.
+      const deliveries = [
+        makeDeliveryWithPrep('d-bad', -12),
+        makeDeliveryWithPrep('d-1', 10),
+        makeDeliveryWithPrep('d-2', 20),
+        makeDeliveryWithPrep('d-3', 30),
+      ]
+
+      const record = waitRecordOf(deliveries, 15)
+      expect(record.orderCount).toBe(4)
+      expect(record.prepSamples).toBe(3)
+      expect(record.medianPrepMinutes).toBe(20)
+    })
+
+    test('leaves out a split leg whose foodReadyAt is a few milliseconds before createdAt (review ruling)', () => {
+      // SplitRequestService.confirm captures `now` before the transaction and writes it as foodReadyAt,
+      // while the leg's createdAt is stamped a few milliseconds later when the row is inserted.
+      const splitLeg: WaitRecordDelivery = {
+        id: 'd-split-leg',
+        createdAt: at(0),
+        readyAt: at(0),
+        foodReadyAt: new Date(at(0).getTime() - 3),
+        events: [
+          { type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, occurredAt: at(5) },
+          { type: EnumDeliveryEventType.PICKED_UP, occurredAt: at(8) },
+        ],
+      }
+
+      // Three good deliveries (12, 20, 30 min -> median 20); keeping the -3 ms split leg would shift median to 16.
+      const deliveries = [
+        splitLeg,
+        makeDeliveryWithPrep('d-1', 12),
+        makeDeliveryWithPrep('d-2', 20),
+        makeDeliveryWithPrep('d-3', 30),
+      ]
+
+      const record = waitRecordOf(deliveries, 15)
+      expect(record.orderCount).toBe(4)
+      expect(record.prepSamples).toBe(3)
+      expect(record.medianPrepMinutes).toBe(20)
+    })
+
+    test('leaves out a delivery whose foodReadyAt is 1 millisecond before createdAt (boundary below zero)', () => {
+      const oneMsEarly: WaitRecordDelivery = {
+        id: 'd-1ms-early',
+        createdAt: at(0),
+        readyAt: at(15),
+        foodReadyAt: new Date(at(0).getTime() - 1),
+        events: [
+          { type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, occurredAt: at(15) },
+          { type: EnumDeliveryEventType.PICKED_UP, occurredAt: at(20) },
+        ],
+      }
+
+      // Good deliveries: 10, 20 -> median 15; keeping the -1 ms sample would give median 10.
+      const record = waitRecordOf(
+        [oneMsEarly, makeDeliveryWithPrep('d-1', 10), makeDeliveryWithPrep('d-2', 20)],
+        15
+      )
+      expect(record.prepSamples).toBe(2)
+      expect(record.medianPrepMinutes).toBe(15)
+    })
+
+    test('returns prepSamples 0 and medianPrepMinutes strictly null when all samples are negative', () => {
+      // A -3 ms split leg alone would yield Math.round(-0.00005) === -0 if not filtered out.
+      const splitLeg: WaitRecordDelivery = {
+        id: 'd-split-only',
+        createdAt: at(0),
+        readyAt: at(0),
+        foodReadyAt: new Date(at(0).getTime() - 3),
+        events: [
+          { type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, occurredAt: at(5) },
+          { type: EnumDeliveryEventType.PICKED_UP, occurredAt: at(10) },
+        ],
+      }
+
+      const splitOnlyRecord = waitRecordOf([splitLeg], 15)
+      expect(splitOnlyRecord.orderCount).toBe(1)
+      expect(splitOnlyRecord.prepSamples).toBe(0)
+      expect(splitOnlyRecord.medianPrepMinutes).toBeNull()
+      expect(Object.is(splitOnlyRecord.medianPrepMinutes, null)).toBe(true)
+
+      const multipleNegativeRecord = waitRecordOf([makeDeliveryWithPrep('d-neg', -12), splitLeg], 15)
+      expect(multipleNegativeRecord.orderCount).toBe(2)
+      expect(multipleNegativeRecord.prepSamples).toBe(0)
+      expect(multipleNegativeRecord.medianPrepMinutes).toBeNull()
+      expect(Object.is(multipleNegativeRecord.medianPrepMinutes, null)).toBe(true)
+    })
+
+    test('keeps a delivery whose foodReadyAt equals createdAt (prep time of exactly 0 minutes)', () => {
+      const zeroPrep = makeDeliveryWithPrep('d-zero', 0)
+
+      // Alone: counted as 1 sample with 0 median minutes (not dropped to null, not -0).
+      const singleRecord = waitRecordOf([zeroPrep], 15)
+      expect(singleRecord.prepSamples).toBe(1)
+      expect(singleRecord.medianPrepMinutes).toBe(0)
+      expect(Object.is(singleRecord.medianPrepMinutes, 0)).toBe(true)
+
+      // Alongside 10 and 20 min: keeping 0 gives [0, 10, 20] -> median 10; dropping it (> 0) would give 15.
+      const combinedRecord = waitRecordOf(
+        [zeroPrep, makeDeliveryWithPrep('d-1', 10), makeDeliveryWithPrep('d-2', 20)],
+        15
+      )
+      expect(combinedRecord.prepSamples).toBe(3)
+      expect(combinedRecord.medianPrepMinutes).toBe(10)
+    })
+
+    test('still counts a dropped negative-prep delivery in orderCount, lateShare, and waitSamples', () => {
+      // Negative prep (-12 min), marked delayed by READY_DELAYED, with a 10 min wait.
+      const droppedLateDelivery: WaitRecordDelivery = {
+        id: 'd-neg-late',
+        createdAt: at(0),
+        readyAt: at(15),
+        foodReadyAt: at(-12),
+        events: [
+          { type: EnumDeliveryEventType.READY_DELAYED, occurredAt: at(5) },
+          { type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, occurredAt: at(15) },
+          { type: EnumDeliveryEventType.PICKED_UP, occurredAt: at(25) },
+        ],
+      }
+      // Normal on-time delivery: prep 18 min, wait 4 min.
+      const onTimeDelivery: WaitRecordDelivery = {
+        id: 'd-on-time',
+        createdAt: at(0),
+        readyAt: at(20),
+        foodReadyAt: at(18),
+        events: [
+          { type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, occurredAt: at(20) },
+          { type: EnumDeliveryEventType.PICKED_UP, occurredAt: at(24) },
+        ],
+      }
+
+      const recordWhenDroppedIsLate = waitRecordOf([droppedLateDelivery, onTimeDelivery], 15)
+      expect(recordWhenDroppedIsLate.orderCount).toBe(2)
+      expect(recordWhenDroppedIsLate.lateShare).toBe(0.5) // 1 of 2 is late
+      expect(recordWhenDroppedIsLate.waitSamples).toBe(2)
+      expect(recordWhenDroppedIsLate.averageWaitMinutes).toBe(7) // (10 + 4) / 2
+      expect(recordWhenDroppedIsLate.prepSamples).toBe(1)
+      expect(recordWhenDroppedIsLate.medianPrepMinutes).toBe(18)
+
+      // Also check a non-late split leg alongside a late normal delivery: still counted in orderCount and lateShare denominator.
+      const droppedNotLateSplitLeg: WaitRecordDelivery = {
+        id: 'd-split-not-late',
+        createdAt: at(0),
+        readyAt: at(15),
+        foodReadyAt: new Date(at(0).getTime() - 3),
+        events: [
+          { type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, occurredAt: at(15) },
+          { type: EnumDeliveryEventType.PICKED_UP, occurredAt: at(15) },
+        ],
+      }
+      const normalLateDelivery: WaitRecordDelivery = {
+        id: 'd-normal-late',
+        createdAt: at(0),
+        readyAt: at(15),
+        foodReadyAt: at(25), // foodReadyAt > readyAt -> late, prep = 25 min
+        events: [
+          { type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, occurredAt: at(15) },
+          { type: EnumDeliveryEventType.PICKED_UP, occurredAt: at(25) },
+        ],
+      }
+
+      const recordWhenDroppedIsNotLate = waitRecordOf([droppedNotLateSplitLeg, normalLateDelivery], 15)
+      expect(recordWhenDroppedIsNotLate.orderCount).toBe(2)
+      expect(recordWhenDroppedIsNotLate.lateShare).toBe(0.5) // 1 of 2 is late
+      expect(recordWhenDroppedIsNotLate.waitSamples).toBe(2)
+      expect(recordWhenDroppedIsNotLate.averageWaitMinutes).toBe(5) // (0 + 10) / 2
+      expect(recordWhenDroppedIsNotLate.prepSamples).toBe(1)
+      expect(recordWhenDroppedIsNotLate.medianPrepMinutes).toBe(25)
+    })
+  })
+
   describe('waitRecordOf: privacy and rider field exclusion (AC-6, Value 5)', () => {
     test('carries usualPrepMinutes and contains no rider field in the result', () => {
       const record = waitRecordOf([], 25)

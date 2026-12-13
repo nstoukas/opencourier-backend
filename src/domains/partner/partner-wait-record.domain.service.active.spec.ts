@@ -107,4 +107,39 @@ describe('PartnerWaitRecordDomainService (spec 0030)', () => {
       usualPrepMinutes: 20,
     })
   })
+
+  test('excludes a negative-prep split leg from prepSamples and medianPrepMinutes while keeping orderCount (row 244)', async () => {
+    const createdAt = new Date(NOW.getTime() - 2 * DAY_MS)
+    const splitLegCreatedAt = new Date(NOW.getTime() - DAY_MS)
+
+    mockDeliveryRepository.findForWaitRecord.mockResolvedValue([
+      {
+        id: 'del-normal',
+        createdAt,
+        readyAt: new Date(createdAt.getTime() + 20 * 60_000),
+        foodReadyAt: new Date(createdAt.getTime() + 18 * 60_000), // prep = 18 min
+        events: [
+          { type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, occurredAt: new Date(createdAt.getTime() + 20 * 60_000) },
+          { type: EnumDeliveryEventType.PICKED_UP, occurredAt: new Date(createdAt.getTime() + 22 * 60_000) },
+        ],
+      },
+      {
+        id: 'del-split-leg',
+        createdAt: splitLegCreatedAt,
+        readyAt: splitLegCreatedAt,
+        // Split leg foodReadyAt is 3 ms before createdAt -> dropped from prep figure.
+        foodReadyAt: new Date(splitLegCreatedAt.getTime() - 3),
+        events: [
+          { type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, occurredAt: new Date(splitLegCreatedAt.getTime() + 5 * 60_000) },
+          { type: EnumDeliveryEventType.PICKED_UP, occurredAt: new Date(splitLegCreatedAt.getTime() + 5 * 60_000) },
+        ],
+      },
+    ])
+
+    const result = await service.getWaitRecord(mockPartner, 30, NOW)
+
+    expect(result.orderCount).toBe(2)
+    expect(result.prepSamples).toBe(1)
+    expect(result.medianPrepMinutes).toBe(18)
+  })
 })
