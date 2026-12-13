@@ -113,6 +113,7 @@ Currently we have 2 implementations:
 `SURGE` (1.5 times the price from 22:00 to 06:00) was removed by spec 0074: binding value 5 forbids a price
 that moves on its own. A stored or env `SURGE` is read as `BY_DISTANCE`; at startup a stored one is replaced by
 `BY_DISTANCE` through the settings save (one settings history row, no admin) and a warning is logged.
+That history row's reason reads `<stored value> pricing removed (spec 0074)`, the stored value cut so it fits 200 characters.
 
 ### Adding a new implementation
 

@@ -1327,11 +1327,14 @@ export class InstanceConfigDomainService {
     const stored = await this.getStoredQuoteCalculationType()
     if (stored !== null) {
       if (isSupportedQuoteCalculationType(stored)) return
+      // The reason names what was really stored, as the warning below does. The history's reason column
+      // holds at most 200 characters, so a very long stored value is cut to leave room for the suffix.
+      const suffix = ' pricing removed (spec 0074)'
+      const reason = `${String(stored).slice(0, 200 - suffix.length)}${suffix}`
       await this.setInstanceConfigSettings(
         { quoteCalculationType: EnumQuoteCalculationType.BY_DISTANCE },
         null,
-        // The reason names what was really stored, as the warning below does.
-        `${String(stored)} pricing removed (spec 0074)`
+        reason
       )
       this.logger.warn(
         `quoteCalculationType ${String(stored)} is no longer supported; replaced by BY_DISTANCE (spec 0074)`
