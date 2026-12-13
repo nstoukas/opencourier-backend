@@ -155,7 +155,21 @@ describe('SavedCustomerDomainService (AC-4, AC-5, AC-6, AC-7, AC-9, AC-10)', () 
       )
     })
 
-    it('delegates to upsertByPhone with markUsed when onPhoneClash is update', async () => {
+    it('passes markUsed true through to repository.create unchanged when onPhoneClash is refuse (Row 245)', async () => {
+      repository.create.mockResolvedValue(existingCustomerRecord)
+
+      const result = await service.create(partnerId, validInput, 'refuse', true)
+
+      expect(repository.create).toHaveBeenCalledWith(
+        partnerId,
+        expect.objectContaining({ phone: '+306912345678' }),
+        true
+      )
+      expect(repository.upsertByPhone).not.toHaveBeenCalled()
+      expect(result).toEqual({ customer: existingCustomerRecord, created: true })
+    })
+
+    it('delegates to upsertByPhone with markUsed true when onPhoneClash is update', async () => {
       repository.upsertByPhone.mockResolvedValue({ customer: existingCustomerRecord, created: false })
 
       const result = await service.create(partnerId, validInput, 'update', true)
@@ -167,6 +181,21 @@ describe('SavedCustomerDomainService (AC-4, AC-5, AC-6, AC-7, AC-9, AC-10)', () 
       )
       expect(repository.create).not.toHaveBeenCalled()
       expect(result.created).toBe(false)
+    })
+
+    it('passes markUsed false through to repository.upsertByPhone unchanged when onPhoneClash is update (Row 245)', async () => {
+      const neverUsedCustomer = { ...existingCustomerRecord, lastUsedAt: null }
+      repository.upsertByPhone.mockResolvedValue({ customer: neverUsedCustomer, created: true })
+
+      const result = await service.create(partnerId, validInput, 'update', false)
+
+      expect(repository.upsertByPhone).toHaveBeenCalledWith(
+        partnerId,
+        expect.objectContaining({ phone: '+306912345678' }),
+        false
+      )
+      expect(repository.create).not.toHaveBeenCalled()
+      expect(result).toEqual({ customer: neverUsedCustomer, created: true })
     })
 
     it('handles Prisma P2002-shaped unique error on refuse by throwing 409 with conflictingCustomerId and no personal data', async () => {
@@ -209,6 +238,23 @@ describe('SavedCustomerDomainService (AC-4, AC-5, AC-6, AC-7, AC-9, AC-10)', () 
       expect(repository.create).toHaveBeenCalledTimes(2)
       expect(repository.findIdByPhone).toHaveBeenCalledWith(partnerId, '+306912345678')
       expect(result).toEqual({ customer: existingCustomerRecord, created: true })
+    })
+
+    it('preserves markUsed true on the retry write after a vanishing P2002 clash (Row 245)', async () => {
+      const p2002Error = Object.assign(new Error('Unique constraint failed'), {
+        name: 'PrismaClientKnownRequestError',
+        code: 'P2002',
+      })
+      repository.create
+        .mockRejectedValueOnce(p2002Error)
+        .mockResolvedValueOnce(existingCustomerRecord)
+      repository.findIdByPhone.mockResolvedValueOnce(null)
+
+      await service.create(partnerId, validInput, 'refuse', true)
+
+      expect(repository.create).toHaveBeenCalledTimes(2)
+      expect(repository.create).toHaveBeenNthCalledWith(1, partnerId, expect.anything(), true)
+      expect(repository.create).toHaveBeenNthCalledWith(2, partnerId, expect.anything(), true)
     })
 
     it('throws 409 when retry write also hits P2002 clash', async () => {

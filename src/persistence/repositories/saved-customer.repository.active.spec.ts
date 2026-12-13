@@ -1,9 +1,26 @@
+import { Prisma } from '@prisma/types'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import {
   escapeLikePattern,
   SavedCustomerFields,
   SavedCustomerRepository,
 } from './saved-customer.repository'
+
+// Prisma's tagged template `$queryRaw\`...\`` invokes the mock with (strings, ...values), whereas
+// `$queryRaw(Prisma.sql\`...\`)` passes a single Prisma.Sql object. Calling Prisma.sql(strings, ...values)
+// flattens any nested Prisma.sql fragments into one `.sql` string (with `?` placeholders) and one
+// flat `.values` array, matching what Prisma sends to PostgreSQL.
+function toPrismaSql(call: unknown[]): Prisma.Sql {
+  if (call.length === 1 && call[0] && typeof call[0] === 'object' && 'sql' in call[0] && 'values' in call[0]) {
+    return call[0] as Prisma.Sql
+  }
+  const [strings, ...values] = call as [TemplateStringsArray, ...unknown[]]
+  return Prisma.sql(strings, ...values)
+}
+
+function normaliseWhitespace(sql: string): string {
+  return sql.replace(/\s+/g, ' ').trim()
+}
 
 describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () => {
   let repository: SavedCustomerRepository
@@ -46,6 +63,7 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
         return Promise.all(arg)
       }),
       $executeRaw: jest.fn(),
+      $queryRaw: jest.fn(),
     }
 
     repository = new SavedCustomerRepository(mockPrisma as unknown as PrismaService)
@@ -61,80 +79,154 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
     })
   })
 
-  describe('list (AC-3, AC-5)', () => {
-    it('scopes list to partnerId, orders by lastUsedAt desc then id desc, and applies pagination', async () => {
-      const mockItems = [{ id: customerId, partnerId, ...sampleFields }]
-      mockPrisma.savedCustomer.findMany.mockResolvedValue(mockItems)
-      mockPrisma.savedCustomer.count.mockResolvedValue(1)
+  describe('list (AC-3, AC-5, Row 245)', () => {
+    it('scopes both page and count to partnerId, orders by COALESCE(lastUsedAt, createdAt) DESC then id DESC, and applies LIMIT/OFFSET', async () => {
+      const mockItems = [{ id: customerId, partnerId, ...sampleFields, lastUsedAt: null }]
+      mockPrisma.$queryRaw
+        .mockResolvedValueOnce(mockItems)
+        .mockResolvedValueOnce([{ total: 1 }])
 
       const result = await repository.list(partnerId, null, 2, 10)
 
-      expect(mockPrisma.savedCustomer.findMany).toHaveBeenCalledWith({
-        where: { partnerId },
-        orderBy: [{ lastUsedAt: { sort: 'desc', nulls: 'first' } }, { createdAt: 'desc' }, { id: 'desc' }],
-        skip: 10,
-        take: 10,
-      })
-      expect(mockPrisma.savedCustomer.count).toHaveBeenCalledWith({
-        where: { partnerId },
-      })
+      // Both reads run together in one $transaction([page, count]) array so items and total agree.
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
+      expect(Array.isArray(mockPrisma.$transaction.mock.calls[0][0])).toBe(true)
+      expect(mockPrisma.$transaction.mock.calls[0][0]).toHaveLength(2)
+      expect(mockPrisma.$queryRaw).toHaveBeenCalledTimes(2)
+
+      const pageSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[0])
+      const countSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[1])
+
+      expect(normaliseWhitespace(pageSql.sql)).toBe(
+        'SELECT * FROM "SavedCustomer" WHERE "partnerId" = ? ORDER BY COALESCE("lastUsedAt", "createdAt") DESC, "id" DESC LIMIT ? OFFSET ?'
+      )
+      expect(pageSql.sql).not.toContain('NULLS FIRST')
+      expect(pageSql.sql).not.toContain('ORDER BY "lastUsedAt"')
+      expect(pageSql.sql).not.toContain(partnerId)
+      expect(pageSql.values).toEqual([partnerId, 10, 10])
+
+      expect(normaliseWhitespace(countSql.sql)).toBe(
+        'SELECT count(*)::int AS total FROM "SavedCustomer" WHERE "partnerId" = ?'
+      )
+      expect(countSql.sql).not.toContain(partnerId)
+      expect(countSql.values).toEqual([partnerId])
+
       expect(result).toEqual({ items: mockItems, total: 1 })
+      expect(typeof result.total).toBe('number')
     })
 
-    it('escapes wildcards in name search and omits phone clause when search has fewer than 2 digits', async () => {
-      mockPrisma.savedCustomer.findMany.mockResolvedValue([])
-      mockPrisma.savedCustomer.count.mockResolvedValue(0)
+    it('escapes wildcards in name search as an ILIKE parameter and omits phone clause when search has fewer than 2 digits', async () => {
+      mockPrisma.$queryRaw
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ total: 0 }])
 
       await repository.list(partnerId, 'robe_%1', 1, 20)
 
-      expect(mockPrisma.savedCustomer.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            partnerId,
-            OR: [
-              { name: { contains: 'robe\\_\\%1', mode: 'insensitive' } },
-            ],
-          },
-        })
+      const pageSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[0])
+      const countSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[1])
+
+      expect(normaliseWhitespace(pageSql.sql)).toBe(
+        'SELECT * FROM "SavedCustomer" WHERE "partnerId" = ? AND "name" ILIKE ? ORDER BY COALESCE("lastUsedAt", "createdAt") DESC, "id" DESC LIMIT ? OFFSET ?'
       )
+      expect(pageSql.sql).not.toContain('"phone" LIKE')
+      expect(pageSql.strings.join('')).not.toContain('robe')
+      expect(pageSql.values).toEqual([partnerId, '%robe\\_\\%1%', 20, 0])
+
+      expect(normaliseWhitespace(countSql.sql)).toBe(
+        'SELECT count(*)::int AS total FROM "SavedCustomer" WHERE "partnerId" = ? AND "name" ILIKE ?'
+      )
+      expect(countSql.sql).not.toContain('"phone" LIKE')
+      expect(countSql.values).toEqual([partnerId, '%robe\\_\\%1%'])
     })
 
-    it('includes digits-only phone search in OR clause when search holds 2 or more digits', async () => {
-      mockPrisma.savedCustomer.findMany.mockResolvedValue([])
-      mockPrisma.savedCustomer.count.mockResolvedValue(0)
+    it('includes digits-only phone LIKE clause in OR when search holds 2 or more digits', async () => {
+      mockPrisma.$queryRaw
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ total: 0 }])
 
       await repository.list(partnerId, 'Tel: 69 12!', 1, 20)
 
-      expect(mockPrisma.savedCustomer.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            partnerId,
-            OR: [
-              { name: { contains: 'Tel: 69 12!', mode: 'insensitive' } },
-              { phone: { contains: '6912' } },
-            ],
-          },
-        })
+      const pageSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[0])
+      const countSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[1])
+
+      expect(normaliseWhitespace(pageSql.sql)).toBe(
+        'SELECT * FROM "SavedCustomer" WHERE "partnerId" = ? AND ("name" ILIKE ? OR "phone" LIKE ?) ORDER BY COALESCE("lastUsedAt", "createdAt") DESC, "id" DESC LIMIT ? OFFSET ?'
       )
+      expect(pageSql.strings.join('')).not.toContain('6912')
+      expect(pageSql.values).toEqual([partnerId, '%Tel: 69 12!%', '%6912%', 20, 0])
+
+      expect(normaliseWhitespace(countSql.sql)).toBe(
+        'SELECT count(*)::int AS total FROM "SavedCustomer" WHERE "partnerId" = ? AND ("name" ILIKE ? OR "phone" LIKE ?)'
+      )
+      expect(countSql.values).toEqual([partnerId, '%Tel: 69 12!%', '%6912%'])
     })
 
     it('matches search "+30" by name and by digits "30" in the phone clause (Job 8)', async () => {
-      mockPrisma.savedCustomer.findMany.mockResolvedValue([])
-      mockPrisma.savedCustomer.count.mockResolvedValue(0)
+      mockPrisma.$queryRaw
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ total: 0 }])
 
       await repository.list(partnerId, '+30', 1, 20)
 
-      expect(mockPrisma.savedCustomer.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: {
-            partnerId,
-            OR: [
-              { name: { contains: '+30', mode: 'insensitive' } },
-              { phone: { contains: '30' } },
-            ],
-          },
-        })
+      const pageSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[0])
+      const countSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[1])
+
+      expect(normaliseWhitespace(pageSql.sql)).toBe(
+        'SELECT * FROM "SavedCustomer" WHERE "partnerId" = ? AND ("name" ILIKE ? OR "phone" LIKE ?) ORDER BY COALESCE("lastUsedAt", "createdAt") DESC, "id" DESC LIMIT ? OFFSET ?'
       )
+      expect(pageSql.values).toEqual([partnerId, '%+30%', '%30%', 20, 0])
+
+      expect(normaliseWhitespace(countSql.sql)).toBe(
+        'SELECT count(*)::int AS total FROM "SavedCustomer" WHERE "partnerId" = ? AND ("name" ILIKE ? OR "phone" LIKE ?)'
+      )
+      expect(countSql.values).toEqual([partnerId, '%+30%', '%30%'])
+    })
+
+    it('omits phone clause for 0-digit and 1-digit searches and keeps SQL-like input strictly in parameters', async () => {
+      mockPrisma.$queryRaw
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ total: 0 }])
+
+      const injectionLike = "'; DROP TABLE \"SavedCustomer\"-- 5"
+      await repository.list(partnerId, injectionLike, 1, 15)
+
+      const pageSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[0])
+      const countSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[1])
+
+      expect(pageSql.sql).not.toContain('"phone" LIKE')
+      expect(countSql.sql).not.toContain('"phone" LIKE')
+      // The typed search text must never be pasted into the SQL template itself.
+      expect(pageSql.sql).not.toContain('DROP TABLE')
+      expect(countSql.sql).not.toContain('DROP TABLE')
+      expect(pageSql.values).toEqual([partnerId, `%${injectionLike}%`, 15, 0])
+      expect(countSql.values).toEqual([partnerId, `%${injectionLike}%`])
+    })
+
+    it('escapes backslashes, percent signs and underscores in name search and computes OFFSET from page and perPage', async () => {
+      mockPrisma.$queryRaw
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([{ total: 12 }])
+
+      const result = await repository.list(partnerId, 'a%b_c\\d', 3, 5)
+
+      const pageSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[0])
+      const countSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[1])
+
+      expect(pageSql.sql).not.toContain('"phone" LIKE')
+      expect(pageSql.values).toEqual([partnerId, '%a\\%b\\_c\\\\d%', 5, 10])
+      expect(countSql.values).toEqual([partnerId, '%a\\%b\\_c\\\\d%'])
+      expect(result.total).toBe(12)
+    })
+
+    it('returns total 0 when the count query returns no row', async () => {
+      mockPrisma.$queryRaw
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+
+      const result = await repository.list(partnerId, null, 1, 20)
+
+      expect(result).toEqual({ items: [], total: 0 })
+      expect(typeof result.total).toBe('number')
     })
   })
 
@@ -169,22 +261,47 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
     })
   })
 
-  describe('create (AC-4, AC-5)', () => {
-    it('creates customer record with partnerId in data', async () => {
-      mockPrisma.savedCustomer.create.mockResolvedValue({ id: customerId, partnerId, ...sampleFields })
+  describe('create (AC-4, AC-5, Row 245)', () => {
+    it('writes lastUsedAt: null when markUsed is false (customer added by hand is never used)', async () => {
+      mockPrisma.savedCustomer.create.mockResolvedValue({ id: customerId, partnerId, ...sampleFields, lastUsedAt: null })
 
       const result = await repository.create(partnerId, sampleFields, false)
+
       expect(mockPrisma.savedCustomer.create).toHaveBeenCalledWith({
         data: { ...sampleFields, partnerId, lastUsedAt: null },
       })
+      const writtenData = mockPrisma.savedCustomer.create.mock.calls[0][0].data
+      expect(Object.prototype.hasOwnProperty.call(writtenData, 'lastUsedAt')).toBe(true)
+      expect(writtenData.lastUsedAt).toBeNull()
       expect(result.id).toBe(customerId)
+    })
+
+    it('writes a Date for lastUsedAt when markUsed is true (customer created by an order)', async () => {
+      const now = new Date('2026-12-13T10:15:00.000Z')
+      jest.useFakeTimers()
+      jest.setSystemTime(now)
+      try {
+        mockPrisma.savedCustomer.create.mockResolvedValue({ id: customerId, partnerId, ...sampleFields, lastUsedAt: now })
+
+        const result = await repository.create(partnerId, sampleFields, true)
+
+        expect(mockPrisma.savedCustomer.create).toHaveBeenCalledWith({
+          data: { ...sampleFields, partnerId, lastUsedAt: now },
+        })
+        const writtenData = mockPrisma.savedCustomer.create.mock.calls[0][0].data
+        expect(writtenData.lastUsedAt).toBeInstanceOf(Date)
+        expect(writtenData.lastUsedAt).toEqual(now)
+        expect(result.id).toBe(customerId)
+      } finally {
+        jest.useRealTimers()
+      }
     })
   })
 
-  describe('upsertByPhone (AC-1, AC-4, Invariant lastUsedAt)', () => {
-    it('upserts on partnerId_phone compound unique without markUsed', async () => {
+  describe('upsertByPhone (AC-1, AC-4, Invariant lastUsedAt, Row 245)', () => {
+    it('upserts on partnerId_phone with create.lastUsedAt: null and no lastUsedAt in update when markUsed is false', async () => {
       mockPrisma.savedCustomer.findUnique.mockResolvedValue(null) // new customer
-      mockPrisma.savedCustomer.upsert.mockResolvedValue({ id: customerId, partnerId, ...sampleFields })
+      mockPrisma.savedCustomer.upsert.mockResolvedValue({ id: customerId, partnerId, ...sampleFields, lastUsedAt: null })
 
       const result = await repository.upsertByPhone(partnerId, sampleFields, false)
 
@@ -193,11 +310,15 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
         create: { ...sampleFields, partnerId, lastUsedAt: null },
         update: sampleFields,
       })
+      const upsertCall = mockPrisma.savedCustomer.upsert.mock.calls[0][0]
+      expect(Object.prototype.hasOwnProperty.call(upsertCall.create, 'lastUsedAt')).toBe(true)
+      expect(upsertCall.create.lastUsedAt).toBeNull()
+      expect(upsertCall.update).not.toHaveProperty('lastUsedAt')
       expect(mockPrisma.$executeRaw).not.toHaveBeenCalled()
       expect(result.created).toBe(true)
     })
 
-    it('applies markUsed via GREATEST SQL when markUsed is true', async () => {
+    it('applies markUsed via GREATEST SQL for an existing phone and omits lastUsedAt from update', async () => {
       mockPrisma.savedCustomer.findUnique.mockResolvedValue({ id: customerId }) // existing
       mockPrisma.savedCustomer.upsert.mockResolvedValue({ id: customerId, partnerId, ...sampleFields })
       mockPrisma.savedCustomer.findFirst.mockResolvedValue({ id: customerId, partnerId, ...sampleFields })
@@ -205,6 +326,8 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
 
       const result = await repository.upsertByPhone(partnerId, sampleFields, true)
 
+      const upsertCall = mockPrisma.savedCustomer.upsert.mock.calls[0][0]
+      expect(upsertCall.update).not.toHaveProperty('lastUsedAt')
       expect(mockPrisma.$executeRaw).toHaveBeenCalled()
       const rawStrings = mockPrisma.$executeRaw.mock.calls[0][0]
       const sqlText = Array.isArray(rawStrings) ? rawStrings.join('?') : String(rawStrings)
@@ -213,17 +336,32 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
       expect(result.created).toBe(false)
     })
 
-    it('does not mark a just created customer used a second time even when markUsed is true', async () => {
-      mockPrisma.savedCustomer.findUnique.mockResolvedValue(null) // newly created customer
-      mockPrisma.savedCustomer.upsert.mockResolvedValue({ id: customerId, partnerId, ...sampleFields })
+    it('writes a Date in create.lastUsedAt, omits lastUsedAt from update, and skips a second markUsed SQL when markUsed is true on a new phone', async () => {
+      const now = new Date('2026-12-13T10:20:00.000Z')
+      jest.useFakeTimers()
+      jest.setSystemTime(now)
+      try {
+        mockPrisma.savedCustomer.findUnique.mockResolvedValue(null) // newly created customer
+        mockPrisma.savedCustomer.upsert.mockResolvedValue({ id: customerId, partnerId, ...sampleFields, lastUsedAt: now })
 
-      const result = await repository.upsertByPhone(partnerId, sampleFields, true)
+        const result = await repository.upsertByPhone(partnerId, sampleFields, true)
 
-      expect(mockPrisma.savedCustomer.upsert).toHaveBeenCalled()
-      // Does not call markUsedInTransaction ($executeRaw): the insert already set lastUsedAt
-      expect(mockPrisma.$executeRaw).not.toHaveBeenCalled()
-      expect(result.created).toBe(true)
-      expect(result.customer.id).toBe(customerId)
+        expect(mockPrisma.savedCustomer.upsert).toHaveBeenCalledWith({
+          where: { partnerId_phone: { partnerId, phone: sampleFields.phone } },
+          create: { ...sampleFields, partnerId, lastUsedAt: now },
+          update: sampleFields,
+        })
+        const upsertCall = mockPrisma.savedCustomer.upsert.mock.calls[0][0]
+        expect(upsertCall.create.lastUsedAt).toBeInstanceOf(Date)
+        expect(upsertCall.create.lastUsedAt).toEqual(now)
+        expect(upsertCall.update).not.toHaveProperty('lastUsedAt')
+        // Does not call markUsedInTransaction ($executeRaw): the insert already set lastUsedAt
+        expect(mockPrisma.$executeRaw).not.toHaveBeenCalled()
+        expect(result.created).toBe(true)
+        expect(result.customer.id).toBe(customerId)
+      } finally {
+        jest.useRealTimers()
+      }
     })
   })
 
@@ -354,17 +492,20 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
     })
   })
 
-  describe('deleteUnusedForMonths (AC-7)', () => {
-    it('executes a single DELETE statement with make_interval inside WHERE clause', async () => {
+  describe('deleteUnusedForMonths (AC-7, Row 245)', () => {
+    it('executes a single DELETE statement judging never-used customers on createdAt via COALESCE and passing months as a parameter', async () => {
       mockPrisma.$executeRaw.mockResolvedValue(5)
 
       const count = await repository.deleteUnusedForMonths(12)
 
-      expect(mockPrisma.$executeRaw).toHaveBeenCalled()
-      const rawStrings = mockPrisma.$executeRaw.mock.calls[0][0]
-      const sqlText = Array.isArray(rawStrings) ? rawStrings.join('?') : String(rawStrings)
-      expect(sqlText).toContain('DELETE FROM "SavedCustomer"')
-      expect(sqlText).toContain('WHERE COALESCE("lastUsedAt", "createdAt") < (now() AT TIME ZONE \'UTC\') - make_interval(months =>')
+      expect(mockPrisma.$executeRaw).toHaveBeenCalledTimes(1)
+      const deleteSql = toPrismaSql(mockPrisma.$executeRaw.mock.calls[0])
+      expect(normaliseWhitespace(deleteSql.sql)).toBe(
+        'DELETE FROM "SavedCustomer" WHERE COALESCE("lastUsedAt", "createdAt") < (now() AT TIME ZONE \'UTC\') - make_interval(months => ?::int)'
+      )
+      // A bare WHERE "lastUsedAt" < would skip NULL rows forever and never delete a never-used customer.
+      expect(deleteSql.sql).not.toContain('WHERE "lastUsedAt" <')
+      expect(deleteSql.values).toEqual([12])
       expect(count).toBe(5)
     })
   })

@@ -67,6 +67,17 @@ describe('SavedCustomerPartnerRestApiController (AC-1, AC-3, AC-4, AC-5)', () =>
       expect(result.items.length).toBe(1)
       expect(result.total).toBe(1)
     })
+
+    it('returns lastUsedAt: null (not undefined, not a Date) for a never-used customer (Row 245)', async () => {
+      const neverUsedRecord = { ...sampleCustomerRecord, lastUsedAt: null }
+      domainService.list.mockResolvedValue({ items: [neverUsedRecord], total: 1 })
+
+      const result = await controller.list({}, mockPartner)
+
+      expect(result).toBeInstanceOf(SavedCustomerListDto)
+      expect(result.items[0]?.lastUsedAt).toBeNull()
+      expect(JSON.parse(JSON.stringify(result)).items[0].lastUsedAt).toBeNull()
+    })
   })
 
   describe('create', () => {
@@ -92,6 +103,26 @@ describe('SavedCustomerPartnerRestApiController (AC-1, AC-3, AC-4, AC-5)', () =>
       )
       expect(result).toBeInstanceOf(SavedCustomerSaveResultDto)
       expect(result.created).toBe(true)
+    })
+
+    it('returns lastUsedAt: null for a customer added by hand (Row 245)', async () => {
+      const neverUsedRecord = { ...sampleCustomerRecord, lastUsedAt: null }
+      domainService.create.mockResolvedValue({ customer: neverUsedRecord, created: true })
+
+      const input: SavedCustomerCreatePartnerInput = {
+        name: 'Nikos Dimas',
+        phone: '6912345678',
+        addressLine1: 'Iasonos 10',
+        city: 'Volos',
+        latitude: 39.362,
+        longitude: 22.945,
+      }
+
+      const result = await controller.create(input, mockPartner)
+
+      expect(domainService.create).toHaveBeenCalledWith(mockPartner.id, expect.anything(), 'refuse', false)
+      expect(result.customer.lastUsedAt).toBeNull()
+      expect(JSON.parse(JSON.stringify(result)).customer.lastUsedAt).toBeNull()
     })
 
     it('forwards custom onPhoneClash and markUsed options', async () => {
@@ -152,6 +183,17 @@ describe('SavedCustomerPartnerRestApiController (AC-1, AC-3, AC-4, AC-5)', () =>
         true
       )
       expect(result.customer.id).toBe('cust-1')
+    })
+
+    it('returns lastUsedAt: null when editing a never-used customer without markUsed (Row 245)', async () => {
+      const neverUsedRecord = { ...sampleCustomerRecord, lastUsedAt: null }
+      domainService.update.mockResolvedValue(neverUsedRecord)
+
+      const result = await controller.update('cust-1', { name: 'Edited Name' }, mockPartner)
+
+      expect(domainService.update).toHaveBeenCalledWith(mockPartner.id, 'cust-1', { name: 'Edited Name' }, false)
+      expect(result.customer.lastUsedAt).toBeNull()
+      expect(JSON.parse(JSON.stringify(result)).customer.lastUsedAt).toBeNull()
     })
   })
 

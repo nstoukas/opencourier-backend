@@ -72,6 +72,18 @@ describe('SavedCustomerAdminRestApiController (AC-6)', () => {
       expect(result).toBeInstanceOf(SavedCustomerListDto)
       expect(result.items.length).toBe(1)
     })
+
+    it('returns lastUsedAt: null (not undefined, not a Date) for a never-used customer (Row 245)', async () => {
+      const neverUsedRecord = { ...sampleCustomerRecord, lastUsedAt: null }
+      partnerDomainService.getById.mockResolvedValue({ id: partnerId } as any)
+      savedCustomerDomainService.list.mockResolvedValue({ items: [neverUsedRecord], total: 1 })
+
+      const result = await controller.list(partnerId, {})
+
+      expect(result).toBeInstanceOf(SavedCustomerListDto)
+      expect(result.items[0]?.lastUsedAt).toBeNull()
+      expect(JSON.parse(JSON.stringify(result)).items[0].lastUsedAt).toBeNull()
+    })
   })
 
   describe('update', () => {
@@ -92,6 +104,21 @@ describe('SavedCustomerAdminRestApiController (AC-6)', () => {
         { name: 'Admin Correction' } // markUsed stripped!
       )
       expect(result).toBeInstanceOf(SavedCustomerResultDto)
+    })
+
+    it('preserves lastUsedAt: null when an admin corrects a never-used customer (Row 245)', async () => {
+      const neverUsedRecord = { ...sampleCustomerRecord, lastUsedAt: null }
+      savedCustomerDomainService.updateAsAdmin.mockResolvedValue(neverUsedRecord)
+
+      const result = await controller.update(
+        partnerId,
+        customerId,
+        { name: 'Admin Correction', markUsed: true },
+        mockAdminUser
+      )
+
+      expect(result.customer.lastUsedAt).toBeNull()
+      expect(JSON.parse(JSON.stringify(result)).customer.lastUsedAt).toBeNull()
     })
   })
 
