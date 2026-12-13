@@ -34,8 +34,10 @@ export type EmergencyPhoneEdit =
 export function emergencyPhoneEdit(typed: string | null | undefined, stored: string | null): EmergencyPhoneEdit {
   if (typed === undefined) return { kind: 'unchanged' }
   const trimmed = (typed ?? '').trim()
-  // As stored, or as stored once spaces and the like are taken out: the same number either way.
-  if (trimmed === (stored ?? '') || trimmed.replace(/[\s().-]/g, '') === (stored ?? '')) return { kind: 'unchanged' }
+  // The same number once spaces, dashes, dots and brackets are taken out of both sides: an old stored number may hold
+  // them too, so stripping only the typed side would call it changed and refuse it.
+  const strip = (phone: string) => phone.replace(/[\s().-]/g, '')
+  if (strip(trimmed) === strip(stored ?? '')) return { kind: 'unchanged' }
   const normalized = normalizeEmergencyContactPhone(trimmed)
   if (normalized === null) return { kind: 'refused' }
   return { kind: 'set', phone: normalized || null }
