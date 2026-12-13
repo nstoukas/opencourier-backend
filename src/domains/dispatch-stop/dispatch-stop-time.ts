@@ -102,7 +102,9 @@ function withReasonText(sentence: CodedSentence, stop: StopTimes): CodedSentence
   return {
     code: sentence.code,
     params: { ...sentence.params, reasonText },
-    message: `${sentence.message} ${reasonText}`,
+    // The sentence's closing full stop becomes a colon, so the admin's words read as the reason:
+    // "... (other reasons): road closed" (review ruling). `/\.$/` matches a full stop at the very end.
+    message: `${sentence.message.replace(/\.$/, '')}: ${reasonText}`,
   }
 }
 
