@@ -32,6 +32,7 @@ describe('DispatchStopNoticeService (Scope row 207, follow up of Spec 0014)', ()
     return {
       id: 'stop-207-1',
       reason: EnumDispatchStopReason.HEAT,
+      reasonText: null,
       startsAt: now,
       endsAt: new Date('2026-07-15T14:00:00.000Z'), // 17:00 Athens time
       startedAt: null,

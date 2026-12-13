@@ -102,6 +102,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const createdStop: DispatchStop = {
         id: 'stop-now-1',
         reason: EnumDispatchStopReason.HEAT,
+        reasonText: null,
         startsAt: new Date(),
         endsAt: null,
         startedAt: null,
@@ -239,6 +240,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const scheduledStop: DispatchStop = {
         id: 'stop-sched-1',
         reason: EnumDispatchStopReason.STORM,
+        reasonText: null,
         startsAt: new Date('2026-08-01T12:00:00Z'),
         endsAt: new Date('2026-08-01T17:00:00Z'),
         startedAt: null,
@@ -294,6 +296,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const stoppedStop: DispatchStop = {
         id: 'stop-restarted',
         reason: EnumDispatchStopReason.HEAT,
+        reasonText: null,
         startsAt: new Date(),
         endsAt: null,
         startedAt: new Date(),
@@ -321,6 +324,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const cancelledStop: DispatchStop = {
         id: 'stop-cancelled',
         reason: EnumDispatchStopReason.HEAT,
+        reasonText: null,
         startsAt: new Date('2026-08-01T12:00:00Z'),
         endsAt: new Date('2026-08-01T17:00:00Z'),
         startedAt: null,
@@ -348,6 +352,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
     const testStop: DispatchStop = {
       id: 'stop-sw',
       reason: EnumDispatchStopReason.HEAT,
+      reasonText: null,
       startsAt: new Date(),
       endsAt: null,
       startedAt: null,
@@ -519,6 +524,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
     const testStop: DispatchStop = {
       id: 'stop-ew',
       reason: EnumDispatchStopReason.STORM,
+      reasonText: null,
       startsAt: new Date(),
       endsAt: new Date(),
       startedAt: new Date(),
@@ -583,6 +589,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const stopNow: DispatchStop = {
         id: 'stop-now-active',
         reason: EnumDispatchStopReason.STORM,
+        reasonText: null,
         startsAt: new Date('2026-07-15T10:00:00.000Z'),
         endsAt: null,
         startedAt: new Date('2026-07-15T10:00:00.000Z'),
@@ -599,6 +606,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const scheduledStop: DispatchStop = {
         id: 'stop-sched-subsumed',
         reason: EnumDispatchStopReason.HEAT,
+        reasonText: null,
         startsAt: new Date('2026-07-15T12:00:00.000Z'),
         endsAt: new Date('2026-07-15T14:00:00.000Z'),
         startedAt: new Date('2026-07-15T12:00:00.000Z'),
@@ -650,6 +658,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const currentStop: DispatchStop = {
         id: 'stop-curr',
         reason: EnumDispatchStopReason.HEAT,
+        reasonText: null,
         startsAt: now,
         endsAt: new Date('2026-07-15T14:00:00.000Z'), // 17:00 Athens
         startedAt: now,
@@ -666,6 +675,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const nextStop: DispatchStop = {
         id: 'stop-next',
         reason: EnumDispatchStopReason.STORM,
+        reasonText: null,
         startsAt: new Date('2026-07-15T15:00:00.000Z'), // 18:00 Athens
         endsAt: new Date('2026-07-15T18:00:00.000Z'), // 21:00 Athens
         startedAt: null,
@@ -723,6 +733,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const farNextStop: DispatchStop = {
         id: 'stop-far',
         reason: EnumDispatchStopReason.HEAT,
+        reasonText: null,
         startsAt: new Date(now.getTime() + 14 * 3600 * 1000),
         endsAt: new Date(now.getTime() + 18 * 3600 * 1000),
         startedAt: null,
@@ -748,6 +759,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const dueToStart: DispatchStop = {
         id: 'stop-start-due',
         reason: EnumDispatchStopReason.HEAT,
+        reasonText: null,
         startsAt: new Date(),
         endsAt: null,
         startedAt: null,
@@ -762,6 +774,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const dueToEnd: DispatchStop = {
         id: 'stop-end-due',
         reason: EnumDispatchStopReason.STORM,
+        reasonText: null,
         startsAt: new Date(),
         endsAt: new Date(),
         startedAt: new Date(),
@@ -794,6 +807,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const activeStop: DispatchStop = {
         id: 'stop-active',
         reason: EnumDispatchStopReason.HEAT,
+        reasonText: null,
         startsAt: new Date(now.getTime() - 600000),
         endsAt: null,
         startedAt: new Date(now.getTime() - 600000),
@@ -855,6 +869,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const activeStop: DispatchStop = {
         id: 'stop-active-retry',
         reason: EnumDispatchStopReason.STORM,
+        reasonText: null,
         startsAt: new Date(now.getTime() - 600000),
         endsAt: null,
         startedAt: new Date(now.getTime() - 600000),
@@ -935,6 +950,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const unstartedStop: DispatchStop = {
         id: 'stop-unstarted',
         reason: EnumDispatchStopReason.HEAT,
+        reasonText: null,
         startsAt: now,
         endsAt: null,
         startedAt: null,
@@ -971,6 +987,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const dueToStart: DispatchStop = {
         id: 'stop-start-run-twice',
         reason: EnumDispatchStopReason.HEAT,
+        reasonText: null,
         startsAt: new Date(now.getTime() - 60000),
         endsAt: null,
         startedAt: null,
@@ -986,6 +1003,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const dueToEnd: DispatchStop = {
         id: 'stop-end-run-twice',
         reason: EnumDispatchStopReason.STORM,
+        reasonText: null,
         startsAt: new Date(now.getTime() - 120000),
         endsAt: new Date(now.getTime() - 60000),
         startedAt: new Date(now.getTime() - 120000),
@@ -1066,6 +1084,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
     const baseStop: DispatchStop = {
       id: 'stop-notice-1',
       reason: EnumDispatchStopReason.HEAT,
+      reasonText: null,
       startsAt: new Date('2026-07-15T09:00:00.000Z'),
       endsAt: new Date('2026-07-15T14:00:00.000Z'),
       startedAt: null,

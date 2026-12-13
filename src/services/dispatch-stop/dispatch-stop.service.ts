@@ -13,6 +13,7 @@ import {
   nextSentence,
   reasonWords,
   stoppedSentence,
+  storedReasonText,
 } from 'src/domains/dispatch-stop/dispatch-stop-time'
 import { CodedSentence, SentenceParams } from 'src/localization/coded-sentence'
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
@@ -34,6 +35,8 @@ const EVERY_MINUTE = '* * * * *'
 // reader's language (spec 0054, AC-6).
 export type DispatchStopView = {
   reason: EnumDispatchStopReason
+  // Row 263: the admin's written reason, or null. Also inside `message` and `messageParams` (as `reasonText`).
+  reasonText: string | null
   startsAt: Date
   endsAt: Date | null
   message: string
@@ -81,10 +84,17 @@ export class DispatchStopService implements OnModuleInit {
   // Stop now (no start) or schedule (a start and an end), in Athens time (spec 0014, AC-1, AC-2).
   // Stop now runs the start work before answering.
   async create(
-    input: { reason: EnumDispatchStopReason; startsOn?: LocalDateTime; endsOn?: LocalDateTime },
+    input: {
+      reason: EnumDispatchStopReason
+      reasonText?: string | null
+      startsOn?: LocalDateTime
+      endsOn?: LocalDateTime
+    },
     adminUserId: string
   ): Promise<DispatchStop> {
     const now = new Date()
+    // Row 263: checked first, so a too long reason is refused before anything is written.
+    const reasonText = storedReasonText(input.reasonText)
     const startsAt = input.startsOn ? this.toUtcOrRefuse(input.startsOn, 'start') : now
     const endsAt = input.endsOn ? this.toUtcOrRefuse(input.endsOn, 'end') : null
 
@@ -99,7 +109,7 @@ export class DispatchStopService implements OnModuleInit {
     }
 
     const stop = await this.dispatchStopRepository.createIfNoOverlap(
-      { reason: input.reason, startsAt, endsAt, createdByUserId: adminUserId },
+      { reason: input.reason, reasonText, startsAt, endsAt, createdByUserId: adminUserId },
       { stopNow: !input.startsOn }
     )
     if (!stop) {
@@ -282,6 +292,7 @@ export class DispatchStopService implements OnModuleInit {
   private view(stop: DispatchStop, sentence: CodedSentence): DispatchStopView {
     return {
       reason: stop.reason,
+      reasonText: stop.reasonText,
       startsAt: stop.startsAt,
       endsAt: stop.endedAt ?? stop.endsAt,
       message: sentence.message,

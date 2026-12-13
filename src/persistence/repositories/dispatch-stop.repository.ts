@@ -47,6 +47,8 @@ export class DispatchStopRepository extends EntityRepository {
   // be stopped even with tomorrow's heat stop booked (decision 29.6, seen live).
   async createIfNoOverlap(data: {
     reason: EnumDispatchStopReason
+    // Row 263: the admin's written reason (already trimmed), or null. Optional so an older caller still compiles.
+    reasonText?: string | null
     startsAt: Date
     endsAt: Date | null
     createdByUserId: string

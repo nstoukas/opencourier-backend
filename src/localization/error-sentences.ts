@@ -45,6 +45,7 @@ import {
   LEG_REFERENCE_REQUIRED_SENTENCE,
   SIBLING_LEG_HELD_SENTENCE,
 } from 'src/domains/delivery/legs'
+import { DISPATCH_STOP_REASON_TEXT_LENGTH_MESSAGE } from 'src/domains/dispatch-stop/dispatch-stop-time'
 import { READY_SENTENCES, USUAL_PREP_MINUTES_SENTENCE } from 'src/domains/delivery/ready-signals'
 import {
   STACK_CHANGED_SENTENCE,
@@ -220,6 +221,7 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [SHIFT_SENTENCES.noOpenSwap, 'SHIFT_NO_OPEN_SWAP'],
   [OFFLINE_EVENT_SENTENCES.missing, 'OFFLINE_ITEM_MISSING'],
   [OFFLINE_EVENT_SENTENCES.already, 'OFFLINE_ITEM_ALREADY_FOLLOWED_UP'],
+  [DISPATCH_STOP_REASON_TEXT_LENGTH_MESSAGE, 'DISPATCH_STOP_REASON_TEXT_LENGTH'],
 ]
 
 const BY_SENTENCE = new Map<string, string>(ERROR_SENTENCE_CODES.map(([sentence, code]) => [sentence, code]))

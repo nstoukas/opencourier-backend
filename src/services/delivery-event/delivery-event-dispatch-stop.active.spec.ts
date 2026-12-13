@@ -55,6 +55,7 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
   const activeStop: DispatchStop = {
     id: 'stop-heat-1',
     reason: EnumDispatchStopReason.HEAT,
+    reasonText: null,
     startsAt: todayStartAthens,
     endsAt: today17Athens,
     startedAt: todayStartAthens,

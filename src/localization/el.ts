@@ -414,6 +414,7 @@ export const el: Translations = {
       DISPATCH_STOPPED_RESTAURANT_OPEN: 'Οι διανομές έχουν σταματήσει μέχρι να ξαναρχίσουν ($t(server.enum.dispatchStopReason.{{reason}})).',
       DISPATCH_STOPPED_ADMIN: 'Οι διανομές έχουν σταματήσει έως τις {{until, when}}.',
       DISPATCH_STOPPED_ADMIN_OPEN: 'Οι διανομές έχουν σταματήσει μέχρι να ξαναρχίσουν.',
+      DISPATCH_STOP_REASON_TEXT_LENGTH: 'Γράψτε την αιτία με έως 140 χαρακτήρες.',
     },
 
     notice: {

@@ -2,6 +2,7 @@ import { ApiProperty } from '@nestjs/swagger'
 import { EnumDispatchStopReason } from '@prisma/types'
 import { Type } from 'class-transformer'
 import { IsEnum, IsOptional, Matches, ValidateNested } from 'class-validator'
+import { RefuseIfNotSentAsString } from 'src/decorators/refuseIfNotSentAsString.decorator'
 
 // A date and a time in Athens time, as the admin typed them (spec 0014, AC-2).
 export class LocalDateTimeInput {
@@ -20,6 +21,13 @@ export class DispatchStopCreateAdminInput {
   @ApiProperty({ enum: EnumDispatchStopReason })
   @IsEnum(EnumDispatchStopReason)
   reason: EnumDispatchStopReason
+
+  // Row 263: the admin's own short words for why, shown to riders and restaurants with the stop's sentence.
+  // Optional; trimmed, at most 140 characters (longer is refused with DISPATCH_STOP_REASON_TEXT_LENGTH).
+  @ApiProperty({ type: String, required: false, nullable: true, maxLength: 140 })
+  // A decorator that refuses anything but text or null, before the ValidationPipe turns a number into text.
+  @RefuseIfNotSentAsString({ allowNull: true })
+  reasonText?: string | null
 
   // `@ValidateNested` with `@Type` makes the pipe check the inner object's own rules too.
   @ApiProperty({ type: LocalDateTimeInput, required: false })

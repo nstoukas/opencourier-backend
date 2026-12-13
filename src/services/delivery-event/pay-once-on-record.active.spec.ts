@@ -116,6 +116,7 @@ describe('Spec 0068: Pay once on record (AC-1, AC-2, AC-3, AC-7, AC-8)', () => {
   const makeStop = (overrides: Partial<DispatchStop> = {}): DispatchStop => ({
     id: 'stop-0068-1',
     reason: EnumDispatchStopReason.HEAT,
+    reasonText: null,
     startsAt: new Date('2026-12-12T10:05:00.000Z'),
     endsAt: null,
     startedAt: null,

@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common'
 import { DispatchStop, EnumDispatchStopReason } from '@prisma/types'
 import { INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
@@ -74,7 +75,36 @@ function windowWords(start: Date, end: Date | null, now: Date): string {
     : `${startDay} ${clock(start)} to ${clock(end)} ${endDay}`
 }
 
-type StopTimes = Pick<DispatchStop, 'reason' | 'startsAt' | 'endsAt' | 'endedAt'>
+// `reasonText` is optional here so a caller that has only the times (a test, an older row) still compiles.
+type StopTimes = Pick<DispatchStop, 'reason' | 'startsAt' | 'endsAt' | 'endedAt'> & { reasonText?: string | null }
+
+// Row 263: the most a stop's written reason may hold (the column is VARCHAR(140)).
+export const DISPATCH_STOP_REASON_TEXT_MAX = 140
+// The refusal a person reads; its code is DISPATCH_STOP_REASON_TEXT_LENGTH (src/localization/error-sentences.ts).
+export const DISPATCH_STOP_REASON_TEXT_LENGTH_MESSAGE = 'Write the reason in 140 characters or fewer.'
+
+// Row 263: the written reason as it is stored. Spaces at both ends trimmed, and line breaks and runs of spaces
+// made one space (a banner shows one line); empty or left out is null (none written). Longer than the limit is
+// refused (400) with the sentence above.
+export function storedReasonText(sent: string | null | undefined): string | null {
+  const text = (sent ?? '').replace(/\s+/g, ' ').trim()
+  if (text.length > DISPATCH_STOP_REASON_TEXT_MAX)
+    throw new BadRequestException(DISPATCH_STOP_REASON_TEXT_LENGTH_MESSAGE)
+  return text === '' ? null : text
+}
+
+// Row 263: a sentence with the stop's written reason after it, when the admin wrote one. The sentence itself keeps
+// the reason's word (heat, storm, other reasons), so an app that does not know `reasonText` yet still reads right;
+// the written words are the admin's, in the language they wrote them, and are never translated.
+function withReasonText(sentence: CodedSentence, stop: StopTimes): CodedSentence {
+  const reasonText = stop.reasonText?.trim()
+  if (!reasonText) return sentence
+  return {
+    code: sentence.code,
+    params: { ...sentence.params, reasonText },
+    message: `${sentence.message} ${reasonText}`,
+  }
+}
 
 // To a restaurant, refused or in its banner while a stop is on.
 export function restaurantStoppedMessage(stop: StopTimes, now: Date): string {
@@ -117,9 +147,12 @@ type Audience = 'RIDER' | 'RESTAURANT'
 export function stoppedSentence(audience: Audience, stop: StopTimes, now: Date): CodedSentence {
   const end = effectiveEnd(stop)
   const message = audience === 'RIDER' ? riderStoppedMessage(stop, now) : restaurantStoppedMessage(stop, now)
-  return end
-    ? { code: `DISPATCH_STOPPED_${audience}`, params: { reason: stop.reason, until: end.toISOString() }, message }
-    : { code: `DISPATCH_STOPPED_${audience}_OPEN`, params: { reason: stop.reason }, message }
+  return withReasonText(
+    end
+      ? { code: `DISPATCH_STOPPED_${audience}`, params: { reason: stop.reason, until: end.toISOString() }, message }
+      : { code: `DISPATCH_STOPPED_${audience}_OPEN`, params: { reason: stop.reason }, message },
+    stop
+  )
 }
 
 // A stop that starts soon, to a rider or a restaurant. Like windowWords: the end's day is said only when it
@@ -128,13 +161,17 @@ export function nextSentence(audience: Audience, stop: StopTimes, now: Date): Co
   const message = audience === 'RIDER' ? riderNextMessage(stop, now) : restaurantNextMessage(stop, now)
   const startsAt = stop.startsAt.toISOString()
   const base = `DISPATCH_STOPS_${audience}`
-  if (!stop.endsAt) return { code: `${base}_OPEN`, params: { reason: stop.reason, startsAt }, message }
+  if (!stop.endsAt)
+    return withReasonText({ code: `${base}_OPEN`, params: { reason: stop.reason, startsAt }, message }, stop)
   const sameDay = athens(stop.startsAt).format('YYYY-MM-DD') === athens(stop.endsAt).format('YYYY-MM-DD')
-  return {
-    code: sameDay ? `${base}_SAME_DAY` : base,
-    params: { reason: stop.reason, startsAt, endsAt: stop.endsAt.toISOString() },
-    message,
-  }
+  return withReasonText(
+    {
+      code: sameDay ? `${base}_SAME_DAY` : base,
+      params: { reason: stop.reason, startsAt, endsAt: stop.endsAt.toISOString() },
+      message,
+    },
+    stop
+  )
 }
 
 // To an admin whose hand offer or reassignment was refused.

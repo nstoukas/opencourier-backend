@@ -1425,6 +1425,9 @@ enum EnumDispatchStopReason {
 model DispatchStop {
   id                String                 @id @default(cuid())
   reason            EnumDispatchStopReason
+  // Row 263: the admin's own short words for why (optional, trimmed, at most 140 characters), shown to riders and
+  // restaurants with the stop's sentence and in the admin's record. Null: none written.
+  reasonText        String?                @postgres.VarChar(140)
   startsAt          DateTime
   // Null: until an admin restarts dispatch.
   endsAt            DateTime?

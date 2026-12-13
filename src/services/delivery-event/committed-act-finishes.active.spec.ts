@@ -1147,6 +1147,7 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
     const makeStop = (): DispatchStop => ({
       id: 'stop-0063-1',
       reason: EnumDispatchStopReason.HEAT,
+      reasonText: null,
       startsAt: new Date(),
       endsAt: null,
       startedAt: null,
