@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common'
+import { ConflictException, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import {
   EnumCourierStatus,
@@ -961,6 +961,215 @@ describe('DeliveryEventService', () => {
       expect(dropoffReadyAt).toBeInstanceOf(Date)
       expect(dropoffReadyAt.getTime()).toBeGreaterThanOrEqual(before)
       expect(dropoffReadyAt.getTime()).toBeLessThanOrEqual(Date.now())
+    })
+  })
+
+  // Row 242 (decisions run9.49 to run9.51): from pickup on, the estimated delivery time is the pickup moment plus the
+  // quote's route minutes, written in the same conditional status write as the pickup moment. findRouteMinutes is
+  // mocked on purpose (an older mock without it passes silently through the helper's catch).
+  describe('row 242: the estimated delivery time at PICKED_UP', () => {
+    const ROUTE_MINUTES = 12
+    const MINUTE = 60_000
+    let warn: jest.SpyInstance
+
+    beforeEach(() => {
+      ;(mockDeliveryRepository as any).findRouteMinutes = jest.fn().mockResolvedValue(ROUTE_MINUTES)
+      warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+      jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+    })
+    afterEach(() => jest.restoreAllMocks())
+
+    const pickedUp = (deliveryId: string, occurredAt?: Date): DeliveryEvent => ({
+      deliveryId,
+      type: EnumDeliveryEventType.PICKED_UP,
+      actor: EnumEventActor.COURIER,
+      source: EnumDeliveryEventSource.OPENCOURIER,
+      ...(occurredAt ? { occurredAt } : {}),
+    })
+    const statusWrites = () =>
+      mockDeliveryRepository.updateIfMatches.mock.calls.filter(
+        (call: any) => (call[2] as any)?.status === EnumDeliveryStatus.PICKED_UP
+      )
+
+    test('a late tap (sent without signal): the estimate is the tap time plus the route minutes, in the status write', async () => {
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-eta',
+        status: EnumDeliveryStatus.DISPATCHED,
+        courierId: 'courier-1',
+        partnerId: null,
+        deliveryQuoteId: 'quote-1',
+        dropoffEta: new Date('2026-10-31T12:30:00.000Z'),
+      } as any)
+      // Tapped well before the event reached the server.
+      const tapTime = new Date('2026-10-31T11:50:00.000Z')
+
+      await service.processDeliveryEvent(pickedUp('del-eta', tapTime))
+
+      expect((mockDeliveryRepository as any).findRouteMinutes).toHaveBeenCalledWith('quote-1')
+      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
+        'del-eta',
+        { status: EnumDeliveryStatus.DISPATCHED },
+        expect.objectContaining({
+          status: EnumDeliveryStatus.PICKED_UP,
+          pickupReadyAt: tapTime,
+          dropoffEta: new Date(tapTime.getTime() + ROUTE_MINUTES * MINUTE),
+        })
+      )
+      // No other write carries it: the conditional status write is the only place the estimate moves.
+      expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
+      expect(statusWrites()).toHaveLength(1)
+    })
+
+    test('no tap time: the estimate is built from the same pickup moment stored as pickupReadyAt', async () => {
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-eta-now',
+        status: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
+        courierId: 'courier-1',
+        partnerId: null,
+        deliveryQuoteId: 'quote-1',
+        dropoffEta: null,
+      } as any)
+
+      await service.processDeliveryEvent(pickedUp('del-eta-now'))
+
+      const data = statusWrites()[0]?.[2] as any
+      expect(data.pickupReadyAt).toBeInstanceOf(Date)
+      expect(data.dropoffEta).toEqual(new Date(data.pickupReadyAt.getTime() + ROUTE_MINUTES * MINUTE))
+    })
+
+    test('the PICKED_UP record is the record of the move: it is saved, and no other event is written', async () => {
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-eta-rec',
+        status: EnumDeliveryStatus.DISPATCHED,
+        courierId: 'courier-1',
+        partnerId: null,
+        deliveryQuoteId: 'quote-1',
+      } as any)
+
+      await service.processDeliveryEvent(pickedUp('del-eta-rec', new Date('2026-10-31T11:50:00.000Z')))
+
+      const types = mockDeliveryEventRepository.create.mock.calls.map((call: any) => call[0].type)
+      expect(types).toEqual([EnumDeliveryEventType.PICKED_UP])
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.PICKED_UP, transitionSuccessful: true })
+      )
+    })
+
+    test('a pickup that lost its race (the conditional write missed): the estimate is written nowhere else', async () => {
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-eta-lost',
+        status: EnumDeliveryStatus.DISPATCHED,
+        courierId: 'courier-1',
+        partnerId: null,
+        deliveryQuoteId: 'quote-1',
+        dropoffEta: new Date('2026-10-31T12:30:00.000Z'),
+      } as any)
+      mockDeliveryRepository.updateIfMatches.mockResolvedValue(false)
+
+      await service.processDeliveryEvent(pickedUp('del-eta-lost', new Date('2026-10-31T11:50:00.000Z')))
+
+      // The only write attempted is the conditional one, on the status read; it missed.
+      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryRepository.updateIfMatches.mock.calls[0]?.[1]).toEqual({ status: EnumDeliveryStatus.DISPATCHED })
+      expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
+      // Saved as a failed transition, as any lost step.
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.PICKED_UP, transitionSuccessful: false })
+      )
+    })
+
+    test('a route minutes read that throws: the pickup still lands, with no dropoffEta key, and a warning is logged', async () => {
+      ;(mockDeliveryRepository as any).findRouteMinutes.mockRejectedValue(new Error('database gone'))
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-eta-fail',
+        status: EnumDeliveryStatus.DISPATCHED,
+        courierId: 'courier-1',
+        partnerId: null,
+        deliveryQuoteId: 'quote-1',
+        dropoffEta: new Date('2026-10-31T12:30:00.000Z'),
+      } as any)
+      const tapTime = new Date('2026-10-31T11:50:00.000Z')
+
+      await service.processDeliveryEvent(pickedUp('del-eta-fail', tapTime))
+
+      expect(statusWrites()).toHaveLength(1)
+      const data = statusWrites()[0]?.[2] as any
+      expect(data.pickupReadyAt).toEqual(tapTime)
+      expect(data).not.toHaveProperty('dropoffEta')
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.PICKED_UP, transitionSuccessful: true })
+      )
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('quote-1'))
+    })
+
+    test('no route minutes (unknown quote): the status write carries no dropoffEta key, the stored one stays', async () => {
+      ;(mockDeliveryRepository as any).findRouteMinutes.mockResolvedValue(null)
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-eta-none',
+        status: EnumDeliveryStatus.DISPATCHED,
+        courierId: 'courier-1',
+        partnerId: null,
+        deliveryQuoteId: 'quote-gone',
+        dropoffEta: new Date('2026-10-31T12:30:00.000Z'),
+      } as any)
+
+      await service.processDeliveryEvent(pickedUp('del-eta-none', new Date('2026-10-31T11:50:00.000Z')))
+
+      expect(statusWrites()[0]?.[2]).not.toHaveProperty('dropoffEta')
+    })
+
+    test('reassigned after a pickup, then picked up again: the estimate is the second pickup plus the route minutes', async () => {
+      // Back with a new rider after a reassign; the stored estimate is still the first pickup's.
+      const firstPickup = new Date('2026-10-31T11:50:00.000Z')
+      const secondPickup = new Date('2026-10-31T12:20:00.000Z')
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-eta-again',
+        status: EnumDeliveryStatus.ACCEPTED,
+        courierId: 'courier-2',
+        partnerId: null,
+        deliveryQuoteId: 'quote-1',
+        pickupReadyAt: firstPickup,
+        dropoffEta: new Date(firstPickup.getTime() + ROUTE_MINUTES * MINUTE),
+      } as any)
+
+      await service.processDeliveryEvent(pickedUp('del-eta-again', secondPickup))
+
+      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
+        'del-eta-again',
+        { status: EnumDeliveryStatus.ACCEPTED },
+        expect.objectContaining({
+          pickupReadyAt: secondPickup,
+          dropoffEta: new Date(secondPickup.getTime() + ROUTE_MINUTES * MINUTE),
+        })
+      )
+    })
+
+    test('the drop off leaves the estimate as it was (the delivered moment is dropoffReadyAt)', async () => {
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-eta-drop',
+        status: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+        courierId: null,
+        partnerId: null,
+        deliveryQuoteId: 'quote-1',
+        dropoffEta: new Date('2026-10-31T12:30:00.000Z'),
+      } as any)
+      const event: DeliveryDroppedOffEvent = {
+        deliveryId: 'del-eta-drop',
+        type: EnumDeliveryEventType.DROPPED_OFF,
+        actor: EnumEventActor.COURIER,
+        source: EnumDeliveryEventSource.OPENCOURIER,
+        occurredAt: new Date('2026-10-31T12:25:00.000Z'),
+        deliveredData: {},
+      }
+
+      await service.processDeliveryEvent(event)
+
+      const write = mockDeliveryRepository.updateIfMatches.mock.calls.find(
+        (call: any) => (call[2] as any)?.status === EnumDeliveryStatus.DROPPED_OFF
+      )
+      expect(write).toBeDefined()
+      expect(write?.[2]).not.toHaveProperty('dropoffEta')
+      expect((mockDeliveryRepository as any).findRouteMinutes).not.toHaveBeenCalled()
     })
   })
 

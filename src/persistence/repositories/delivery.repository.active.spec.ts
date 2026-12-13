@@ -735,4 +735,37 @@ describe('DeliveryRepository - mid-job add-ons (spec 0048 row 81, rulings & deci
       expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
     })
   })
+
+  // Row 242: the route minutes the estimated delivery time is built from are the quote's `duration`, fixed at pricing.
+  describe('findRouteMinutes (row 242)', () => {
+    beforeEach(() => {
+      mockPrisma.deliveryQuote = { findUnique: jest.fn() }
+    })
+
+    test('asks only the duration of the quote, by its id, and answers it', async () => {
+      mockPrisma.deliveryQuote.findUnique.mockResolvedValue({ duration: 14 })
+
+      await expect(repository.findRouteMinutes('quote-1')).resolves.toBe(14)
+      expect(mockPrisma.deliveryQuote.findUnique).toHaveBeenCalledTimes(1)
+      expect(mockPrisma.deliveryQuote.findUnique).toHaveBeenCalledWith({
+        where: { id: 'quote-1' },
+        select: { duration: true },
+      })
+    })
+
+    test('a duration of 0 is answered as 0, not as missing', async () => {
+      mockPrisma.deliveryQuote.findUnique.mockResolvedValue({ duration: 0 })
+      await expect(repository.findRouteMinutes('quote-1')).resolves.toBe(0)
+    })
+
+    test('an unknown quote answers null', async () => {
+      mockPrisma.deliveryQuote.findUnique.mockResolvedValue(null)
+      await expect(repository.findRouteMinutes('quote-gone')).resolves.toBeNull()
+    })
+
+    test('a quote with no duration answers null', async () => {
+      mockPrisma.deliveryQuote.findUnique.mockResolvedValue({ duration: null })
+      await expect(repository.findRouteMinutes('quote-1')).resolves.toBeNull()
+    })
+  })
 })

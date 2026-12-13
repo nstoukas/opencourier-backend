@@ -878,6 +878,64 @@ describe('SplitRequestService (spec 0047)', () => {
         expect(leg?.idempotencyKey ?? null).toBeNull()
       })
 
+      // Row 242 rulings (run9.51): the new leg is ready now and waits for its own rider, so its estimated delivery time is
+      // now plus the quote's route minutes, never the kept leg's (which can already be in the past).
+      it("the new leg's estimate is the confirm time plus the quote's route minutes, not the kept leg's", async () => {
+        const keptEta = minutesAfterFlag(-5)
+        const { service, newLegs, delivery } = setup({
+          splitRequest: [openRequest()],
+          delivery: [baseDelivery({ dropoffEta: keptEta })],
+          deliveryQuote: [baseQuote({ duration: 9 })],
+        })
+
+        await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+        expect(newLegs()[0]?.dropoffEta).toEqual(new Date(now.getTime() + 9 * 60_000))
+        // The kept leg's own estimate is not touched by the split.
+        expect(delivery(DELIVERY_ID)?.dropoffEta).toEqual(keptEta)
+      })
+
+      it('every new leg of a split in three gets its own estimate from the confirm time', async () => {
+        const { service, newLegs } = setup({
+          splitRequest: [openRequest({ proposedLegs: [large, small, small] })],
+          delivery: [baseDelivery({ dropoffEta: minutesAfterFlag(-5) })],
+          deliveryQuote: [baseQuote({ duration: 9 })],
+        })
+
+        await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+        expect(newLegs()).toHaveLength(2)
+        for (const leg of newLegs()) expect(leg.dropoffEta).toEqual(new Date(now.getTime() + 9 * 60_000))
+      })
+
+      it("route minutes of 0: the new leg's estimate is the confirm time itself", async () => {
+        const { service, newLegs } = setup({
+          splitRequest: [openRequest()],
+          delivery: [baseDelivery({ dropoffEta: minutesAfterFlag(-5) })],
+          deliveryQuote: [baseQuote({ duration: 0 })],
+        })
+
+        await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+        expect(newLegs()[0]?.dropoffEta).toEqual(now)
+      })
+
+      it.each([
+        ['null', null],
+        ['NaN', Number.NaN],
+      ])("unusable route minutes (%s): the new leg keeps the kept leg's estimate", async (_label, duration) => {
+        const keptEta = minutesAfterFlag(30)
+        const { service, newLegs } = setup({
+          splitRequest: [openRequest()],
+          delivery: [baseDelivery({ dropoffEta: keptEta })],
+          deliveryQuote: [baseQuote({ duration })],
+        })
+
+        await service.confirm(ADMIN, 'split-open-1', undefined, now)
+
+        expect(newLegs()[0]?.dropoffEta).toEqual(keptEta)
+      })
+
       it("the new leg's quote is a SPLIT copy: same distance and rider pay, customer price 0, fee 0, fresh expiry", async () => {
         const { service, newLegs, tables } = setup({ splitRequest: [openRequest()] })
 

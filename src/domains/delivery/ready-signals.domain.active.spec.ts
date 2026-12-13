@@ -1,4 +1,4 @@
-import { ConflictException } from '@nestjs/common'
+import { ConflictException, Logger } from '@nestjs/common'
 import { EnumDeliveryEventSource, EnumDeliveryEventType, EnumDeliveryStatus, EnumEventActor } from '@prisma/types'
 import { DeliveryDomainService } from './delivery.domain.service'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
@@ -591,6 +591,229 @@ describe('DeliveryDomainService ready signals (spec 0023)', () => {
       expect(deliveryRepository.findByIdOrThrow).toHaveBeenCalledTimes(1)
       expect(deliveryEventService.notifyReadyUpdated).not.toHaveBeenCalled()
       expectNoOtherWrites()
+    })
+  })
+
+  // Row 242 (decisions run9.49 to run9.51): the estimated delivery time (`dropoffEta`) moves with the order. Before
+  // pickup it is the ready time plus the quote's route minutes (`DeliveryQuote.duration`, read through
+  // `findRouteMinutes`, mocked here on purpose so no test passes through the fallback by accident). It rides in the
+  // write of the event that moves it (CREATED, READY_DELAYED); no new event, and a failed read stops nothing.
+  describe('row 242: the estimated delivery time moves with the ready time', () => {
+    const ROUTE_MINUTES = 12
+    let warn: jest.SpyInstance
+
+    beforeEach(() => {
+      deliveryRepository.findRouteMinutes = jest.fn().mockResolvedValue(ROUTE_MINUTES)
+      deliveryRepository.create.mockImplementation(async (data: any) => ({ id: 'del-new', ...data }))
+      warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+    })
+    afterEach(() => warn.mockRestore())
+
+    const createInput = (overrides: Record<string, unknown> = {}): any => ({
+      partnerId: 'partner-1',
+      pickupName: 'R73',
+      deliveryQuoteId: 'quote-1',
+      // What the partner route passes in: the quote's own estimate, made at pricing.
+      dropoffEta: at(99),
+      ...overrides,
+    })
+    const created = () => deliveryRepository.create.mock.calls[0][0] as any
+
+    describe('create', () => {
+      test('no asked ready time: the estimate is readyAt (now plus the usual prep time) plus the route minutes', async () => {
+        partnerRepository.findById.mockResolvedValue({ id: 'partner-1', usualPrepMinutes: 20 })
+
+        await service.create(createInput())
+
+        expect(deliveryRepository.findRouteMinutes).toHaveBeenCalledWith('quote-1')
+        expect(created().readyAt).toEqual(at(20))
+        expect(created().dropoffEta).toEqual(at(20 + ROUTE_MINUTES))
+      })
+
+      test('an asked ready time: the estimate is that time plus the route minutes, not the quote estimate', async () => {
+        partnerRepository.findById.mockResolvedValue({ id: 'partner-1', usualPrepMinutes: 20 })
+
+        await service.create(createInput({ pickupReadyAt: at(30).toISOString() }))
+
+        expect(created().dropoffEta).toEqual(at(30 + ROUTE_MINUTES))
+      })
+
+      test('an asked time already past: the estimate is built from readyAt (now), not from the asked pickupReadyAt', async () => {
+        partnerRepository.findById.mockResolvedValue({ id: 'partner-1', usualPrepMinutes: 20 })
+
+        await service.create(createInput({ pickupReadyAt: at(-25).toISOString() }))
+
+        expect(created().readyAt).toEqual(at(0))
+        expect(created().dropoffEta).toEqual(at(ROUTE_MINUTES))
+      })
+
+      test('the computed estimate wins over the caller (quote) estimate in the stored data', async () => {
+        await service.create(createInput({ dropoffEta: at(-40) }))
+
+        // No partner row: 15 minutes usual prep.
+        expect(created().dropoffEta).toEqual(at(15 + ROUTE_MINUTES))
+      })
+
+      test('route minutes of 0 still count: the estimate is readyAt itself, not the quote estimate', async () => {
+        deliveryRepository.findRouteMinutes.mockResolvedValue(0)
+
+        await service.create(createInput())
+
+        expect(created().dropoffEta).toEqual(at(15))
+      })
+
+      test('an unknown quote (no route minutes): the caller estimate stays', async () => {
+        deliveryRepository.findRouteMinutes.mockResolvedValue(null)
+
+        await service.create(createInput())
+
+        expect(created().dropoffEta).toEqual(at(99))
+      })
+
+      test('no quote id: nothing is read and the caller estimate stays (null when none was sent)', async () => {
+        await service.create(createInput({ deliveryQuoteId: undefined, dropoffEta: undefined }))
+
+        expect(deliveryRepository.findRouteMinutes).not.toHaveBeenCalled()
+        expect(created().dropoffEta).toBeNull()
+      })
+
+      test('a route minutes read that throws: the order is still created with the caller estimate, CREATED still sent, a warning logged', async () => {
+        deliveryRepository.findRouteMinutes.mockRejectedValue(new Error('database gone'))
+
+        const delivery = await service.create(createInput())
+
+        expect(delivery.id).toBe('del-new')
+        expect(created().dropoffEta).toEqual(at(99))
+        expect(deliveryEventService.processDeliveryEvent).toHaveBeenCalledWith(
+          expect.objectContaining({ type: EnumDeliveryEventType.CREATED })
+        )
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('quote-1'))
+      })
+
+      test('no new event: the estimate rides with CREATED only', async () => {
+        await service.create(createInput())
+
+        const types = deliveryEventService.processDeliveryEvent.mock.calls.map((call: any[]) => call[0].type)
+        expect(types).toEqual([EnumDeliveryEventType.CREATED])
+      })
+    })
+
+    describe('delayReady (+5, +10, +15)', () => {
+      test('the estimate is in the same write as the new ready time: the new ready time plus the route minutes', async () => {
+        const delivery = baseDelivery({ readyAt: at(8), dropoffEta: at(20), deliveryQuoteId: 'quote-1' })
+        deliveryRepository.findByIdOrThrow.mockResolvedValue(delivery)
+
+        await service.delayReady('del-1', 10, new Date(at(8)))
+
+        expect(deliveryRepository.findRouteMinutes).toHaveBeenCalledWith('quote-1')
+        expect(deliveryEventService.writeWithEvent).toHaveBeenCalledTimes(1)
+        const [, where, data, event] = deliveryEventService.writeWithEvent.mock.calls[0]
+        expect(where).toEqual({ readyAt: at(8), foodReadyAt: null, status: { in: READY_ACTION_STATUSES } })
+        expect(data).toEqual({ readyAt: at(18), dropoffEta: at(18 + ROUTE_MINUTES) })
+        // The READY_DELAYED record is the record of why the estimate moved: no second event.
+        expect(event.type).toBe(EnumDeliveryEventType.READY_DELAYED)
+        expectNoOtherWrites()
+      })
+
+      test('an estimate that was null is filled', async () => {
+        deliveryRepository.findByIdOrThrow.mockResolvedValue(
+          baseDelivery({ readyAt: at(8), dropoffEta: null, deliveryQuoteId: 'quote-1' })
+        )
+
+        await service.delayReady('del-1', 5, new Date(at(8)))
+
+        const data = deliveryEventService.writeWithEvent.mock.calls[0][2] as any
+        expect(data).toEqual({ readyAt: at(13), dropoffEta: at(13 + ROUTE_MINUTES) })
+      })
+
+      test('a late kitchen: the estimate follows the new ready time (now + minutes + route), not the old estimate + minutes', async () => {
+        // Ready time 12 minutes ago, old estimate 2 minutes from now.
+        deliveryRepository.findByIdOrThrow.mockResolvedValue(
+          baseDelivery({ readyAt: at(-12), dropoffEta: at(2), deliveryQuoteId: 'quote-1' })
+        )
+
+        await service.delayReady('del-1', 5, new Date(at(-12)))
+
+        const data = deliveryEventService.writeWithEvent.mock.calls[0][2] as any
+        expect(data.readyAt).toEqual(at(5))
+        expect(data.dropoffEta).toEqual(at(5 + ROUTE_MINUTES))
+      })
+
+      test('no route minutes (unknown quote): an existing estimate moves by the same minutes', async () => {
+        deliveryRepository.findRouteMinutes.mockResolvedValue(null)
+        deliveryRepository.findByIdOrThrow.mockResolvedValue(
+          baseDelivery({ readyAt: at(8), dropoffEta: at(20), deliveryQuoteId: 'quote-1' })
+        )
+
+        await service.delayReady('del-1', 10, new Date(at(8)))
+
+        const data = deliveryEventService.writeWithEvent.mock.calls[0][2] as any
+        expect(data).toEqual({ readyAt: at(18), dropoffEta: at(30) })
+      })
+
+      test('no route minutes and no estimate: the write carries no dropoffEta key, so nothing is cleared', async () => {
+        deliveryRepository.findRouteMinutes.mockResolvedValue(null)
+        deliveryRepository.findByIdOrThrow.mockResolvedValue(
+          baseDelivery({ readyAt: at(8), dropoffEta: null, deliveryQuoteId: 'quote-1' })
+        )
+
+        await service.delayReady('del-1', 10, new Date(at(8)))
+
+        const data = deliveryEventService.writeWithEvent.mock.calls[0][2] as any
+        expect(data).toEqual({ readyAt: at(18) })
+        expect(data).not.toHaveProperty('dropoffEta')
+      })
+
+      test('a route minutes read that throws: the delay still lands, the estimate moved by the minutes, a warning logged', async () => {
+        deliveryRepository.findRouteMinutes.mockRejectedValue(new Error('database gone'))
+        const updated = baseDelivery({ readyAt: at(18) })
+        deliveryRepository.findByIdOrThrow
+          .mockResolvedValueOnce(baseDelivery({ readyAt: at(8), dropoffEta: at(20), deliveryQuoteId: 'quote-1' }))
+          .mockResolvedValueOnce(updated)
+
+        const result = await service.delayReady('del-1', 10, new Date(at(8)))
+
+        expect(result).toBe(updated)
+        const data = deliveryEventService.writeWithEvent.mock.calls[0][2] as any
+        expect(data).toEqual({ readyAt: at(18), dropoffEta: at(30) })
+        expect(deliveryEventService.notifyReadyUpdated).toHaveBeenCalledWith(updated, 10)
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('quote-1'))
+      })
+
+      test('a read that throws with no estimate: the delay still lands with no dropoffEta key', async () => {
+        deliveryRepository.findRouteMinutes.mockRejectedValue(new Error('database gone'))
+        deliveryRepository.findByIdOrThrow.mockResolvedValue(
+          baseDelivery({ readyAt: at(8), dropoffEta: null, deliveryQuoteId: 'quote-1' })
+        )
+
+        await service.delayReady('del-1', 10, new Date(at(8)))
+
+        const data = deliveryEventService.writeWithEvent.mock.calls[0][2] as any
+        expect(data).toEqual({ readyAt: at(18) })
+      })
+
+      test('a delay that loses its race writes neither the ready time nor the estimate anywhere else', async () => {
+        deliveryEventService.writeWithEvent.mockResolvedValue(false)
+        deliveryRepository.findByIdOrThrow
+          .mockResolvedValueOnce(baseDelivery({ readyAt: at(8), dropoffEta: at(20), deliveryQuoteId: 'quote-1' }))
+          .mockResolvedValueOnce(baseDelivery({ readyAt: at(13), dropoffEta: at(25), deliveryQuoteId: 'quote-1' }))
+
+        await expect(service.delayReady('del-1', 10, new Date(at(8)))).rejects.toThrow(ConflictException)
+
+        expect(deliveryEventService.notifyReadyUpdated).not.toHaveBeenCalled()
+        expectNoOtherWrites()
+      })
+    })
+
+    test('a Food ready tap does not move the estimate (decision run9.50)', async () => {
+      deliveryRepository.findByIdOrThrow.mockResolvedValue(
+        baseDelivery({ readyAt: at(8), dropoffEta: at(20), deliveryQuoteId: 'quote-1' })
+      )
+
+      await service.markFoodReady('del-1')
+
+      const data = deliveryEventService.writeWithEvent.mock.calls[0][2] as any
+      expect(data).not.toHaveProperty('dropoffEta')
     })
   })
 

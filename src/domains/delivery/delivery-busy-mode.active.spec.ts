@@ -221,4 +221,33 @@ describe('DeliveryDomainService busy mode on creation (spec 0029, AC-2)', () => 
       })
     )
   })
+
+  // Row 242 (decision run9.50): the estimated delivery time is built from readyAt, so a busy kitchen's extra minutes
+  // count in it, and it is never null when the quote's route minutes are known. findRouteMinutes is mocked on purpose.
+  test('the estimated delivery time is readyAt (busy minutes included) plus the route minutes, with no picked time (row 242)', async () => {
+    partnerRepository.findById.mockResolvedValue({
+      id: 'partner-1',
+      usualPrepMinutes: 20,
+      busyExtraMinutes: 15,
+    })
+    deliveryRepository.findRouteMinutes = jest.fn().mockResolvedValue(9)
+
+    const input: any = {
+      partnerId: 'partner-1',
+      pickupReadyAt: null,
+      deliveryQuoteId: 'quote-1',
+      // The quote's estimate at pricing could not know the busy minutes; it is replaced.
+      dropoffEta: null,
+    }
+
+    await service.create(input)
+
+    expect(deliveryRepository.findRouteMinutes).toHaveBeenCalledWith('quote-1')
+    expect(deliveryRepository.create).toHaveBeenCalledWith(
+      expect.objectContaining({
+        readyAt: new Date(NOW.getTime() + 35 * MINUTE),
+        dropoffEta: new Date(NOW.getTime() + (35 + 9) * MINUTE),
+      })
+    )
+  })
 })
