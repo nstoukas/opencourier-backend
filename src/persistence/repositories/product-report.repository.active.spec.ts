@@ -104,6 +104,59 @@ describe('ProductReportRepository (Spec 0032, AC-6, AC-7)', () => {
     })
   })
 
+  describe('findForDeliveryFromSource (Row 247)', () => {
+    const partnerReportRow = {
+      ...mockReportRow,
+      id: 'rep-partner-1',
+      source: EnumProductReportSource.PARTNER,
+      reporterUserId: 'user-partner-1',
+    }
+
+    test('filters by deliveryId, source, and delivery.partnerId, ordered newest first, capped at 50', async () => {
+      mockPrisma.productReport.findMany.mockResolvedValueOnce([partnerReportRow])
+
+      const result = await repository.findForDeliveryFromSource(
+        'del-100',
+        EnumProductReportSource.PARTNER,
+        'partner-nosh'
+      )
+
+      expect(mockPrisma.productReport.findMany).toHaveBeenCalledWith({
+        where: {
+          deliveryId: 'del-100',
+          source: EnumProductReportSource.PARTNER,
+          delivery: { partnerId: 'partner-nosh' },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      })
+      // Unlike the admin read, the partner list must never query the User table for emails.
+      expect(mockPrisma.user.findMany).not.toHaveBeenCalled()
+      expect(result).toEqual([partnerReportRow])
+    })
+
+    test('forwards the requested source into where and returns an empty array when no reports match', async () => {
+      mockPrisma.productReport.findMany.mockResolvedValueOnce([])
+
+      const result = await repository.findForDeliveryFromSource(
+        'del-200',
+        EnumProductReportSource.ADMIN,
+        'partner-other'
+      )
+
+      expect(mockPrisma.productReport.findMany).toHaveBeenCalledWith({
+        where: {
+          deliveryId: 'del-200',
+          source: EnumProductReportSource.ADMIN,
+          delivery: { partnerId: 'partner-other' },
+        },
+        orderBy: { createdAt: 'desc' },
+        take: 50,
+      })
+      expect(result).toEqual([])
+    })
+  })
+
   describe('findPage (AC-6)', () => {
     test('filters for open reports when state is open (resolvedAt is null)', async () => {
       const result = await repository.findPage('open', 1, 10)

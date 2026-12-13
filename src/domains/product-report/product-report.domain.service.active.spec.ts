@@ -19,6 +19,7 @@ describe('ProductReportDomainService (Spec 0032, AC-1 to AC-8)', () => {
     create: jest.Mock
     findById: jest.Mock
     findForDelivery: jest.Mock
+    findForDeliveryFromSource: jest.Mock
     findPage: jest.Mock
     resolveIfOpen: jest.Mock
   }
@@ -54,6 +55,7 @@ describe('ProductReportDomainService (Spec 0032, AC-1 to AC-8)', () => {
       create: jest.fn().mockResolvedValue(mockCreatedReport),
       findById: jest.fn().mockResolvedValue(mockCreatedReport),
       findForDelivery: jest.fn().mockResolvedValue([mockCreatedReport]),
+      findForDeliveryFromSource: jest.fn().mockResolvedValue([]),
       findPage: jest.fn().mockResolvedValue({ data: [mockCreatedReport], pagination: { totalItems: 1 } }),
       resolveIfOpen: jest.fn().mockResolvedValue(true),
     }
@@ -311,6 +313,37 @@ describe('ProductReportDomainService (Spec 0032, AC-1 to AC-8)', () => {
       const result = await service.listForDelivery('del-100')
       expect(mockProductReportRepository.findForDelivery).toHaveBeenCalledWith('del-100')
       expect(result).toEqual([mockCreatedReport])
+    })
+  })
+
+  describe('listForDeliveryFromPartner (Row 247)', () => {
+    test('asks the repository for PARTNER reports only on that delivery and partner', async () => {
+      const partnerReport = {
+        ...mockCreatedReport,
+        id: 'rep-partner-1',
+        source: EnumProductReportSource.PARTNER,
+        reporterUserId: 'user-partner-1',
+      }
+      mockProductReportRepository.findForDeliveryFromSource.mockResolvedValueOnce([partnerReport])
+
+      const result = await service.listForDeliveryFromPartner('del-100', 'partner-nosh')
+
+      expect(mockProductReportRepository.findForDeliveryFromSource).toHaveBeenCalledWith(
+        'del-100',
+        EnumProductReportSource.PARTNER,
+        'partner-nosh'
+      )
+      // Must never use the unfiltered admin query (which includes COURIER/ADMIN reports and emails).
+      expect(mockProductReportRepository.findForDelivery).not.toHaveBeenCalled()
+      expect(result).toEqual([partnerReport])
+    })
+
+    test('returns an empty array when the restaurant has sent no reports on the order', async () => {
+      mockProductReportRepository.findForDeliveryFromSource.mockResolvedValueOnce([])
+
+      const result = await service.listForDeliveryFromPartner('del-100', 'partner-nosh')
+
+      expect(result).toEqual([])
     })
   })
 
