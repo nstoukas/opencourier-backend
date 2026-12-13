@@ -8,6 +8,8 @@
 // pickup on it is the pickup moment plus the route minutes. The route minutes are the quote's
 // `duration`, worked out when the order was priced.
 
+import { errorSummaryForLog } from 'src/utils/errorForLog'
+
 const MINUTE_MS = 60_000
 
 // The route minutes as a usable number, or null when there are none (a failed read, a missing quote).
@@ -33,4 +35,30 @@ export function etaAfterDelay(
 ): Date | null {
   if (routeMinutes !== null) return etaFrom(nextReadyAt, routeMinutes)
   return eta ? new Date(eta.getTime() + minutes * MINUTE_MS) : null
+}
+
+// What readRouteMinutes needs from its caller: a way to read a quote's route minutes, and a log to warn in.
+// Plain interfaces rather than the repository and Nest's Logger, so any object with these methods fits.
+interface RouteMinutesSource {
+  findRouteMinutes(deliveryQuoteId: string): Promise<number | null>
+}
+interface WarningLog {
+  warn(message: string): void
+}
+
+// Row 242 rulings (one helper where there were two copies): the route minutes the estimate is built from, or
+// null. The estimate is only shown on pages, so a failed read must never stop an order, a delay or a pickup:
+// it is logged and the caller leaves the estimate as it is.
+export async function readRouteMinutes(
+  source: RouteMinutesSource,
+  deliveryQuoteId: string | null | undefined,
+  logger: WarningLog
+): Promise<number | null> {
+  if (!deliveryQuoteId) return null
+  try {
+    return usableRouteMinutes(await source.findRouteMinutes(deliveryQuoteId))
+  } catch (error) {
+    logger.warn(`Could not read the route minutes of quote ${deliveryQuoteId}: ${errorSummaryForLog(error)}`)
+    return null
+  }
 }

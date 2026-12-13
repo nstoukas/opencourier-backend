@@ -18,6 +18,7 @@ import {
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { BOX_SIZE_WORDS, RIDER_BOX_UNITS, boxUnitsFor } from 'src/domains/delivery/box'
 import { MAX_LEG_COUNT } from 'src/domains/delivery/legs'
+import { etaFrom, usableRouteMinutes } from 'src/domains/delivery/dropoff-eta'
 import {
   SPLIT_SENTENCES,
   SplitLeg,
@@ -376,7 +377,9 @@ export class SplitRequestService {
             dropoffBusinessName: delivery.dropoffBusinessName,
             dropoffNotes: delivery.dropoffNotes,
             dropoffSellerNotes: delivery.dropoffSellerNotes,
-            dropoffEta: delivery.dropoffEta,
+            // Row 242 rulings: this leg is ready now and waits for its own rider, so its estimate is now plus the
+            // route minutes (the quote read above), not the kept leg's; the kept leg's only when those are unusable.
+            dropoffEta: etaFrom(now, usableRouteMinutes(quote.duration)) ?? delivery.dropoffEta,
             dropoffFloor: delivery.dropoffFloor,
             dropoffDoorbell: delivery.dropoffDoorbell,
             dropoffLocationId: delivery.dropoffLocationId,

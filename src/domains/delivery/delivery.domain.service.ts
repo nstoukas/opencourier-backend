@@ -12,7 +12,7 @@ import {
   pastReadyLimit,
   readyActionRefusal,
 } from './ready-signals'
-import { etaAfterDelay, etaFrom, usableRouteMinutes } from './dropoff-eta'
+import { etaAfterDelay, etaFrom, readRouteMinutes } from './dropoff-eta'
 import type {
   DeliveryBoxSizeAssumedEvent,
   DeliveryBoxSizeChangedEvent,
@@ -277,7 +277,7 @@ export class DeliveryDomainService {
     // Row 242: the estimated delivery time is the ready time plus the route minutes, so it already holds a busy
     // kitchen's extra minutes and is never null when the quote is known. Without the route minutes, the caller's
     // (the quote's) estimate stays.
-    const routeMinutes = await this.routeMinutesOf(rest.deliveryQuoteId)
+    const routeMinutes = await readRouteMinutes(this.deliveryRepository, rest.deliveryQuoteId, this.logger)
     const dropoffEta = etaFrom(readyAt, routeMinutes) ?? rest.dropoffEta ?? null
     // Spec 0033 (decision 23.6): the first promise is kept apart, so a later "+10" cannot erase a wait.
     const delivery = await this.deliveryRepository.create({
@@ -414,7 +414,8 @@ export class DeliveryDomainService {
     }
     // Row 242: the estimated delivery time moves with the ready time, in the same write, so the READY_DELAYED record
     // below is also the record of why the estimate moved. An estimate that was null is filled here.
-    const dropoffEta = etaAfterDelay(delivery.dropoffEta, next, minutes, await this.routeMinutesOf(delivery.deliveryQuoteId))
+    const routeMinutes = await readRouteMinutes(this.deliveryRepository, delivery.deliveryQuoteId, this.logger)
+    const dropoffEta = etaAfterDelay(delivery.dropoffEta, next, minutes, routeMinutes)
     // Row 210 (spec 0062's rule): the new time and its record commit together, so a failed record leaves the time as it
     // was and the restaurant's tap answers an error; a second tap then finds the time it read and adds once.
     const written = await this.deliveryEventService.writeWithEvent(
@@ -435,17 +436,6 @@ export class DeliveryDomainService {
     return updated
   }
 
-  // Row 242: the route minutes the estimated delivery time is built from, or null. The estimate is only shown on
-  // pages, so a failed read must never stop an order or a delay: it is logged and the estimate left as it is.
-  private async routeMinutesOf(deliveryQuoteId: string | null | undefined): Promise<number | null> {
-    if (!deliveryQuoteId) return null
-    try {
-      return usableRouteMinutes(await this.deliveryRepository.findRouteMinutes(deliveryQuoteId))
-    } catch (error) {
-      this.logger.warn(`Could not read the route minutes of quote ${deliveryQuoteId}: ${errorSummaryForLog(error)}`)
-      return null
-    }
-  }
 
   // Spec 0023 (AC-4): the restaurant marks the food ready, once. A repeat (or a tap that lost a race to
   // another) answers the delivery as it is, with no second event.

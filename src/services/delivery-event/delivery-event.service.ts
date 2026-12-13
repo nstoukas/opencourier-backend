@@ -11,7 +11,7 @@ import {
 } from 'src/domains/delivery/stack'
 import { TwoOrderService, StackPlan, AddOnPlan } from 'src/services/two-order/two-order.service'
 import { addOnFigures, addOnJobIdOf, addOnPart } from 'src/domains/delivery/add-on'
-import { etaFrom, usableRouteMinutes } from 'src/domains/delivery/dropoff-eta'
+import { etaFrom, readRouteMinutes } from 'src/domains/delivery/dropoff-eta'
 import { randomUUID } from 'crypto'
 import { OfferReasonInput, addOnOfferReason, adminOfferReason, stackOfferReason } from 'src/domains/matching/offer-reason'
 import { BoxOverCapacityException, OFFER_NOT_OPEN_SENTENCE } from 'src/errors'
@@ -691,7 +691,8 @@ export class DeliveryEventService {
           const waitPayOwed = await this.isWaitPayOwed(dbDelivery, pickedUpAt)
           // Row 242: from pickup on, the estimated delivery time is the pickup moment plus the route minutes. It rides
           // in the status write, so a pickup that lost its race moves nothing, and the PICKED_UP record says why it moved.
-          const dropoffEta = etaFrom(pickedUpAt, await this.routeMinutesOf(dbDelivery.deliveryQuoteId))
+          const routeMinutes = await readRouteMinutes(this.deliveryRepository, dbDelivery.deliveryQuoteId, this.logger)
+          const dropoffEta = etaFrom(pickedUpAt, routeMinutes)
           await this.updateDeliveryAndSendNotifications(deliveryEvent, newStatus, currentStatus, {
             pickupReadyAt: pickedUpAt,
             ...(dropoffEta ? { dropoffEta } : {}),
@@ -1107,17 +1108,6 @@ export class DeliveryEventService {
     }
   }
 
-  // Row 242: the route minutes the estimated delivery time is built from, or null. The estimate is only shown on
-  // pages, so a failed read must never stop a pickup: it is logged and the estimate left as it is.
-  private async routeMinutesOf(deliveryQuoteId: string | null | undefined): Promise<number | null> {
-    if (!deliveryQuoteId) return null
-    try {
-      return usableRouteMinutes(await this.deliveryRepository.findRouteMinutes(deliveryQuoteId))
-    } catch (error) {
-      this.logger.warn(`Could not read the route minutes of quote ${deliveryQuoteId}: ${errorSummaryForLog(error)}`)
-      return null
-    }
-  }
 
   // Row 144: the co-op's skip time (offerSkipMinutes) in seconds, the unit the skip list's Redis key expires in.
   private async offerSkipSeconds(): Promise<number> {
