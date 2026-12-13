@@ -22,6 +22,12 @@ import { PARTNER_EDIT_SENTENCES } from 'src/domains/delivery/partner-edit'
 import { DELIVERY_ONGOING_STATUSES } from 'src/shared-types/stateMachine'
 import { PARTNER_ENDED_STATUSES } from 'src/domains/delivery/ready-signals'
 import { LEG_LABELS_LOCKED_SENTENCE } from 'src/domains/delivery/legs'
+import { CUSTOMER_NAME_LENGTH_SENTENCE } from 'src/domains/delivery/customer-name'
+import {
+  DROPOFF_BUSINESS_NAME_LENGTH_SENTENCE,
+  PICKUP_BUSINESS_NAME_LENGTH_SENTENCE,
+  PICKUP_NAME_LENGTH_SENTENCE,
+} from 'src/domains/delivery/order-name-limits'
 import { EventWithOutcome, unchangedStatusOutcome } from 'src/services/delivery-event/delivery-event.service'
 
 describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
@@ -3980,6 +3986,182 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         expect(mockDeliveryEventService.recordDropoffPointCorrectedEvent).not.toHaveBeenCalled()
         expect(mockDeliveryDomainService.boxSizeChangedEvent).not.toHaveBeenCalled()
       })
+    })
+  })
+
+  describe('create name length limits (Row 249)', () => {
+    const baseCreateInput = (overrides: Record<string, unknown> = {}) =>
+      ({
+        quoteId: 'quote-249',
+        pickupName: 'Nikos',
+        pickupBusinessName: 'Nosh',
+        dropoffName: 'Maria',
+        dropoffBusinessName: 'Office',
+        pickupAddress: { addressLine1: 'Iasonos 10' },
+        dropoffAddress: { addressLine1: 'Ermou 50' },
+        pickupLatitude: 39.362,
+        pickupLongitude: 22.942,
+        dropoffLatitude: 39.365,
+        dropoffLongitude: 22.948,
+        orderReference: 'ORD-249',
+        ...overrides,
+      } as any)
+
+    beforeEach(() => {
+      // Set up a valid partner, quote, locations and create mock so a passing name reaches delivery creation.
+      mockPartnerDomainService.getById = jest.fn().mockResolvedValue({
+        id: partnerId,
+        disabledAt: null,
+        pausedUntil: null,
+      })
+      mockDispatchStopRepository.findOn.mockResolvedValue(null)
+      mockDeliveryQuoteDomainService.getByIdOrThrow.mockResolvedValue({
+        id: 'quote-249',
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+        pickupLocationId: 'loc-pickup',
+        dropoffLocationId: 'loc-dropoff',
+        currency: 'EUR',
+        quote: 300,
+      })
+      mockDeliveryDomainService.getByDeliveryQuoteId = jest.fn().mockResolvedValue(null)
+      mockDeliveryDomainService.create = jest.fn().mockResolvedValue({ id: 'del-created-249' })
+      mockLocationDomainService.getByIds.mockResolvedValue([
+        { id: 'loc-pickup', latitude: 39.362, longitude: 22.942 },
+        { id: 'loc-dropoff', latitude: 39.365, longitude: 22.948 },
+      ])
+      mockLocationDomainService.findOrCreate = jest.fn().mockResolvedValue({ id: 'loc-found' })
+      mockQuoteToDeliveryConversionService.isValidDeliveryLocationDrift.mockResolvedValue(true)
+    })
+
+    it('refuses a 101-character dropoffName with 400 CUSTOMER_NAME_LENGTH_SENTENCE before reading partner or creating anything', async () => {
+      const input = baseCreateInput({ dropoffName: 'a'.repeat(101) })
+
+      let caught: any
+      try {
+        await service.create(partnerId, input)
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect(caught.getStatus()).toBe(400)
+      expect(caught.message).toBe(CUSTOMER_NAME_LENGTH_SENTENCE)
+
+      // Checked first: nothing read and nothing written.
+      expect(mockPartnerDomainService.getById).not.toHaveBeenCalled()
+      expect(mockDispatchStopRepository.findOn).not.toHaveBeenCalled()
+      expect(mockDeliveryQuoteDomainService.getByIdOrThrow).not.toHaveBeenCalled()
+      expect(mockDeliveryDomainService.create).not.toHaveBeenCalled()
+    })
+
+    it('accepts a dropoffName of exactly 100 characters and proceeds to create the delivery', async () => {
+      const name100 = 'a'.repeat(100)
+      const result = await service.create(partnerId, baseCreateInput({ dropoffName: name100 }))
+
+      expect(mockPartnerDomainService.getById).toHaveBeenCalledWith(partnerId)
+      expect(mockDeliveryDomainService.create).toHaveBeenCalledWith(
+        expect.objectContaining({ dropoffName: name100 })
+      )
+      expect(result).toEqual({ id: 'del-created-249' })
+    })
+
+    it('refuses a 101-character pickupName with 400 PICKUP_NAME_LENGTH_SENTENCE before reading partner', async () => {
+      const input = baseCreateInput({ pickupName: 'p'.repeat(101) })
+
+      let caught: any
+      try {
+        await service.create(partnerId, input)
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect(caught.getStatus()).toBe(400)
+      expect(caught.message).toBe(PICKUP_NAME_LENGTH_SENTENCE)
+
+      expect(mockPartnerDomainService.getById).not.toHaveBeenCalled()
+      expect(mockDeliveryDomainService.create).not.toHaveBeenCalled()
+    })
+
+    it('refuses a 101-character pickupBusinessName with 400 PICKUP_BUSINESS_NAME_LENGTH_SENTENCE before reading partner', async () => {
+      const input = baseCreateInput({ pickupBusinessName: 'b'.repeat(101) })
+
+      let caught: any
+      try {
+        await service.create(partnerId, input)
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect(caught.getStatus()).toBe(400)
+      expect(caught.message).toBe(PICKUP_BUSINESS_NAME_LENGTH_SENTENCE)
+
+      expect(mockPartnerDomainService.getById).not.toHaveBeenCalled()
+      expect(mockDeliveryDomainService.create).not.toHaveBeenCalled()
+    })
+
+    it('refuses a 101-character dropoffBusinessName with 400 DROPOFF_BUSINESS_NAME_LENGTH_SENTENCE before reading partner', async () => {
+      const input = baseCreateInput({ dropoffBusinessName: 'd'.repeat(101) })
+
+      let caught: any
+      try {
+        await service.create(partnerId, input)
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect(caught.getStatus()).toBe(400)
+      expect(caught.message).toBe(DROPOFF_BUSINESS_NAME_LENGTH_SENTENCE)
+
+      expect(mockPartnerDomainService.getById).not.toHaveBeenCalled()
+      expect(mockDeliveryDomainService.create).not.toHaveBeenCalled()
+    })
+
+    it('accepts all four names at exactly 100 characters and creates the delivery', async () => {
+      const input = baseCreateInput({
+        dropoffName: 'a'.repeat(100),
+        pickupName: 'b'.repeat(100),
+        pickupBusinessName: 'c'.repeat(100),
+        dropoffBusinessName: 'd'.repeat(100),
+      })
+
+      await service.create(partnerId, input)
+
+      expect(mockPartnerDomainService.getById).toHaveBeenCalledWith(partnerId)
+      expect(mockDeliveryDomainService.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dropoffName: 'a'.repeat(100),
+          pickupName: 'b'.repeat(100),
+          pickupBusinessName: 'c'.repeat(100),
+          dropoffBusinessName: 'd'.repeat(100),
+        })
+      )
+    })
+
+    it('accepts omitted or null optional business names when dropoffName and pickupName fit', async () => {
+      const input = baseCreateInput({
+        pickupBusinessName: undefined,
+        dropoffBusinessName: null,
+      })
+
+      await service.create(partnerId, input)
+
+      expect(mockPartnerDomainService.getById).toHaveBeenCalledWith(partnerId)
+      expect(mockDeliveryDomainService.create).toHaveBeenCalledTimes(1)
+    })
+
+    it('checks dropoffName before pickupName when both exceed 100 characters', async () => {
+      const input = baseCreateInput({
+        dropoffName: 'a'.repeat(101),
+        pickupName: 'b'.repeat(101),
+      })
+
+      await expect(service.create(partnerId, input)).rejects.toThrow(
+        new BadRequestException(CUSTOMER_NAME_LENGTH_SENTENCE)
+      )
+      expect(mockPartnerDomainService.getById).not.toHaveBeenCalled()
     })
   })
 })

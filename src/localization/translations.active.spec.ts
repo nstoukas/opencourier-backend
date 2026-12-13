@@ -22,6 +22,12 @@ import {
 } from 'src/errors'
 import { RIDER_DEACTIVATED_SENTENCE, RIDER_OFFLINE_SENTENCE } from 'src/domains/courier/account-upkeep'
 import { RESET_BY_EMAIL_OFF_MESSAGE, RESET_CODE_REFUSED_MESSAGE } from 'src/domains/auth/password-reset.service'
+import { CUSTOMER_NAME_LENGTH_SENTENCE } from 'src/domains/delivery/customer-name'
+import {
+  DROPOFF_BUSINESS_NAME_LENGTH_SENTENCE,
+  PICKUP_BUSINESS_NAME_LENGTH_SENTENCE,
+  PICKUP_NAME_LENGTH_SENTENCE,
+} from 'src/domains/delivery/order-name-limits'
 import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 import { ADDRESS_SEARCH_UNAVAILABLE_MESSAGE } from 'src/services/geocoder/geocoder.service'
 import { el } from './el'
@@ -600,5 +606,43 @@ describe('Server translations (spec 0054, AC-8)', () => {
     expect(el.server.mail.resetBody).toBe(
       'Πληκτρολογήστε αυτόν τον κωδικό στην εφαρμογή για να ορίσετε νέο κωδικό πρόσβασης. Ισχύει για 15 λεπτά. Αν δεν τον ζητήσατε εσείς, αγνοήστε αυτό το μήνυμα.'
     )
+  })
+
+  // Row 249 (and review rulings): customer name and extra order name length refusals are coded and worded in en and el.
+  test('CUSTOMER_NAME_LENGTH and the three extra order name length codes map their sentences and carry exact en and el copy (Row 249)', () => {
+    const cases = [
+      [
+        CUSTOMER_NAME_LENGTH_SENTENCE,
+        'CUSTOMER_NAME_LENGTH',
+        'Write the customer name in 100 characters or fewer.',
+        'Γράψτε το όνομα του πελάτη σε έως 100 χαρακτήρες.',
+      ],
+      [
+        PICKUP_NAME_LENGTH_SENTENCE,
+        'PICKUP_NAME_LENGTH',
+        'Write the pickup contact name in 100 characters or fewer.',
+        'Γράψτε το όνομα επαφής παραλαβής σε έως 100 χαρακτήρες.',
+      ],
+      [
+        PICKUP_BUSINESS_NAME_LENGTH_SENTENCE,
+        'PICKUP_BUSINESS_NAME_LENGTH',
+        'Write the pickup business name in 100 characters or fewer.',
+        'Γράψτε το όνομα καταστήματος παραλαβής σε έως 100 χαρακτήρες.',
+      ],
+      [
+        DROPOFF_BUSINESS_NAME_LENGTH_SENTENCE,
+        'DROPOFF_BUSINESS_NAME_LENGTH',
+        "Write the customer's business name in 100 characters or fewer.",
+        'Γράψτε το όνομα της επιχείρησης του πελάτη σε έως 100 χαρακτήρες.',
+      ],
+    ] as const
+
+    for (const [sentence, code, expectedEn, expectedEl] of cases) {
+      expect(sentence).toBe(expectedEn)
+      expect(ERROR_SENTENCE_CODES).toContainEqual([sentence, code])
+      expect(codeForSentence(sentence)).toBe(code)
+      expect(en.server.error[code]).toBe(expectedEn)
+      expect(el.server.error[code]).toBe(expectedEl)
+    }
   })
 })

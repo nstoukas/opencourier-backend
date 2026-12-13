@@ -34,6 +34,12 @@ import {
 import { Prisma } from '@prisma/types'
 import { refusalBody } from 'src/localization/coded-sentence'
 import { RIDER_DEACTIVATED_SENTENCE, RIDER_OFFLINE_SENTENCE } from 'src/domains/courier/account-upkeep'
+import { CUSTOMER_NAME_LENGTH_SENTENCE } from 'src/domains/delivery/customer-name'
+import {
+  DROPOFF_BUSINESS_NAME_LENGTH_SENTENCE,
+  PICKUP_BUSINESS_NAME_LENGTH_SENTENCE,
+  PICKUP_NAME_LENGTH_SENTENCE,
+} from 'src/domains/delivery/order-name-limits'
 import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 import { PARTNER_EDIT_SENTENCES } from 'src/domains/delivery/partner-edit'
 
@@ -109,6 +115,26 @@ class TestFilterController {
   @Get('offer-not-open')
   throwOfferNotOpen() {
     throw new ConflictException(OFFER_NOT_OPEN_SENTENCE)
+  }
+
+  @Get('customer-name-length')
+  throwCustomerNameLength() {
+    throw new BadRequestException(CUSTOMER_NAME_LENGTH_SENTENCE)
+  }
+
+  @Get('pickup-name-length')
+  throwPickupNameLength() {
+    throw new BadRequestException(PICKUP_NAME_LENGTH_SENTENCE)
+  }
+
+  @Get('pickup-business-name-length')
+  throwPickupBusinessNameLength() {
+    throw new BadRequestException(PICKUP_BUSINESS_NAME_LENGTH_SENTENCE)
+  }
+
+  @Get('dropoff-business-name-length')
+  throwDropoffBusinessNameLength() {
+    throw new BadRequestException(DROPOFF_BUSINESS_NAME_LENGTH_SENTENCE)
   }
 }
 
@@ -465,6 +491,27 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         })
       })
 
+      // Row 249: name length refusals throw BadRequestException with a fixed sentence so the filter attaches
+      // the code that request-web translates into the restaurant's language.
+      it.each([
+        ['CUSTOMER_NAME_LENGTH', CUSTOMER_NAME_LENGTH_SENTENCE],
+        ['PICKUP_NAME_LENGTH', PICKUP_NAME_LENGTH_SENTENCE],
+        ['PICKUP_BUSINESS_NAME_LENGTH', PICKUP_BUSINESS_NAME_LENGTH_SENTENCE],
+        ['DROPOFF_BUSINESS_NAME_LENGTH', DROPOFF_BUSINESS_NAME_LENGTH_SENTENCE],
+      ] as const)(
+        'answers HTTP 400 with code %s for BadRequestException carrying its sentence (Row 249)',
+        (expectedCode, sentence) => {
+          filter.catch(new BadRequestException(sentence), mockHost)
+          expect(mockResponse.status).toHaveBeenLastCalledWith(400)
+          expect(mockResponse.json).toHaveBeenLastCalledWith({
+            statusCode: 400,
+            error: 'Bad Request',
+            message: sentence,
+            code: expectedCode,
+          })
+        }
+      )
+
       it('preserves code and params when Nest HttpException was thrown with refusalBody', () => {
         const body = refusalBody(HttpStatus.CONFLICT, {
           code: 'LEAVE_TOO_SOON',
@@ -661,5 +708,28 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         code: 'OFFER_NOT_OPEN',
       })
     })
+
+    it.each([
+      ['CUSTOMER_NAME_LENGTH', '/test-errors/customer-name-length', CUSTOMER_NAME_LENGTH_SENTENCE],
+      ['PICKUP_NAME_LENGTH', '/test-errors/pickup-name-length', PICKUP_NAME_LENGTH_SENTENCE],
+      ['PICKUP_BUSINESS_NAME_LENGTH', '/test-errors/pickup-business-name-length', PICKUP_BUSINESS_NAME_LENGTH_SENTENCE],
+      [
+        'DROPOFF_BUSINESS_NAME_LENGTH',
+        '/test-errors/dropoff-business-name-length',
+        DROPOFF_BUSINESS_NAME_LENGTH_SENTENCE,
+      ],
+    ] as const)(
+      'answers HTTP 400 with code %s through global filter on %s (Row 249)',
+      async (expectedCode, route, sentence) => {
+        const res = await request(app.getHttpServer()).get(route)
+        expect(res.status).toBe(400)
+        expect(res.body).toEqual({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: sentence,
+          code: expectedCode,
+        })
+      }
+    )
   })
 })

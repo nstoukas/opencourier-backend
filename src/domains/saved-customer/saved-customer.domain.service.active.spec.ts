@@ -1,5 +1,6 @@
-import { Logger } from '@nestjs/common'
+import { BadRequestException, Logger } from '@nestjs/common'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { CUSTOMER_NAME_LENGTH_SENTENCE } from 'src/domains/delivery/customer-name'
 import {
   NotFoundException,
   SavedCustomerPhoneClashException,
@@ -645,6 +646,139 @@ describe('SavedCustomerDomainService (AC-4, AC-5, AC-6, AC-7, AC-9, AC-10)', () 
       logSpy.mockRestore()
       warnSpy.mockRestore()
       errorSpy.mockRestore()
+    })
+  })
+
+  describe('customer name length limit (Row 249)', () => {
+    it('create refuses a 101-character name with BadRequestException (400) carrying CUSTOMER_NAME_LENGTH_SENTENCE, not 422 SavedCustomerRefusedException', async () => {
+      const tooLongName = 'a'.repeat(101)
+
+      let caught: any
+      try {
+        await service.create(partnerId, { ...validInput, name: tooLongName }, 'refuse', false)
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect(caught).not.toBeInstanceOf(SavedCustomerRefusedException)
+      expect(caught.getStatus()).toBe(400)
+      expect(caught.message).toBe(CUSTOMER_NAME_LENGTH_SENTENCE)
+      expect(caught.message).not.toContain(tooLongName)
+
+      expect(repository.create).not.toHaveBeenCalled()
+      expect(repository.upsertByPhone).not.toHaveBeenCalled()
+      expect(configDomainService.instanceConfig.getDetails).not.toHaveBeenCalled()
+    })
+
+    it('create refuses a 101-character name on upsert (onPhoneClash=update) before writing', async () => {
+      await expect(
+        service.create(partnerId, { ...validInput, name: `  ${'a'.repeat(101)}  ` }, 'update', true)
+      ).rejects.toThrow(new BadRequestException(CUSTOMER_NAME_LENGTH_SENTENCE))
+
+      expect(repository.upsertByPhone).not.toHaveBeenCalled()
+    })
+
+    it('create accepts a 100-character name with surrounding spaces (counted after trim) and stores it trimmed', async () => {
+      const name100 = 'a'.repeat(100)
+      repository.create.mockResolvedValue({ ...existingCustomerRecord, name: name100 })
+
+      await service.create(partnerId, { ...validInput, name: `   ${name100}   ` }, 'refuse', false)
+
+      expect(repository.create).toHaveBeenCalledWith(
+        partnerId,
+        expect.objectContaining({ name: name100 })
+      )
+    })
+
+    it('create still refuses an empty or whitespace-only name with 422 SavedCustomerRefusedException', async () => {
+      for (const emptyName of ['', '   ', null as any]) {
+        let caught: any
+        try {
+          await service.create(partnerId, { ...validInput, name: emptyName }, 'refuse', false)
+        } catch (err) {
+          caught = err
+        }
+
+        expect(caught).toBeInstanceOf(SavedCustomerRefusedException)
+        expect(caught.getStatus()).toBe(422)
+        expect(caught.message).toBe("The customer's name cannot be empty")
+      }
+      expect(repository.create).not.toHaveBeenCalled()
+    })
+
+    it('update refuses a 101-character name (after trim) with BadRequestException (400) carrying CUSTOMER_NAME_LENGTH_SENTENCE, not 422', async () => {
+      repository.findOwned.mockResolvedValue(existingCustomerRecord)
+
+      let caught: any
+      try {
+        await service.update(partnerId, customerId, { name: `  ${'b'.repeat(101)}  ` }, false)
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect(caught).not.toBeInstanceOf(SavedCustomerRefusedException)
+      expect(caught.getStatus()).toBe(400)
+      expect(caught.message).toBe(CUSTOMER_NAME_LENGTH_SENTENCE)
+
+      expect(repository.update).not.toHaveBeenCalled()
+    })
+
+    it('update accepts a 100-character name with surrounding spaces (counted after trim) and saves it trimmed', async () => {
+      const name100 = 'b'.repeat(100)
+      repository.findOwned.mockResolvedValue(existingCustomerRecord)
+      repository.update.mockResolvedValue({ ...existingCustomerRecord, name: name100 })
+
+      await service.update(partnerId, customerId, { name: `   ${name100}   ` }, false)
+
+      expect(repository.update).toHaveBeenCalledWith(partnerId, customerId, { name: name100 }, false)
+    })
+
+    it('update does not check name when name is omitted, even if the stored customer already has a name over 100 characters', async () => {
+      const olderLongCustomer = { ...existingCustomerRecord, name: 'x'.repeat(150) }
+      repository.findOwned.mockResolvedValue(olderLongCustomer)
+      repository.update.mockResolvedValue({ ...olderLongCustomer, notes: 'Leave at door' })
+
+      await service.update(partnerId, customerId, { notes: 'Leave at door' }, false)
+
+      expect(repository.update).toHaveBeenCalledWith(partnerId, customerId, { notes: 'Leave at door' }, false)
+    })
+
+    it('update still refuses an empty or whitespace-only name with 422 SavedCustomerRefusedException', async () => {
+      repository.findOwned.mockResolvedValue(existingCustomerRecord)
+
+      for (const emptyName of ['', '   ', null as any]) {
+        let caught: any
+        try {
+          await service.update(partnerId, customerId, { name: emptyName }, false)
+        } catch (err) {
+          caught = err
+        }
+
+        expect(caught).toBeInstanceOf(SavedCustomerRefusedException)
+        expect(caught.getStatus()).toBe(422)
+        expect(caught.message).toBe("The customer's name cannot be empty")
+      }
+      expect(repository.update).not.toHaveBeenCalled()
+    })
+
+    it('updateAsAdmin refuses a 101-character name with BadRequestException (400), not 422', async () => {
+      repository.findOwned.mockResolvedValue(existingCustomerRecord)
+
+      let caught: any
+      try {
+        await service.updateAsAdmin('admin-1', partnerId, customerId, { name: 'c'.repeat(101) })
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect(caught).not.toBeInstanceOf(SavedCustomerRefusedException)
+      expect(caught.getStatus()).toBe(400)
+      expect(caught.message).toBe(CUSTOMER_NAME_LENGTH_SENTENCE)
+
+      expect(repository.update).not.toHaveBeenCalled()
     })
   })
 })
