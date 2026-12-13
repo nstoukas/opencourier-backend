@@ -951,7 +951,7 @@ export class InstanceConfigDomainService {
     if (data.chatQuickRepliesDispatchPartner !== undefined) {
       const checked = checkChatQuickReplies('chatQuickRepliesDispatchPartner', data.chatQuickRepliesDispatchPartner)
       if ('refusal' in checked) {
-        throw new BadRequestException(checked.refusal)
+        throw new BadRequestException(refusalBody(HttpStatus.BAD_REQUEST, checked.refusal))
       }
       chatQuickRepliesDispatchPartner = checked.replies
     }

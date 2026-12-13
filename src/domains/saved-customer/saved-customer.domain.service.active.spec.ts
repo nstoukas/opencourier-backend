@@ -687,7 +687,8 @@ describe('SavedCustomerDomainService (AC-4, AC-5, AC-6, AC-7, AC-9, AC-10)', () 
 
       expect(repository.create).toHaveBeenCalledWith(
         partnerId,
-        expect.objectContaining({ name: name100 })
+        expect.objectContaining({ name: name100 }),
+        false
       )
     })
 
