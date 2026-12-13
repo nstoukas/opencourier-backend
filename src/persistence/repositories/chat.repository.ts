@@ -251,10 +251,11 @@ export class ChatRepository extends EntityRepository {
   // The newest message of each thread, and the newest one tagged with a delivery (the row's linked order).
   // Postgres picks those few ids, then only they are read with their includes. Prisma's own `distinct`
   // (on this Prisma version) would read every message of every thread and drop the rest in memory.
-  // Row 260: `lastSubject` is each thread's newest message that sets its subject: one the rider or restaurant wrote, a
-  // SYSTEM line, or a dispatch message tagged with a delivery. Its delivery (or none) labels the thread in the list. An
-  // untagged dispatch reply leaves the subject as it was (the admin page sends replies untagged). Before this the label was the newest message with a delivery however old, so a thread
-  // that had moved on to a general question still showed an order from weeks before.
+  // Row 260: `lastSubject` is each thread's newest message that sets its subject: one tagged with a delivery (whoever
+  // wrote it) or a SYSTEM line. Its delivery (or none, for an untagged SYSTEM line) labels the thread in the list. An
+  // untagged message from anyone else, a rider's or restaurant's follow up or a dispatch reply (the admin page sends
+  // replies untagged), keeps the subject as it was. Before this the label was the newest message with a delivery however
+  // old, so a thread that had moved on to a general question still showed an order from weeks before.
   async findLastMessages(
     threadIds: string[]
   ): Promise<{ last: Map<string, ChatMessageRow>; lastSubject: Map<string, ChatMessageRow> }> {
@@ -283,7 +284,7 @@ export class ChatRepository extends EntityRepository {
       SELECT DISTINCT ON ("threadId") "id"
       FROM "ChatMessage"
       WHERE "threadId" IN (${Prisma.join(threadIds)})
-        ${subjectOnly ? Prisma.sql`AND ("senderKind" <> 'DISPATCH' OR "deliveryId" IS NOT NULL)` : Prisma.empty}
+        ${subjectOnly ? Prisma.sql`AND ("senderKind" = 'SYSTEM' OR "deliveryId" IS NOT NULL)` : Prisma.empty}
       ORDER BY "threadId", "createdAt" DESC, "id" DESC`
     return rows.map((row) => row.id)
   }
