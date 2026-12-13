@@ -149,12 +149,13 @@ export class DeliveryAdminDto implements Partial<DeliveryEntity> {
 
   // Row 253: every payment to a rider and every charge to the restaurant on this delivery, oldest first, so the cancel
   // summary shows money that moved before the cancel (a reassign's award, a split leg's charge). Only the delivery page
-  // sends them, and only for a cancelled delivery; empty elsewhere.
-  @ApiProperty({ type: () => DeliveryPaymentAdminDto, isArray: true })
-  payments: DeliveryPaymentAdminDto[] = []
+  // sends them, and only for a cancelled delivery. Elsewhere they stay undefined (left out of the answer), so "no
+  // payments" (an empty list) and "not sent" (no field) stay apart. `?` marks a field that may be missing.
+  @ApiProperty({ type: () => DeliveryPaymentAdminDto, isArray: true, required: false })
+  payments?: DeliveryPaymentAdminDto[]
 
-  @ApiProperty({ type: () => DeliveryChargeAdminDto, isArray: true })
-  charges: DeliveryChargeAdminDto[] = []
+  @ApiProperty({ type: () => DeliveryChargeAdminDto, isArray: true, required: false })
+  charges?: DeliveryChargeAdminDto[]
 
   @ApiProperty({ type: String })
   dropoffName: string
