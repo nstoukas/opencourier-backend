@@ -804,8 +804,9 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
       .map((d) => d.id)
   }
 
-  // deliveryId -> createdAt of that delivery's latest NO_COURIER_AVAILABLE event. Grouped by
-  // delivery, never by rider: NO_COURIER_AVAILABLE names no rider (binding value 5).
+  // deliveryId -> createdAt of that delivery's latest NO_COURIER_AVAILABLE event. Grouped by delivery only.
+  // Since row 262 the record's params may name the skipped riders and until when, for the admin's trail of that
+  // one delivery; those names are never grouped, counted or ranked by rider, here or anywhere (binding value 5).
   async findLatestNoCourierAvailableAt(deliveryIds: string[]): Promise<Map<string, Date>> {
     if (deliveryIds.length === 0) return new Map()
 
