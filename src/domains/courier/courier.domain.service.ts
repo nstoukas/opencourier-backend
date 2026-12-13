@@ -7,7 +7,7 @@ import { ICourierFindNearestArgs } from './interfaces/ICourierFindNearestArgs'
 import { ICourierFindBySeniorityArgs } from './interfaces/ICourierFindBySeniorityArgs'
 import { EnumCourierDeliverySetting, EnumCourierStatus, EnumCourierStatusChangeCause, Prisma } from '@prisma/types'
 import { ICourierStatusChangeResult } from './interfaces/ICourierStatusChangeResult'
-import { crossScriptKey } from 'src/rest-api/common/cross-script'
+import { crossScriptQueryKeys } from 'src/rest-api/common/cross-script'
 
 // The 409 a phone gets for a position sent while Offline with no job (spec 0038, AC-14).
 export const OFFLINE_POSITION_REFUSED_MESSAGE = 'You are Offline, so no position is stored'
@@ -71,12 +71,19 @@ export class CourierDomainService {
   // Row 261: for each typed search word, the riders whose name matches it in the other script
   // ("sofia" and "Σοφία"). A word with no letters (a phone number) is left out: its digits already
   // match, and the key of a number is the number. Words are looked up one by one, since each must match.
+  // A word cut inside a letter pair ("konstan") has two keys (`crossScriptQueryKeys`); a rider found by
+  // either counts, each rider once.
   async crossScriptMatches(words: string[]): Promise<Map<string, string[]>> {
     const matches = new Map<string, string[]>()
     for (const word of words) {
-      const key = crossScriptKey(word)
-      if (!/[a-z]/.test(key) || matches.has(word)) continue
-      matches.set(word, await this.courierRepository.findIdsByCrossScriptKey(key))
+      if (matches.has(word)) continue
+      const keys = crossScriptQueryKeys(word).filter((key) => /[a-z]/.test(key))
+      if (keys.length === 0) continue
+      const ids = new Set<string>()
+      for (const key of keys) {
+        for (const id of await this.courierRepository.findIdsByCrossScriptKey(key)) ids.add(id)
+      }
+      matches.set(word, [...ids])
     }
     return matches
   }

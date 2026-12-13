@@ -88,6 +88,34 @@ export function crossScriptKey(folded: string): string {
   return key.replace(DOUBLED_LETTER_JS, '$1')
 }
 
+// Row 261 review: what an admin types is often a name cut short, and a cut can fall inside a letter
+// pair. "konstan" gives the key "konstan", but "Κωνσταντίνος" gives "konstadinos" (the "nt" became
+// "d"), so the cut word finds nothing in the other script. These are the unfinished starts of every
+// letter pair in the list above ("ν" of "ντ", "o" of "ou", "m" of "mp"), worked out from the list
+// itself so a new pair is covered without another edit here.
+const PAIR_STARTS: ReadonlySet<string> = (() => {
+  const starts = new Set<string>()
+  for (const [from] of CROSS_SCRIPT_STEPS) {
+    for (let length = 1; length < from.length; length++) starts.add(from.slice(0, length))
+  }
+  return starts
+})()
+
+// The keys to look for when a person typed `folded` as a search word (run `foldSearchText` first).
+// Always the word's own key; and when the word ends on the start of a letter pair, also the key of the
+// word without that unfinished start ("konstan" → "konsta"), so a half typed pair still finds the
+// name. A rider matches if their key holds any of these. The stored side keeps `crossScriptKey`
+// (and its SQL twin below) unchanged, so the two sides stay the same rule.
+export function crossScriptQueryKeys(folded: string): string[] {
+  const keys = [crossScriptKey(folded)]
+  for (const start of PAIR_STARTS) {
+    if (folded.length <= start.length || !folded.endsWith(start)) continue
+    const key = crossScriptKey(folded.slice(0, -start.length))
+    if (!keys.includes(key)) keys.push(key)
+  }
+  return keys
+}
+
 // The same key worked out by the database, for a column or expression that already holds folded
 // text (the rider's folded search column). PostgreSQL's `replace` is a plain text replacement, like
 // `split().join()`, so nesting one per step in the same order gives the same result. Every value goes
