@@ -8,6 +8,7 @@ import {
   takeBackSkipListEntry,
   getRejectedCourierIds,
   courierIdFromSkipListMember,
+  getSkippedCouriersWithEnds,
 } from './rejected-couriers'
 import { CacheHelpers } from './cache.helpers'
 
@@ -389,6 +390,42 @@ describeSuite('Row 148 & Spec 0060: Skip list Lua script and sorted set operatio
       // Removing courier-B leaves the list empty
       await takeBackSkipListEntry(cacheService, deliveryId, claimB)
       expect(await getRejectedCourierIds(cacheService, deliveryId)).toEqual([])
+    })
+  })
+  // Row 262: the no rider record's read, through the real ioredis client and ZRANGEBYSCORE ... WITHSCORES, the path the app uses.
+  describe('Row 262: each skipped rider with until when, on real Redis', () => {
+    it('membersWithEndsStillCounting gives each live member with its own end as a number, and leaves out ended ones', async () => {
+      const t0 = 1000000000000
+      await cacheService.addWithOwnExpiry(testKey, 'rider-1|a', t0, t0 + 60000)
+      await cacheService.addWithOwnExpiry(testKey, 'rider-2|b', t0, t0 + 120000)
+      await cacheService.addWithOwnExpiry(testKey, 'rider-3|c', t0, t0 + 5000)
+
+      const result = await cacheService.membersWithEndsStillCounting(testKey, t0 + 10000)
+
+      expect(result).toEqual([
+        { member: 'rider-1|a', endsAtMs: t0 + 60000 },
+        { member: 'rider-2|b', endsAtMs: t0 + 120000 },
+      ])
+    })
+
+    it('getSkippedCouriersWithEnds after two acts by one rider and one by another: one row each, latest end, earliest first', async () => {
+      const { deliveryId } = freshDeliveryId('262')
+      const t0 = Date.now()
+      const nowSpy = jest.spyOn(Date, 'now')
+
+      nowSpy.mockReturnValue(t0)
+      await addCourierToRejectedList(cacheService, deliveryId, 'courier-A', 600) // ends t0 + 10 min
+      await addCourierToRejectedList(cacheService, deliveryId, 'courier-B', 300) // ends t0 + 5 min
+      nowSpy.mockReturnValue(t0 + 60000)
+      await addCourierToRejectedList(cacheService, deliveryId, 'courier-A', 1200) // ends t0 + 21 min
+
+      nowSpy.mockReturnValue(t0 + 120000)
+      const result = await getSkippedCouriersWithEnds(cacheService, deliveryId)
+
+      expect(result).toEqual([
+        { courierId: 'courier-B', until: new Date(t0 + 300000) },
+        { courierId: 'courier-A', until: new Date(t0 + 60000 + 1200000) },
+      ])
     })
   })
 })

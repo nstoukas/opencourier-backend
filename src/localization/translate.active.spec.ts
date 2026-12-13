@@ -208,4 +208,38 @@ describe('translate and formatting helpers (Spec 0054, AC-3)', () => {
       expect(elDirect).toBe('Το κατάστημα άλλαξε το φιλοδώρημα από 1,00\u00A0€ σε 2,00\u00A0€')
     })
   })
+  // Row 262: the no rider record while riders are skipped for the order names each one and until when, on Athens time.
+  describe('NO_COURIER_AVAILABLE_SKIPPING and SKIPPED_UNTIL (row 262)', () => {
+    // 12:20 UTC on 13 Dec = 14:20 in Europe/Athens (+2 in winter).
+    const one = [{ part: 'SKIPPED_UNTIL' as const, params: { courierId: 'c-1', until: '2026-12-13T12:20:00.000Z' } }]
+    const three = [
+      { part: 'SKIPPED_UNTIL' as const, params: { courierId: 'c-1', until: '2026-12-13T12:20:00.000Z' } },
+      { part: 'SKIPPED_UNTIL' as const, params: { courierId: 'c-2', until: '2026-12-13T12:30:00.000Z' } },
+      { part: 'SKIPPED_UNTIL' as const, params: { courierId: 'c-3', until: '2026-12-13T12:40:00.000Z' } },
+    ]
+
+    test('one skipped rider, in English and Greek, the time on Athens time', () => {
+      expect(renderEventMessage('en', 'NO_COURIER_AVAILABLE_SKIPPING', { skipped: one })).toBe(
+        'No other rider free; not offered again to courier c-1 until 14:20. It is matched again when a rider is free or that time passes'
+      )
+      expect(renderEventMessage('el', 'NO_COURIER_AVAILABLE_SKIPPING', { skipped: one })).toBe(
+        'Κανένας άλλος διανομέας διαθέσιμος· δεν προτείνεται ξανά στον διανομέα c-1 έως τις 14:20. Θα προταθεί ξανά μόλις βρεθεί διανομέας ή περάσει αυτή η ώρα'
+      )
+    })
+
+    test('three skipped riders joined by the list word, each with their own time', () => {
+      expect(renderEventMessage('en', 'NO_COURIER_AVAILABLE_SKIPPING', { skipped: three })).toBe(
+        'No other rider free; not offered again to courier c-1 until 14:20, courier c-2 until 14:30 and courier c-3 until 14:40. It is matched again when a rider is free or that time passes'
+      )
+      expect(renderEventMessage('el', 'NO_COURIER_AVAILABLE_SKIPPING', { skipped: three })).toBe(
+        'Κανένας άλλος διανομέας διαθέσιμος· δεν προτείνεται ξανά στον διανομέα c-1 έως τις 14:20, στον διανομέα c-2 έως τις 14:30 και στον διανομέα c-3 έως τις 14:40. Θα προταθεί ξανά μόλις βρεθεί διανομέας ή περάσει αυτή η ώρα'
+      )
+    })
+
+    test('the plain NO_COURIER_AVAILABLE sentence is unchanged', () => {
+      expect(renderEventMessage('en', 'NO_COURIER_AVAILABLE', {})).toBe(
+        'No rider free; the delivery waits and is matched again when one is'
+      )
+    })
+  })
 })

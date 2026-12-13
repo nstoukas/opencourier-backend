@@ -6,6 +6,7 @@ import {
   takeBackSkipListEntry,
   courierIdFromSkipListMember,
   getRejectedCourierIds,
+  getSkippedCouriersWithEnds,
 } from './rejected-couriers'
 
 // Scope rows 144, 148 & spec 0060 (row 189): Each act writes its own entry `<courierId>|<uuid>`
@@ -15,6 +16,7 @@ describe('rejected-couriers cache helpers (rows 144, 148 & spec 0060)', () => {
     addWithOwnExpiry: jest.Mock
     removeMember: jest.Mock
     membersStillCounting: jest.Mock
+    membersWithEndsStillCounting: jest.Mock
   }
 
   const deliveryId = 'del-skip-1'
@@ -26,6 +28,7 @@ describe('rejected-couriers cache helpers (rows 144, 148 & spec 0060)', () => {
       addWithOwnExpiry: jest.fn().mockResolvedValue(undefined),
       removeMember: jest.fn().mockResolvedValue(undefined),
       membersStillCounting: jest.fn().mockResolvedValue([]),
+      membersWithEndsStillCounting: jest.fn().mockResolvedValue([]),
     }
   })
 
@@ -146,6 +149,66 @@ describe('rejected-couriers cache helpers (rows 144, 148 & spec 0060)', () => {
       )
 
       expect(result).toEqual([])
+    })
+  })
+  // Row 262: each rider still skipped for the order, once, with the end of their latest entry, earliest end first, for
+  // the no rider record that says who is left out and until when.
+  describe('getSkippedCouriersWithEnds (row 262)', () => {
+    it('reads the delivery skip list key with Date.now()', async () => {
+      const fixedNow = 1732460050000
+      jest.spyOn(Date, 'now').mockReturnValue(fixedNow)
+
+      await getSkippedCouriersWithEnds(mockCacheService as unknown as CacheService, deliveryId)
+
+      expect(mockCacheService.membersWithEndsStillCounting).toHaveBeenCalledWith(key, fixedNow)
+    })
+
+    it('a rider with two entries (a decline and a hand back) gives one row with the LATER end', async () => {
+      mockCacheService.membersWithEndsStillCounting.mockResolvedValueOnce([
+        { member: 'courier-1|uuid-late', endsAtMs: 1732460900000 },
+        { member: 'courier-1|uuid-early', endsAtMs: 1732460300000 },
+      ])
+
+      const result = await getSkippedCouriersWithEnds(mockCacheService as unknown as CacheService, deliveryId)
+
+      expect(result).toEqual([{ courierId: 'courier-1', until: new Date(1732460900000) }])
+    })
+
+    it('rows come earliest end first, whatever order Redis gave them', async () => {
+      mockCacheService.membersWithEndsStillCounting.mockResolvedValueOnce([
+        { member: 'courier-late|u1', endsAtMs: 3000 },
+        { member: 'courier-early|u2', endsAtMs: 1000 },
+        { member: 'courier-middle|u3', endsAtMs: 2000 },
+      ])
+
+      const result = await getSkippedCouriersWithEnds(mockCacheService as unknown as CacheService, deliveryId)
+
+      expect(result.map((row) => row.courierId)).toEqual(['courier-early', 'courier-middle', 'courier-late'])
+      expect(result.map((row) => row.until.getTime())).toEqual([1000, 2000, 3000])
+    })
+
+    it('a plain member written before spec 0060 (no separator) is the rider id itself', async () => {
+      mockCacheService.membersWithEndsStillCounting.mockResolvedValueOnce([
+        { member: 'courier-legacy', endsAtMs: 5000 },
+      ])
+
+      const result = await getSkippedCouriersWithEnds(mockCacheService as unknown as CacheService, deliveryId)
+
+      expect(result).toEqual([{ courierId: 'courier-legacy', until: new Date(5000) }])
+    })
+
+    it('nobody skipped gives an empty list', async () => {
+      const result = await getSkippedCouriersWithEnds(mockCacheService as unknown as CacheService, deliveryId)
+
+      expect(result).toEqual([])
+    })
+
+    it('propagates a Redis failure (the caller decides what to write)', async () => {
+      mockCacheService.membersWithEndsStillCounting.mockRejectedValueOnce(new Error('Redis down'))
+
+      await expect(
+        getSkippedCouriersWithEnds(mockCacheService as unknown as CacheService, deliveryId)
+      ).rejects.toThrow('Redis down')
     })
   })
 })

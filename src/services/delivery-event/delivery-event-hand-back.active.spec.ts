@@ -657,4 +657,206 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
       expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
     })
   })
+  // Scope row 262: after a hand back, with nobody else free, the no rider record says the rider is skipped and until when.
+  // The skip list is an in-memory stand-in for the Redis sorted set (member -> end), written by the real
+  // addCourierToRejectedList inside handBack and read by the real getSkippedCouriersWithEnds; the event table is an
+  // in-memory list that findLatestOfTypes reads newest first, as the repository does.
+  describe('Row 262: the no rider record after a hand back names the skipped rider and until when', () => {
+    // 13 Dec 2026 12:00 UTC = 14:00 in Athens; offerSkipMinutes 20 in the mock, so the skip ends 14:20.
+    const T0 = Date.UTC(2026, 11, 13, 12, 0, 0)
+    const SKIP_END = T0 + 20 * 60 * 1000
+    let skipSet: Map<string, Map<string, number>>
+    let savedEvents: any[]
+
+    const noCourierRecords = () =>
+      mockDeliveryEventRepository.create.mock.calls
+        .map((call: any[]) => call[0])
+        .filter((row: any) => row.type === EnumDeliveryEventType.NO_COURIER_AVAILABLE)
+
+    beforeEach(() => {
+      jest.spyOn(Date, 'now').mockReturnValue(T0)
+      skipSet = new Map()
+      savedEvents = []
+      mockCacheService.addWithOwnExpiry.mockImplementation(
+        async (key: string, member: string, _nowMs: number, endsAtMs: number) => {
+          if (!skipSet.has(key)) skipSet.set(key, new Map())
+          skipSet.get(key)!.set(member, endsAtMs)
+        }
+      )
+      mockCacheService.removeMember.mockImplementation(async (key: string, member: string) => {
+        skipSet.get(key)?.delete(member)
+      })
+      mockCacheService.membersStillCounting.mockImplementation(async (key: string, nowMs: number) =>
+        [...(skipSet.get(key) ?? new Map()).entries()].filter(([, end]) => end > nowMs).map(([member]) => member)
+      )
+      mockCacheService.membersWithEndsStillCounting = jest.fn(async (key: string, nowMs: number) =>
+        [...(skipSet.get(key) ?? new Map<string, number>()).entries()]
+          .filter(([, end]) => end > nowMs)
+          .map(([member, endsAtMs]) => ({ member, endsAtMs }))
+      )
+      mockDeliveryEventRepository.create.mockImplementation(async (row: any) => {
+        const saved = { id: `evt-${savedEvents.length + 1}`, seq: savedEvents.length, ...row }
+        savedEvents.push(saved)
+        return saved
+      })
+      mockDeliveryEventRepository.findLatestOfTypes.mockImplementation(
+        async (id: string, types: EnumDeliveryEventType[]) =>
+          [...savedEvents].reverse().find((row) => row.deliveryId === id && types.includes(row.type)) ?? null
+      )
+      mockDeliveryRepository.updateIfMatches.mockResolvedValue(true)
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValue(null)
+    })
+
+    afterEach(() => {
+      jest.restoreAllMocks()
+    })
+
+    it('Done when: the record is NO_COURIER_AVAILABLE with code NO_COURIER_AVAILABLE_SKIPPING and one SKIPPED_UNTIL part, the rider and the end of their skip', async () => {
+      const result = await service.handBack(deliveryId, courierId, EnumDeliveryStatus.ACCEPTED)
+      expect(result).toBe(true)
+
+      const records = noCourierRecords()
+      expect(records).toHaveLength(1)
+      // Still a DeliveryEvent of the same type (value 1), by the system, waiting status unchanged.
+      expect(records[0]).toEqual(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.NO_COURIER_AVAILABLE,
+          actor: EnumEventActor.SYSTEM,
+          transitionSuccessful: true,
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          messageCode: 'NO_COURIER_AVAILABLE_SKIPPING',
+          messageParams: {
+            skipped: [
+              { part: 'SKIPPED_UNTIL', params: { courierId, until: new Date(SKIP_END).toISOString() } },
+            ],
+          },
+          // The English text kept on the row says it in words, on Athens time.
+          message: `No other rider free; not offered again to courier ${courierId} until 14:20. It is matched again when a rider is free or that time passes`,
+        })
+      )
+    })
+
+    it('with nobody on the skip list, the record keeps the plain NO_COURIER_AVAILABLE code and carries no skipped param', async () => {
+      // The hand back's own skip list write fails, so nobody is skipped.
+      jest.spyOn(service['logger'], 'error').mockImplementation()
+      mockCacheService.addWithOwnExpiry.mockRejectedValue(new Error('Redis timeout'))
+
+      await service.handBack(deliveryId, courierId, EnumDeliveryStatus.ACCEPTED)
+
+      const records = noCourierRecords()
+      expect(records).toHaveLength(1)
+      expect(records[0].messageCode).toBe('NO_COURIER_AVAILABLE')
+      expect(records[0].messageParams ?? {}).not.toHaveProperty('skipped')
+      expect(records[0].message).toBe('No rider free; the delivery waits and is matched again when one is')
+    })
+
+    it('a skip list that cannot be read: the plain record is still written, nothing propagates, the failure is logged', async () => {
+      const errorSpy = jest.spyOn(service['logger'], 'error').mockImplementation()
+      mockCacheService.membersWithEndsStillCounting.mockRejectedValue(new Error('Command timed out'))
+
+      const result = await service.handBack(deliveryId, courierId, EnumDeliveryStatus.ACCEPTED)
+
+      expect(result).toBe(true)
+      const records = noCourierRecords()
+      expect(records).toHaveLength(1)
+      expect(records[0].messageCode).toBe('NO_COURIER_AVAILABLE')
+      expect(errorSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`Could not read the skip list of delivery ${deliveryId}`)
+      )
+      // The matching step did not fail as a whole.
+      expect(errorSpy).not.toHaveBeenCalledWith(expect.stringContaining('Could not start matching after delivery'))
+    })
+
+    it('the left out count (spec 0066) stays on the record beside the skipped riders', async () => {
+      mockDeliveryMatchingService.countLeftOutForPosition = jest.fn().mockResolvedValue(2)
+
+      await service.handBack(deliveryId, courierId, EnumDeliveryStatus.ACCEPTED)
+
+      const records = noCourierRecords()
+      expect(records).toHaveLength(1)
+      expect(records[0].messageCode).toBe('NO_COURIER_AVAILABLE_SKIPPING')
+      expect(records[0].messageParams).toEqual({
+        leftOutNoRecentPosition: 2,
+        skipped: [{ part: 'SKIPPED_UNTIL', params: { courierId, until: new Date(SKIP_END).toISOString() } }],
+      })
+    })
+
+    it('when the order is offered again is unchanged: the backstop retry is set noCourierRetrySeconds ahead, not at the skip end', async () => {
+      await service.handBack(deliveryId, courierId, EnumDeliveryStatus.ACCEPTED)
+
+      expect(noCourierRecords()[0].messageCode).toBe('NO_COURIER_AVAILABLE_SKIPPING')
+      const retries = mockBullMQService.addJob.mock.calls.filter((call: any[]) => call[0] === 'no-courier-retry')
+      expect(retries).toHaveLength(1)
+      expect(retries[0][1]).toEqual({ deliveryId })
+      // getNoCourierRetrySeconds is 60 in the mock.
+      expect(retries[0][2]).toEqual(expect.objectContaining({ delay: 60 * 1000 }))
+      // Matching itself ran as before.
+      expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenCalled()
+    })
+
+    it('one record per waiting spell: with a no rider record already newest, a skip writes no second one', async () => {
+      savedEvents.push({
+        id: 'evt-old',
+        deliveryId,
+        type: EnumDeliveryEventType.NO_COURIER_AVAILABLE,
+        messageCode: 'NO_COURIER_AVAILABLE',
+      })
+
+      await service.handBack(deliveryId, courierId, EnumDeliveryStatus.ACCEPTED)
+
+      expect(noCourierRecords()).toHaveLength(0)
+      // The backstop retry is still set.
+      expect(mockBullMQService.addJob).toHaveBeenCalledWith('no-courier-retry', { deliveryId }, expect.anything())
+    })
+
+    // Review ruling (delivery-event.service.ts:3106-3111): a hand back after an admin's reassignment. The waiting spell
+    // before it had a no rider record; the reassignment must leave an OFFERED newer than it, or the new rider's hand back
+    // writes nothing and the trail keeps the old "no rider free".
+    it('a hand back after a reassignment writes a new record with the skip (the spell before it had a plain one)', async () => {
+      const newCourierId = 'courier-reassigned-2'
+      // An earlier spell: nobody was free, then rider courier-hb-1 got the order and accepted.
+      savedEvents.push({
+        id: 'evt-old',
+        deliveryId,
+        type: EnumDeliveryEventType.NO_COURIER_AVAILABLE,
+        messageCode: 'NO_COURIER_AVAILABLE',
+      })
+      // What the reassignment's follow up calls that this file's shared mocks lack (each never throws in the app).
+      mockOfferPushService.jobTakenAway = jest.fn()
+      mockDeliveryEventRepository.findLatestAddOnJoinOf = jest.fn().mockResolvedValue(null)
+      mockCourierRepository.clearLocationIfOfflineAndFree = jest.fn().mockResolvedValue(undefined)
+      const held = { id: deliveryId, status: EnumDeliveryStatus.ACCEPTED, partnerId, courierId }
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(held as any)
+      mockDeliveryRepository.findById.mockResolvedValue(held as any)
+
+      // The admin reassigns it to newCourierId, through the real REASSIGNED path.
+      await service.processDeliveryEvent({
+        deliveryId,
+        type: EnumDeliveryEventType.REASSIGNED,
+        actor: EnumEventActor.ADMIN,
+        courierId: newCourierId,
+        droppedCourierId: courierId,
+        source: EnumDeliveryEventSource.OPENCOURIER,
+      })
+      expect(savedEvents.some((row) => row.type === EnumDeliveryEventType.REASSIGNED && row.transitionSuccessful)).toBe(
+        true
+      )
+
+      // The new rider accepted (not one of the two types the spell reads) and now hands it back; nobody else is free.
+      const waiting = { id: deliveryId, status: EnumDeliveryStatus.ASSIGNING_COURIER, partnerId, courierId: null }
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(waiting as any)
+      mockDeliveryRepository.findById.mockResolvedValue(waiting as any)
+      const result = await service.handBack(deliveryId, newCourierId, EnumDeliveryStatus.ACCEPTED)
+      expect(result).toBe(true)
+
+      const records = noCourierRecords()
+      expect(records).toHaveLength(1)
+      expect(records[0].messageCode).toBe('NO_COURIER_AVAILABLE_SKIPPING')
+      expect(records[0].messageParams.skipped).toEqual([
+        { part: 'SKIPPED_UNTIL', params: { courierId: newCourierId, until: new Date(SKIP_END).toISOString() } },
+      ])
+    })
+  })
 })

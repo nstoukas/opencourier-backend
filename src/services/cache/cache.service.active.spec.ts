@@ -209,6 +209,38 @@ describe('CacheService (Spec 0039 row 17: increment, take, setIfAbsent for passw
       })
     })
 
+    // Row 262: the same read with each entry's end (its score), for the no rider record that says until when.
+    describe('membersWithEndsStillCounting (row 262)', () => {
+      test('asks ZRANGEBYSCORE for the same window, `(${nowMs}` to `+inf`, WITHSCORES', async () => {
+        mockRedisClient.zrangebyscore.mockResolvedValue([])
+
+        await cacheService.membersWithEndsStillCounting('skip-key', 1732460000000)
+
+        expect(mockRedisClient.zrangebyscore).toHaveBeenCalledTimes(1)
+        expect(mockRedisClient.zrangebyscore).toHaveBeenCalledWith('skip-key', '(1732460000000', '+inf', 'WITHSCORES')
+      })
+
+      test('pairs the flat member, score, member, score answer into members with numeric ends', async () => {
+        // Redis answers scores as strings.
+        mockRedisClient.zrangebyscore.mockResolvedValue(['a|1', '1000', 'b|2', '2000'])
+
+        const result = await cacheService.membersWithEndsStillCounting('skip-key', 500)
+
+        expect(result).toEqual([
+          { member: 'a|1', endsAtMs: 1000 },
+          { member: 'b|2', endsAtMs: 2000 },
+        ])
+      })
+
+      test('an empty answer gives an empty list', async () => {
+        mockRedisClient.zrangebyscore.mockResolvedValue([])
+
+        const result = await cacheService.membersWithEndsStillCounting('skip-key', 500)
+
+        expect(result).toEqual([])
+      })
+    })
+
     describe('removeMember', () => {
       test('calls redisClient.zrem with key and member', async () => {
         mockRedisClient.zrem.mockResolvedValue(1)
