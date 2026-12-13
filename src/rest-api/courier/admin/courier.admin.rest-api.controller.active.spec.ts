@@ -1,6 +1,6 @@
 import { CourierAdminRestApiService } from 'src/rest-api/courier/admin/courier.admin.rest-api.service'
 import { METHOD_METADATA, PATH_METADATA } from '@nestjs/common/constants'
-import { RequestMethod } from '@nestjs/common'
+import { BadRequestException, RequestMethod } from '@nestjs/common'
 import { CourierAdminRestApiController } from './courier.admin.rest-api.controller'
 import { CourierDomainService } from '../../../domains/courier/courier.domain.service'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
@@ -26,6 +26,7 @@ import {
 } from 'src/rest-api/courier-account/courier-account.dto'
 import { EnumCourierAccountChangeKind } from '@prisma/types'
 import * as errors from 'src/errors'
+import { EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE } from 'src/domains/courier/emergency-contact-phone'
 
 describe('CourierAdminRestApiController (scope row 97 & row 16 Spec 0013)', () => {
   let controller: CourierAdminRestApiController
@@ -352,7 +353,11 @@ describe('CourierAdminRestApiController (scope row 97 & row 16 Spec 0013)', () =
     // Spec 0051: the edit itself is CourierAccountService.editByAdmin. These two tests keep what they
     // checked before (the status first, open offers ended, then the fields) by running the real service
     // under the controller, over a fake database.
-    const controllerOverRealAccountService = (callOrder: string[], fieldSave: jest.Mock) => {
+    const controllerOverRealAccountService = (
+      callOrder: string[],
+      fieldSave: jest.Mock,
+      stored: Record<string, unknown> = {}
+    ) => {
       const tx = { courier: { update: fieldSave }, user: { update: jest.fn() } }
       const prisma = {
         courier: {
@@ -367,6 +372,7 @@ describe('CourierAdminRestApiController (scope row 97 & row 16 Spec 0013)', () =
             emergencyContactName: null,
             emergencyContactPhone: null,
             user: { id: 'user-volos-1', email: 'giorgos@coop.gr' },
+            ...stored,
           }),
         },
         $transaction: jest.fn().mockImplementation((work: (client: typeof tx) => unknown) => work(tx)),
@@ -455,6 +461,41 @@ describe('CourierAdminRestApiController (scope row 97 & row 16 Spec 0013)', () =
         'courier-volos-1',
         EnumCourierStatus.OFFLINE
       )
+    })
+
+    // Row 269: the PATCH an admin's rider page sends, through the real account service. A changed emergency phone
+    // that is not international is refused before the status changes; one sent back as stored is never refused.
+    test('row 269: a changed emergency phone "123" is refused with 400 before the status or any field is saved', async () => {
+      const callOrder: string[] = []
+      const fieldSave = jest.fn()
+      const realController = controllerOverRealAccountService(callOrder, fieldSave)
+
+      const call = realController.updateCourier(
+        'courier-volos-1',
+        { status: EnumCourierStatus.OFFLINE, firstName: 'Nikos', emergencyContactPhone: '123' } as any,
+        adminUser
+      )
+      await expect(call).rejects.toBeInstanceOf(BadRequestException)
+      await expect(call).rejects.toMatchObject({ message: EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE })
+
+      expect(mockCourierDomainService.changeStatus).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.handleCourierStatusChanged).not.toHaveBeenCalled()
+      expect(fieldSave).not.toHaveBeenCalled()
+      expect(callOrder).toEqual([])
+    })
+
+    test('row 269: the stored old "123" sent back with the form is not refused, and the name saves', async () => {
+      const callOrder: string[] = []
+      const fieldSave = jest.fn().mockResolvedValue(undefined)
+      const realController = controllerOverRealAccountService(callOrder, fieldSave, { emergencyContactPhone: '123' })
+
+      await realController.updateCourier(
+        'courier-volos-1',
+        { firstName: 'Nikos', lastName: 'Papadopoulos', emergencyContactPhone: '123' } as any,
+        adminUser
+      )
+
+      expect(fieldSave).toHaveBeenCalledWith({ where: { id: 'courier-volos-1' }, data: { firstName: 'Nikos' } })
     })
 
     // Spec 0051 (AC-4, AC-5, decision 108.3): the global ValidationPipe strips nothing, so the body can

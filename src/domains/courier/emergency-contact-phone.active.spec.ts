@@ -1,5 +1,6 @@
 import {
   EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE,
+  emergencyPhoneEdit,
   normalizeEmergencyContactPhone,
 } from './emergency-contact-phone'
 
@@ -86,5 +87,75 @@ describe('normalizeEmergencyContactPhone (row 227)', () => {
     expect(EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE).toBe(
       'Write the number with + and the country code, for example +30 691 234 5678.'
     )
+  })
+})
+
+// Row 269: what an admin's edit of the rider page does to the emergency phone. Only a changed number is checked;
+// one sent back as stored (or not sent at all) is never refused, even an old one that is not international
+// (decision run8.21). "Unchanged" compares both sides with spaces, dashes, dots and brackets taken out (the review's ruling).
+describe('emergencyPhoneEdit (row 269)', () => {
+  describe('unchanged: never refused', () => {
+    test.each([
+      ['not sent, over an old "123"', undefined, '123'],
+      ['not sent, over nothing', undefined, null],
+      ['not sent, over a good number', undefined, '+306912345678'],
+      ['the stored old "123" sent back', '123', '123'],
+      ['the stored local number sent back', '6912345678', '6912345678'],
+      ['the stored old "123" with spaces around it', '  123 ', '123'],
+      ['the stored local number typed with spaces', '691 234 5678', '6912345678'],
+      ['the stored local number typed with dashes, dots and brackets', '(691) 234-56.78', '6912345678'],
+      ['a good stored number typed with its spaces', '+30 691 234 5678', '+306912345678'],
+      ['null over nothing', null, null],
+      ['blank over nothing', '   ', null],
+    ])('%s', (_name, typed, stored) => {
+      expect(emergencyPhoneEdit(typed as string | null | undefined, stored as string | null)).toEqual({
+        kind: 'unchanged',
+      })
+    })
+
+    // The ruling: an old stored number may itself hold spaces or brackets (the admin route stored what was typed),
+    // so both sides are stripped before they are compared.
+    test.each([
+      ['(691) 234 5678', '691 2345678'],
+      ['691 234 5678', '6912345678'],
+      ['691-234-5678', '691.234.5678'],
+      ['12 3', '123'],
+      ['+30 (691) 234 5678', '+306912345678'],
+    ])('stored %p, typed %p: the same number once both sides are stripped', (stored, typed) => {
+      expect(emergencyPhoneEdit(typed, stored)).toEqual({ kind: 'unchanged' })
+    })
+  })
+
+  describe('refused: a changed number that is not international', () => {
+    test.each([
+      ['"123" over nothing', '123', null],
+      ['"123" over another old number', '123', '456'],
+      ['a local number over a good one', '6912345678', '+306912345678'],
+      ['00 instead of +', '0030 6912345678', '+306922222222'],
+      ['a country code starting with 0', '+0123456789', null],
+      ['letters', '+30 69x 234 5678', null],
+      ['too short', '+123456', null],
+      ['too long', '+1234567890123456', null],
+    ])('%s', (_name, typed, stored) => {
+      expect(emergencyPhoneEdit(typed, stored)).toEqual({ kind: 'refused' })
+    })
+  })
+
+  describe('set: the number to store', () => {
+    test('a good new number is stored compact, as it will be dialled', () => {
+      expect(emergencyPhoneEdit('+30 691 234 5678', null)).toEqual({ kind: 'set', phone: '+306912345678' })
+      expect(emergencyPhoneEdit('(+30) 691-234.5678', '123')).toEqual({ kind: 'set', phone: '+306912345678' })
+      expect(emergencyPhoneEdit(' +1 (212) 555-0199 ', '+306912345678')).toEqual({ kind: 'set', phone: '+12125550199' })
+    })
+
+    test('the stored local digits with + and the country code added are a change, and good', () => {
+      expect(emergencyPhoneEdit('+30 6912345678', '6912345678')).toEqual({ kind: 'set', phone: '+306912345678' })
+    })
+
+    test('null, empty or blank over a stored number clears it (null, never "")', () => {
+      expect(emergencyPhoneEdit(null, '123')).toEqual({ kind: 'set', phone: null })
+      expect(emergencyPhoneEdit('', '+306912345678')).toEqual({ kind: 'set', phone: null })
+      expect(emergencyPhoneEdit('   ', '123')).toEqual({ kind: 'set', phone: null })
+    })
   })
 })
