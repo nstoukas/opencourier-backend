@@ -21,6 +21,7 @@ import {
   OFFER_NOT_OPEN_SENTENCE,
 } from 'src/errors'
 import { RIDER_DEACTIVATED_SENTENCE, RIDER_OFFLINE_SENTENCE } from 'src/domains/courier/account-upkeep'
+import { RESET_BY_EMAIL_OFF_MESSAGE, RESET_CODE_REFUSED_MESSAGE } from 'src/domains/auth/password-reset.service'
 import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 import { ADDRESS_SEARCH_UNAVAILABLE_MESSAGE } from 'src/services/geocoder/geocoder.service'
 import { el } from './el'
@@ -552,5 +553,52 @@ describe('Server translations (spec 0054, AC-8)', () => {
     expect(codeForSentence(ADDRESS_SEARCH_UNAVAILABLE_MESSAGE)).toBe('ADDRESS_SEARCH_UNAVAILABLE')
     expect(en.server.error.ADDRESS_SEARCH_UNAVAILABLE).toBe(ADDRESS_SEARCH_UNAVAILABLE_MESSAGE)
     expect(el.server.error.ADDRESS_SEARCH_UNAVAILABLE).toBe(expectedGreek)
+  })
+
+  // Row 246: Greek reset sentences distinguish the emailed reset code («κωδικός επαναφοράς») from the password («κωδικός πρόσβασης»).
+  test('RESET_CODE_REFUSED names the reset code in Greek so it cannot be read as the password (Row 246)', () => {
+    expect(ERROR_SENTENCE_CODES).toContainEqual([RESET_CODE_REFUSED_MESSAGE, 'RESET_CODE_REFUSED'])
+    expect(codeForSentence(RESET_CODE_REFUSED_MESSAGE)).toBe('RESET_CODE_REFUSED')
+    expect(en.server.error.RESET_CODE_REFUSED).toBe(RESET_CODE_REFUSED_MESSAGE)
+    expect(en.server.error.RESET_CODE_REFUSED).toBe('That code is wrong or has expired. Ask for a new one.')
+
+    expect(el.server.error.RESET_CODE_REFUSED).toBe('Ο κωδικός επαναφοράς είναι λάθος ή έχει λήξει. Ζητήστε νέο.')
+    expect(el.server.error.RESET_CODE_REFUSED).toContain('κωδικός επαναφοράς')
+  })
+
+  // Row 246 review ruling: Greek RESET_BY_EMAIL_OFF names the password («νέο κωδικό πρόσβασης»); English is unchanged.
+  test('RESET_BY_EMAIL_OFF ends with the password in Greek and leaves English unchanged (Row 246 review ruling)', () => {
+    expect(ERROR_SENTENCE_CODES).toContainEqual([RESET_BY_EMAIL_OFF_MESSAGE, 'RESET_BY_EMAIL_OFF'])
+    expect(codeForSentence(RESET_BY_EMAIL_OFF_MESSAGE)).toBe('RESET_BY_EMAIL_OFF')
+    expect(en.server.error.RESET_BY_EMAIL_OFF).toBe(RESET_BY_EMAIL_OFF_MESSAGE)
+    expect(en.server.error.RESET_BY_EMAIL_OFF).toBe(
+      "Reset by email isn't set up yet. Ask the co-op to set a new password."
+    )
+
+    expect(el.server.error.RESET_BY_EMAIL_OFF).toBe(
+      'Η επαναφορά μέσω email δεν έχει ρυθμιστεί ακόμα. Ζητήστε από τον συνεταιρισμό να ορίσει νέο κωδικό πρόσβασης.'
+    )
+    expect(el.server.error.RESET_BY_EMAIL_OFF).toMatch(/να ορίσει νέο κωδικό πρόσβασης\.$/)
+  })
+
+  // Row 246: restaurant reset email body names the sign in page without mentioning the app; rider body stays for the app.
+  test('server.mail.resetBodyWebsite names the sign in page without the app, while resetBody stays for riders (Row 246)', () => {
+    expect(en.server.mail.resetBodyWebsite).toBe(
+      "Type this code on the sign in page to set a new password. It works for 15 minutes. If you didn't ask for it, ignore this email."
+    )
+    expect(en.server.mail.resetBodyWebsite).not.toMatch(/\bapp\b/i)
+
+    expect(el.server.mail.resetBodyWebsite).toBe(
+      'Πληκτρολογήστε αυτόν τον κωδικό επαναφοράς στη σελίδα σύνδεσης για να ορίσετε νέο κωδικό πρόσβασης. Ισχύει για 15 λεπτά. Αν δεν τον ζητήσατε εσείς, αγνοήστε αυτό το μήνυμα.'
+    )
+    expect(el.server.mail.resetBodyWebsite).not.toContain('εφαρμογή')
+
+    // Rider wording stays unchanged.
+    expect(en.server.mail.resetBody).toBe(
+      "Type this code in the app to set a new password. It works for 15 minutes. If you didn't ask for it, ignore this email."
+    )
+    expect(el.server.mail.resetBody).toBe(
+      'Πληκτρολογήστε αυτόν τον κωδικό στην εφαρμογή για να ορίσετε νέο κωδικό πρόσβασης. Ισχύει για 15 λεπτά. Αν δεν τον ζητήσατε εσείς, αγνοήστε αυτό το μήνυμα.'
+    )
   })
 })

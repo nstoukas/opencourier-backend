@@ -549,6 +549,33 @@ describe('PasswordResetService (Spec 0039 AC-7, AC-8, AC-9, AC-10, AC-11, AC-12,
       const greekSentence = 'Πληκτρολογήστε αυτόν τον κωδικό στην εφαρμογή'
       expect(sent.text.indexOf(greekSentence)).toBeLessThan(sent.text.indexOf(englishSentence))
     })
+
+    // Row 246: riders still type the code in the mobile app, so their reset mail stays unchanged.
+    test('Row 246: rider reset email keeps the app wording in both languages (text and html) and never names the sign in page', async () => {
+      ;(crypto.randomInt as jest.Mock).mockReturnValue(4219)
+
+      await service.sendCodeIfRider('rider@volos.coop')
+
+      expect(mockMailService.send).toHaveBeenCalledTimes(1)
+      const sent = mockMailService.send.mock.calls[0][0]
+      const greekAppBody =
+        'Πληκτρολογήστε αυτόν τον κωδικό στην εφαρμογή για να ορίσετε νέο κωδικό πρόσβασης. Ισχύει για 15 λεπτά. Αν δεν τον ζητήσατε εσείς, αγνοήστε αυτό το μήνυμα.'
+      const englishAppBody =
+        "Type this code in the app to set a new password. It works for 15 minutes. If you didn't ask for it, ignore this email."
+      const englishAppBodyHtml = englishAppBody.replace("'", '&#39;')
+
+      expect(sent.text).toContain(greekAppBody)
+      expect(sent.text).toContain(englishAppBody)
+      expect(sent.text.indexOf(greekAppBody)).toBeLessThan(sent.text.indexOf(englishAppBody))
+      expect(sent.text).not.toContain('on the sign in page')
+      expect(sent.text).not.toContain('στη σελίδα σύνδεσης')
+
+      expect(sent.html).toContain(greekAppBody)
+      expect(sent.html).toContain(englishAppBodyHtml)
+      expect(sent.html.indexOf(greekAppBody)).toBeLessThan(sent.html.indexOf(englishAppBodyHtml))
+      expect(sent.html).not.toContain('on the sign in page')
+      expect(sent.html).not.toContain('στη σελίδα σύνδεσης')
+    })
   })
 
   describe('Clause 3: buildResetEmail (AC-9)', () => {
@@ -599,6 +626,77 @@ describe('PasswordResetService (Spec 0039 AC-7, AC-8, AC-9, AC-10, AC-11, AC-12,
 
       const emailEn = buildResetEmail('004219', 'Volos Couriers', 'en')
       expect(emailEn.text.indexOf(englishSentence)).toBeLessThan(emailEn.text.indexOf(greekSentence))
+    })
+
+    // Row 246: passing no fourth argument or 'app' produces the exact rider mail as before.
+    test('Row 246: buildResetEmail with omitted fourth argument or "app" returns the exact rider email', () => {
+      const greekAppBody =
+        'Πληκτρολογήστε αυτόν τον κωδικό στην εφαρμογή για να ορίσετε νέο κωδικό πρόσβασης. Ισχύει για 15 λεπτά. Αν δεν τον ζητήσατε εσείς, αγνοήστε αυτό το μήνυμα.'
+      const englishAppBody =
+        "Type this code in the app to set a new password. It works for 15 minutes. If you didn't ask for it, ignore this email."
+
+      const defaultEl = buildResetEmail('004219', 'Volos Couriers')
+      const omittedEl = buildResetEmail('004219', 'Volos Couriers', 'el')
+      const explicitAppEl = buildResetEmail('004219', 'Volos Couriers', 'el', 'app')
+
+      expect(omittedEl).toEqual(defaultEl)
+      expect(explicitAppEl).toEqual(omittedEl)
+      expect(explicitAppEl.text).toBe(`004219\n\n${greekAppBody}\n\n${englishAppBody}\n`)
+
+      const omittedEn = buildResetEmail('004219', 'Volos Couriers', 'en')
+      const explicitAppEn = buildResetEmail('004219', 'Volos Couriers', 'en', 'app')
+
+      expect(explicitAppEn).toEqual(omittedEn)
+      expect(explicitAppEn.text).toBe(`004219\n\n${englishAppBody}\n\n${greekAppBody}\n`)
+    })
+
+    // Row 246: 'website' uses the sign in page sentence in both languages, account language first, with no "app".
+    test('Row 246: buildResetEmail with "website" uses the sign in page wording in both languages for "el" and "en"', () => {
+      const greekWebsiteBody =
+        'Πληκτρολογήστε αυτόν τον κωδικό επαναφοράς στη σελίδα σύνδεσης για να ορίσετε νέο κωδικό πρόσβασης. Ισχύει για 15 λεπτά. Αν δεν τον ζητήσατε εσείς, αγνοήστε αυτό το μήνυμα.'
+      const englishWebsiteBody =
+        "Type this code on the sign in page to set a new password. It works for 15 minutes. If you didn't ask for it, ignore this email."
+      const englishWebsiteBodyHtml = englishWebsiteBody.replace("'", '&#39;')
+
+      const emailEl = buildResetEmail('004219', 'Volos Couriers', 'el', 'website')
+      expect(emailEl.subject).toBe('Κωδικός επαναφοράς για Volos Couriers / Password reset code for Volos Couriers')
+      expect(emailEl.subject).not.toContain('004219')
+      expect(emailEl.text).toBe(`004219\n\n${greekWebsiteBody}\n\n${englishWebsiteBody}\n`)
+      expect(emailEl.html).toContain('004219')
+      expect(emailEl.html).toContain(greekWebsiteBody)
+      expect(emailEl.html).toContain(englishWebsiteBodyHtml)
+      expect(emailEl.html.indexOf(greekWebsiteBody)).toBeLessThan(emailEl.html.indexOf(englishWebsiteBodyHtml))
+      expect(emailEl.text).not.toMatch(/\bapp\b/i)
+      expect(emailEl.text).not.toContain('εφαρμογή')
+      expect(emailEl.html).not.toMatch(/\bapp\b/i)
+      expect(emailEl.html).not.toContain('εφαρμογή')
+
+      const emailEn = buildResetEmail('004219', 'Volos Couriers', 'en', 'website')
+      expect(emailEn.subject).toBe('Password reset code for Volos Couriers / Κωδικός επαναφοράς για Volos Couriers')
+      expect(emailEn.subject).not.toContain('004219')
+      expect(emailEn.text).toBe(`004219\n\n${englishWebsiteBody}\n\n${greekWebsiteBody}\n`)
+      expect(emailEn.html).toContain('004219')
+      expect(emailEn.html).toContain(englishWebsiteBodyHtml)
+      expect(emailEn.html).toContain(greekWebsiteBody)
+      expect(emailEn.html.indexOf(englishWebsiteBodyHtml)).toBeLessThan(emailEn.html.indexOf(greekWebsiteBody))
+      expect(emailEn.text).not.toMatch(/\bapp\b/i)
+      expect(emailEn.text).not.toContain('εφαρμογή')
+      expect(emailEn.html).not.toMatch(/\bapp\b/i)
+      expect(emailEn.html).not.toContain('εφαρμογή')
+    })
+
+    test('Row 246: buildResetEmail with "website" and empty coop name uses fallback names and website bodies', () => {
+      const email = buildResetEmail('004219', '', 'el', 'website')
+
+      expect(email.subject).toBe('Κωδικός επαναφοράς για τον συνεταιρισμό / Password reset code for the co-op')
+      expect(email.text).toContain('στη σελίδα σύνδεσης')
+      expect(email.text).toContain('on the sign in page')
+      expect(email.text).not.toMatch(/\bapp\b/i)
+      expect(email.text).not.toContain('εφαρμογή')
+      expect(email.html).toContain('στη σελίδα σύνδεσης')
+      expect(email.html).toContain('on the sign in page')
+      expect(email.html).not.toMatch(/\bapp\b/i)
+      expect(email.html).not.toContain('εφαρμογή')
     })
   })
 
@@ -1033,6 +1131,70 @@ describe('PasswordResetService (Spec 0039 AC-7, AC-8, AC-9, AC-10, AC-11, AC-12,
       const sent = mockMailService.send.mock.calls[0][0]
       expect(sent.to).toBe('taverna@volos.coop')
       expect(sent.subject).toMatch(/^Password reset code/)
+    })
+
+    // Row 246: restaurants use the website, so their reset mail names the sign in page and never "the app".
+    test('Row 246: restaurant reset email names the sign in page in both languages (text and html) and never mentions the app for a Greek user', async () => {
+      ;(crypto.randomInt as jest.Mock).mockReturnValue(4219)
+
+      await service.sendCodeIfRestaurant('taverna@volos.coop')
+
+      expect(mockMailService.send).toHaveBeenCalledTimes(1)
+      const sent = mockMailService.send.mock.calls[0][0]
+      const greekWebsiteBody =
+        'Πληκτρολογήστε αυτόν τον κωδικό επαναφοράς στη σελίδα σύνδεσης για να ορίσετε νέο κωδικό πρόσβασης. Ισχύει για 15 λεπτά. Αν δεν τον ζητήσατε εσείς, αγνοήστε αυτό το μήνυμα.'
+      const englishWebsiteBody =
+        "Type this code on the sign in page to set a new password. It works for 15 minutes. If you didn't ask for it, ignore this email."
+      const englishWebsiteBodyHtml = englishWebsiteBody.replace("'", '&#39;')
+
+      expect(sent.to).toBe('taverna@volos.coop')
+      expect(sent.subject).toMatch(/^Κωδικός επαναφοράς/)
+      expect(sent.subject).not.toContain('004219')
+
+      expect(sent.text).toContain('004219')
+      expect(sent.text).toContain(greekWebsiteBody)
+      expect(sent.text).toContain(englishWebsiteBody)
+      expect(sent.text.indexOf(greekWebsiteBody)).toBeLessThan(sent.text.indexOf(englishWebsiteBody))
+      expect(sent.text).not.toMatch(/\bapp\b/i)
+      expect(sent.text).not.toContain('εφαρμογή')
+
+      expect(sent.html).toContain('004219')
+      expect(sent.html).toContain(greekWebsiteBody)
+      expect(sent.html).toContain(englishWebsiteBodyHtml)
+      expect(sent.html.indexOf(greekWebsiteBody)).toBeLessThan(sent.html.indexOf(englishWebsiteBodyHtml))
+      expect(sent.html).not.toMatch(/\bapp\b/i)
+      expect(sent.html).not.toContain('εφαρμογή')
+    })
+
+    test('Row 246: restaurant reset email puts English sign in page wording first for an English user and never mentions the app', async () => {
+      const enPartnerUser = new UserEntity({
+        ...mockPartnerUser,
+        language: 'en',
+      })
+      mockUserDomainService.findUserWithEmail.mockResolvedValue(enPartnerUser)
+      ;(crypto.randomInt as jest.Mock).mockReturnValue(4219)
+
+      await service.sendCodeIfRestaurant('taverna@volos.coop')
+
+      expect(mockMailService.send).toHaveBeenCalledTimes(1)
+      const sent = mockMailService.send.mock.calls[0][0]
+      const greekWebsiteBody =
+        'Πληκτρολογήστε αυτόν τον κωδικό επαναφοράς στη σελίδα σύνδεσης για να ορίσετε νέο κωδικό πρόσβασης. Ισχύει για 15 λεπτά. Αν δεν τον ζητήσατε εσείς, αγνοήστε αυτό το μήνυμα.'
+      const englishWebsiteBody =
+        "Type this code on the sign in page to set a new password. It works for 15 minutes. If you didn't ask for it, ignore this email."
+      const englishWebsiteBodyHtml = englishWebsiteBody.replace("'", '&#39;')
+
+      expect(sent.subject).toMatch(/^Password reset code/)
+      expect(sent.text).toContain(englishWebsiteBody)
+      expect(sent.text).toContain(greekWebsiteBody)
+      expect(sent.text.indexOf(englishWebsiteBody)).toBeLessThan(sent.text.indexOf(greekWebsiteBody))
+      expect(sent.html).toContain(englishWebsiteBodyHtml)
+      expect(sent.html).toContain(greekWebsiteBody)
+      expect(sent.html.indexOf(englishWebsiteBodyHtml)).toBeLessThan(sent.html.indexOf(greekWebsiteBody))
+      expect(sent.text).not.toMatch(/\bapp\b/i)
+      expect(sent.text).not.toContain('εφαρμογή')
+      expect(sent.html).not.toMatch(/\bapp\b/i)
+      expect(sent.html).not.toContain('εφαρμογή')
     })
   })
 
