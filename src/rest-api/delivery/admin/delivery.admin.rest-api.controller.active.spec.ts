@@ -92,6 +92,7 @@ describe('DeliveryAdminRestApiController', () => {
       getByIdOrThrowWithQuote: jest.fn(),
       getPartnerCharge: jest.fn(),
       getWaitCharges: jest.fn().mockResolvedValue([]),
+      getPaymentsAndCharges: jest.fn().mockResolvedValue({ payments: [], charges: [] }),
       getOfferReasons: jest.fn().mockResolvedValue([]),
       // Spec 0046: the delivery page also asks for the order's legs; none for a single delivery.
       getOrderLegs: jest.fn().mockResolvedValue({ legs: [], missingLegNumbers: [] }),
