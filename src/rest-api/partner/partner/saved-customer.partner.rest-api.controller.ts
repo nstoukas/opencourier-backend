@@ -30,7 +30,7 @@ export class SavedCustomerPartnerRestApiController {
   @common.Get()
   @swagger.ApiOkResponse({ type: SavedCustomerListDto })
   @swagger.ApiBadRequestResponse({ type: errors.BadRequestException })
-  @swagger.ApiOperation({ summary: 'List or search saved customers, most recently used first' })
+  @swagger.ApiOperation({ summary: 'List or search saved customers, newest first by last use (or by when added, if never used)' })
   // The order form searches as the restaurant types, and every restaurant shares request-web's one
   // address; this raises the limit for this route only, so searching never uses up the order limit.
   @Throttle(SEARCH_THROTTLE)

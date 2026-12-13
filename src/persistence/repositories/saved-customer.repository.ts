@@ -29,43 +29,45 @@ export class SavedCustomerRepository extends EntityRepository {
     super(prisma)
   }
 
-  // A page of the restaurant's customers: those never used first (newest first), then the rest most
-  // recently used first. `search` matches the name
-  // anywhere (case insensitive), or, when it holds 2 or more digits, the phone's digits.
+  // A page of the restaurant's customers, newest first by the day each was last used, or added when no
+  // order has used it yet: a customer just added starts at the top and sinks like any other (row 245).
+  // `search` matches the name anywhere (case insensitive), or, when it holds 2 or more digits, the
+  // phone's digits. The list page and the order form's search both come here.
   async list(
     partnerId: string,
     search: string | null,
     page: number,
     perPage: number
   ): Promise<{ items: SavedCustomer[]; total: number }> {
-    const where: Prisma.SavedCustomerWhereInput = { partnerId }
+    // Row 245: Prisma's orderBy cannot sort on COALESCE, so this one query is written in SQL.
+    // `Prisma.sql` builds a piece of SQL whose ${...} values are sent as parameters, never pasted in,
+    // so a search can never change the query. `Prisma.empty` is a piece with nothing in it.
+    let searchSql = Prisma.empty
     if (search !== null) {
       const digits = search.replace(/\D/g, '')
-      where.OR = [
-        // Prisma's `contains` does not escape LIKE wildcards (checked on 2026-10-26: a search for
-        // "%" matched every name), so they are escaped here, or "%" would list everyone.
-        { name: { contains: escapeLikePattern(search), mode: 'insensitive' } },
-        // A stored phone is "+" and digits only, so its digits contain the typed ones exactly when
-        // the phone contains them. A search with no digits never matches by phone.
-        ...(digits.length >= 2 ? [{ phone: { contains: digits } }] : []),
-      ]
+      // Wildcards are escaped (escapeLikePattern), or a search for "%" would list everyone. A stored
+      // phone is "+" and digits only, so its digits contain the typed ones exactly when the phone
+      // contains them. A search with fewer than 2 digits never matches by phone.
+      const byName = Prisma.sql`"name" ILIKE ${'%' + escapeLikePattern(search) + '%'}`
+      searchSql =
+        digits.length >= 2
+          ? Prisma.sql`AND (${byName} OR "phone" LIKE ${'%' + digits + '%'})`
+          : Prisma.sql`AND ${byName}`
     }
+    const where = Prisma.sql`WHERE "partnerId" = ${partnerId} ${searchSql}`
 
     // `$transaction([...])` with a list runs both reads in one transaction, so the count and the
-    // page agree with each other.
-    const [items, total] = await this.prisma.$transaction([
-      this.prisma.savedCustomer.findMany({
-        where,
-        // Row 245: lastUsedAt is null until an order uses the customer. `nulls: 'first'` keeps a
-        // customer just added by hand at the top, where it was when its last used time was its
-        // creation time. `id` breaks ties, so paging never shows a customer twice or skips one.
-        orderBy: [{ lastUsedAt: { sort: 'desc', nulls: 'first' } }, { createdAt: 'desc' }, { id: 'desc' }],
-        skip: (page - 1) * perPage,
-        take: perPage,
-      }),
-      this.prisma.savedCustomer.count({ where }),
+    // page agree with each other. COALESCE takes the first value that is not null. `id` breaks
+    // ties, so paging never shows a customer twice or skips one.
+    const [items, counted] = await this.prisma.$transaction([
+      this.prisma.$queryRaw<SavedCustomer[]>`
+        SELECT * FROM "SavedCustomer" ${where}
+        ORDER BY COALESCE("lastUsedAt", "createdAt") DESC, "id" DESC
+        LIMIT ${perPage} OFFSET ${(page - 1) * perPage}`,
+      // count(*) is a bigint in PostgreSQL; ::int makes it a plain number.
+      this.prisma.$queryRaw<{ total: number }[]>`SELECT count(*)::int AS total FROM "SavedCustomer" ${where}`,
     ])
-    return { items, total }
+    return { items, total: counted[0]?.total ?? 0 }
   }
 
   async findOwned(partnerId: string, id: string): Promise<SavedCustomer | null> {
