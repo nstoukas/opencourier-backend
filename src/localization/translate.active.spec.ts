@@ -110,6 +110,28 @@ describe('translate and formatting helpers (Spec 0054, AC-3)', () => {
   })
 
   describe('renderEventMessage', () => {
+    // Row 255: the three cancellation lines word who cancelled in both languages; no raw RESTAURANT, CUSTOMER or COOP.
+    test('words cancelledBy in the cancellation lines, in English and Greek (row 255)', () => {
+      expect(renderEventMessage('en', 'CANCELED_BY_ADMIN', { cancelledBy: 'COOP' })).toBe(
+        'order canceled by admin (cancelled by: the co-op)'
+      )
+      expect(renderEventMessage('el', 'CANCELED_BY_ADMIN', { cancelledBy: 'COOP' })).toBe(
+        'Ο διαχειριστής ακύρωσε την παραγγελία (ακύρωση από: τον συνεταιρισμό)'
+      )
+      const elPartner = renderEventMessage('el', 'CANCELED_BY_PARTNER', {
+        deliveryId: 'del-1',
+        partnerId: 'partner-1',
+        cancelledBy: 'CUSTOMER',
+      })
+      expect(elPartner).toBe('Η παραγγελία del-1 ακυρώθηκε από το κατάστημα partner-1 (ακύρωση από: τον πελάτη)')
+      const pay = { courierId: 'c-1', amount: 350, currency: 'EUR', policy: 'FULL_COMPENSATION', cancelledBy: 'RESTAURANT' }
+      for (const language of ['en', 'el'] as const) {
+        const line = renderEventMessage(language, 'CANCELLATION_PAY', pay)
+        expect(line).not.toMatch(/RESTAURANT|CUSTOMER|COOP/)
+      }
+      expect(renderEventMessage('el', 'CANCELLATION_PAY', pay)).toContain('για ακύρωση από το κατάστημα')
+    })
+
     test('renders event code with params in requested language', () => {
       const enMsg = renderEventMessage('en', 'FOOD_READY', { at: '2026-11-20T10:00:00.000Z' })
       expect(enMsg).toBe('Food ready at 12:00')

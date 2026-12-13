@@ -313,6 +313,41 @@ describe('UserRepository', () => {
     })
   })
 
+  describe('Row 255: findAdminLogins', () => {
+    test('asks only for users whose roles include ADMIN, among the ids', async () => {
+      mockPrisma.user.findMany = jest.fn().mockResolvedValue([])
+
+      await repository.findAdminLogins(['admin-1', 'rider-1'])
+
+      expect(mockPrisma.user.findMany).toHaveBeenCalledTimes(1)
+      const args = mockPrisma.user.findMany.mock.calls[0][0]
+      // A rider's or a restaurant's id gets nothing back: the role filter is in the query.
+      expect(args.where).toEqual({ id: { in: ['admin-1', 'rider-1'] }, role: { has: EnumUserRole.ADMIN } })
+    })
+
+    test('reads only id, email and username (no password or key hash leaves the database)', async () => {
+      mockPrisma.user.findMany = jest.fn().mockResolvedValue([])
+
+      await repository.findAdminLogins(['admin-1'])
+
+      expect(mockPrisma.user.findMany.mock.calls[0][0].select).toEqual({ id: true, email: true, username: true })
+    })
+
+    test('returns the rows Prisma answers', async () => {
+      const rows = [{ id: 'admin-1', email: 'maria@coop.gr', username: null }]
+      mockPrisma.user.findMany = jest.fn().mockResolvedValue(rows)
+
+      expect(await repository.findAdminLogins(['admin-1'])).toEqual(rows)
+    })
+
+    test('with no ids answers [] without a query', async () => {
+      mockPrisma.user.findMany = jest.fn().mockResolvedValue([{ id: 'x', email: null, username: null }])
+
+      expect(await repository.findAdminLogins([])).toEqual([])
+      expect(mockPrisma.user.findMany).not.toHaveBeenCalled()
+    })
+  })
+
   describe('Spec 0054: setLanguage (AC-1, AC-2)', () => {
     test('updates user language column with the provided language', async () => {
       mockPrisma.user.update.mockResolvedValue({ id: 'user-1', language: 'en' })

@@ -2060,7 +2060,7 @@ describe('DeliveryDomainService', () => {
             actor: EnumEventActor.PARTNER,
             source: EnumDeliveryEventSource.PARTNER_APP,
             cancelledBy: EnumCancelledBy.RESTAURANT,
-            message: `Delivery ${deliveryId} was canceled by partner ${partnerId} (cancelled by: RESTAURANT)`,
+            message: `Delivery ${deliveryId} was canceled by partner ${partnerId} (cancelled by: the restaurant)`,
           })
         )
       })
@@ -2075,7 +2075,7 @@ describe('DeliveryDomainService', () => {
             actor: EnumEventActor.PARTNER,
             source: EnumDeliveryEventSource.PARTNER_APP,
             cancelledBy: EnumCancelledBy.RESTAURANT,
-            message: `Delivery ${deliveryId} was canceled by partner ${partnerId} (cancelled by: RESTAURANT)`,
+            message: `Delivery ${deliveryId} was canceled by partner ${partnerId} (cancelled by: the restaurant)`,
           })
         )
       })
@@ -2090,7 +2090,7 @@ describe('DeliveryDomainService', () => {
             actor: EnumEventActor.PARTNER,
             source: EnumDeliveryEventSource.PARTNER_APP,
             cancelledBy: EnumCancelledBy.RESTAURANT,
-            message: `Delivery ${deliveryId} was canceled by partner ${partnerId} (cancelled by: RESTAURANT)`,
+            message: `Delivery ${deliveryId} was canceled by partner ${partnerId} (cancelled by: the restaurant)`,
           })
         )
       })
@@ -2103,7 +2103,7 @@ describe('DeliveryDomainService', () => {
             deliveryId,
             type: EnumDeliveryEventType.CANCELED,
             cancelledBy: EnumCancelledBy.CUSTOMER,
-            message: `Delivery ${deliveryId} was canceled by partner ${partnerId} (cancelled by: CUSTOMER)`,
+            message: `Delivery ${deliveryId} was canceled by partner ${partnerId} (cancelled by: the customer)`,
           })
         )
       })
@@ -2174,7 +2174,7 @@ describe('DeliveryDomainService', () => {
             actor: EnumEventActor.ADMIN,
             source: EnumDeliveryEventSource.OPENCOURIER,
             cancelledBy: EnumCancelledBy.COOP,
-            message: 'order canceled by admin (cancelled by: COOP)',
+            message: 'order canceled by admin (cancelled by: the co-op)',
           })
         )
       })
@@ -2192,7 +2192,7 @@ describe('DeliveryDomainService', () => {
             type: EnumDeliveryEventType.CANCELED,
             actor: EnumEventActor.ADMIN,
             cancelledBy: EnumCancelledBy.CUSTOMER,
-            message: 'order canceled by admin (cancelled by: CUSTOMER)',
+            message: 'order canceled by admin (cancelled by: the customer)',
             messageCode: 'CANCELED_BY_ADMIN',
             messageParams: { cancelledBy: EnumCancelledBy.CUSTOMER },
           })

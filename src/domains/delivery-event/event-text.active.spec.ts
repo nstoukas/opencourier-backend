@@ -54,8 +54,47 @@ describe('eventText and storedEventText (Spec 0054, AC-4)', () => {
 
       expect(text.messageCode).toBe('CANCELLATION_PAY')
       expect(text.message).toBe(
-        'Courier courier-9 paid 350 EUR (cents) under FULL_COMPENSATION for cancellation by COOP'
+        'Courier courier-9 paid 350 EUR (cents) under FULL_COMPENSATION for cancellation by the co-op'
       )
+    })
+
+    // Row 255 ruling: who cancelled is worded in the English sentences, never a raw code, while messageParams keep the code.
+    test.each([
+      ['RESTAURANT', 'the restaurant'],
+      ['CUSTOMER', 'the customer'],
+      ['COOP', 'the co-op'],
+    ])('CANCELED_BY_PARTNER words cancelledBy %s as "%s" (row 255)', (code, words) => {
+      const text = eventText('CANCELED_BY_PARTNER', { deliveryId: 'del-1', partnerId: 'partner-1', cancelledBy: code })
+
+      expect(text.message).toBe(`Delivery del-1 was canceled by partner partner-1 (cancelled by: ${words})`)
+      expect(text.message).not.toContain(code)
+      expect(text.messageParams).toEqual({ deliveryId: 'del-1', partnerId: 'partner-1', cancelledBy: code })
+    })
+
+    test.each([
+      ['RESTAURANT', 'the restaurant'],
+      ['CUSTOMER', 'the customer'],
+      ['COOP', 'the co-op'],
+    ])('CANCELED_BY_ADMIN words cancelledBy %s as "%s" (row 255)', (code, words) => {
+      const text = eventText('CANCELED_BY_ADMIN', { cancelledBy: code })
+
+      expect(text.message).toBe(`order canceled by admin (cancelled by: ${words})`)
+      expect(text.message).not.toContain(code)
+    })
+
+    test('CANCELLATION_PAY words cancelledBy RESTAURANT as "the restaurant" (row 255)', () => {
+      const text = eventText('CANCELLATION_PAY', {
+        courierId: 'courier-9',
+        amount: 350,
+        currency: 'EUR',
+        policy: 'FULL_COMPENSATION',
+        cancelledBy: 'RESTAURANT',
+      })
+
+      expect(text.message).toBe(
+        'Courier courier-9 paid 350 EUR (cents) under FULL_COMPENSATION for cancellation by the restaurant'
+      )
+      expect(text.message).not.toContain('RESTAURANT')
     })
 
     test('BOX_SIZE_SET_BY_SPLIT renders English size words in message while keeping raw codes in messageParams (Row 193)', () => {
