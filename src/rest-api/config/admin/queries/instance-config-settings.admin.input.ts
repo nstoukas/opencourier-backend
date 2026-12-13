@@ -399,6 +399,12 @@ export class InstanceConfigSettingsAdminInput implements InstanceConfigSettingsI
   @IsArray()
   chatQuickRepliesDispatch?: (ChatPreset | string)[]
 
+  // Row 260: dispatch's presets in a restaurant's thread; the same limits.
+  @ApiProperty({ type: Object, required: false, isArray: true })
+  @IsOptional()
+  @IsArray()
+  chatQuickRepliesDispatchPartner?: (ChatPreset | string)[]
+
   @ApiProperty({ type: Object, required: false, isArray: true })
   @IsOptional()
   @IsArray()

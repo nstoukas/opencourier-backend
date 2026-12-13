@@ -253,6 +253,13 @@ export const DEFAULT_CHAT_QUICK_REPLIES_DISPATCH = [
   { el: 'Άφησέ το στην πόρτα', en: 'Leave it at the door' },
   { el: 'Πήγαινέ το πίσω στο κατάστημα', en: 'Take it back to the restaurant' },
 ]
+// Row 260: dispatch's presets in a restaurant's thread. The list above is for riders' threads (waiting at a door, taking
+// food back), which reads wrong to a restaurant.
+export const DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER = [
+  { el: 'Ψάχνουμε διανομέα, θα σας ενημερώσουμε', en: "We're finding a rider and will let you know" },
+  { el: 'Ο διανομέας έρχεται', en: 'The rider is on the way' },
+  { el: 'Το ελέγχουμε και επανερχόμαστε', en: "We're checking and will get back to you" },
+]
 export const DEFAULT_CHAT_QUICK_REPLIES_COURIER = [
   { el: 'Είμαι στην πόρτα, δεν απαντούν', en: "I'm at the door, no answer" },
   { el: 'Το φαγητό δεν είναι έτοιμο', en: "The food isn't ready" },

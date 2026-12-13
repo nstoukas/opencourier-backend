@@ -71,6 +71,7 @@ describe('MetadataPublicDto (AC-5 & AC-6)', () => {
     shiftBreakMinutes: 30,
     returnTripPayPercent: 100,
     chatQuickRepliesDispatch: [{ el: 'Περίμενε 5 λεπτά ακόμα', en: 'Wait 5 more minutes' }],
+    chatQuickRepliesDispatchPartner: [],
     chatQuickRepliesCourier: [{ el: 'Θα αργήσω λίγο', en: 'I will be a little late' }],
     chatRetentionDays: 90,
     addressNoteRetentionDays: 182,

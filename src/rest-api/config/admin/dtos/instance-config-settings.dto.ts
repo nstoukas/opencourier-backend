@@ -222,6 +222,10 @@ export class InstanceConfigSettingsDto {
   @ApiProperty({ type: Object, isArray: true })
   chatQuickRepliesDispatch: ChatPreset[]
 
+  // Row 260: dispatch's presets in a restaurant's thread (the list above is for riders' threads).
+  @ApiProperty({ type: Object, isArray: true })
+  chatQuickRepliesDispatchPartner: ChatPreset[]
+
   @ApiProperty({ type: Object, isArray: true })
   chatQuickRepliesCourier: ChatPreset[]
 
@@ -308,6 +312,7 @@ export class InstanceConfigSettingsDto {
     this.townName = data.townName
     this.cancellationPayoutPolicy = data.cancellationPayoutPolicy
     this.chatQuickRepliesDispatch = data.chatQuickRepliesDispatch
+    this.chatQuickRepliesDispatchPartner = data.chatQuickRepliesDispatchPartner
     this.chatQuickRepliesCourier = data.chatQuickRepliesCourier
     this.chatRetentionDays = data.chatRetentionDays
     this.addressNoteRetentionDays = data.addressNoteRetentionDays

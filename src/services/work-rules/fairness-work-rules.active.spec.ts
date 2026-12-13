@@ -79,6 +79,7 @@ describe('WorkRulesService with FAIRNESS Matcher (Spec 0044: AC-5, decision 12.4
     shiftBreakMinutes: 30,
     returnTripPayPercent: 100,
     chatQuickRepliesDispatch: [{ el: 'Προεπιλογή 1', en: 'Preset 1' }],
+    chatQuickRepliesDispatchPartner: [],
     chatQuickRepliesCourier: [{ el: 'Προεπιλογή 2', en: 'Preset 2' }],
     chatRetentionDays: 90,
     addressNoteRetentionDays: 182,

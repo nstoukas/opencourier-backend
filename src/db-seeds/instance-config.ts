@@ -53,6 +53,7 @@ import {
   DEFAULT_SHIFTS_ENABLED,
   DEFAULT_SHIFT_DROP_NOTICE_HOURS,
   DEFAULT_CHAT_QUICK_REPLIES_DISPATCH,
+  DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER,
   DEFAULT_CHAT_QUICK_REPLIES_COURIER,
   DEFAULT_CHAT_RETENTION_DAYS,
   DEFAULT_ADDRESS_NOTE_RETENTION_DAYS,
@@ -155,6 +156,7 @@ export async function seedInitialInstanceConfig(prisma: PrismaClient) {
     townName: '',
     // Chat (spec 0034): the presets and how long messages are kept.
     chatQuickRepliesDispatch: DEFAULT_CHAT_QUICK_REPLIES_DISPATCH,
+    chatQuickRepliesDispatchPartner: DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER,
     chatQuickRepliesCourier: DEFAULT_CHAT_QUICK_REPLIES_COURIER,
     chatRetentionDays: DEFAULT_CHAT_RETENTION_DAYS,
     // Address notes (spec 0053): days a courier note is kept without an upvote.

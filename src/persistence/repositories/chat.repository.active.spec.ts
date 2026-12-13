@@ -342,7 +342,7 @@ describe('ChatRepository (spec 0034, AC-1, AC-7, AC-18, AC-19, AC-20)', () => {
       expect(mockPrisma.$queryRaw).not.toHaveBeenCalled()
       expect(mockPrisma.chatMessage.findMany).not.toHaveBeenCalled()
       expect(result.last.size).toBe(0)
-      expect(result.lastTagged.size).toBe(0)
+      expect(result.lastSubject.size).toBe(0)
     })
 
     test('picks newest message and newest tagged message per thread via $queryRaw DISTINCT ON, then reads messages by those ids', async () => {
@@ -383,8 +383,8 @@ describe('ChatRepository (spec 0034, AC-1, AC-7, AC-18, AC-19, AC-20)', () => {
       // Maps correctly keyed by threadId
       expect(result.last.get('thread-1')).toBe(msgNew1)
       expect(result.last.get('thread-2')).toBe(msgNew2)
-      expect(result.lastTagged.get('thread-1')).toBe(msgTagged1)
-      expect(result.lastTagged.get('thread-2')).toBeUndefined()
+      expect(result.lastSubject.get('thread-1')).toBe(msgTagged1)
+      expect(result.lastSubject.get('thread-2')).toBeUndefined()
     })
   })
 

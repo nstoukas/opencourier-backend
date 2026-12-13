@@ -168,13 +168,14 @@ export class ChatDomainService {
       ids,
       page: input.page,
     })
-    const { last, lastTagged } = await this.chatRepository.findLastMessages(threads.map((thread) => thread.id))
+    const { last, lastSubject } = await this.chatRepository.findLastMessages(threads.map((thread) => thread.id))
 
     return {
       threads: threads.map((thread) => {
         const name = partyName(thread)
         const lastMessage = last.get(thread.id)
-        const tagged = lastTagged.get(thread.id)
+        // Row 260: the order the thread is about now, or none when its newest subject is general.
+        const subject = lastSubject.get(thread.id)
         return {
           id: thread.id,
           kind: thread.courierId ? 'COURIER' : 'PARTNER',
@@ -183,8 +184,8 @@ export class ChatDomainService {
           name,
           lastMessageAt: thread.lastMessageAt,
           lastMessage: lastMessage ? new ChatMessageAdminDto(lastMessage, name) : null,
-          linkedDeliveryId: tagged?.deliveryId ?? null,
-          linkedOrderReference: tagged?.delivery?.orderReference ?? null,
+          linkedDeliveryId: subject?.deliveryId ?? null,
+          linkedOrderReference: subject?.delivery?.orderReference ?? null,
           unread: unreadIds.has(thread.id),
         }
       }),
@@ -244,13 +245,17 @@ export class ChatDomainService {
     return this.chatRepository.findOrCreateThread(party)
   }
 
-  // AC-3, AC-13: the conversation header and dispatch's presets.
+  // AC-3, AC-13: the conversation header and dispatch's presets. Row 260: a restaurant's thread offers the presets written
+  // for restaurants, a rider's thread the ones written for riders.
   async getThreadDetail(threadId: string): Promise<ChatThreadDetail> {
     const thread = await this.requireThread(threadId)
     const party: ChatParty = thread.courierId ? { courierId: thread.courierId } : { partnerId: thread.partnerId as string }
+    const instanceConfig = this.configDomainService.instanceConfig
     const [active, quickReplies] = await Promise.all([
       this.chatRepository.findActiveDeliveries(party),
-      this.configDomainService.instanceConfig.getChatQuickRepliesDispatch(),
+      thread.courierId
+        ? instanceConfig.getChatQuickRepliesDispatch()
+        : instanceConfig.getChatQuickRepliesDispatchPartner(),
     ])
     return {
       id: thread.id,

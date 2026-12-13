@@ -79,6 +79,7 @@ export class InstanceConfigSettingsInput {
   townName?: string
   cancellationPayoutPolicy?: string
   chatQuickRepliesDispatch?: (ChatPreset | string)[]
+  chatQuickRepliesDispatchPartner?: (ChatPreset | string)[]
   chatQuickRepliesCourier?: (ChatPreset | string)[]
   chatRetentionDays?: number
   addressNoteRetentionDays?: number

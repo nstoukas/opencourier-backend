@@ -96,7 +96,7 @@ describe('ChatDomainService (spec 0034, AC-4, AC-7, AC-10, AC-11, AC-15, AC-19, 
       findThreadPage: jest.fn(),
       findThreadIdsMatching: jest.fn(),
       findThreadsByIds: jest.fn().mockResolvedValue([]),
-      findLastMessages: jest.fn().mockResolvedValue({ last: new Map(), lastTagged: new Map() }),
+      findLastMessages: jest.fn().mockResolvedValue({ last: new Map(), lastSubject: new Map() }),
       findNewestUnreadBodies: jest.fn().mockResolvedValue(new Map()),
       findActiveDeliveries: jest.fn(),
       deleteMessagesOlderThan: jest.fn(),
@@ -1027,7 +1027,7 @@ describe('ChatDomainService (spec 0034, AC-4, AC-7, AC-10, AC-11, AC-15, AC-19, 
       ])
       mockChatRepo.findThreadIdsMatching.mockResolvedValue(['thread-1', 'thread-2', 'thread-3'])
       mockChatRepo.findThreadPage.mockResolvedValue({ threads: [], total: 0 })
-      mockChatRepo.findLastMessages.mockResolvedValue({ last: new Map(), lastTagged: new Map() })
+      mockChatRepo.findLastMessages.mockResolvedValue({ last: new Map(), lastSubject: new Map() })
 
       await service.listThreads({ tab: 'UNREAD', search: 'Pizza', page: 1 })
 
@@ -1045,7 +1045,7 @@ describe('ChatDomainService (spec 0034, AC-4, AC-7, AC-10, AC-11, AC-15, AC-19, 
         { threadId: 'thread-B', oldestUnreadAt: new Date() },
       ])
       mockChatRepo.findThreadPage.mockResolvedValue({ threads: [], total: 0 })
-      mockChatRepo.findLastMessages.mockResolvedValue({ last: new Map(), lastTagged: new Map() })
+      mockChatRepo.findLastMessages.mockResolvedValue({ last: new Map(), lastSubject: new Map() })
 
       await service.listThreads({ tab: 'UNREAD', page: 1 })
 
@@ -1060,7 +1060,7 @@ describe('ChatDomainService (spec 0034, AC-4, AC-7, AC-10, AC-11, AC-15, AC-19, 
     test('Couriers filter sets courierOnly: true, partnerOnly: false', async () => {
       mockChatRepo.findUnreadThreads.mockResolvedValue([])
       mockChatRepo.findThreadPage.mockResolvedValue({ threads: [], total: 0 })
-      mockChatRepo.findLastMessages.mockResolvedValue({ last: new Map(), lastTagged: new Map() })
+      mockChatRepo.findLastMessages.mockResolvedValue({ last: new Map(), lastSubject: new Map() })
 
       await service.listThreads({ tab: 'COURIERS', page: 2 })
 
@@ -1075,7 +1075,7 @@ describe('ChatDomainService (spec 0034, AC-4, AC-7, AC-10, AC-11, AC-15, AC-19, 
     test('Restaurants filter sets courierOnly: false, partnerOnly: true', async () => {
       mockChatRepo.findUnreadThreads.mockResolvedValue([])
       mockChatRepo.findThreadPage.mockResolvedValue({ threads: [], total: 0 })
-      mockChatRepo.findLastMessages.mockResolvedValue({ last: new Map(), lastTagged: new Map() })
+      mockChatRepo.findLastMessages.mockResolvedValue({ last: new Map(), lastSubject: new Map() })
 
       await service.listThreads({ tab: 'RESTAURANTS', page: 1 })
 
@@ -1101,7 +1101,7 @@ describe('ChatDomainService (spec 0034, AC-4, AC-7, AC-10, AC-11, AC-15, AC-19, 
 
       mockChatRepo.findLastMessages.mockResolvedValue({
         last: new Map([[thread.id, lastMsg]]),
-        lastTagged: new Map([[thread.id, taggedMsg]]),
+        lastSubject: new Map([[thread.id, taggedMsg]]),
       })
 
       const result = await service.listThreads({ tab: 'ALL', page: 2 })

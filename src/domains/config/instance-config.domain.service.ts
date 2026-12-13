@@ -95,6 +95,7 @@ import {
   REVIEW_CORRECTION_MAX_CENTS_MIN,
   REVIEW_CORRECTION_MAX_CENTS_MAX,
   DEFAULT_CHAT_QUICK_REPLIES_DISPATCH,
+  DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER,
   DEFAULT_CHAT_QUICK_REPLIES_COURIER,
   DEFAULT_RESTAURANT_HISTORY_DAYS,
   RESTAURANT_HISTORY_DAYS_MIN,
@@ -613,6 +614,7 @@ export class InstanceConfigDomainService {
     const townName = await this.getTownName()
     const cancellationPayoutPolicy = await this.getCancellationPayoutPolicy()
     const chatQuickRepliesDispatch = await this.getChatQuickRepliesDispatch()
+    const chatQuickRepliesDispatchPartner = await this.getChatQuickRepliesDispatchPartner()
     const chatQuickRepliesCourier = await this.getChatQuickRepliesCourier()
     const chatRetentionDays = await this.getChatRetentionDays()
     const addressNoteRetentionDays = await this.getAddressNoteRetentionDays()
@@ -690,6 +692,7 @@ export class InstanceConfigDomainService {
       townName,
       cancellationPayoutPolicy,
       chatQuickRepliesDispatch,
+      chatQuickRepliesDispatchPartner,
       chatQuickRepliesCourier,
       chatRetentionDays,
       addressNoteRetentionDays,
@@ -944,6 +947,14 @@ export class InstanceConfigDomainService {
       }
       chatQuickRepliesDispatch = checked.replies
     }
+    let chatQuickRepliesDispatchPartner: ChatPreset[] | undefined
+    if (data.chatQuickRepliesDispatchPartner !== undefined) {
+      const checked = checkChatQuickReplies('chatQuickRepliesDispatchPartner', data.chatQuickRepliesDispatchPartner)
+      if ('refusal' in checked) {
+        throw new BadRequestException(checked.refusal)
+      }
+      chatQuickRepliesDispatchPartner = checked.replies
+    }
     let chatQuickRepliesCourier: ChatPreset[] | undefined
     if (data.chatQuickRepliesCourier !== undefined) {
       const checked = checkChatQuickReplies('chatQuickRepliesCourier', data.chatQuickRepliesCourier)
@@ -1183,6 +1194,9 @@ export class InstanceConfigDomainService {
     // Chat (spec 0034). An empty list is a real choice (no presets), so !== undefined.
     if (chatQuickRepliesDispatch !== undefined) {
       save(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, chatQuickRepliesDispatch)
+    }
+    if (chatQuickRepliesDispatchPartner !== undefined) {
+      save(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH_PARTNER, chatQuickRepliesDispatchPartner)
     }
     if (chatQuickRepliesCourier !== undefined) {
       save(ConfigKey.CHAT_QUICK_REPLIES_COURIER, chatQuickRepliesCourier)
@@ -2136,6 +2150,15 @@ export class InstanceConfigDomainService {
   // Chat (spec 0034, AC-13): the presets dispatch sees above its message box.
   async getChatQuickRepliesDispatch(): Promise<ChatPreset[]> {
     return this.getChatQuickReplies(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, DEFAULT_CHAT_QUICK_REPLIES_DISPATCH)
+  }
+
+  // Row 260: the presets dispatch sees in a restaurant's thread. A missing row (every instance before row 260) reads as
+  // the defaults, as the other two lists do.
+  async getChatQuickRepliesDispatchPartner(): Promise<ChatPreset[]> {
+    return this.getChatQuickReplies(
+      ConfigKey.CHAT_QUICK_REPLIES_DISPATCH_PARTNER,
+      DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER
+    )
   }
 
   // Chat (spec 0034, AC-13): the presets a rider sees above their message box.

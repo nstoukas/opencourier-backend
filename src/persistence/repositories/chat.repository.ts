@@ -251,35 +251,39 @@ export class ChatRepository extends EntityRepository {
   // The newest message of each thread, and the newest one tagged with a delivery (the row's linked order).
   // Postgres picks those few ids, then only they are read with their includes. Prisma's own `distinct`
   // (on this Prisma version) would read every message of every thread and drop the rest in memory.
+  // Row 260: `lastSubject` is each thread's newest message that sets its subject: one the rider or restaurant wrote, a
+  // SYSTEM line, or a dispatch message tagged with a delivery. Its delivery (or none) labels the thread in the list. An
+  // untagged dispatch reply leaves the subject as it was (the admin page sends replies untagged). Before this the label was the newest message with a delivery however old, so a thread
+  // that had moved on to a general question still showed an order from weeks before.
   async findLastMessages(
     threadIds: string[]
-  ): Promise<{ last: Map<string, ChatMessageRow>; lastTagged: Map<string, ChatMessageRow> }> {
-    if (threadIds.length === 0) return { last: new Map(), lastTagged: new Map() }
-    const [lastIds, lastTaggedIds] = await Promise.all([
+  ): Promise<{ last: Map<string, ChatMessageRow>; lastSubject: Map<string, ChatMessageRow> }> {
+    if (threadIds.length === 0) return { last: new Map(), lastSubject: new Map() }
+    const [lastIds, lastSubjectIds] = await Promise.all([
       this.findNewestMessageIds(threadIds, false),
       this.findNewestMessageIds(threadIds, true),
     ])
     const messages = await this.prisma.chatMessage.findMany({
-      where: { id: { in: [...lastIds, ...lastTaggedIds] } },
+      where: { id: { in: [...lastIds, ...lastSubjectIds] } },
       include: CHAT_MESSAGE_INCLUDE,
     })
     const lastIdSet = new Set(lastIds)
-    const lastTaggedIdSet = new Set(lastTaggedIds)
+    const lastSubjectIdSet = new Set(lastSubjectIds)
     return {
       last: new Map(messages.filter((m) => lastIdSet.has(m.id)).map((m) => [m.threadId, m])),
-      lastTagged: new Map(messages.filter((m) => lastTaggedIdSet.has(m.id)).map((m) => [m.threadId, m])),
+      lastSubject: new Map(messages.filter((m) => lastSubjectIdSet.has(m.id)).map((m) => [m.threadId, m])),
     }
   }
 
-  // The id of each thread's newest message (only tagged ones when `taggedOnly`). DISTINCT ON keeps the
-  // first row of each thread in the ORDER BY order, which is the newest; the (threadId, createdAt)
-  // index serves it. `Prisma.join` sends each id as a parameter; `Prisma.empty` adds nothing to the SQL.
-  private async findNewestMessageIds(threadIds: string[], taggedOnly: boolean): Promise<string[]> {
+  // The id of each thread's newest message (only ones that set the subject, as above, when `subjectOnly`). DISTINCT ON keeps
+  // the first row of each thread in the ORDER BY order, which is the newest; the (threadId, createdAt) index serves it.
+  // `Prisma.join` sends each id as a parameter; `Prisma.empty` adds nothing to the SQL.
+  private async findNewestMessageIds(threadIds: string[], subjectOnly: boolean): Promise<string[]> {
     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT DISTINCT ON ("threadId") "id"
       FROM "ChatMessage"
       WHERE "threadId" IN (${Prisma.join(threadIds)})
-        ${taggedOnly ? Prisma.sql`AND "deliveryId" IS NOT NULL` : Prisma.empty}
+        ${subjectOnly ? Prisma.sql`AND ("senderKind" <> 'DISPATCH' OR "deliveryId" IS NOT NULL)` : Prisma.empty}
       ORDER BY "threadId", "createdAt" DESC, "id" DESC`
     return rows.map((row) => row.id)
   }

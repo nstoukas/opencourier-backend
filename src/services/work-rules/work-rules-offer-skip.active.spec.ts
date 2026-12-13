@@ -80,6 +80,7 @@ describe('How offers and pay work shows offerSkipMinutes setting (row 144, Claus
     shiftBreakMinutes: 30,
     returnTripPayPercent: 100,
     chatQuickRepliesDispatch: [],
+    chatQuickRepliesDispatchPartner: [],
     chatQuickRepliesCourier: [],
     chatRetentionDays: 90,
     addressNoteRetentionDays: 182,

@@ -107,6 +107,8 @@ export type InstanceConfigSettings = {
   // Chat (spec 0034): the one tap presets for dispatch and for riders, and how many days messages are kept.
   // Each preset in both languages since spec 0054 (AC-7).
   chatQuickRepliesDispatch: ChatPreset[]
+  // Row 260: dispatch's presets in a restaurant's thread; the list above is used in riders' threads.
+  chatQuickRepliesDispatchPartner: ChatPreset[]
   chatQuickRepliesCourier: ChatPreset[]
   chatRetentionDays: number
   // Address notes (spec 0053): days a note about a place (rider, admin or restaurant) is kept when no rider
@@ -219,6 +221,7 @@ export enum ConfigKey {
   TOWN_NAME = 'townName',
   CANCELLATION_PAYOUT_POLICY = 'cancellationPayoutPolicy',
   CHAT_QUICK_REPLIES_DISPATCH = 'chatQuickRepliesDispatch',
+  CHAT_QUICK_REPLIES_DISPATCH_PARTNER = 'chatQuickRepliesDispatchPartner',
   CHAT_QUICK_REPLIES_COURIER = 'chatQuickRepliesCourier',
   CHAT_RETENTION_DAYS = 'chatRetentionDays',
   ADDRESS_NOTE_RETENTION_DAYS = 'addressNoteRetentionDays',

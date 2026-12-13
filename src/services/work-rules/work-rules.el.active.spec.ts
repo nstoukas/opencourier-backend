@@ -82,6 +82,7 @@ describe('WorkRules Greek "How offers and pay work" (row 137, problem 15)', () =
     shiftBreakMinutes: 30,
     returnTripPayPercent: 100,
     chatQuickRepliesDispatch: [{ el: 'Προεπιλογή 1', en: 'Preset 1' }],
+    chatQuickRepliesDispatchPartner: [],
     chatQuickRepliesCourier: [{ el: 'Προεπιλογή 2', en: 'Preset 2' }],
     chatRetentionDays: 90,
     addressNoteRetentionDays: 182,

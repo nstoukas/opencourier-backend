@@ -10,7 +10,7 @@ import { ChatPreset } from 'src/shared-types/config'
 // Row 252: the refusal is a coded sentence (code, values, and the English sentence it always was), so the
 // admin's page says it in the reader's language.
 export function checkChatQuickReplies(
-  key: 'chatQuickRepliesDispatch' | 'chatQuickRepliesCourier',
+  key: 'chatQuickRepliesDispatch' | 'chatQuickRepliesDispatchPartner' | 'chatQuickRepliesCourier',
   value: unknown
 ): { replies: ChatPreset[] } | { refusal: CodedSentence } {
   if (!Array.isArray(value)) {
