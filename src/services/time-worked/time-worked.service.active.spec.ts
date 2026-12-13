@@ -355,7 +355,7 @@ describe('TimeWorkedService - row 226: hours chip and Earnings agree on an open 
     const currentResult = await service.current(courierId, now)
     const currentCalls = repo.findRecords.mock.calls.length
 
-    const earningsResult = await service.riderMonth(courierId, '2026-12', now)
+    const earningsResult = await service.riderMonth(courierId, '2026-12', 'en', now)
     const earningsWindowStart = repo.findRecords.mock.calls[currentCalls]![0].windowStart
     const earningsOpenShift = earningsResult.shifts.find((s) => s.endedAt === null)
 
@@ -397,7 +397,7 @@ describe('TimeWorkedService - row 226: hours chip and Earnings agree on an open 
     const currentResult = await service.current(courierId, now)
     expect(repo.findRecords).toHaveBeenCalledTimes(1)
 
-    const earningsResult = await service.riderMonth(courierId, '2026-12', now)
+    const earningsResult = await service.riderMonth(courierId, '2026-12', 'en', now)
     const earningsOpenShift = earningsResult.shifts.find((s) => s.endedAt === null)
 
     expect(currentResult.shift).not.toBeNull()
@@ -427,7 +427,7 @@ describe('TimeWorkedService - row 226: hours chip and Earnings agree on an open 
     const currentResult = await service.current(courierId, now)
     const currentCalls = repo.findRecords.mock.calls.length
 
-    const earningsResult = await service.riderMonth(courierId, '2026-12', now)
+    const earningsResult = await service.riderMonth(courierId, '2026-12', 'en', now)
     const earningsOpenShift = earningsResult.shifts.find((s) => s.endedAt === null)
 
     expect(currentResult.shift).not.toBeNull()
@@ -460,7 +460,7 @@ describe('TimeWorkedService - row 226: hours chip and Earnings agree on an open 
     const currentResult = await service.current(courierId, now)
     const currentCalls = repo.findRecords.mock.calls.length
 
-    const earningsResult = await service.riderMonth(courierId, '2026-12', now)
+    const earningsResult = await service.riderMonth(courierId, '2026-12', 'en', now)
     const earningsOpenShift = earningsResult.shifts.find((s) => s.endedAt === null)
 
     expect(currentResult.shift).not.toBeNull()
@@ -545,7 +545,7 @@ describe('TimeWorkedService - row 226: hours chip and Earnings agree on an open 
     const currentResult = await service.current(courierId, now)
     const currentCalls = repo.findRecords.mock.calls.length
 
-    const earningsResult = await service.riderMonth(courierId, '2026-12', now)
+    const earningsResult = await service.riderMonth(courierId, '2026-12', 'en', now)
     const earningsWindowStart = repo.findRecords.mock.calls[currentCalls]![0].windowStart
     const earningsOpenShift = earningsResult.shifts.find((s) => s.endedAt === null)
 
@@ -583,7 +583,7 @@ describe('TimeWorkedService - row 226: hours chip and Earnings agree on an open 
     const currentResult = await service.current(courierId, now)
     const currentLastWindowStart = repo.findRecords.mock.calls[repo.findRecords.mock.calls.length - 1]![0].windowStart
 
-    const earningsResult = await service.riderMonth(courierId, '2026-06', now)
+    const earningsResult = await service.riderMonth(courierId, '2026-06', 'en', now)
     const earningsWindowStart = repo.findRecords.mock.calls[repo.findRecords.mock.calls.length - 1]![0].windowStart
     const earningsOpenShift = earningsResult.shifts.find((s) => s.endedAt === null)
 
@@ -616,7 +616,7 @@ describe('TimeWorkedService - row 226: hours chip and Earnings agree on an open 
     const currentResult = await service.current(courierId, now)
     const currentCalls = repo.findRecords.mock.calls.length
 
-    const earningsResult = await service.riderMonth(courierId, '2026-12', now)
+    const earningsResult = await service.riderMonth(courierId, '2026-12', 'en', now)
     const earningsOpenShift = earningsResult.shifts.find((s) => s.endedAt === null)
 
     expect(currentResult.shift).not.toBeNull()
@@ -663,7 +663,7 @@ describe('TimeWorkedService - row 226: hours chip and Earnings agree on an open 
     await service.earnings(
       courierId,
       { from: '2026-10-15', to: '2026-10-20', reachFrom: null },
-      { withAdminLabels: true },
+      { withAdminLabels: true, language: 'en' },
       now
     )
     expect(repo.findRecords).toHaveBeenCalledTimes(1)
@@ -671,7 +671,7 @@ describe('TimeWorkedService - row 226: hours chip and Earnings agree on an open 
     expect(repo.findRecords.mock.calls[0]![0].windowStart).toEqual(new Date('2026-10-11T00:00:00+03:00'))
 
     // Rider call where reachFrom (15 Oct) falls after Monday (12 Oct): reads from reachFrom minus 24 h = 14 Oct 00:00 Athens (+03:00).
-    await service.riderMonth(courierId, '2026-10', now)
+    await service.riderMonth(courierId, '2026-10', 'en', now)
     expect(repo.findRecords).toHaveBeenCalledTimes(2)
     expect(repo.findRecords.mock.calls[1]![0].rangeStart).toEqual(new Date('2026-10-15T00:00:00+03:00'))
     expect(repo.findRecords.mock.calls[1]![0].windowStart).toEqual(new Date('2026-10-14T00:00:00+03:00'))

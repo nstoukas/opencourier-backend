@@ -327,7 +327,7 @@ describe('Complaint DTOs (Spec 0052, AC-4, AC-6, AC-7, cross check 7)', () => {
       outcome: null,
       decidedAt: new Date('2026-11-21T09:00:00Z'),
       decidedByUserId: 'admin-1',
-      decidedBy: { id: 'admin-1', email: 'admin@coop.gr', username: 'admin' },
+      decidedBy: { id: 'admin-1', email: 'admin@coop.gr', username: 'admin', displayName: null },
       openFor: null,
     }
 
