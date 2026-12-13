@@ -305,6 +305,32 @@ describe('CourierAdminRestApiController (scope row 97 & row 16 Spec 0013)', () =
 
       expect(mockCourierDomainService.getManyCouriers).toHaveBeenCalledWith({}, 3, 25)
     })
+
+    test('row 261: looks up cross-script matches for folded search words and includes matched ids in where', async () => {
+      const matchedIds = new Map([['σοφια', ['rider-sofia-latin']]])
+      mockCourierDomainService.crossScriptMatches.mockResolvedValueOnce(matchedIds)
+
+      await controller.getManyCouriers({ status: 'working', search: 'Σοφία', page: 1, perPage: 20 })
+
+      expect(mockCourierDomainService.crossScriptMatches).toHaveBeenCalledTimes(1)
+      expect(mockCourierDomainService.crossScriptMatches).toHaveBeenCalledWith(['σοφια'])
+      expect(mockCourierDomainService.getManyCouriers).toHaveBeenCalledWith(
+        adminCourierListWhere({
+          status: 'working',
+          search: 'Σοφία',
+          crossScriptIds: matchedIds,
+        }),
+        1,
+        20
+      )
+    })
+
+    test('row 261: propagates crossScriptMatches failure without calling getManyCouriers', async () => {
+      mockCourierDomainService.crossScriptMatches.mockRejectedValueOnce(new Error('cross-script query failed'))
+
+      await expect(controller.getManyCouriers({ search: 'Σοφία' })).rejects.toThrow('cross-script query failed')
+      expect(mockCourierDomainService.getManyCouriers).not.toHaveBeenCalled()
+    })
   })
 
   describe('updateCourier (AC-1, review minor; spec 0051 AC-4)', () => {

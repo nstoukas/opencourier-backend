@@ -11,6 +11,7 @@ describe('CourierDomainService', () => {
   beforeEach(() => {
     mockCourierRepository = {
       findManyPaginated: jest.fn(),
+      findIdsByCrossScriptKey: jest.fn().mockResolvedValue([]),
       findByIdOrThrow: jest.fn(),
       findById: jest.fn(),
       updateById: jest.fn(),
@@ -147,6 +148,85 @@ describe('CourierDomainService', () => {
         EnumCourierStatusChangeCause.ADMIN,
         'admin-user-1'
       )
+    })
+  })
+
+  describe('crossScriptMatches (row 261)', () => {
+    test('looks up a folded Greek word by its cross-script query keys and returns rider ids in a Map', async () => {
+      // "σοφια" ends in "α" (the start of Greek pair "αυ"), so crossScriptQueryKeys yields ['sovia', 'sovi'].
+      mockCourierRepository.findIdsByCrossScriptKey
+        .mockResolvedValueOnce(['rider-sofia-latin'])
+        .mockResolvedValueOnce([])
+
+      const matches = await service.crossScriptMatches(['σοφια'])
+
+      expect(mockCourierRepository.findIdsByCrossScriptKey).toHaveBeenNthCalledWith(1, 'sovia')
+      expect(mockCourierRepository.findIdsByCrossScriptKey).toHaveBeenNthCalledWith(2, 'sovi')
+      expect(matches.get('σοφια')).toEqual(['rider-sofia-latin'])
+    })
+
+    test('returns exact ids for a word with a single cross-script key', async () => {
+      mockCourierRepository.findIdsByCrossScriptKey.mockResolvedValueOnce(['rider-sofia-greek'])
+
+      const matches = await service.crossScriptMatches(['sofia'])
+
+      expect(mockCourierRepository.findIdsByCrossScriptKey).toHaveBeenCalledTimes(1)
+      expect(mockCourierRepository.findIdsByCrossScriptKey).toHaveBeenCalledWith('sovia')
+      expect(matches).toEqual(new Map([['sofia', ['rider-sofia-greek']]]))
+    })
+
+    test('makes no repository call for a phone word or a word with no letters', async () => {
+      const matches = await service.crossScriptMatches(['6900112233', '+302421010009', '24210-10009', '%', '---', ''])
+
+      expect(mockCourierRepository.findIdsByCrossScriptKey).not.toHaveBeenCalled()
+      expect(matches.size).toBe(0)
+    })
+
+    test('makes only one lookup when the same word is repeated', async () => {
+      mockCourierRepository.findIdsByCrossScriptKey.mockResolvedValue(['rider-1'])
+
+      const matches = await service.crossScriptMatches(['sofia', 'sofia', 'sofia'])
+
+      expect(mockCourierRepository.findIdsByCrossScriptKey).toHaveBeenCalledTimes(1)
+      expect(mockCourierRepository.findIdsByCrossScriptKey).toHaveBeenCalledWith('sovia')
+      expect(matches).toEqual(new Map([['sofia', ['rider-1']]]))
+    })
+
+    test('deduplicates rider ids found by more than one query key of the same cut word (R1)', async () => {
+      // "konstan" ends in "n" (start of "nt"/"ng"), so crossScriptQueryKeys returns ['konstan', 'konsta'].
+      mockCourierRepository.findIdsByCrossScriptKey
+        .mockResolvedValueOnce(['rider-1', 'rider-2'])
+        .mockResolvedValueOnce(['rider-2', 'rider-3'])
+
+      const matches = await service.crossScriptMatches(['konstan'])
+
+      expect(mockCourierRepository.findIdsByCrossScriptKey).toHaveBeenCalledTimes(2)
+      expect(mockCourierRepository.findIdsByCrossScriptKey).toHaveBeenNthCalledWith(1, 'konstan')
+      expect(mockCourierRepository.findIdsByCrossScriptKey).toHaveBeenNthCalledWith(2, 'konsta')
+      expect(matches.get('konstan')).toEqual(['rider-1', 'rider-2', 'rider-3'])
+    })
+
+    test('skips phone words while still looking up name words in a mixed search', async () => {
+      mockCourierRepository.findIdsByCrossScriptKey.mockResolvedValueOnce(['rider-1'])
+
+      const matches = await service.crossScriptMatches(['sofia', '6900112233'])
+
+      expect(mockCourierRepository.findIdsByCrossScriptKey).toHaveBeenCalledTimes(1)
+      expect(mockCourierRepository.findIdsByCrossScriptKey).toHaveBeenCalledWith('sovia')
+      expect(matches).toEqual(new Map([['sofia', ['rider-1']]]))
+    })
+
+    test('returns an empty Map with no repository calls when given no words', async () => {
+      const matches = await service.crossScriptMatches([])
+
+      expect(mockCourierRepository.findIdsByCrossScriptKey).not.toHaveBeenCalled()
+      expect(matches).toEqual(new Map())
+    })
+
+    test('propagates repository errors instead of swallowing them', async () => {
+      mockCourierRepository.findIdsByCrossScriptKey.mockRejectedValueOnce(new Error('db read failed'))
+
+      await expect(service.crossScriptMatches(['sofia'])).rejects.toThrow('db read failed')
     })
   })
 })

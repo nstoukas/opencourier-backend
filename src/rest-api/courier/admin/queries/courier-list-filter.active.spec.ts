@@ -369,5 +369,78 @@ describe('courier-list-filter (scope row 97, decision 97.1)', () => {
         expect(where).toEqual({ AND: [textRule('νικοσ')] })
       })
     })
+
+    describe('cross-script search ids (row 261)', () => {
+      test('adds { id: { in: ids } } into the word OR when crossScriptIds holds matches for that word', () => {
+        const crossScriptIds = new Map([['σοφια', ['rider-sofia-1', 'rider-sofia-2']]])
+        const where = adminCourierListWhere({ search: 'Σοφία', crossScriptIds })
+
+        expect(where).toEqual({
+          AND: [
+            {
+              OR: [textRule('σοφια'), { id: { in: ['rider-sofia-1', 'rider-sofia-2'] } }],
+            },
+          ],
+        })
+      })
+
+      test('with an empty id list, a missing word, or no map, the where equals the old where exactly', () => {
+        const baseline = adminCourierListWhere({ search: 'Sofia' })
+        expect(baseline).toEqual({ AND: [textRule('sofia')] })
+
+        expect(adminCourierListWhere({ search: 'Sofia', crossScriptIds: undefined })).toEqual(baseline)
+        expect(adminCourierListWhere({ search: 'Sofia', crossScriptIds: new Map() })).toEqual(baseline)
+        expect(adminCourierListWhere({ search: 'Sofia', crossScriptIds: new Map([['sofia', []]]) })).toEqual(baseline)
+        expect(adminCourierListWhere({ search: 'Sofia', crossScriptIds: new Map([['nikos', ['rider-1']]]) })).toEqual(
+          baseline
+        )
+      })
+
+      test('with two words, each word gets only its own cross-script ids', () => {
+        const crossScriptIds = new Map([
+          ['σοφια', ['rider-1', 'rider-2']],
+          ['παπαδοπουλου', ['rider-2']],
+        ])
+        const where = adminCourierListWhere({ search: 'Σοφία Παπαδοπούλου', crossScriptIds })
+
+        expect(where).toEqual({
+          AND: [
+            { OR: [textRule('σοφια'), { id: { in: ['rider-1', 'rider-2'] } }] },
+            { OR: [textRule('παπαδοπουλου'), { id: { in: ['rider-2'] } }] },
+          ],
+        })
+      })
+
+      test('when only one of two words has cross-script ids, only that word gets an OR', () => {
+        const crossScriptIds = new Map([['sofia', ['rider-sofia']]])
+        const where = adminCourierListWhere({ search: 'Sofia 6900', crossScriptIds })
+
+        const andClauses = where.AND as any[]
+        expect(andClauses).toHaveLength(2)
+        expect(andClauses[0]).toEqual({
+          OR: [textRule('sofia'), { id: { in: ['rider-sofia'] } }],
+        })
+        expectPhoneRule(andClauses[1], '6900', '6900')
+      })
+
+      test('keeps the tab status filter at the top level alongside cross-script ids', () => {
+        const crossScriptIds = new Map([['sofia', ['rider-sofia-greek']]])
+        const where = adminCourierListWhere({ status: 'working', search: 'Sofia', crossScriptIds })
+
+        expect(where).toEqual({
+          status: { in: [EnumCourierStatus.ONLINE, EnumCourierStatus.LAST_CALL] },
+          AND: [{ OR: [textRule('sofia'), { id: { in: ['rider-sofia-greek'] } }] }],
+        })
+      })
+
+      test('escapes LIKE wildcards on the word even when cross-script ids are also attached', () => {
+        const crossScriptIds = new Map([['sof_a%', ['rider-1']]])
+        const where = adminCourierListWhere({ search: 'sof_a%', crossScriptIds })
+
+        expect(where).toEqual({
+          AND: [{ OR: [textRule('sof\\_a\\%'), { id: { in: ['rider-1'] } }] }],
+        })
+      })
+    })
   })
 })
