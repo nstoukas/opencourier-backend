@@ -14,6 +14,7 @@ import * as errors from '../../../errors'
 import { UserInfoAdminDto } from './dtos/user-info.admin.dto'
 import { UserAdminDto } from './dtos/user.admin.dto'
 import { DisplayNameAdminDto, DisplayNameAdminInput } from './dtos/display-name.admin.dto'
+import { ADMIN_DISPLAY_NAME_MISSING_MESSAGE } from 'src/domains/user/admin-label'
 import { EmailLoginAdminInput } from './queries/email-login.admin.input'
 
 @swagger.ApiBearerAuth()
@@ -69,8 +70,10 @@ export class AuthAdminRestApiController {
     @CurrentUser() user: UserEntity,
     @common.Body() body: DisplayNameAdminInput
   ): Promise<DisplayNameAdminDto> {
-    // Left out reads as clearing it, the same as null or "".
-    const stored = await this.authDomainService.setDisplayName(user.id, body.displayName ?? null)
+    // The field is required: null or "" clears the name, but a body without it (a typo in the field name) is
+    // refused with a coded sentence rather than clearing the name with a 200 (review ruling).
+    if (body.displayName === undefined) throw new common.BadRequestException(ADMIN_DISPLAY_NAME_MISSING_MESSAGE)
+    const stored = await this.authDomainService.setDisplayName(user.id, body.displayName)
     return new DisplayNameAdminDto(stored)
   }
 }

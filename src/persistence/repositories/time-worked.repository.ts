@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { displayNameOf } from 'src/domains/user/admin-label'
+import { ADMIN_LABEL_SELECT, AdminLabelSource, adminLabel } from 'src/domains/user/admin-label'
 import {
   EnumCourierStatus,
   EnumDeliveryEventType,
@@ -86,13 +86,13 @@ export class TimeWorkedRepository extends EntityRepository {
       where: { ...(courierId ? { courierId } : {}), createdAt: { gte: windowStart, lte: windowEnd } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       include: args.withAdminLabels
-        ? { adminUser: { select: { email: true, username: true, displayName: true } } }
+        ? { adminUser: { select: ADMIN_LABEL_SELECT } }
         : undefined,
     })
     const statusChanges = changes.map((c) => {
       // `include` widens the row type only when it is set, so the admin is read through a narrow cast.
       const admin = (
-        c as { adminUser?: { email: string | null; username: string | null; displayName: string | null } | null }
+        c as { adminUser?: AdminLabelSource | null }
       ).adminUser
       return {
         id: c.id,
@@ -102,10 +102,8 @@ export class TimeWorkedRepository extends EntityRepository {
         toStatus: c.toStatus,
         cause: c.cause,
         adminUserId: c.adminUserId,
-        // Row 268: the admin's display name first, else email, else username.
-        ...(args.withAdminLabels
-          ? { adminLabel: c.adminUserId ? displayNameOf(admin) ?? admin?.email ?? admin?.username ?? null : null }
-          : {}),
+        // Row 268: the one admin label rule, "Name (login)" when a name is set, else the login alone.
+        ...(args.withAdminLabels ? { adminLabel: c.adminUserId && admin ? adminLabel(admin) : null } : {}),
       }
     })
 

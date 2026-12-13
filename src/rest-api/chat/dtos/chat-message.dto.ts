@@ -1,6 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { EnumChatSenderKind } from '@prisma/types'
 import { ChatMessageRow } from 'src/persistence/repositories/chat.repository'
+import { withDisplayName } from 'src/domains/user/admin-label'
 
 // Spec 0034 (chat), AC-5: riders and restaurants see every dispatch message as from "Dispatch".
 export const DISPATCH_SENDER_NAME = 'Dispatch'
@@ -39,9 +40,11 @@ export class ChatMessageAdminDto {
 function adminSenderName(message: ChatMessageRow, partyName: string | null): string | null {
   switch (message.senderKind) {
     case EnumChatSenderKind.DISPATCH:
-      return (
-        message.senderUser?.displayName?.trim() || message.senderUser?.username || message.senderUser?.email || null
-      )
+      // Row 268 review: "Name (login)" when a name is set, else the login alone; the login is spec 0034's
+      // (username, else email).
+      return message.senderUser
+        ? withDisplayName(message.senderUser, message.senderUser.username || message.senderUser.email || null)
+        : null
     case EnumChatSenderKind.COURIER:
     case EnumChatSenderKind.PARTNER:
       return partyName
