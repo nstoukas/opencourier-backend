@@ -446,6 +446,8 @@ describe('Row 265: Older payouts saved with their events in one transaction', ()
       const recordId = deliveryEventRepository.create.mock.calls[0]![0].id
       expect(deliveryEventRepository.existsById).toHaveBeenCalledWith(recordId)
       expect(afterSpy).toHaveBeenCalledTimes(1)
+      // One pay act, one event: the follow up must not write a second.
+      expect(deliveryEventRepository.create).toHaveBeenCalledTimes(1)
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('committed though its answer was lost'))
       expect(errorSpy).not.toHaveBeenCalled()
       expect(removalRequestRepository.markSettled).toHaveBeenCalledWith(removalRequestId)
@@ -637,6 +639,8 @@ describe('Row 265: Older payouts saved with their events in one transaction', ()
       const recordId = deliveryEventRepository.create.mock.calls[0]![0].id
       expect(deliveryEventRepository.existsById).toHaveBeenCalledWith(recordId)
       expect(afterSpy).toHaveBeenCalledTimes(1)
+      // One pay act, one event: the follow up must not write a second.
+      expect(deliveryEventRepository.create).toHaveBeenCalledTimes(1)
       expect(errorSpy).not.toHaveBeenCalled()
       // Caller goes on to write the restaurant charge and clear waitPayOwedAt.
       expect(partnerChargeRepository.createWaitChargeOnce).toHaveBeenCalledWith(
@@ -815,6 +819,8 @@ describe('Row 265: Older payouts saved with their events in one transaction', ()
       const recordId = deliveryEventRepository.create.mock.calls[0]![0].id
       expect(deliveryEventRepository.existsById).toHaveBeenCalledWith(recordId)
       expect(afterSpy).toHaveBeenCalledTimes(1)
+      // One pay act, one event: the follow up must not write a second.
+      expect(deliveryEventRepository.create).toHaveBeenCalledTimes(1)
       expect(errorSpy).not.toHaveBeenCalled()
       expect(partnerChargeRepository.createSplitWaitChargeOnce).toHaveBeenCalledWith(
         expect.objectContaining({ amount: 120, waitMinutes: 6, splitWaitOf: splitRequestId })
@@ -982,6 +988,13 @@ describe('Row 265: Older payouts saved with their events in one transaction', ()
       expect(
         afterSpy.mock.calls.filter((call) => (call[0] as any).type === EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL)
       ).toHaveLength(1)
+      // One pay act, one pay event (plus PARTNER_CHARGED_FOR_REMOVAL): the follow up must not write a second.
+      expect(
+        deliveryEventRepository.create.mock.calls.filter(
+          (call: any[]) => call[0].type === EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL
+        )
+      ).toHaveLength(1)
+      expect(deliveryEventRepository.create).toHaveBeenCalledTimes(2)
       expect(partnerChargeRepository.createRemovalChargeOnce).toHaveBeenCalledWith(
         expect.objectContaining({ amount: 350, removalOf: removalRequestId })
       )
