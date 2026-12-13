@@ -2,7 +2,6 @@ import { Injectable } from '@nestjs/common'
 import { CourierCompensation, EnumCourierCompensationReason, Prisma } from '@prisma/types'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
-import { isUniqueConstraintError } from 'src/prisma.util'
 import {
   ICourierCompensationRepository,
   ICourierCompensationCreateInput,
@@ -108,85 +107,9 @@ export class CourierCompensationRepository extends EntityRepository implements I
     return this.prisma.courierCompensation.findUnique({ where: { splitWaitOf } })
   }
 
-  // Row 265: the five `create...Once` methods below have no caller in the server any more. Each payout is now
-  // saved with its event in one transaction (DeliveryEventService.savePayoutWithRecord, through `create` with
-  // `tx`), and a refused duplicate is read back there. They stay only because existing tests call them and
-  // this build writes no tests; delete them with those tests when row 265's tests are written.
-  // Writes the cancellation award once. A second writer (the sweep racing the inline award) hits
-  // the unique key and gets the row that is already there instead.
-  async createCancellationAwardOnce(input: ICourierCompensationCreateInput & { cancellationOf: string }) {
-    try {
-      return await this.create(input)
-    } catch (error) {
-      if (error instanceof Error && isUniqueConstraintError(error)) {
-        const existing = await this.findCancellationAward(input.cancellationOf)
-        if (existing) return existing
-      }
-      throw error
-    }
-  }
-
-  // Writes one wait's pay once (spec 0033). A second writer gets the row that is already there.
-  async createWaitPayOnce(input: ICourierCompensationCreateInput & { waitOf: string }): Promise<CourierCompensation> {
-    try {
-      return await this.create(input)
-    } catch (error) {
-      if (error instanceof Error && isUniqueConstraintError(error)) {
-        const existing = await this.prisma.courierCompensation.findUnique({ where: { waitOf: input.waitOf } })
-        if (existing) return existing
-      }
-      throw error
-    }
-  }
-
-  // Spec 0047 (AC-3): the wait while dispatch split the order, paid once per split request.
-  async createSplitWaitPayOnce(
-    input: ICourierCompensationCreateInput & { splitWaitOf: string }
-  ): Promise<CourierCompensation> {
-    try {
-      return await this.create(input)
-    } catch (error) {
-      if (error instanceof Error && isUniqueConstraintError(error)) {
-        const existing = await this.prisma.courierCompensation.findUnique({ where: { splitWaitOf: input.splitWaitOf } })
-        if (existing) return existing
-      }
-      throw error
-    }
-  }
-
-  // Writes a removal's pay once (spec 0035). A second writer gets the row that is already there.
-  async createRemovalPayOnce(
-    input: ICourierCompensationCreateInput & { removalOf: string }
-  ): Promise<CourierCompensation> {
-    try {
-      return await this.create(input)
-    } catch (error) {
-      if (error instanceof Error && isUniqueConstraintError(error)) {
-        const existing = await this.prisma.courierCompensation.findUnique({ where: { removalOf: input.removalOf } })
-        if (existing) return existing
-      }
-      throw error
-    }
-  }
-
   // Spec 0035: the return trip's pay for a delivery, or null.
   async findReturnTripAward(deliveryId: string): Promise<CourierCompensation | null> {
     return this.prisma.courierCompensation.findUnique({ where: { returnOf: deliveryId } })
-  }
-
-  // Writes one return trip's pay once (spec 0035).
-  async createReturnTripPayOnce(
-    input: ICourierCompensationCreateInput & { returnOf: string }
-  ): Promise<CourierCompensation> {
-    try {
-      return await this.create(input)
-    } catch (error) {
-      if (error instanceof Error && isUniqueConstraintError(error)) {
-        const existing = await this.findReturnTripAward(input.returnOf)
-        if (existing) return existing
-      }
-      throw error
-    }
   }
 
   // Spec 0033: every wait already paid on this delivery.

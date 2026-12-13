@@ -4830,9 +4830,6 @@ function stackVariantOf(text: EventText): EventText {
   return eventText(code, text.messageParams as never)
 }
 
-// Spec 0054: the wait pay event's text, from what the rider's award row says. The minutes and rate are
-// numbers on the award (spec 0036), so the record can be shown in any language; an award from before those
-// columns keeps its English sentence as a note.
 // Row 265: the cancellation's pay record, from the award as written, shared by the save with the award and the
 // sweep's completion of an older award saved without one.
 function cancellationPaidEvent(
@@ -4941,6 +4938,9 @@ function returnTripPaidEvent(
   }
 }
 
+// Spec 0054: the wait pay event's text, from what the rider's award row says. The minutes and rate are
+// numbers on the award (spec 0036), so the record can be shown in any language; an award from before those
+// columns keeps its English sentence as a note.
 function waitPaidText(
   award: { courierId: string; amount: number; currencyCode: string; message: string | null; waitMinutes: number | null },
   waitOf: string
