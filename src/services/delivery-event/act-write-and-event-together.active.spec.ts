@@ -248,7 +248,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
 
     courierCompensationRepository = {
       findWaitAwards: jest.fn().mockResolvedValue([]),
-      createWaitPayOnce: jest.fn().mockResolvedValue({ id: 'comp-wait-1' }),
+      create: jest.fn(async (input: Record<string, unknown>) => ({ id: 'comp-wait-1', ...input })),
     }
 
     partnerChargeRepository = {

@@ -23,7 +23,7 @@ describe('Repositories for Wait Pay (Spec 0033 AC-3, AC-4, AC-8)', () => {
     )
   }
 
-  describe('CourierCompensationRepository.createWaitPayOnce (AC-3)', () => {
+  describe('CourierCompensationRepository (AC-3, row 265)', () => {
     let repository: CourierCompensationRepository
     let mockPrisma: any
 
@@ -49,37 +49,18 @@ describe('Repositories for Wait Pay (Spec 0033 AC-3, AC-4, AC-8)', () => {
       waitOf: 'del-1:evt-leave-1',
     }
 
-    it('creates and returns compensation row on success', async () => {
-      mockPrisma.courierCompensation.create.mockResolvedValueOnce({
-        id: 'comp-1',
-        ...input,
-      })
+    it('create writes through the transaction client when given, so wait pay and its event commit together', async () => {
+      const tx = {
+        courierCompensation: {
+          create: jest.fn().mockResolvedValueOnce({ id: 'comp-1', ...input }),
+        },
+      }
 
-      const result = await repository.createWaitPayOnce(input)
+      const result = await repository.create(input, tx as any)
 
       expect(result).toEqual({ id: 'comp-1', ...input })
-      expect(mockPrisma.courierCompensation.create).toHaveBeenCalledWith({ data: input })
-    })
-
-    it('on unique constraint violation (P2002), fetches and returns the existing row by waitOf', async () => {
-      mockPrisma.courierCompensation.create.mockRejectedValueOnce(makeUniqueConstraintError())
-      mockPrisma.courierCompensation.findUnique.mockResolvedValueOnce({
-        id: 'comp-existing',
-        ...input,
-      })
-
-      const result = await repository.createWaitPayOnce(input)
-
-      expect(mockPrisma.courierCompensation.findUnique).toHaveBeenCalledWith({
-        where: { waitOf: 'del-1:evt-leave-1' },
-      })
-      expect(result).toEqual({ id: 'comp-existing', ...input })
-    })
-
-    it('rethrows any non-unique-constraint error', async () => {
-      mockPrisma.courierCompensation.create.mockRejectedValueOnce(new Error('DB failure'))
-
-      await expect(repository.createWaitPayOnce(input)).rejects.toThrow('DB failure')
+      expect(tx.courierCompensation.create).toHaveBeenCalledWith({ data: input })
+      expect(mockPrisma.courierCompensation.create).not.toHaveBeenCalled()
     })
 
     it('findWaitAwards queries compensations where deliveryId matches and waitOf is not null', async () => {

@@ -64,6 +64,9 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
   const partnerId = 'partner-store-1'
   const requestId = 'req-removal-1'
 
+  const uniqueConstraintError = () =>
+    Object.assign(new Error('Unique constraint failed'), { name: 'PrismaClientKnownRequestError', code: 'P2002' })
+
   const makeDelivery = (overrides: Partial<any> = {}): DeliveryEntity =>
     new DeliveryEntity({
       id: deliveryId,
@@ -132,6 +135,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
 
     mockDeliveryEventRepository = {
       create: jest.fn().mockResolvedValue({ id: 'evt-1' } as any),
+      existsById: jest.fn().mockResolvedValue(false),
       findLatestJobStepOccurredAt: jest.fn().mockResolvedValue(null),
       findMessagesOfType: jest.fn().mockResolvedValue([]),
       findLatestOfTypes: jest.fn().mockResolvedValue(null),
@@ -193,9 +197,10 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
     } as unknown as jest.Mocked<DispatchStopRepository>
 
     mockCourierCompensationRepository = {
-      createRemovalPayOnce: jest.fn().mockImplementation(async (input) => ({ id: 'comp-rem-1', ...input })),
-      createCancellationAwardOnce: jest.fn().mockImplementation(async (input) => ({ id: 'comp-canc-1', ...input })),
-      createReturnTripPayOnce: jest.fn().mockImplementation(async (input) => ({ id: 'comp-ret-1', ...input })),
+      create: jest.fn().mockImplementation(async (input: any) => ({
+        id: input.removalOf ? 'comp-rem-1' : input.returnOf ? 'comp-ret-1' : 'comp-canc-1',
+        ...input,
+      })),
       findCancellationAward: jest.fn().mockResolvedValue(null),
       findReturnTripAward: jest.fn().mockResolvedValue(null),
     } as unknown as jest.Mocked<CourierCompensationRepository>
@@ -392,25 +397,29 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
 
       await service.settleRemoval(requestId)
 
-      expect(mockCourierCompensationRepository.createRemovalPayOnce).toHaveBeenCalledWith({
-        amount: 350,
-        currencyCode: 'EUR',
-        reason: EnumCourierCompensationReason.REMOVAL,
-        policy: 'FULL_COMPENSATION',
-        message: expect.stringContaining('Paid for coming off a delivery'),
-        courierId,
-        deliveryId,
-        removalOf: requestId,
-      })
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        {
+          amount: 350,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.REMOVAL,
+          policy: 'FULL_COMPENSATION',
+          message: expect.stringContaining('Paid for coming off a delivery'),
+          courierId,
+          deliveryId,
+          removalOf: requestId,
+        },
+        fakeTx
+      )
 
-      // DeliveryEvent emitted and recorded
+      // DeliveryEvent emitted and recorded in the same transaction
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
           type: EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL,
           courierId,
           message: expect.stringContaining(`removal ${requestId}`),
-        })
+        }),
+        fakeTx
       )
 
       // Request marked settled once done
@@ -438,28 +447,34 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       // findApprovedAfterPickup called with deliveryId and courierId
       expect(mockRemovalRequestRepository.findApprovedAfterPickup).toHaveBeenCalledWith(deliveryId, courierId)
 
-      // Cancellation award created with the request's fixed amount and policy
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).toHaveBeenCalledWith(
+      // Cancellation award created with the request's fixed amount and policy inside the transaction
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           amount: 420,
           policy: 'CANCELLATION_HALF',
           courierId,
           deliveryId,
-        })
+        }),
+        fakeTx
       )
 
-      // COURIER_PAID_FOR_CANCELLATION event emitted
+      // COURIER_PAID_FOR_CANCELLATION event emitted in the same transaction
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
           type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
           courierId,
           message: expect.stringContaining('420 EUR (cents) under CANCELLATION_HALF'),
-        })
+        }),
+        fakeTx
       )
 
       // NO CourierCompensation with reason REMOVAL is created after pickup
-      expect(mockCourierCompensationRepository.createRemovalPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ reason: EnumCourierCompensationReason.REMOVAL }),
+        expect.anything()
+      )
 
       // Request marked settled
       expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledWith(requestId)
@@ -475,7 +490,12 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
 
       await service.settleRemoval(requestId)
 
-      expect(mockCourierCompensationRepository.createRemovalPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL }),
+        expect.anything()
+      )
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL })
       )
@@ -501,7 +521,12 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       await service.settleCancellation(deliveryId)
 
       // Award is skipped for unpaid reason
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION }),
+        expect.anything()
+      )
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION })
       )
@@ -516,7 +541,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
         afterPickup: false,
       })
       mockRemovalRequestRepository.findById.mockResolvedValue(request)
-      mockCourierCompensationRepository.createRemovalPayOnce.mockRejectedValue(new Error('DB failure'))
+      mockCourierCompensationRepository.create.mockRejectedValue(new Error('DB failure'))
 
       await service.settleRemoval(requestId)
 
@@ -524,7 +549,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       expect(mockRemovalRequestRepository.markSettled).not.toHaveBeenCalled()
     })
 
-    test('settleCancellation after pickup with paid reason: createCancellationAwardOnce rejecting leaves settledAt null (markSettled NOT called)', async () => {
+    test('settleCancellation after pickup with paid reason: compensation create rejecting leaves settledAt null (markSettled NOT called)', async () => {
       const delivery = makeDelivery({
         status: EnumDeliveryStatus.CANCELED,
         cancelledAt: new Date(),
@@ -541,7 +566,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       })
       mockRemovalRequestRepository.findApprovedAfterPickup.mockResolvedValue(approvedRequest)
       mockCourierCompensationRepository.findCancellationAward.mockResolvedValue(null)
-      mockCourierCompensationRepository.createCancellationAwardOnce.mockRejectedValue(
+      mockCourierCompensationRepository.create.mockRejectedValue(
         new Error('Failed writing cancellation award')
       )
 
@@ -629,8 +654,12 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       )
 
       // Award is NOT made, no compensation write
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).not.toHaveBeenCalled()
-      expect(mockCourierCompensationRepository.createRemovalPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION }),
+        expect.anything()
+      )
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION })
       )
@@ -701,7 +730,8 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       await service.settleRemoval(requestId)
 
       // Rider is NOT paid
-      expect(mockCourierCompensationRepository.createRemovalPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
       // Restaurant is STILL charged the fixed payAmount
       expect(mockPartnerChargeRepository.createRemovalChargeOnce).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -796,16 +826,18 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       mockDeliveryEventRepository.findMessagesOfType.mockResolvedValue([])
       await service.settleRemoval(requestId)
 
-      expect(mockCourierCompensationRepository.createRemovalPayOnce).toHaveBeenCalledTimes(1)
-      expect(mockCourierCompensationRepository.createRemovalPayOnce).toHaveBeenCalledWith(
-        expect.objectContaining({ removalOf: requestId })
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ removalOf: requestId }),
+        fakeTx
       )
       expect(mockPartnerChargeRepository.createRemovalChargeOnce).toHaveBeenCalledTimes(1)
       expect(mockPartnerChargeRepository.createRemovalChargeOnce).toHaveBeenCalledWith(
         expect.objectContaining({ removalOf: requestId })
       )
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
-        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL })
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL }),
+        fakeTx
       )
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.PARTNER_CHARGED_FOR_REMOVAL })
@@ -814,7 +846,8 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       // Reset mock invocation counts
       mockDeliveryEventRepository.create.mockClear()
 
-      // Second run: existing messages now carry `removal ${requestId}`
+      // Second run: unique key refuses the duplicate compensation (P2002), and existing messages carry `removal ${requestId}`
+      mockCourierCompensationRepository.create.mockRejectedValueOnce(uniqueConstraintError())
       mockDeliveryEventRepository.findMessagesOfType.mockImplementation(async (delId, type) => {
         if (type === EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL) {
           return [
@@ -831,11 +864,15 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
 
       await service.settleRemoval(requestId)
 
-      // Compensation and charge createRemoval*Once are called again with unique removalOf (idempotent upsert in repository)
-      expect(mockCourierCompensationRepository.createRemovalPayOnce).toHaveBeenCalledTimes(2)
+      // Compensation and charge both attempted with unique removalOf (database refuses duplicate)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(2)
       expect(mockPartnerChargeRepository.createRemovalChargeOnce).toHaveBeenCalledTimes(2)
 
       // Neither event is repeated because findMessagesOfType already contains `removal ${requestId}`
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL }),
+        expect.anything()
+      )
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL })
       )
@@ -844,7 +881,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       )
     })
 
-    test('settleRemoval: a settled request (settledAt already set) never pays again (no createRemovalPayOnce, no createRemovalChargeOnce, no event)', async () => {
+    test('settleRemoval: a settled request (settledAt already set) never pays again (no compensation create, no charge, no event)', async () => {
       const settledRequest = makeRequest({
         status: EnumRemovalRequestStatus.APPROVED,
         paidToRider: true,
@@ -858,7 +895,8 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
 
       await service.settleRemoval(requestId)
 
-      expect(mockCourierCompensationRepository.createRemovalPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(mockPartnerChargeRepository.createRemovalChargeOnce).not.toHaveBeenCalled()
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
     })
@@ -1053,21 +1091,23 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       await service.settleCancellation(deliveryId)
 
       // The normal cancellation award is awarded to the rider holding it when restaurant cancelled
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).toHaveBeenCalledWith(
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
           courierId: 'second-courier-rider',
           policy: 'FULL_COMPENSATION',
           amount: 500,
-        })
+        }),
+        fakeTx
       )
-      // Normal cancellation event is recorded
+      // Normal cancellation event is recorded in the same transaction
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
           type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
           courierId: 'second-courier-rider',
-        })
+        }),
+        fakeTx
       )
     })
   })
@@ -1084,25 +1124,29 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
 
       await service.settleReturnTrip(deliveryId)
 
-      expect(mockCourierCompensationRepository.createReturnTripPayOnce).toHaveBeenCalledWith({
-        amount: roundMoney((350 * 75) / 100),
-        currencyCode: 'EUR',
-        reason: EnumCourierCompensationReason.RETURN_TRIP,
-        policy: 'RETURN_TRIP',
-        message: 'The trip back to the restaurant, at 75% of the distance fee',
-        courierId,
-        deliveryId,
-        returnOf: deliveryId,
-      })
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        {
+          amount: roundMoney((350 * 75) / 100),
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.RETURN_TRIP,
+          policy: 'RETURN_TRIP',
+          message: 'The trip back to the restaurant, at 75% of the distance fee',
+          courierId,
+          deliveryId,
+          returnOf: deliveryId,
+        },
+        fakeTx
+      )
 
-      // Delivery event COURIER_PAID_FOR_RETURN_TRIP is recorded
+      // Delivery event COURIER_PAID_FOR_RETURN_TRIP is recorded in the same transaction
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
           type: EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP,
           courierId,
           message: expect.stringContaining('paid 263 EUR (cents) for the trip back to the restaurant'),
-        })
+        }),
+        fakeTx
       )
 
       // Return trip is NOT charged to the restaurant
@@ -1119,7 +1163,12 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
 
       await service.settleReturnTrip(deliveryId)
 
-      expect(mockCourierCompensationRepository.createReturnTripPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP }),
+        expect.anything()
+      )
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP })
       )
@@ -1135,7 +1184,12 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
 
         await service.settleReturnTrip(deliveryId)
 
-        expect(mockCourierCompensationRepository.createReturnTripPayOnce).not.toHaveBeenCalled()
+        expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+        expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
+        expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+          expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP }),
+          expect.anything()
+        )
         expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
           expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP })
         )
@@ -1149,31 +1203,32 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
         quote: { distanceFee: 350 },
       } as any)
 
-      // First run: no award, no paid event
+      // First run: no award yet — row and event commit together and return without checking findLatestOfTypes
       const mockAward = { id: 'comp-ret-1', courierId, amount: 263, currencyCode: 'EUR' }
       mockCourierCompensationRepository.findReturnTripAward.mockResolvedValueOnce(null)
-      mockCourierCompensationRepository.createReturnTripPayOnce.mockResolvedValueOnce(mockAward as any)
-      mockDeliveryEventRepository.findLatestOfTypes.mockResolvedValueOnce(null)
+      mockCourierCompensationRepository.create.mockResolvedValueOnce(mockAward as any)
 
       await service.settleReturnTrip(deliveryId)
 
-      expect(mockCourierCompensationRepository.createReturnTripPayOnce).toHaveBeenCalledTimes(1)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
-        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP })
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP }),
+        fakeTx
       )
+      expect(mockDeliveryEventRepository.findLatestOfTypes).not.toHaveBeenCalled()
 
       // Second run: findReturnTripAward finds existing award, findLatestOfTypes finds existing event
       mockCourierCompensationRepository.findReturnTripAward.mockResolvedValueOnce(mockAward as any)
       mockDeliveryEventRepository.findLatestOfTypes.mockResolvedValueOnce({ id: 'evt-paid-1' } as any)
-      mockCourierCompensationRepository.createReturnTripPayOnce.mockClear()
+      mockCourierCompensationRepository.create.mockClear()
+      mockDeliveryRepository.inTransaction.mockClear()
       mockDeliveryEventRepository.create.mockClear()
 
       await service.settleReturnTrip(deliveryId)
 
-      expect(mockCourierCompensationRepository.createReturnTripPayOnce).not.toHaveBeenCalled()
-      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
-        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_RETURN_TRIP })
-      )
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
     })
   })
 

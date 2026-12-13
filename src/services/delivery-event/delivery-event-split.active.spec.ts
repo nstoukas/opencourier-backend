@@ -42,7 +42,12 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
   let service: DeliveryEventService
   let deliveryRepository: any
+  const fakeTx = {} as any
   let deliveryEventRepository: any
+
+  // An error shaped like Prisma's unique constraint violation (P2002).
+  const uniqueConstraintError = () =>
+    Object.assign(new Error('Unique constraint failed'), { name: 'PrismaClientKnownRequestError', code: 'P2002' })
   let courierRepository: any
   let courierCompensationRepository: any
   let partnerChargeRepository: any
@@ -77,10 +82,12 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       findByIdOrThrow: jest.fn().mockResolvedValue(makeDelivery()),
       update: jest.fn().mockImplementation(async (id: string, data: object) => ({ id, ...data })),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
       findIdsWaitingForCourierOldestFirst: jest.fn().mockResolvedValue([]),
     }
     deliveryEventRepository = {
       create: jest.fn().mockImplementation(async (data: any) => ({ id: `evt-${data.type}`, ...data })),
+      existsById: jest.fn().mockResolvedValue(false),
       findWaitPaidMessages: jest.fn().mockResolvedValue([]),
       findWaitEvents: jest.fn().mockResolvedValue([]),
       findLatestOfTypes: jest.fn().mockResolvedValue(null),
@@ -93,10 +100,12 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       clearLocationIfOfflineAndFree: jest.fn().mockResolvedValue(undefined),
     }
     courierCompensationRepository = {
-      // Hands back the row it was asked to write, as the real "once" writer does on a first write.
-      createSplitWaitPayOnce: jest.fn().mockImplementation(async (input: any) => ({ id: 'comp-split-wait', ...input })),
+      create: jest.fn().mockImplementation(async (input: any) => ({
+        id: input.cancellationOf ? 'comp-cancel' : 'comp-split-wait',
+        ...input,
+      })),
+      findSplitWaitPay: jest.fn().mockResolvedValue(null),
       findCancellationAward: jest.fn().mockResolvedValue(null),
-      createCancellationAwardOnce: jest.fn().mockImplementation(async (input: any) => ({ id: 'comp-cancel', ...input })),
       findWaitAwards: jest.fn().mockResolvedValue([]),
     }
     partnerChargeRepository = {
@@ -179,8 +188,8 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       // 7 minutes at 10 cents a minute = 70 cents.
       await settle(EnumSplitRequestStatus.CONFIRMED, 7)
 
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledTimes(1)
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(
+      expect(courierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(courierCompensationRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           amount: 70,
           currencyCode: 'EUR',
@@ -190,29 +199,33 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
           courierId: COURIER_ID,
           deliveryId: DELIVERY_ID,
           splitWaitOf: REQUEST_ID,
-        })
+        }),
+        fakeTx
       )
     })
 
     it('has no free minutes: one whole minute already pays, even though the ordinary wait has 5 free', async () => {
       await settle(EnumSplitRequestStatus.CONFIRMED, 1)
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(
-        expect.objectContaining({ amount: 10, waitMinutes: 1 })
+      expect(courierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 10, waitMinutes: 1 }),
+        fakeTx
       )
     })
 
     it('rounds down to whole minutes: 3 min 59 s pays 3 minutes', async () => {
       await settle(EnumSplitRequestStatus.CONFIRMED, 3, 59)
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(
-        expect.objectContaining({ amount: 30, waitMinutes: 3 })
+      expect(courierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 30, waitMinutes: 3 }),
+        fakeTx
       )
     })
 
     it('reads the rate from the co-op setting, never a fixed number (binding value 2)', async () => {
       instanceConfig.getWaitPayCentsPerMinute.mockResolvedValue(25)
       await settle(EnumSplitRequestStatus.CONFIRMED, 4)
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(
-        expect.objectContaining({ amount: 100, waitMinutes: 4 })
+      expect(courierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 100, waitMinutes: 4 }),
+        fakeTx
       )
     })
 
@@ -250,8 +263,9 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
     })
 
     it('the charge equals what the rider was actually paid (the stored award), not a second sum', async () => {
-      // A retry: the award already on record is 70, even if the clock now says 9 minutes.
-      courierCompensationRepository.createSplitWaitPayOnce.mockResolvedValue({
+      // A retry: the award already on record is 70 (refused as duplicate P2002), even if the clock now says 9 minutes.
+      courierCompensationRepository.create.mockRejectedValueOnce(uniqueConstraintError())
+      courierCompensationRepository.findSplitWaitPay.mockResolvedValueOnce({
         id: 'comp-existing',
         amount: 70,
         currencyCode: 'EUR',
@@ -270,8 +284,9 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
     it('refused split (cross check 1): the rider is paid and the event written, the restaurant is NOT charged', async () => {
       await settle(EnumSplitRequestStatus.REFUSED, 7)
 
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(
-        expect.objectContaining({ amount: 70, splitWaitOf: REQUEST_ID })
+      expect(courierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 70, splitWaitOf: REQUEST_ID }),
+        fakeTx
       )
       expect(savedOfType(EnumDeliveryEventType.COURIER_PAID_FOR_WAIT)).toHaveLength(1)
       expect(partnerChargeRepository.createSplitWaitChargeOnce).not.toHaveBeenCalled()
@@ -280,14 +295,16 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
     it('with a rate of 0 at the settle, nothing is paid, charged or recorded', async () => {
       instanceConfig.getWaitPayCentsPerMinute.mockResolvedValue(0)
       await settle(EnumSplitRequestStatus.CONFIRMED, 7)
-      expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+      expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(partnerChargeRepository.createSplitWaitChargeOnce).not.toHaveBeenCalled()
       expect(deliveryEventRepository.create).not.toHaveBeenCalled()
     })
 
     it('an answer inside the first minute pays nothing and writes no empty rows', async () => {
       await settle(EnumSplitRequestStatus.CONFIRMED, 0, 59)
-      expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+      expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(partnerChargeRepository.createSplitWaitChargeOnce).not.toHaveBeenCalled()
       expect(deliveryEventRepository.create).not.toHaveBeenCalled()
     })
@@ -298,14 +315,14 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
       await settle(EnumSplitRequestStatus.CONFIRMED, 7)
 
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledTimes(1)
+      expect(courierCompensationRepository.create).toHaveBeenCalledTimes(1)
       expect(partnerChargeRepository.createSplitWaitChargeOnce).not.toHaveBeenCalled()
       expect(warn).toHaveBeenCalled()
     })
 
     it('never throws: a failed write is logged, so the split itself is not undone by its wait pay', async () => {
       const error = jest.spyOn(Logger.prototype, 'error')
-      courierCompensationRepository.createSplitWaitPayOnce.mockRejectedValue(new Error('database is down'))
+      courierCompensationRepository.create.mockRejectedValue(new Error('database is down'))
 
       await expect(settle(EnumSplitRequestStatus.CONFIRMED, 7)).resolves.toBeUndefined()
 
@@ -324,8 +341,9 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
         await service.settleSplitWait(REQUEST_ID)
 
-        expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(
-          expect.objectContaining({ amount: 70, waitMinutes: 7 })
+        expect(courierCompensationRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: 70, waitMinutes: 7 }),
+          fakeTx
         )
       } finally {
         jest.useRealTimers()
@@ -340,8 +358,8 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
     ])('a %s request: the rider is paid; the restaurant charged = %s (cross check 1, decision 11.1)', async (status, charged) => {
       await settle(status, 7)
 
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledTimes(1)
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(expect.objectContaining({ amount: 70 }))
+      expect(courierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(courierCompensationRepository.create).toHaveBeenCalledWith(expect.objectContaining({ amount: 70 }), fakeTx)
       expect(savedOfType(EnumDeliveryEventType.COURIER_PAID_FOR_WAIT)).toHaveLength(1)
       expect(partnerChargeRepository.createSplitWaitChargeOnce).toHaveBeenCalledTimes(charged ? 1 : 0)
     })
@@ -352,7 +370,8 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
         await service.settleSplitWait(REQUEST_ID)
 
-        expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+        expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+        expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
         expect(partnerChargeRepository.createSplitWaitChargeOnce).not.toHaveBeenCalled()
         expect(deliveryEventRepository.create).not.toHaveBeenCalled()
         expect(splitRequestRepository.clearWaitOwed).not.toHaveBeenCalled()
@@ -361,13 +380,14 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       it('a request that does not exist is left alone, and nothing throws', async () => {
         await expect(service.settleSplitWait('no-such-request')).resolves.toBeUndefined()
 
-        expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+        expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+        expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
         expect(splitRequestRepository.clearWaitOwed).not.toHaveBeenCalled()
       })
 
       it('is cleared once the pay, its event and the charge exist, and only after all three', async () => {
         const order: string[] = []
-        courierCompensationRepository.createSplitWaitPayOnce.mockImplementation(async (input: any) => {
+        courierCompensationRepository.create.mockImplementation(async (input: any) => {
           order.push('pay')
           return { id: 'comp-split-wait', ...input }
         })
@@ -401,7 +421,7 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       })
 
       it.each([
-        ['the pay', () => courierCompensationRepository.createSplitWaitPayOnce.mockRejectedValue(new Error('database is down'))],
+        ['the pay', () => courierCompensationRepository.create.mockRejectedValue(new Error('database is down'))],
         ['the paid event', () => deliveryEventRepository.create.mockRejectedValue(new Error('database is down'))],
         ['the charge', () => partnerChargeRepository.createSplitWaitChargeOnce.mockRejectedValue(new Error('database is down'))],
         ['the read of the delivery', () => deliveryRepository.findByIdOrThrow.mockRejectedValue(new Error('database is down'))],
@@ -456,16 +476,18 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
         expect(splitRequestRepository.findOwingWait).toHaveBeenCalledWith(SINCE, BEFORE)
         expect(tried).toBe(2)
-        expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledTimes(1)
-        expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(
-          expect.objectContaining({ amount: 70, splitWaitOf: REQUEST_ID })
+        expect(courierCompensationRepository.create).toHaveBeenCalledTimes(1)
+        expect(courierCompensationRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: 70, splitWaitOf: REQUEST_ID }),
+          fakeTx
         )
         expect(stored.waitOwedAt).toBeNull()
       })
 
       it('with nothing owing it writes nothing', async () => {
         expect(await service.settleOwedSplitWaits(SINCE, BEFORE)).toBe(0)
-        expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+        expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+        expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
       })
 
       it('one request that fails again does not stop the next one being settled', async () => {
@@ -479,14 +501,16 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
         await expect(service.settleOwedSplitWaits(SINCE, BEFORE)).resolves.toBe(2)
 
-        expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(
-          expect.objectContaining({ splitWaitOf: 'split-req-2' })
+        expect(courierCompensationRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({ splitWaitOf: 'split-req-2' }),
+          fakeTx
         )
       })
     })
 
     describe('a retry never pays or charges twice', () => {
-      // "Once" writers as the database keeps them: one row per split request, the first one wins.
+      // Staged in-memory transaction matching Postgres: one row per splitWaitOf (P2002 on duplicate),
+      // and a throw inside inTransaction rolls back both the award and the event.
       let awards: Map<string, any>
       let charges: Map<string, any>
       let paidMessages: string[]
@@ -495,27 +519,46 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
         awards = new Map()
         charges = new Map()
         paidMessages = []
-        courierCompensationRepository.createSplitWaitPayOnce.mockImplementation(async (input: any) => {
-          if (!awards.has(input.splitWaitOf)) awards.set(input.splitWaitOf, { id: 'comp-split-wait', ...input })
-          return awards.get(input.splitWaitOf)
+        deliveryRepository.inTransaction.mockImplementation(async (work: any) => {
+          const tx = {
+            stagedAwards: [] as Array<{ key: string; row: any }>,
+            stagedMessages: [] as string[],
+          }
+          const result = await work(tx)
+          for (const item of tx.stagedAwards) awards.set(item.key, item.row)
+          for (const message of tx.stagedMessages) paidMessages.push(message)
+          return result
         })
+        courierCompensationRepository.create.mockImplementation(async (input: any, tx?: any) => {
+          if (awards.has(input.splitWaitOf)) throw uniqueConstraintError()
+          const row = { id: 'comp-split-wait', ...input }
+          if (tx?.stagedAwards) tx.stagedAwards.push({ key: input.splitWaitOf, row })
+          else awards.set(input.splitWaitOf, row)
+          return row
+        })
+        courierCompensationRepository.findSplitWaitPay.mockImplementation(
+          async (splitWaitOf: string) => awards.get(splitWaitOf) ?? null
+        )
         partnerChargeRepository.createSplitWaitChargeOnce.mockImplementation(async (input: any) => {
           if (!charges.has(input.splitWaitOf)) charges.set(input.splitWaitOf, { id: 'charge-split-wait', ...input })
           return charges.get(input.splitWaitOf)
         })
-        deliveryEventRepository.create.mockImplementation(async (data: any) => {
-          if (data.type === EnumDeliveryEventType.COURIER_PAID_FOR_WAIT) paidMessages.push(data.message)
+        deliveryEventRepository.create.mockImplementation(async (data: any, tx?: any) => {
+          if (data.type === EnumDeliveryEventType.COURIER_PAID_FOR_WAIT) {
+            if (tx?.stagedMessages) tx.stagedMessages.push(data.message)
+            else paidMessages.push(data.message)
+          }
           return { id: `evt-${data.type}`, ...data }
         })
         deliveryEventRepository.findWaitPaidMessages.mockImplementation(async () => [...paidMessages])
       })
 
-      it('the event write fails the first time: the stamp stays, and the sweep finishes it with one award, one event, one charge', async () => {
+      it('the event write fails the first time: transaction rolls back so neither row nor event lands, stamp stays, and the sweep finishes it with one award, one event, one charge', async () => {
         deliveryEventRepository.create.mockRejectedValueOnce(new Error('database is down'))
 
         await settle(EnumSplitRequestStatus.CONFIRMED, 7)
-        // The award is written, the event and the charge are not, and the request still owes.
-        expect(awards.size).toBe(1)
+        // Row 265: event failure inside the transaction rolls back the award too; nothing committed and stamp stays.
+        expect(awards.size).toBe(0)
         expect(paidMessages).toHaveLength(0)
         expect(charges.size).toBe(0)
         expect(stored.waitOwedAt).toEqual(minutesAfterFlag(7))
@@ -548,20 +591,20 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
       it('once the stamp is cleared, a second sweep pass writes nothing more', async () => {
         await settle(EnumSplitRequestStatus.REFUSED, 7)
-        const calls = courierCompensationRepository.createSplitWaitPayOnce.mock.calls.length
+        const calls = courierCompensationRepository.create.mock.calls.length
 
         await service.settleSplitWait(REQUEST_ID)
 
-        expect(courierCompensationRepository.createSplitWaitPayOnce.mock.calls.length).toBe(calls)
+        expect(courierCompensationRepository.create.mock.calls.length).toBe(calls)
         expect(paidMessages).toHaveLength(1)
       })
     })
 
     describe('AC-11: the wait cannot be paid twice', () => {
-      it('the award and the charge always go through the "once" writers with the request id as their key', async () => {
+      it('the award and the charge always carry the request id as their unique key', async () => {
         await settle(EnumSplitRequestStatus.CONFIRMED, 7)
 
-        const award = courierCompensationRepository.createSplitWaitPayOnce.mock.calls[0][0]
+        const award = courierCompensationRepository.create.mock.calls[0][0]
         const charge = partnerChargeRepository.createSplitWaitChargeOnce.mock.calls[0][0]
         expect(award.splitWaitOf).toBe(REQUEST_ID)
         expect(charge.splitWaitOf).toBe(REQUEST_ID)
@@ -569,11 +612,11 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
       it('settling the same request twice writes the paid event once only', async () => {
         await settle(EnumSplitRequestStatus.CONFIRMED, 7)
-        // The second run finds the first run's event on the record.
+        // The second run hits the unique key (P2002), reads the stored row, and finds the first run's event on the record.
         const firstMessage = savedOfType(EnumDeliveryEventType.COURIER_PAID_FOR_WAIT)[0].message
         deliveryEventRepository.findWaitPaidMessages.mockResolvedValue([firstMessage])
-        // And the "once" writer hands back the row that is already there.
-        courierCompensationRepository.createSplitWaitPayOnce.mockResolvedValue({
+        courierCompensationRepository.create.mockRejectedValueOnce(uniqueConstraintError())
+        courierCompensationRepository.findSplitWaitPay.mockResolvedValueOnce({
           id: 'comp-split-wait',
           amount: 70,
           currencyCode: 'EUR',
@@ -586,7 +629,7 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
         expect(savedOfType(EnumDeliveryEventType.COURIER_PAID_FOR_WAIT)).toHaveLength(1)
         // Both runs asked with the same key, so the database's unique index allows one row each.
-        const awardKeys = courierCompensationRepository.createSplitWaitPayOnce.mock.calls.map((call: any[]) => call[0].splitWaitOf)
+        const awardKeys = courierCompensationRepository.create.mock.calls.map((call: any[]) => call[0].splitWaitOf)
         const chargeKeys = partnerChargeRepository.createSplitWaitChargeOnce.mock.calls.map((call: any[]) => call[0].splitWaitOf)
         expect(awardKeys).toEqual([REQUEST_ID, REQUEST_ID])
         expect(chargeKeys).toEqual([REQUEST_ID, REQUEST_ID])
@@ -684,7 +727,8 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       expect(savedEvents()[0]).toMatchObject({ type, transitionSuccessful: false })
       expect(savedEvents()[0].message).toContain('is recorded by a split request only')
       expect(deliveryRepository.updateIfMatches).not.toHaveBeenCalled()
-      expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+      expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(partnerChargeRepository.createSplitWaitChargeOnce).not.toHaveBeenCalled()
       expect(splitRequestRepository.closeIfOpen).not.toHaveBeenCalled()
     })
@@ -745,9 +789,10 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       })
       expect(closed[0].message).toContain(REQUEST_ID)
       // The rider is paid the 3 whole minutes they waited.
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledTimes(1)
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(
-        expect.objectContaining({ amount: 30, waitMinutes: 3, courierId: COURIER_ID, splitWaitOf: REQUEST_ID, policy: 'SPLIT_WAIT' })
+      expect(courierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(courierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 30, waitMinutes: 3, courierId: COURIER_ID, splitWaitOf: REQUEST_ID, policy: 'SPLIT_WAIT' }),
+        fakeTx
       )
       expect(savedOfType(EnumDeliveryEventType.COURIER_PAID_FOR_WAIT)).toHaveLength(1)
     })
@@ -781,7 +826,8 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
         )
         // The close is still on the record.
         expect(savedOfType(EnumDeliveryEventType.SPLIT_CLOSED)).toHaveLength(1)
-        expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+        expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+        expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
         expect(savedOfType(EnumDeliveryEventType.COURIER_PAID_FOR_WAIT)).toHaveLength(0)
       })
 
@@ -791,7 +837,8 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
         await saveMoved(EnumDeliveryEventType.CANCELED, EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION, EnumDeliveryStatus.CANCELED)
 
         expect(splitRequestRepository.closeIfOpen).toHaveBeenCalledWith(REQUEST_ID, expect.objectContaining({ waitOwedAt: null }))
-        expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+        expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+        expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
       })
 
       it('the close cannot re-enter itself: even if the request still reads as open, it is closed and recorded once', async () => {
@@ -805,7 +852,7 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
         expect(splitRequestRepository.closeIfOpen).toHaveBeenCalledTimes(1)
         expect(savedOfType(EnumDeliveryEventType.SPLIT_CLOSED)).toHaveLength(1)
-        expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledTimes(1)
+        expect(courierCompensationRepository.create).toHaveBeenCalledTimes(1)
       })
 
       it.each([
@@ -822,7 +869,8 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
         expect(splitRequestRepository.findOpenForDelivery).not.toHaveBeenCalled()
         expect(splitRequestRepository.closeIfOpen).not.toHaveBeenCalled()
-        expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+        expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+        expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
       })
 
       it("the paid event of the rider's wait does not close anything either", async () => {
@@ -845,8 +893,9 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
         await saveMoved(EnumDeliveryEventType.CANCELED, EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION, EnumDeliveryStatus.CANCELED)
 
-        expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(
-          expect.objectContaining({ amount: 30, splitWaitOf: REQUEST_ID })
+        expect(courierCompensationRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: 30, splitWaitOf: REQUEST_ID }),
+          fakeTx
         )
         expect(savedOfType(EnumDeliveryEventType.COURIER_PAID_FOR_WAIT)).toHaveLength(1)
         expect(error).toHaveBeenCalled()
@@ -863,8 +912,9 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
         expect(splitRequestRepository.closeIfOpen).toHaveBeenCalledTimes(1)
         expect(splitRequestRepository.closeIfOpen).toHaveBeenCalledWith(REQUEST_ID, expect.objectContaining({ status: EnumSplitRequestStatus.VOID }))
         expect(savedOfType(EnumDeliveryEventType.SPLIT_CLOSED)).toHaveLength(1)
-        expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(
-          expect.objectContaining({ amount: 30, splitWaitOf: REQUEST_ID, policy: 'SPLIT_WAIT' })
+        expect(courierCompensationRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: 30, splitWaitOf: REQUEST_ID, policy: 'SPLIT_WAIT' }),
+          fakeTx
         )
         expect(partnerChargeRepository.createSplitWaitChargeOnce).not.toHaveBeenCalled()
       })
@@ -874,7 +924,8 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       await saveMoved(EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, EnumDeliveryStatus.DISPATCHED, EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION)
 
       expect(splitRequestRepository.closeIfOpen).not.toHaveBeenCalled()
-      expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+      expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(savedOfType(EnumDeliveryEventType.SPLIT_CLOSED)).toHaveLength(0)
     })
 
@@ -884,7 +935,8 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
         { transitionSuccessful: false, oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION, newStatus: EnumDeliveryStatus.CANCELED }
       )
       expect(splitRequestRepository.closeIfOpen).not.toHaveBeenCalled()
-      expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+      expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
     })
 
     it('when the request was closed by someone else first (the conditional write misses), nothing is recorded or paid here', async () => {
@@ -893,7 +945,8 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       await saveMoved(EnumDeliveryEventType.CANCELED, EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION, EnumDeliveryStatus.CANCELED)
 
       expect(savedOfType(EnumDeliveryEventType.SPLIT_CLOSED)).toHaveLength(0)
-      expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+      expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
     })
 
     it('with no open request, a cancellation writes no split close and no split wait', async () => {
@@ -903,7 +956,8 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
 
       expect(splitRequestRepository.closeIfOpen).not.toHaveBeenCalled()
       expect(savedOfType(EnumDeliveryEventType.SPLIT_CLOSED)).toHaveLength(0)
-      expect(courierCompensationRepository.createSplitWaitPayOnce).not.toHaveBeenCalled()
+      expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(deliveryRepository.inTransaction).not.toHaveBeenCalled()
     })
 
     it('a failure while closing never breaks the event that ended the delivery', async () => {
@@ -930,10 +984,12 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       expect(splitRequestRepository.closeIfOpen).toHaveBeenCalledTimes(1)
       expect(splitRequestRepository.closeIfOpen).toHaveBeenCalledWith(REQUEST_ID, expect.objectContaining({ status: EnumSplitRequestStatus.VOID }))
       expect(savedOfType(EnumDeliveryEventType.SPLIT_CLOSED)).toHaveLength(1)
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledTimes(1)
-      expect(courierCompensationRepository.createSplitWaitPayOnce).toHaveBeenCalledWith(
-        expect.objectContaining({ amount: 30, splitWaitOf: REQUEST_ID })
+      const splitWaitCreates = courierCompensationRepository.create.mock.calls.filter(
+        (call: any[]) => call[0].splitWaitOf === REQUEST_ID
       )
+      expect(splitWaitCreates).toHaveLength(1)
+      expect(splitWaitCreates[0][0]).toEqual(expect.objectContaining({ amount: 30, splitWaitOf: REQUEST_ID }))
+      expect(splitWaitCreates[0][1]).toBe(fakeTx)
       expect(partnerChargeRepository.createSplitWaitChargeOnce).not.toHaveBeenCalled()
     })
   })

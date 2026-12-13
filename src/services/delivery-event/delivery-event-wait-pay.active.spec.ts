@@ -60,6 +60,7 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
   const PICKED_UP_AT = new Date('2026-11-09T10:15:00.000Z')
 
   const callOrder: string[] = []
+  let savedWaitPaidMessages: string[] = []
 
   const baseDelivery: DeliveryEntity = {
     id: DELIVERY_ID,
@@ -92,6 +93,7 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
 
   beforeEach(() => {
     callOrder.length = 0
+    savedWaitPaidMessages = []
 
     mockConfigService = { get: jest.fn() } as unknown as jest.Mocked<ConfigService>
     mockWebsocketDispatcher = {
@@ -124,8 +126,12 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
     mockDeliveryEventRepository = {
       create: jest.fn().mockImplementation(async (data) => {
         callOrder.push(`deliveryEventRepository.create:${data.type}`)
+        if (data.type === EnumDeliveryEventType.COURIER_PAID_FOR_WAIT && data.message) {
+          savedWaitPaidMessages.push(data.message)
+        }
         return { id: `evt-${data.type}`, ...data }
       }),
+      existsById: jest.fn().mockResolvedValue(false),
       findWaitEvents: jest.fn().mockResolvedValue([
         {
           id: 'evt-arr-1',
@@ -140,7 +146,7 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
           courierId: COURIER_ID,
         },
       ]),
-      findWaitPaidMessages: jest.fn().mockResolvedValue([]),
+      findWaitPaidMessages: jest.fn().mockImplementation(async () => [...savedWaitPaidMessages]),
       findLatestJobStepOccurredAt: jest.fn().mockResolvedValue(null),
     } as unknown as jest.Mocked<DeliveryEventRepository>
 
@@ -223,8 +229,8 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
 
     mockCourierCompensationRepository = {
       findWaitAwards: jest.fn().mockResolvedValue([]),
-      createWaitPayOnce: jest.fn().mockImplementation(async (data) => {
-        callOrder.push('courierCompensationRepository.createWaitPayOnce')
+      create: jest.fn().mockImplementation(async (data) => {
+        callOrder.push('courierCompensationRepository.create')
         return { id: 'comp-wait-1', ...data }
       }),
     } as unknown as jest.Mocked<CourierCompensationRepository>
@@ -266,20 +272,23 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
 
       const expectedWaitOf = waitOfKey(DELIVERY_ID, 'evt-pickup-1')
 
-      // 1. CourierCompensation row
-      expect(mockCourierCompensationRepository.createWaitPayOnce).toHaveBeenCalledWith({
-        amount: 100,
-        currencyCode: 'EUR',
-        reason: EnumCourierCompensationReason.WAITING,
-        policy: 'WAIT_PAY',
-        message: 'Waited 10 min at 10 cents a minute',
-        waitMinutes: 10,
-        courierId: COURIER_ID,
-        deliveryId: DELIVERY_ID,
-        waitOf: expectedWaitOf,
-      })
+      // 1. CourierCompensation row written inside the transaction
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        {
+          amount: 100,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.WAITING,
+          policy: 'WAIT_PAY',
+          message: 'Waited 10 min at 10 cents a minute',
+          waitMinutes: 10,
+          courierId: COURIER_ID,
+          deliveryId: DELIVERY_ID,
+          waitOf: expectedWaitOf,
+        },
+        fakeTx
+      )
 
-      // 2. COURIER_PAID_FOR_WAIT delivery event
+      // 2. COURIER_PAID_FOR_WAIT delivery event written in the same transaction
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT,
@@ -287,7 +296,8 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
           actor: EnumEventActor.SYSTEM,
           eventSource: EnumDeliveryEventSource.OPENCOURIER,
           message: expect.stringContaining(`Courier ${COURIER_ID} paid 100 EUR (cents)`),
-        })
+        }),
+        fakeTx
       )
       // Must include waitOf in the event message
       const eventCall = mockDeliveryEventRepository.create.mock.calls.find(
@@ -331,7 +341,7 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
 
       await service.settleWaitPay(DELIVERY_ID)
 
-      expect(mockCourierCompensationRepository.createWaitPayOnce).toHaveBeenCalledTimes(1)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
       expect(mockPartnerChargeRepository.createWaitChargeOnce).toHaveBeenCalledTimes(1)
 
       // Simulate second run: award already exists in repository, paid message exists
@@ -341,14 +351,16 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       ])
 
       // Clear call counts
-      mockCourierCompensationRepository.createWaitPayOnce.mockClear()
+      mockCourierCompensationRepository.create.mockClear()
+      mockDeliveryRepository.inTransaction.mockClear()
       mockPartnerChargeRepository.createWaitChargeOnce.mockClear()
       mockDeliveryEventRepository.create.mockClear()
 
       await service.settleWaitPay(DELIVERY_ID)
 
-      // Second run must NOT create duplicate compensation, event, or partner charge
-      expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
+      // Second run must NOT create duplicate compensation, event, or open a payout transaction
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
       // PartnerChargeRepository.createWaitChargeOnce uses unique constraint on waitOf
       expect(mockPartnerChargeRepository.createWaitChargeOnce).toHaveBeenCalledTimes(1)
@@ -375,7 +387,8 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       await service.settleWaitPay(DELIVERY_ID)
 
       // Did not create compensation again
-      expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
       // Wrote the missing event and partner charge
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT })
@@ -427,7 +440,8 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       await service.settleWaitPay(DELIVERY_ID)
 
       // Writes no award, no COURIER_PAID_FOR_WAIT event, and no partner charge
-      expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
       expect(mockPartnerChargeRepository.createWaitChargeOnce).not.toHaveBeenCalled()
 
@@ -451,20 +465,22 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
 
       const expectedWaitOf = waitOfKey(DELIVERY_ID, 'evt-pickup-1')
 
-      // Still pays the earned compensation
-      expect(mockCourierCompensationRepository.createWaitPayOnce).toHaveBeenCalledWith(
+      // Still pays the earned compensation inside the transaction
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           amount: 100,
           courierId: COURIER_ID,
           waitOf: expectedWaitOf,
-        })
+        }),
+        fakeTx
       )
-      // Emits the paid event
+      // Emits the paid event in the same transaction
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT,
           courierId: COURIER_ID,
-        })
+        }),
+        fakeTx
       )
       // Writes the partner charge
       expect(mockPartnerChargeRepository.createWaitChargeOnce).toHaveBeenCalledWith(
@@ -497,7 +513,8 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       await expect(service.settleWaitPay(DELIVERY_ID)).resolves.toBeUndefined()
 
       // No award, no charge, no event
-      expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(mockPartnerChargeRepository.createWaitChargeOnce).not.toHaveBeenCalled()
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
 
@@ -548,7 +565,8 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       await service.settleWaitPay(DELIVERY_ID)
 
       // That earlier wait is not newly paid!
-      expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(mockPartnerChargeRepository.createWaitChargeOnce).not.toHaveBeenCalled()
 
       // And the stamp stays (clearing write is NOT called)
@@ -602,7 +620,8 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       await service.settleWaitPay(DELIVERY_ID)
 
       // Earlier wait is not newly paid
-      expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
 
       // And the stamp stays (clearing write is NOT called)
       expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalledWith(
@@ -626,7 +645,7 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
 
     it('settleWaitPay never throws: repository failure resolves cleanly, leaves waitPayOwedAt set without clearing write, and logs error (AC-8)', async () => {
       const loggerErrorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation()
-      mockCourierCompensationRepository.createWaitPayOnce.mockRejectedValue(new Error('DB failure'))
+      mockCourierCompensationRepository.create.mockRejectedValue(new Error('DB failure'))
 
       await expect(service.settleWaitPay(DELIVERY_ID)).resolves.toBeUndefined()
 
@@ -679,12 +698,13 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       await service.settleWaitPay(DELIVERY_ID)
 
       // Only newest wait ('evt-pickup-2') is paid, NOT 'evt-leave-1'
-      expect(mockCourierCompensationRepository.createWaitPayOnce).toHaveBeenCalledTimes(1)
-      expect(mockCourierCompensationRepository.createWaitPayOnce).toHaveBeenCalledWith(
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           waitOf: waitOfKey(DELIVERY_ID, 'evt-pickup-2'),
           courierId: 'courier-2',
-        })
+        }),
+        fakeTx
       )
     })
 
@@ -701,11 +721,12 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
 
       await service.settleWaitPay(DELIVERY_ID)
 
-      expect(mockCourierCompensationRepository.createWaitPayOnce).toHaveBeenCalledWith(
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           amount: 100, // 10 min * 10 cents = 100 cents
           message: 'Waited 10 min at 10 cents a minute',
-        })
+        }),
+        fakeTx
       )
     })
 
@@ -722,8 +743,9 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       await service.settleCancellation(DELIVERY_ID)
 
       // Payout util computes cancellation award (which is distinct with reason CANCELLATION)
-      // WAITING compensation is NOT touched or deleted
-      expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
+      // WAITING compensation is NOT touched or created
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
     })
   })
 
@@ -792,8 +814,15 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
         expect.anything()
       )
 
-      // 5. settleWaitPay called
-      expect(mockCourierCompensationRepository.createWaitPayOnce).toHaveBeenCalled()
+      // 5. settleWaitPay called (writes wait compensation inside transaction)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          reason: EnumCourierCompensationReason.WAITING,
+          courierId: COURIER_ID,
+          deliveryId: DELIVERY_ID,
+        }),
+        fakeTx
+      )
 
       // 6. offerOrWait must run after a successful leave (AC-6, AC-7)
       expect(offerOrWaitSpy).toHaveBeenCalledWith(DELIVERY_ID)
@@ -845,7 +874,11 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
         }),
         fakeTx
       )
-      expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT }),
+        expect.anything()
+      )
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT })
       )
@@ -877,7 +910,11 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
         }),
         fakeTx
       )
-      expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT }),
+        expect.anything()
+      )
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT })
       )
@@ -1224,8 +1261,15 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
         })
       )
 
-      // settleWaitPay was called
-      expect(mockCourierCompensationRepository.createWaitPayOnce).toHaveBeenCalled()
+      // settleWaitPay was called (writes wait compensation inside transaction)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          reason: EnumCourierCompensationReason.WAITING,
+          courierId: COURIER_ID,
+          deliveryId: DELIVERY_ID,
+        }),
+        fakeTx
+      )
     })
 
     it('isWaitPayOwed false for a late rider with food ready, so nothing is stamped (decision 23.14)', async () => {
@@ -1270,7 +1314,8 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
         })
       )
       // Nothing is awarded
-      expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
     })
 
     it('with delay pay off (AC-1), PICKED_UP past free minutes does not stamp waitPayOwedAt and writes no pay row, event, or charge', async () => {
@@ -1304,7 +1349,11 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
           waitPayOwedAt: expect.anything(),
         })
       )
-      expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT }),
+        expect.anything()
+      )
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT })
       )
@@ -1342,7 +1391,11 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
           waitPayOwedAt: expect.anything(),
         })
       )
-      expect(mockCourierCompensationRepository.createWaitPayOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT }),
+        expect.anything()
+      )
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_WAIT })
       )

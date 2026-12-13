@@ -5,6 +5,7 @@ import {
   EnumReviewRequestStatus,
   EnumReviewTopic,
 } from '@prisma/types'
+import { COMMIT_LOOKUP_GAP_MS } from 'src/constants'
 import { NotFoundException } from 'src/errors'
 import {
   ReviewRequestService,
@@ -359,6 +360,265 @@ describe('ReviewRequestService (spec 0038, AC-1 to AC-9, AC-16)', () => {
       })
 
       expect(mockOfferPushService.reviewAnswered).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('answer — lost reply after commit (row 265)', () => {
+    const openRequest = {
+      id: requestId,
+      courierId,
+      deliveryId,
+      status: EnumReviewRequestStatus.OPEN,
+    }
+
+    const answeredRequest = (overrides: Record<string, unknown> = {}) => ({
+      ...openRequest,
+      status: EnumReviewRequestStatus.ANSWERED,
+      answeredByUserId: adminId,
+      outcome: EnumReviewOutcome.CHANGED,
+      answer: 'Adjusted pay after checking GPS',
+      correctionCents: 250,
+      ...overrides,
+    })
+
+    // Flushes pending Promise microtasks so `setTimeout` is scheduled before we advance the fake clock.
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 8; i++) await Promise.resolve()
+    }
+
+    const advanceLookupGap = async () => {
+      await flushMicrotasks()
+      jest.advanceTimersByTime(COMMIT_LOOKUP_GAP_MS)
+      await flushMicrotasks()
+    }
+
+    beforeEach(() => {
+      jest.useFakeTimers()
+    })
+
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+
+    it('when repository.answer throws and first findById matches (same admin, outcome, text and correctionCents): returns request, pushes rider, and does NOT read a second time', async () => {
+      const saved = answeredRequest()
+      mockReviewRequestRepository.findById
+        .mockResolvedValueOnce(openRequest as any) // initial get()
+        .mockResolvedValueOnce(saved as any) // attempt 1 lookup matches
+        .mockResolvedValueOnce(saved as any) // final get() return
+      mockReviewRequestRepository.answer.mockRejectedValueOnce(new Error('Connection reset after commit'))
+
+      const result = await service.answer(requestId, adminId, {
+        outcome: EnumReviewOutcome.CHANGED,
+        answer: 'Adjusted pay after checking GPS',
+        correctionCents: 250,
+      })
+
+      expect(result).toEqual(saved)
+      expect(mockOfferPushService.reviewAnswered).toHaveBeenCalledWith(courierId, requestId)
+      // 1 initial get + 1 lookup read + 1 final get = 3 (no second lookup attempt)
+      expect(mockReviewRequestRepository.findById).toHaveBeenCalledTimes(3)
+    })
+
+    it('when repository.answer throws for an answer with no correction and first read matches with correctionCents null: returns request and pushes rider', async () => {
+      const saved = answeredRequest({
+        outcome: EnumReviewOutcome.STANDS,
+        answer: 'Original calculation is right',
+        correctionCents: null,
+      })
+      mockReviewRequestRepository.findById
+        .mockResolvedValueOnce(openRequest as any)
+        .mockResolvedValueOnce(saved as any)
+        .mockResolvedValueOnce(saved as any)
+      mockReviewRequestRepository.answer.mockRejectedValueOnce(new Error('Connection reset after commit'))
+
+      const result = await service.answer(requestId, adminId, {
+        outcome: EnumReviewOutcome.STANDS,
+        answer: 'Original calculation is right',
+      })
+
+      expect(result).toEqual(saved)
+      expect(mockOfferPushService.reviewAnswered).toHaveBeenCalledWith(courierId, requestId)
+      expect(mockReviewRequestRepository.findById).toHaveBeenCalledTimes(3)
+    })
+
+    it('when first lookup read throws and second read after COMMIT_LOOKUP_GAP_MS matches: succeeds and pushes rider', async () => {
+      const saved = answeredRequest()
+      const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
+      mockReviewRequestRepository.findById
+        .mockResolvedValueOnce(openRequest as any) // initial get()
+        .mockRejectedValueOnce(new Error('DB still reconnecting')) // attempt 1 fails
+        .mockResolvedValueOnce(saved as any) // attempt 2 matches
+        .mockResolvedValueOnce(saved as any) // final get() return
+      mockReviewRequestRepository.answer.mockRejectedValueOnce(new Error('Connection reset after commit'))
+
+      const promise = service.answer(requestId, adminId, {
+        outcome: EnumReviewOutcome.CHANGED,
+        answer: 'Adjusted pay after checking GPS',
+        correctionCents: 250,
+      })
+      await advanceLookupGap()
+      const result = await promise
+
+      expect(result).toEqual(saved)
+      expect(mockOfferPushService.reviewAnswered).toHaveBeenCalledWith(courierId, requestId)
+      // 1 initial get + 2 lookup reads + 1 final get = 4
+      expect(mockReviewRequestRepository.findById).toHaveBeenCalledTimes(4)
+      expect(errorSpy).toHaveBeenCalledWith(expect.stringContaining('try 1 of 2'))
+    })
+
+    it('when first lookup read still sees OPEN and second read after COMMIT_LOOKUP_GAP_MS matches: succeeds and pushes rider', async () => {
+      const saved = answeredRequest()
+      mockReviewRequestRepository.findById
+        .mockResolvedValueOnce(openRequest as any) // initial get()
+        .mockResolvedValueOnce(openRequest as any) // attempt 1 still OPEN
+        .mockResolvedValueOnce(saved as any) // attempt 2 sees ANSWERED
+        .mockResolvedValueOnce(saved as any) // final get() return
+      mockReviewRequestRepository.answer.mockRejectedValueOnce(new Error('Client timeout'))
+
+      const promise = service.answer(requestId, adminId, {
+        outcome: EnumReviewOutcome.CHANGED,
+        answer: 'Adjusted pay after checking GPS',
+        correctionCents: 250,
+      })
+      await advanceLookupGap()
+      const result = await promise
+
+      expect(result).toEqual(saved)
+      expect(mockOfferPushService.reviewAnswered).toHaveBeenCalledWith(courierId, requestId)
+      expect(mockReviewRequestRepository.findById).toHaveBeenCalledTimes(4)
+    })
+
+    it('rethrows the original error when saved correctionCents differs from what this admin sent', async () => {
+      const originalError = new Error('Connection lost')
+      const differentAmount = answeredRequest({ correctionCents: 100 })
+      mockReviewRequestRepository.findById
+        .mockResolvedValueOnce(openRequest as any)
+        .mockResolvedValueOnce(differentAmount as any)
+        .mockResolvedValueOnce(differentAmount as any)
+      mockReviewRequestRepository.answer.mockRejectedValueOnce(originalError)
+
+      const promise = service.answer(requestId, adminId, {
+        outcome: EnumReviewOutcome.CHANGED,
+        answer: 'Adjusted pay after checking GPS',
+        correctionCents: 250,
+      })
+      const assertion = expect(promise).rejects.toBe(originalError)
+      await advanceLookupGap()
+      await assertion
+
+      expect(mockOfferPushService.reviewAnswered).not.toHaveBeenCalled()
+    })
+
+    it('rethrows the original error when admin sent a correction but saved request has correctionCents null', async () => {
+      const originalError = new Error('Connection lost')
+      const noCorrectionSaved = answeredRequest({ correctionCents: null })
+      mockReviewRequestRepository.findById
+        .mockResolvedValueOnce(openRequest as any)
+        .mockResolvedValueOnce(noCorrectionSaved as any)
+        .mockResolvedValueOnce(noCorrectionSaved as any)
+      mockReviewRequestRepository.answer.mockRejectedValueOnce(originalError)
+
+      const promise = service.answer(requestId, adminId, {
+        outcome: EnumReviewOutcome.CHANGED,
+        answer: 'Adjusted pay after checking GPS',
+        correctionCents: 250,
+      })
+      const assertion = expect(promise).rejects.toBe(originalError)
+      await advanceLookupGap()
+      await assertion
+
+      expect(mockOfferPushService.reviewAnswered).not.toHaveBeenCalled()
+    })
+
+    it('rethrows the original error when admin sent no correction (null) but saved request has a numeric correctionCents', async () => {
+      const originalError = new Error('Connection lost')
+      const numericCorrectionSaved = answeredRequest({ correctionCents: 250 })
+      mockReviewRequestRepository.findById
+        .mockResolvedValueOnce(openRequest as any)
+        .mockResolvedValueOnce(numericCorrectionSaved as any)
+        .mockResolvedValueOnce(numericCorrectionSaved as any)
+      mockReviewRequestRepository.answer.mockRejectedValueOnce(originalError)
+
+      const promise = service.answer(requestId, adminId, {
+        outcome: EnumReviewOutcome.CHANGED,
+        answer: 'Adjusted pay after checking GPS',
+        correctionCents: null,
+      })
+      const assertion = expect(promise).rejects.toBe(originalError)
+      await advanceLookupGap()
+      await assertion
+
+      expect(mockOfferPushService.reviewAnswered).not.toHaveBeenCalled()
+    })
+
+    it.each([
+      ['different admin', { answeredByUserId: 'other-admin' }],
+      ['different outcome', { outcome: EnumReviewOutcome.STANDS }],
+      ['different answer text', { answer: 'Some other admin text' }],
+    ])('rethrows the original error when saved request has %s', async (_label, diff) => {
+      const originalError = new Error('Connection lost')
+      const mismatch = answeredRequest(diff)
+      mockReviewRequestRepository.findById
+        .mockResolvedValueOnce(openRequest as any)
+        .mockResolvedValueOnce(mismatch as any)
+        .mockResolvedValueOnce(mismatch as any)
+      mockReviewRequestRepository.answer.mockRejectedValueOnce(originalError)
+
+      const promise = service.answer(requestId, adminId, {
+        outcome: EnumReviewOutcome.CHANGED,
+        answer: 'Adjusted pay after checking GPS',
+        correctionCents: 250,
+      })
+      const assertion = expect(promise).rejects.toBe(originalError)
+      await advanceLookupGap()
+      await assertion
+
+      expect(mockOfferPushService.reviewAnswered).not.toHaveBeenCalled()
+    })
+
+    it('rethrows the original error when neither lookup read matches (stays OPEN or both reads fail)', async () => {
+      const originalError = new Error('Transaction rolled back')
+      mockReviewRequestRepository.findById
+        .mockResolvedValueOnce(openRequest as any)
+        .mockResolvedValueOnce(openRequest as any)
+        .mockResolvedValueOnce(openRequest as any)
+      mockReviewRequestRepository.answer.mockRejectedValueOnce(originalError)
+
+      const promise = service.answer(requestId, adminId, {
+        outcome: EnumReviewOutcome.CHANGED,
+        answer: 'Adjusted pay after checking GPS',
+        correctionCents: 250,
+      })
+      const assertion = expect(promise).rejects.toBe(originalError)
+      await advanceLookupGap()
+      await assertion
+
+      expect(mockReviewRequestRepository.findById).toHaveBeenCalledTimes(3)
+      expect(mockOfferPushService.reviewAnswered).not.toHaveBeenCalled()
+
+      // Also when both lookup reads throw:
+      mockReviewRequestRepository.findById.mockReset()
+      const readError = new Error('DB offline')
+      const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
+      mockReviewRequestRepository.findById
+        .mockResolvedValueOnce(openRequest as any)
+        .mockRejectedValueOnce(readError)
+        .mockRejectedValueOnce(readError)
+      mockReviewRequestRepository.answer.mockRejectedValueOnce(originalError)
+
+      const promise2 = service.answer(requestId, adminId, {
+        outcome: EnumReviewOutcome.CHANGED,
+        answer: 'Adjusted pay after checking GPS',
+        correctionCents: 250,
+      })
+      const assertion2 = expect(promise2).rejects.toBe(originalError)
+      await advanceLookupGap()
+      await assertion2
+
+      expect(mockReviewRequestRepository.findById).toHaveBeenCalledTimes(3)
+      expect(mockOfferPushService.reviewAnswered).not.toHaveBeenCalled()
+      expect(errorSpy).toHaveBeenCalledTimes(2)
     })
   })
 })

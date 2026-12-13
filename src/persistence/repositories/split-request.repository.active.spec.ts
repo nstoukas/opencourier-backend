@@ -255,38 +255,32 @@ describe('the once only writers of the split wait and the split leg charge (spec
     splitWaitOf: 'split-1',
   } as any
 
-  describe('CourierCompensationRepository.createSplitWaitPayOnce', () => {
-    it('writes the award with its splitWaitOf key', async () => {
-      const prisma = { courierCompensation: { create: jest.fn().mockResolvedValue({ id: 'comp-1', ...award }), findUnique: jest.fn() } }
+  describe('CourierCompensationRepository split wait helpers (row 265)', () => {
+    it('create writes the award through the transaction client with its splitWaitOf key', async () => {
+      const prisma = { courierCompensation: { create: jest.fn(), findUnique: jest.fn() } }
+      const tx = { courierCompensation: { create: jest.fn().mockResolvedValue({ id: 'comp-1', ...award }) } }
       const repository = new CourierCompensationRepository(prisma as any)
 
-      await expect(repository.createSplitWaitPayOnce(award)).resolves.toMatchObject({ id: 'comp-1', splitWaitOf: 'split-1' })
+      await expect(repository.create(award, tx as any)).resolves.toMatchObject({ id: 'comp-1', splitWaitOf: 'split-1' })
 
-      expect(prisma.courierCompensation.create).toHaveBeenCalledWith({ data: award })
+      expect(tx.courierCompensation.create).toHaveBeenCalledWith({ data: award })
+      expect(prisma.courierCompensation.create).not.toHaveBeenCalled()
     })
 
-    it('a second write for the same split request pays nothing more: it hands back the row already there', async () => {
+    it('findSplitWaitPay reads the existing award by splitWaitOf, or null when absent', async () => {
       const existing = { id: 'comp-first', ...award }
       const prisma = {
         courierCompensation: {
-          create: jest.fn().mockRejectedValue(uniqueError()),
-          findUnique: jest.fn().mockResolvedValue(existing),
+          findUnique: jest.fn().mockResolvedValueOnce(existing).mockResolvedValueOnce(null),
         },
       }
       const repository = new CourierCompensationRepository(prisma as any)
 
-      // The retry believes the wait was 9 minutes; the first write (7 minutes, 70 cents) stands.
-      const result = await repository.createSplitWaitPayOnce({ ...award, amount: 90, waitMinutes: 9 })
-
-      expect(result).toBe(existing)
-      expect(result.amount).toBe(70)
+      await expect(repository.findSplitWaitPay('split-1')).resolves.toBe(existing)
       expect(prisma.courierCompensation.findUnique).toHaveBeenCalledWith({ where: { splitWaitOf: 'split-1' } })
-      expect(prisma.courierCompensation.create).toHaveBeenCalledTimes(1)
-    })
 
-    it('lets any other database error through', async () => {
-      const prisma = { courierCompensation: { create: jest.fn().mockRejectedValue(new Error('connection lost')), findUnique: jest.fn() } }
-      await expect(new CourierCompensationRepository(prisma as any).createSplitWaitPayOnce(award)).rejects.toThrow('connection lost')
+      await expect(repository.findSplitWaitPay('split-missing')).resolves.toBeNull()
+      expect(prisma.courierCompensation.findUnique).toHaveBeenCalledWith({ where: { splitWaitOf: 'split-missing' } })
     })
   })
 

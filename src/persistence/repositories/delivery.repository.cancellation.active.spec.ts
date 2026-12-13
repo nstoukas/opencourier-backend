@@ -226,7 +226,7 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
     })
   })
 
-  describe('CourierCompensationRepository.createCancellationAwardOnce (AC-1, AC-2)', () => {
+  describe('CourierCompensationRepository (cancellation pay, row 265)', () => {
     let repository: CourierCompensationRepository
     let mockPrisma: any
 
@@ -240,63 +240,35 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
       repository = new CourierCompensationRepository(mockPrisma as unknown as PrismaService)
     })
 
-    it('creates and returns compensation row on success', async () => {
-      const input = {
-        amount: 800,
-        currencyCode: 'EUR',
-        reason: EnumCourierCompensationReason.CANCELLATION,
-        policy: 'FULL_COMPENSATION',
-        courierId: 'courier-1',
-        deliveryId: 'del-1',
-        cancellationOf: 'del-1',
-      }
-      mockPrisma.courierCompensation.create.mockResolvedValueOnce({ id: 'comp-1', ...input })
+    const input = {
+      amount: 800,
+      currencyCode: 'EUR',
+      reason: EnumCourierCompensationReason.CANCELLATION,
+      policy: 'FULL_COMPENSATION',
+      courierId: 'courier-1',
+      deliveryId: 'del-1',
+      cancellationOf: 'del-1',
+    }
 
-      const result = await repository.createCancellationAwardOnce(input)
+    it('create writes through the transaction client when given, so row and event commit together', async () => {
+      const tx = { courierCompensation: { create: jest.fn().mockResolvedValueOnce({ id: 'comp-1', ...input }) } }
+
+      const result = await repository.create(input, tx as any)
 
       expect(result).toEqual({ id: 'comp-1', ...input })
-      expect(mockPrisma.courierCompensation.create).toHaveBeenCalledWith({ data: input })
+      expect(tx.courierCompensation.create).toHaveBeenCalledWith({ data: input })
+      expect(mockPrisma.courierCompensation.create).not.toHaveBeenCalled()
     })
 
-    it('on unique constraint violation (P2002), fetches and returns the existing row', async () => {
-      const input = {
-        amount: 800,
-        currencyCode: 'EUR',
-        reason: EnumCourierCompensationReason.CANCELLATION,
-        policy: 'FULL_COMPENSATION',
-        courierId: 'courier-1',
-        deliveryId: 'del-1',
-        cancellationOf: 'del-1',
-      }
+    it('findCancellationAward looks up the row by cancellationOf', async () => {
+      mockPrisma.courierCompensation.findUnique.mockResolvedValueOnce({ id: 'comp-existing', ...input })
 
-      mockPrisma.courierCompensation.create.mockRejectedValueOnce(makeUniqueConstraintError())
-      mockPrisma.courierCompensation.findUnique.mockResolvedValueOnce({
-        id: 'comp-existing',
-        ...input,
-      })
-
-      const result = await repository.createCancellationAwardOnce(input)
+      const result = await repository.findCancellationAward('del-1')
 
       expect(mockPrisma.courierCompensation.findUnique).toHaveBeenCalledWith({
         where: { cancellationOf: 'del-1' },
       })
       expect(result).toEqual({ id: 'comp-existing', ...input })
-    })
-
-    it('rethrows any non-unique-constraint error', async () => {
-      mockPrisma.courierCompensation.create.mockRejectedValueOnce(new Error('Connection error'))
-
-      await expect(
-        repository.createCancellationAwardOnce({
-          amount: 800,
-          currencyCode: 'EUR',
-          reason: EnumCourierCompensationReason.CANCELLATION,
-          policy: 'FULL_COMPENSATION',
-          courierId: 'courier-1',
-          deliveryId: 'del-1',
-          cancellationOf: 'del-1',
-        })
-      ).rejects.toThrow('Connection error')
     })
   })
 

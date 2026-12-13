@@ -35,6 +35,7 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
   let mockWebsocketDispatcher: jest.Mocked<WebsocketDispatcher>
   let mockCourierRepository: jest.Mocked<CourierRepository>
   let mockDeliveryRepository: jest.Mocked<DeliveryRepository>
+  const fakeTx = {} as any
   let mockDeliveryEventRepository: jest.Mocked<DeliveryEventRepository>
   let mockTaskScheduler: jest.Mocked<TaskBusScheduler>
   let mockTaskBusService: jest.Mocked<TaskBusService>
@@ -93,11 +94,13 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
       findByIdOrThrow: jest.fn(),
       update: jest.fn().mockImplementation((id, data) => Promise.resolve({ id, ...data })),
       updateIfMatches: jest.fn().mockResolvedValue(true),
+      inTransaction: jest.fn(async (work: any) => work(fakeTx)),
       findIdsWaitingForCourierOldestFirst: jest.fn().mockResolvedValue([]),
     } as unknown as jest.Mocked<DeliveryRepository>
 
     mockDeliveryEventRepository = {
       create: jest.fn().mockResolvedValue({ id: 'evt-1' } as any),
+      existsById: jest.fn().mockResolvedValue(false),
       findLatestOfTypes: jest.fn().mockResolvedValue(null),
     } as unknown as jest.Mocked<DeliveryEventRepository>
 
@@ -158,7 +161,7 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
 
     mockCourierCompensationRepository = {
       findCancellationAward: jest.fn().mockResolvedValue(null),
-      createCancellationAwardOnce: jest.fn().mockImplementation((input) =>
+      create: jest.fn().mockImplementation((input) =>
         Promise.resolve({
           id: 'comp-1',
           ...input,
@@ -258,7 +261,8 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
       )
 
       // NO settlement attempted
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(mockPartnerChargeRepository.createOnce).not.toHaveBeenCalled()
       expect(mockOfferPushService.jobCancelled).not.toHaveBeenCalled()
     })
@@ -377,19 +381,22 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
           cancelledBy: EnumCancelledBy.CUSTOMER,
         })
 
-        // 1. One CourierCompensation row created
-        expect(mockCourierCompensationRepository.createCancellationAwardOnce).toHaveBeenCalledWith({
-          deliveryId,
-          courierId,
-          cancellationOf: deliveryId,
-          amount: 800, // 800 * 100%
-          currencyCode: 'EUR',
-          reason: EnumCourierCompensationReason.CANCELLATION,
-          policy: 'FULL_COMPENSATION',
-          message: 'Paid for a job cancelled by CUSTOMER',
-        })
+        // 1. One CourierCompensation row created inside the transaction
+        expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+          {
+            deliveryId,
+            courierId,
+            cancellationOf: deliveryId,
+            amount: 800, // 800 * 100%
+            currencyCode: 'EUR',
+            reason: EnumCourierCompensationReason.CANCELLATION,
+            policy: 'FULL_COMPENSATION',
+            message: 'Paid for a job cancelled by CUSTOMER',
+          },
+          fakeTx
+        )
 
-        // 2. One COURIER_PAID_FOR_CANCELLATION event recorded directly (actor SYSTEM, courierId set, oldStatus = newStatus = CANCELED)
+        // 2. One COURIER_PAID_FOR_CANCELLATION event recorded in the same transaction (actor SYSTEM, courierId set, oldStatus = newStatus = CANCELED)
         expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
           expect.objectContaining({
             deliveryId,
@@ -400,7 +407,8 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
             oldStatus: EnumDeliveryStatus.CANCELED,
             newStatus: EnumDeliveryStatus.CANCELED,
             transitionSuccessful: true,
-          })
+          }),
+          fakeTx
         )
 
         // 3. Alert pushed to rider's phone
@@ -419,7 +427,8 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
 
       // First run: writes award and event and charge
       await service.settleCancellation(deliveryId)
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).toHaveBeenCalledTimes(1)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryRepository.inTransaction).toHaveBeenCalledTimes(1)
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledTimes(1)
       expect(mockPartnerChargeRepository.createOnce).toHaveBeenCalledTimes(1)
 
@@ -438,7 +447,8 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
 
       // Second run: writes nothing more
       await service.settleCancellation(deliveryId)
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).toHaveBeenCalledTimes(1)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryRepository.inTransaction).toHaveBeenCalledTimes(1)
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledTimes(1)
       expect(mockPartnerChargeRepository.createOnce).toHaveBeenCalledTimes(1)
     })
@@ -465,7 +475,8 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
       await service.settleCancellation(deliveryId)
 
       // Award row was not created again
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
 
       // Paid event created with the row's amount and policy
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
@@ -492,7 +503,8 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
 
       await service.settleCancellation(deliveryId)
 
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(mockPartnerChargeRepository.createOnce).not.toHaveBeenCalled()
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
     })
@@ -516,10 +528,15 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
         cancelledBy: EnumCancelledBy.RESTAURANT,
       })
 
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(mockPartnerChargeRepository.createOnce).not.toHaveBeenCalled()
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION })
+      )
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION }),
+        expect.anything()
       )
       expect(mockOfferPushService.jobCancelled).not.toHaveBeenCalled()
     })
@@ -547,10 +564,15 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
         cancelledBy: EnumCancelledBy.RESTAURANT,
       })
 
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(mockPartnerChargeRepository.createOnce).not.toHaveBeenCalled()
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION })
+      )
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION }),
+        expect.anything()
       )
       expect(mockOfferPushService.jobCancelled).not.toHaveBeenCalled()
     })
@@ -971,7 +993,12 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
       )
 
       // 2. Awards nothing
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).not.toHaveBeenCalled()
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION }),
+        expect.anything()
+      )
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
         expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION })
       )
@@ -1087,7 +1114,7 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
       expect(mockConfigDomainService.instanceConfig.getCancellationPayoutPolicy).not.toHaveBeenCalled()
 
       // 2. Pays under the recorded key FULL_COMPENSATION: amount 277 (not 277 * 0.25 = 69)
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).toHaveBeenCalledWith(
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           amount: 277,
           policy: 'FULL_COMPENSATION',
@@ -1095,10 +1122,11 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
           courierId,
           deliveryId,
           cancellationOf: deliveryId,
-        })
+        }),
+        fakeTx
       )
 
-      // 3. COURIER_PAID_FOR_CANCELLATION event records the pay under FULL_COMPENSATION
+      // 3. COURIER_PAID_FOR_CANCELLATION event records the pay under FULL_COMPENSATION in the same transaction
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
@@ -1106,7 +1134,8 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
           actor: EnumEventActor.SYSTEM,
           courierId,
           message: expect.stringContaining('FULL_COMPENSATION'),
-        })
+        }),
+        fakeTx
       )
     })
 
@@ -1138,14 +1167,15 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
       expect(mockConfigDomainService.instanceConfig.getCancellationPayoutPolicy).toHaveBeenCalledTimes(1)
 
       // 2. Pays under QUARTER_COMPENSATION: round(277 * 25 / 100) = 69
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).toHaveBeenCalledWith(
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           amount: 69,
           policy: 'QUARTER_COMPENSATION',
           reason: EnumCourierCompensationReason.CANCELLATION,
           courierId,
           deliveryId,
-        })
+        }),
+        fakeTx
       )
 
       // 3. Paid event message contains QUARTER_COMPENSATION and 69
@@ -1155,7 +1185,8 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
           type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
           courierId,
           message: expect.stringMatching(/QUARTER_COMPENSATION.*69|69.*QUARTER_COMPENSATION/),
-        })
+        }),
+        fakeTx
       )
     })
 
@@ -1191,13 +1222,14 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
       )
 
       // 2. Pays under fallback FULL_COMPENSATION (amount 277)
-      expect(mockCourierCompensationRepository.createCancellationAwardOnce).toHaveBeenCalledWith(
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           amount: 277,
           policy: 'FULL_COMPENSATION',
           courierId,
           deliveryId,
-        })
+        }),
+        fakeTx
       )
 
       // 3. Event recorded with fallback policy
@@ -1207,7 +1239,8 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
           type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
           courierId,
           message: expect.stringContaining('FULL_COMPENSATION'),
-        })
+        }),
+        fakeTx
       )
     })
   })

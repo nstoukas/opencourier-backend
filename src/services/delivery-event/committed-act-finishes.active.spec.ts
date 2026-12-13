@@ -277,10 +277,8 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
     }
 
     courierCompensationRepository = {
-      create: jest.fn().mockResolvedValue({ id: 'comp-dispatch-stop-1' }),
+      create: jest.fn(async (input: Record<string, unknown>) => ({ id: 'comp-dispatch-stop-1', ...input })),
       findWaitAwards: jest.fn().mockResolvedValue([]),
-      createWaitPayOnce: jest.fn().mockResolvedValue({ id: 'comp-wait-1' }),
-      createRemovalPayOnce: jest.fn().mockResolvedValue({ id: 'comp-removal-1' }),
     }
 
     partnerChargeRepository = {
@@ -1070,20 +1068,22 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
       // afterEventSaved, inline wait pay, removal pay row + COURIER_PAID_FOR_REMOVAL event, notices, matching.
       expect(removalRequestRepository.closeOpenForDelivery).toHaveBeenCalledWith(deliveryId)
       expect(settleWaitSpy).toHaveBeenCalledWith(deliveryId)
-      expect(courierCompensationRepository.createRemovalPayOnce).toHaveBeenCalledWith(
+      expect(courierCompensationRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
           courierId,
           amount: 500,
           removalOf: requestId,
-        })
+        }),
+        { txTag: 'committed-then-lost-reply' }
       )
       expect(deliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
           type: EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL,
           courierId,
-        })
+        }),
+        { txTag: 'committed-then-lost-reply' }
       )
       expect(removalRequestRepository.markSettled).toHaveBeenCalledWith(requestId)
       expect(websocketDispatcher.sendRemovalRequestDecided).toHaveBeenCalledWith(
@@ -1124,7 +1124,11 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
         expect.objectContaining({ status: EnumRemovalRequestStatus.OPEN, openFor: deliveryId })
       )
       expect(settleWaitSpy).not.toHaveBeenCalled()
-      expect(courierCompensationRepository.createRemovalPayOnce).not.toHaveBeenCalled()
+      expect(courierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(deliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_REMOVAL }),
+        expect.anything()
+      )
       expect(websocketDispatcher.sendRemovalRequestDecided).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
     })
