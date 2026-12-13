@@ -413,6 +413,7 @@ describe('WorkRulesService (spec 0038, AC-11, AC-13)', () => {
             newValue: 60,
             createdAt: new Date('2026-11-19T08:30:00Z'),
             changedBy: { id: 'admin-1', email: 'nikos@coop.gr', username: 'nikos' },
+            reason: null,
           } as any,
         ],
         pagination: { totalPages: 1 } as any,
@@ -427,6 +428,37 @@ describe('WorkRulesService (spec 0038, AC-11, AC-13)', () => {
       expect(result.recordedSince).toBe(recordedSince)
       expect(result.data[0]?.key).toBe('chatRetentionDays')
       expect(result.data[0]?.changedBy).toBe('nikos@coop.gr')
+      expect(result.data[0]?.reason).toBeNull()
+    })
+
+    it('carries reason on admin change history rows written by the app with no admin (Spec 0074, AC-3b)', async () => {
+      mockSettingChangeRepository.findPage.mockResolvedValue({
+        data: [
+          {
+            id: 'change-surge-1',
+            key: 'quoteCalculationType',
+            subject: null,
+            oldValue: 'SURGE',
+            newValue: 'BY_DISTANCE',
+            createdAt: new Date('2026-12-13T00:00:00Z'),
+            changedBy: null,
+            reason: 'SURGE pricing removed (spec 0074)',
+          } as any,
+        ],
+        pagination: { totalPages: 1 } as any,
+      })
+
+      const result = await service.adminChanges({ page: 1, perPage: 20 })
+
+      expect(result.data).toHaveLength(1)
+      expect(result.data[0]).toMatchObject({
+        id: 'change-surge-1',
+        key: 'quoteCalculationType',
+        oldValue: 'SURGE',
+        newValue: 'BY_DISTANCE',
+        changedBy: null,
+        reason: 'SURGE pricing removed (spec 0074)',
+      })
     })
   })
 

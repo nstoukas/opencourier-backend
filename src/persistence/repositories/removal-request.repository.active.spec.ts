@@ -229,6 +229,7 @@ describe('RemovalRequestRepository', () => {
           oldValue: { label: 'Flat tire', labelEl: null, paidToRider: true, chargedToRestaurant: false },
           newValue: { label: 'Punctured tire', labelEl: null, paidToRider: true, chargedToRestaurant: false },
           changedByUserId: adminId,
+          reason: null,
         },
       })
     })
@@ -250,6 +251,7 @@ describe('RemovalRequestRepository', () => {
           oldValue: { label: 'Flat tire', labelEl: null, paidToRider: true, chargedToRestaurant: false },
           newValue: { label: 'Flat tire', labelEl: null, paidToRider: false, chargedToRestaurant: false },
           changedByUserId: adminId,
+          reason: null,
         },
       })
     })
@@ -271,6 +273,7 @@ describe('RemovalRequestRepository', () => {
           oldValue: { label: 'Flat tire', labelEl: null, paidToRider: true, chargedToRestaurant: false },
           newValue: { label: 'Flat tire', labelEl: null, paidToRider: true, chargedToRestaurant: true },
           changedByUserId: adminId,
+          reason: null,
         },
       })
     })
@@ -306,6 +309,7 @@ describe('RemovalRequestRepository', () => {
           oldValue: Prisma.DbNull,
           newValue: { label: 'Severe weather', labelEl: null, paidToRider: true, chargedToRestaurant: true },
           changedByUserId: 'admin-user-1',
+          reason: null,
         },
       })
     })
@@ -339,6 +343,7 @@ describe('RemovalRequestRepository', () => {
           oldValue: { label: 'Customer absent', labelEl: null, paidToRider: false, chargedToRestaurant: true },
           newValue: Prisma.DbNull,
           changedByUserId: 'admin-user-1',
+          reason: null,
         },
       })
     })

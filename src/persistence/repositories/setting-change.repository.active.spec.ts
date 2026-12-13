@@ -42,6 +42,51 @@ describe('SettingChangeRepository (spec 0038, AC-12, AC-13)', () => {
           oldValue: 5,
           newValue: 10,
           changedByUserId: 'admin-1',
+          reason: null,
+        },
+      })
+    })
+
+    it('stores reason when passed and defaults to null when omitted or null (Spec 0074, AC-3b)', async () => {
+      await writeSettingChange(mockTx, {
+        key: 'quoteCalculationType',
+        subject: null,
+        oldValue: 'SURGE',
+        newValue: 'BY_DISTANCE',
+        changedByUserId: null,
+        reason: 'SURGE pricing removed (spec 0074)',
+      })
+
+      expect(mockTx.settingChange.create).toHaveBeenCalledWith({
+        data: {
+          key: 'quoteCalculationType',
+          subject: null,
+          oldValue: 'SURGE',
+          newValue: 'BY_DISTANCE',
+          changedByUserId: null,
+          reason: 'SURGE pricing removed (spec 0074)',
+        },
+      })
+
+      mockTx.settingChange.create.mockClear()
+
+      await writeSettingChange(mockTx, {
+        key: 'quoteCalculationType',
+        subject: null,
+        oldValue: 'BY_DISTANCE',
+        newValue: 'CUSTOM',
+        changedByUserId: 'admin-1',
+        reason: null,
+      })
+
+      expect(mockTx.settingChange.create).toHaveBeenCalledWith({
+        data: {
+          key: 'quoteCalculationType',
+          subject: null,
+          oldValue: 'BY_DISTANCE',
+          newValue: 'CUSTOM',
+          changedByUserId: 'admin-1',
+          reason: null,
         },
       })
     })
@@ -62,6 +107,7 @@ describe('SettingChangeRepository (spec 0038, AC-12, AC-13)', () => {
           oldValue: Prisma.DbNull,
           newValue: { label: 'New reason', paidToRider: true },
           changedByUserId: 'admin-2',
+          reason: null,
         },
       })
 
@@ -82,6 +128,7 @@ describe('SettingChangeRepository (spec 0038, AC-12, AC-13)', () => {
           oldValue: { weekday: 1, riderCap: 5 },
           newValue: Prisma.DbNull,
           changedByUserId: 'admin-2',
+          reason: null,
         },
       })
     })

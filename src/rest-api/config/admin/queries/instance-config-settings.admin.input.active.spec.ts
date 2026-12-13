@@ -346,4 +346,26 @@ describe('InstanceConfigSettingsAdminInput validation', () => {
       expect(result.waitPayEnabled).toBe(value)
     })
   })
+
+  describe('quoteCalculationType enum validation (Spec 0074, AC-2)', () => {
+    const transform = (body: Record<string, unknown>) =>
+      pipe.transform(body, { type: 'body', metatype: InstanceConfigSettingsAdminInput })
+
+    it.each(['SURGE', 'NIGHT', 'INVALID'])('refuses %p with 400 BadRequestException', async (badType) => {
+      const error = await transform({ quoteCalculationType: badType }).catch((err) => err)
+
+      expect(error).toBeInstanceOf(BadRequestException)
+      expect(error.getStatus()).toBe(400)
+    })
+
+    it.each(['BY_DISTANCE', 'CUSTOM'])('accepts supported pricing type %s', async (supportedType) => {
+      const result = (await transform({ quoteCalculationType: supportedType })) as InstanceConfigSettingsAdminInput
+      expect(result.quoteCalculationType).toBe(supportedType)
+    })
+
+    it('leaves quoteCalculationType undefined when omitted', async () => {
+      const result = (await transform({})) as InstanceConfigSettingsAdminInput
+      expect(result.quoteCalculationType).toBeUndefined()
+    })
+  })
 })

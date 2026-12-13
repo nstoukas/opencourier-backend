@@ -113,6 +113,7 @@ describe('ShiftSlotRepository (spec 0026, AC-2, AC-3)', () => {
           oldValue: Prisma.DbNull,
           newValue: fields,
           changedByUserId: ADMIN,
+          reason: null,
         },
       })
       expectNoRootWrites()
@@ -130,6 +131,7 @@ describe('ShiftSlotRepository (spec 0026, AC-2, AC-3)', () => {
           oldValue: Prisma.DbNull,
           newValue: fields,
           changedByUserId: ADMIN,
+          reason: null,
         },
       })
       expect(mockPrisma.settingChange.create).not.toHaveBeenCalled()
@@ -194,6 +196,7 @@ describe('ShiftSlotRepository (spec 0026, AC-2, AC-3)', () => {
           oldValue: fields,
           newValue: next,
           changedByUserId: ADMIN,
+          reason: null,
         },
       })
       expect(mockTx.shiftSlot.findUnique).toHaveBeenCalledWith({ where: { id: 'slot-1' } })
@@ -214,6 +217,7 @@ describe('ShiftSlotRepository (spec 0026, AC-2, AC-3)', () => {
           oldValue: fields,
           newValue: next,
           changedByUserId: ADMIN,
+          reason: null,
         },
       })
       expect(mockPrisma.settingChange.create).not.toHaveBeenCalled()
@@ -263,6 +267,7 @@ describe('ShiftSlotRepository (spec 0026, AC-2, AC-3)', () => {
           oldValue: fields,
           newValue: Prisma.DbNull,
           changedByUserId: ADMIN,
+          reason: null,
         },
       })
       expectNoRootWrites()
@@ -282,6 +287,7 @@ describe('ShiftSlotRepository (spec 0026, AC-2, AC-3)', () => {
           oldValue: fields,
           newValue: Prisma.DbNull,
           changedByUserId: ADMIN,
+          reason: null,
         },
       })
       expect(mockPrisma.settingChange.create).not.toHaveBeenCalled()
