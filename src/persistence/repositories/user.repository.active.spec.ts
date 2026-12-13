@@ -328,12 +328,18 @@ describe('UserRepository', () => {
       expect(args.where).toEqual({ id: { in: ['admin-1', 'rider-1'] }, role: { has: EnumUserRole.ADMIN } })
     })
 
-    test('reads only id, email and username (no password or key hash leaves the database)', async () => {
+    // Row 268 adds the admin's display name to the label, so the read takes it too.
+    test('reads only id, email, username and display name (no password or key hash leaves the database)', async () => {
       mockPrisma.user.findMany = jest.fn().mockResolvedValue([])
 
       await repository.findAdminLogins(['admin-1'])
 
-      expect(mockPrisma.user.findMany.mock.calls[0][0].select).toEqual({ id: true, email: true, username: true })
+      expect(mockPrisma.user.findMany.mock.calls[0][0].select).toEqual({
+        id: true,
+        email: true,
+        username: true,
+        displayName: true,
+      })
     })
 
     test('returns the rows Prisma answers', async () => {
