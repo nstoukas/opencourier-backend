@@ -24,3 +24,5 @@ osrm/data/
 
 # The address service (spec 0073): the Greece extract, the Volos cut and its state files.
 geocoder/data/
+# The co-op's map tiles (spec 0077): tiles/refresh.sh writes the area file and its previous copy here.
+tiles/data/

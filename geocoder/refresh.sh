@@ -87,30 +87,12 @@ flock -n 9 || die "another refresh is running"
 
 # ------------------------------------------------------------------ 1. the box
 
-bbox_from_dev_database() {
-  # Every [longitude, latitude] pair anywhere in the region, so a Polygon and a MultiPolygon both work;
-  # the box is rounded outward to 3 decimals.
-  docker exec "$DB_CONTAINER" psql -U admin -d opencourier-v2 -tAc "
-    SELECT concat_ws(',',
-      (floor((min((c->>0)::numeric) - 0.1) * 1000) / 1000)::numeric(7,3),
-      (floor((min((c->>1)::numeric) - 0.1) * 1000) / 1000)::numeric(7,3),
-      (ceil((max((c->>0)::numeric) + 0.1) * 1000) / 1000)::numeric(7,3),
-      (ceil((max((c->>1)::numeric) + 0.1) * 1000) / 1000)::numeric(7,3))
-    FROM \"Config\", jsonb_path_query(value::jsonb, 'strict \$.region.**') c
-    WHERE key = 'details' AND jsonb_typeof(c) = 'array' AND jsonb_array_length(c) = 2
-      AND jsonb_typeof(c->0) = 'number' AND jsonb_typeof(c->1) = 'number'" 2>/dev/null | tr -d '[:space:]'
-}
-
-BBOX="${GEOCODER_BBOX:-}"
-if [[ -z "$BBOX" ]]; then
-  BBOX="$(bbox_from_dev_database || true)"
-  [[ -n "$BBOX" ]] || die "no GEOCODER_BBOX and the dev database's region could not be read"
-  say "box from the dev instance's region plus 0.1 degree: $BBOX"
-else
-  say "box from GEOCODER_BBOX: $BBOX"
-fi
-NUM='-?[0-9]+(\.[0-9]+)?'
-[[ "$BBOX" =~ ^$NUM,$NUM,$NUM,$NUM$ ]] || die "the box '$BBOX' is not west,south,east,north"
+# The same box as the map tiles (tiles/refresh.sh): one helper reads it for both.
+# shellcheck source=geocoder/area-box.sh
+source "$BACKEND/geocoder/area-box.sh"
+GEOCODER_DB_CONTAINER="$DB_CONTAINER" area_box || die "$AREA_BOX_ERROR"
+BBOX="$AREA_BOX"
+say "box from $AREA_BOX_FROM: $BBOX"
 
 # ------------------------------------------------------------------ 2. the extract
 
