@@ -29,6 +29,7 @@ import {
   PICKUP_NAME_LENGTH_SENTENCE,
 } from 'src/domains/delivery/order-name-limits'
 import { EventWithOutcome, unchangedStatusOutcome } from 'src/services/delivery-event/delivery-event.service'
+import { DeliveryCourierDto } from 'src/rest-api/delivery/courier/dtos/delivery.courier.dto'
 
 describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
   let service: DeliveryPartnerRestApiService
@@ -4191,6 +4192,155 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
         new BadRequestException(CUSTOMER_NAME_LENGTH_SENTENCE)
       )
       expect(mockPartnerDomainService.getById).not.toHaveBeenCalled()
+    })
+  })
+
+  // Row 266: the rider's job card shows `dropoffSellerNotes`, but a restaurant's edit sends only `dropoffNotes` (admin's
+  // text, the order's own "Floor: · Doorbell:" line first). A landed edit must carry the edited note, without that line,
+  // to the rider's copy, in the same conditional write, decided from both notes as read.
+  describe("Row 266: a restaurant's edited note reaches the rider", () => {
+    const row266Delivery = (overrides: Record<string, unknown> = {}) => ({
+      id: 'del-266',
+      partnerId,
+      status: EnumDeliveryStatus.DISPATCHED,
+      createdAt: new Date(),
+      deliveryQuoteId: 'quote-1',
+      pickupLocationId: 'loc-pickup',
+      dropoffLocationId: 'loc-dropoff',
+      orderReference: 'ORD-266',
+      pickupNotes: 'Stored pickup notes',
+      dropoffNotes: 'Floor: 3\nRing twice',
+      dropoffSellerNotes: 'Ring twice',
+      dropoffFloor: '3',
+      dropoffDoorbell: null,
+      tips: 200,
+      currencyCode: 'EUR',
+      boxSize: BoxSize.SMALL,
+      boxUnits: 30,
+      boxSizeAssumed: false,
+      legNumber: null,
+      legCount: null,
+      matchedCourierId: null,
+      courierId: 'courier-1',
+      dropoffCorrectedLatitude: null,
+      dropoffCorrectedLongitude: null,
+      ...overrides,
+    })
+
+    beforeEach(() => {
+      mockLocationDomainService.getById = jest
+        .fn()
+        .mockResolvedValue({ id: 'loc-dropoff', latitude: 39.3625, longitude: 22.943 })
+      mockDeliveryEventService.writeWithEvents = jest.fn().mockResolvedValue(true)
+      mockDeliveryEventService.notifyJobEdited = jest.fn().mockResolvedValue(undefined)
+    })
+
+    const editOnce = async (initial: Record<string, unknown>, input: Record<string, unknown>) => {
+      mockDeliveryDomainService.getByIdOrThrow.mockResolvedValueOnce(initial).mockResolvedValueOnce(initial)
+      await service.update('del-266', partnerId, input as any)
+      expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+      const [, where, data, records] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
+      return { where, data, records }
+    }
+
+    describe("point 1: an edit that sends the note writes the edited note to the rider's copy", () => {
+      it('"Floor: 3\\nRing twice" edited to "Floor: 3\\nRing once" writes dropoffSellerNotes "Ring once" with the note', async () => {
+        const { data, records } = await editOnce(row266Delivery(), { dropoffNotes: 'Floor: 3\nRing once' })
+
+        expect(data.dropoffNotes).toBe('Floor: 3\nRing once')
+        expect(data.dropoffSellerNotes).toBe('Ring once')
+        // A note is not pay or assignment: no record is written for it.
+        expect(records).toEqual([])
+      })
+
+      it("the rider's job card (DeliveryCourierDto) of the saved order shows the edited note", async () => {
+        const initial = row266Delivery()
+        const { data } = await editOnce(initial, { dropoffNotes: 'Floor: 3\nRing once' })
+
+        // The order as saved: what was read, with the landed write's fields (undefined leaves a column as it is).
+        const saved: Record<string, unknown> = { ...initial }
+        for (const [key, value] of Object.entries(data)) if (value !== undefined) saved[key] = value
+        const card = new DeliveryCourierDto(saved as any)
+
+        expect(card.dropoffSellerNotes).toBe('Ring once')
+      })
+
+      it('the held rider is still told the notes changed (row 164)', async () => {
+        const initial = row266Delivery()
+        await editOnce(initial, { dropoffNotes: 'Floor: 3\nRing once' })
+
+        expect(mockDeliveryEventService.notifyJobEdited).toHaveBeenCalledWith(initial, ['NOTES'])
+      })
+    })
+
+    describe('point 5: the conditional write holds both notes as read when the note is sent', () => {
+      it('where carries dropoffNotes and dropoffSellerNotes exactly as read', async () => {
+        const { where } = await editOnce(row266Delivery(), { dropoffNotes: 'Floor: 3\nRing once' })
+
+        expect(where.dropoffNotes).toBe('Floor: 3\nRing twice')
+        expect(where.dropoffSellerNotes).toBe('Ring twice')
+      })
+
+      it('a note missing from the read is a real null condition, never undefined (Prisma would drop it)', async () => {
+        const initial: Record<string, unknown> = row266Delivery({ dropoffFloor: null })
+        delete initial.dropoffNotes
+        delete initial.dropoffSellerNotes
+        const { where } = await editOnce(initial, { dropoffNotes: 'Ring once' })
+
+        expect(where).toHaveProperty('dropoffNotes', null)
+        expect(where).toHaveProperty('dropoffSellerNotes', null)
+      })
+
+      it('a lost write reads again and decides the rider note from the fresh read', async () => {
+        const first = row266Delivery()
+        // In between, the two notes came apart (another write changed the rider's copy).
+        const fresh = row266Delivery({ dropoffSellerNotes: 'Leave at desk' })
+        mockDeliveryDomainService.getByIdOrThrow
+          .mockResolvedValueOnce(first)
+          .mockResolvedValueOnce(fresh)
+          .mockResolvedValueOnce(fresh)
+        mockDeliveryEventService.writeWithEvents = jest.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+
+        await service.update('del-266', partnerId, { dropoffNotes: 'Floor: 3\nRing once' } as any)
+
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(2)
+        const [, firstWhere, firstData] = mockDeliveryEventService.writeWithEvents.mock.calls[0]
+        expect(firstWhere.dropoffSellerNotes).toBe('Ring twice')
+        expect(firstData.dropoffSellerNotes).toBe('Ring once')
+        const [, secondWhere, secondData] = mockDeliveryEventService.writeWithEvents.mock.calls[1]
+        expect(secondWhere.dropoffSellerNotes).toBe('Leave at desk')
+        expect(secondData.dropoffSellerNotes).toBeUndefined()
+        expect(secondData.dropoffNotes).toBe('Floor: 3\nRing once')
+      })
+    })
+
+    describe('point 3: an edit that leaves the note out leaves both notes alone', () => {
+      it('where has neither note and the data leaves dropoffSellerNotes undefined', async () => {
+        const { where, data } = await editOnce(row266Delivery(), { pickupNotes: 'Back door' })
+
+        expect(where).not.toHaveProperty('dropoffNotes')
+        expect(where).not.toHaveProperty('dropoffSellerNotes')
+        expect(data.dropoffNotes).toBeUndefined()
+        expect(data.dropoffSellerNotes).toBeUndefined()
+      })
+    })
+
+    describe("point 4: notes that were apart before: the rider's own note stays", () => {
+      it('rider copy "Leave at desk", admin text "Call me": only dropoffNotes is written', async () => {
+        const apart = row266Delivery({ dropoffFloor: null, dropoffNotes: 'Call me', dropoffSellerNotes: 'Leave at desk' })
+        const { data } = await editOnce(apart, { dropoffNotes: 'Call me twice' })
+
+        expect(data.dropoffNotes).toBe('Call me twice')
+        expect(data.dropoffSellerNotes).toBeUndefined()
+      })
+    })
+
+    describe("point 6 (ruling, Major): a line the restaurant corrected by hand reaches the rider as written", () => {
+      it('order with floor 3, sent "Floor: 4\\nRing once": the rider copy is "Floor: 4\\nRing once"', async () => {
+        const { data } = await editOnce(row266Delivery(), { dropoffNotes: 'Floor: 4\nRing once' })
+
+        expect(data.dropoffSellerNotes).toBe('Floor: 4\nRing once')
+      })
     })
   })
 })
