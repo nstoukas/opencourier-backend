@@ -2216,7 +2216,7 @@ describe('DeliveryDomainService', () => {
           actor: EnumEventActor.ADMIN,
           source: EnumDeliveryEventSource.OPENCOURIER,
           cancelledBy: EnumCancelledBy.RESTAURANT,
-          message: 'order canceled by admin (cancelled by: RESTAURANT): Kitchen closed early',
+          message: 'order canceled by admin (cancelled by: the restaurant): Kitchen closed early',
           messageCode: 'CANCELED_BY_ADMIN_WITH_NOTE',
           messageParams: {
             cancelledBy: EnumCancelledBy.RESTAURANT,
@@ -2237,7 +2237,7 @@ describe('DeliveryDomainService', () => {
             deliveryId,
             type: EnumDeliveryEventType.CANCELED,
             cancelledBy: EnumCancelledBy.COOP,
-            message: 'order canceled by admin (cancelled by: COOP): Heavy rain stopped dispatch',
+            message: 'order canceled by admin (cancelled by: the co-op): Heavy rain stopped dispatch',
             messageCode: 'CANCELED_BY_ADMIN_WITH_NOTE',
             messageParams: {
               cancelledBy: EnumCancelledBy.COOP,
@@ -2266,7 +2266,7 @@ describe('DeliveryDomainService', () => {
         const emitted = mockDeliveryEventService.processDeliveryEvent.mock.calls[0]?.[0]
         expect(emitted?.messageCode).toBe('CANCELED_BY_ADMIN')
         expect(emitted?.messageParams).toEqual({ cancelledBy: EnumCancelledBy.CUSTOMER })
-        expect(emitted?.message).toBe('order canceled by admin (cancelled by: CUSTOMER)')
+        expect(emitted?.message).toBe('order canceled by admin (cancelled by: the customer)')
       })
 
       it.each([

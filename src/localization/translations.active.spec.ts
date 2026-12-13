@@ -703,7 +703,7 @@ describe('Server translations (spec 0054, AC-8)', () => {
         cancelledBy: 'RESTAURANT',
         note: noteWithTokens,
       })
-    ).toBe(`order canceled by admin (cancelled by: RESTAURANT): ${noteWithTokens}`)
+    ).toBe(`order canceled by admin (cancelled by: the restaurant): ${noteWithTokens}`)
 
     expect(
       renderEventMessage('el', 'CANCELED_BY_ADMIN_WITH_NOTE', {

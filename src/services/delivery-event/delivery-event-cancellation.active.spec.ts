@@ -1271,7 +1271,7 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
           type: EnumDeliveryEventType.CANCELED,
           actor: EnumEventActor.ADMIN,
           transitionSuccessful: true,
-          message: 'order canceled by admin (cancelled by: RESTAURANT): Kitchen closed early',
+          message: 'order canceled by admin (cancelled by: the restaurant): Kitchen closed early',
           messageCode: 'CANCELED_BY_ADMIN_WITH_NOTE',
           messageParams: {
             cancelledBy: EnumCancelledBy.RESTAURANT,
