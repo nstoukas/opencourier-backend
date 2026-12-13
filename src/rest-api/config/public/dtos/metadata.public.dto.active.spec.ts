@@ -175,6 +175,17 @@ describe('MetadataPublicDto (AC-5 & AC-6)', () => {
     }
   })
 
+  // Row 260: dispatch's presets for restaurants are admin only too
+  it('does NOT include chatQuickRepliesDispatchPartner on public metadata (row 260)', () => {
+    const dto = new MetadataPublicDto({
+      ...baseData,
+      chatQuickRepliesDispatchPartner: [{ el: 'Ο διανομέας έρχεται', en: 'The rider is on the way' }],
+    })
+    expect((dto as any).chatQuickRepliesDispatchPartner).toBeUndefined()
+    expect((dto.config as any).chatQuickRepliesDispatchPartner).toBeUndefined()
+    expect(JSON.stringify(dto)).not.toContain('The rider is on the way')
+  })
+
   // Spec 0053: addressNoteRetentionDays is not public metadata
   it('does NOT include addressNoteRetentionDays on public metadata (spec 0053)', () => {
     const dto = new MetadataPublicDto(baseData)

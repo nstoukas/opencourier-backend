@@ -105,6 +105,7 @@ describe('ChatDomainService (spec 0034, AC-4, AC-7, AC-10, AC-11, AC-15, AC-19, 
     mockConfigService = {
       instanceConfig: {
         getChatQuickRepliesDispatch: jest.fn().mockResolvedValue([]),
+        getChatQuickRepliesDispatchPartner: jest.fn().mockResolvedValue([]),
         getChatQuickRepliesCourier: jest.fn().mockResolvedValue([]),
         getChatRetentionDays: jest.fn().mockResolvedValue(90),
       },
@@ -1161,6 +1162,132 @@ describe('ChatDomainService (spec 0034, AC-4, AC-7, AC-10, AC-11, AC-15, AC-19, 
       expect(detail.activeDeliveries).toHaveLength(5)
       expect(detail.moreActiveDeliveries).toBe(2)
       expect(detail.quickReplies).toEqual(['Περίμενε 5 λεπτά'])
+    })
+  })
+
+  // Row 260 (Done when: "quick replies are kept per audience"): a restaurant's thread offers dispatch's presets written
+  // for restaurants (chatQuickRepliesDispatchPartner), a rider's thread the ones written for riders.
+  describe('row 260: getThreadDetail offers the presets of the thread\'s audience', () => {
+    const riderPresets = [{ el: 'Άφησέ το στην πόρτα', en: 'Leave it at the door' }]
+    const restaurantPresets = [{ el: 'Ο διανομέας έρχεται', en: 'The rider is on the way' }]
+
+    beforeEach(() => {
+      mockChatRepo.findActiveDeliveries.mockResolvedValue({ deliveries: [], total: 0 })
+      ;(mockConfigService.instanceConfig.getChatQuickRepliesDispatch as jest.Mock).mockResolvedValue(riderPresets)
+      ;(mockConfigService.instanceConfig.getChatQuickRepliesDispatchPartner as jest.Mock).mockResolvedValue(
+        restaurantPresets
+      )
+    })
+
+    test('a restaurant\'s thread gets the restaurant presets, never the rider ones', async () => {
+      const thread = createPartnerThread()
+      mockChatRepo.findThreadById.mockResolvedValue(thread)
+
+      const detail = await service.getThreadDetail(thread.id)
+
+      expect(detail.kind).toBe('PARTNER')
+      expect(detail.quickReplies).toEqual(restaurantPresets)
+      expect(mockConfigService.instanceConfig.getChatQuickRepliesDispatchPartner).toHaveBeenCalledTimes(1)
+      expect(mockConfigService.instanceConfig.getChatQuickRepliesDispatch).not.toHaveBeenCalled()
+      expect(mockChatRepo.findActiveDeliveries).toHaveBeenCalledWith({ partnerId: 'partner-1' })
+    })
+
+    test('a rider\'s thread gets the rider presets, never the restaurant ones', async () => {
+      const thread = createCourierThread()
+      mockChatRepo.findThreadById.mockResolvedValue(thread)
+
+      const detail = await service.getThreadDetail(thread.id)
+
+      expect(detail.kind).toBe('COURIER')
+      expect(detail.quickReplies).toEqual(riderPresets)
+      expect(mockConfigService.instanceConfig.getChatQuickRepliesDispatch).toHaveBeenCalledTimes(1)
+      expect(mockConfigService.instanceConfig.getChatQuickRepliesDispatchPartner).not.toHaveBeenCalled()
+    })
+
+    test('dispatch never gets the riders\' own presets (chatQuickRepliesCourier) in either thread', async () => {
+      for (const thread of [createPartnerThread(), createCourierThread()]) {
+        mockChatRepo.findThreadById.mockResolvedValue(thread)
+        await service.getThreadDetail(thread.id)
+      }
+      expect(mockConfigService.instanceConfig.getChatQuickRepliesCourier).not.toHaveBeenCalled()
+    })
+  })
+
+  // Row 260 (Done when: "a thread is labelled by its latest subject"): the list's order label comes from the
+  // repository's lastSubject, never from the newest message.
+  describe('row 260: listThreads labels each thread by its latest subject', () => {
+    const tagged = (
+      threadId: string,
+      deliveryId: string,
+      orderReference: string,
+      senderKind: EnumChatSenderKind = EnumChatSenderKind.COURIER
+    ) =>
+      ({
+        ...createMessageRow(senderKind, threadId, 'About this order'),
+        id: `subject-${threadId}`,
+        deliveryId,
+        delivery: { orderReference },
+      } as unknown as ChatMessageRow)
+
+    beforeEach(() => {
+      mockChatRepo.findUnreadThreads.mockResolvedValue([])
+    })
+
+    test('the newest message is an untagged follow up: the label is the subject\'s order, not none', async () => {
+      const thread = createCourierThread()
+      mockChatRepo.findThreadPage.mockResolvedValue({ threads: [thread], total: 1 })
+      mockChatRepo.findLastMessages.mockResolvedValue({
+        last: new Map([[thread.id, createMessageRow(EnumChatSenderKind.COURIER, thread.id, 'ok thanks')]]),
+        lastSubject: new Map([[thread.id, tagged(thread.id, 'del-A', 'ORD-A')]]),
+      })
+
+      const result = await service.listThreads({ tab: 'ALL', page: 1 })
+
+      expect(result.threads[0]?.lastMessage).toEqual(expect.objectContaining({ body: 'ok thanks' }))
+      expect(result.threads[0]?.linkedDeliveryId).toBe('del-A')
+      expect(result.threads[0]?.linkedOrderReference).toBe('ORD-A')
+    })
+
+    test('the newest message is tagged with another order but the subject map says otherwise: the subject wins', async () => {
+      const thread = createPartnerThread()
+      mockChatRepo.findThreadPage.mockResolvedValue({ threads: [thread], total: 1 })
+      mockChatRepo.findLastMessages.mockResolvedValue({
+        last: new Map([[thread.id, tagged(thread.id, 'del-OLD', 'ORD-OLD', EnumChatSenderKind.PARTNER)]]),
+        lastSubject: new Map([[thread.id, tagged(thread.id, 'del-NEW', 'ORD-NEW', EnumChatSenderKind.PARTNER)]]),
+      })
+
+      const result = await service.listThreads({ tab: 'ALL', page: 1 })
+
+      expect(result.threads[0]?.linkedDeliveryId).toBe('del-NEW')
+      expect(result.threads[0]?.linkedOrderReference).toBe('ORD-NEW')
+    })
+
+    test('a subject with no order (an untagged SYSTEM line) gives no label, even when the newest message is tagged', async () => {
+      const thread = createCourierThread()
+      mockChatRepo.findThreadPage.mockResolvedValue({ threads: [thread], total: 1 })
+      mockChatRepo.findLastMessages.mockResolvedValue({
+        last: new Map([[thread.id, tagged(thread.id, 'del-A', 'ORD-A')]]),
+        lastSubject: new Map([[thread.id, createMessageRow(EnumChatSenderKind.SYSTEM, thread.id, 'System line')]]),
+      })
+
+      const result = await service.listThreads({ tab: 'ALL', page: 1 })
+
+      expect(result.threads[0]?.linkedDeliveryId).toBeNull()
+      expect(result.threads[0]?.linkedOrderReference).toBeNull()
+    })
+
+    test('a thread with no subject message gives no label', async () => {
+      const thread = createCourierThread()
+      mockChatRepo.findThreadPage.mockResolvedValue({ threads: [thread], total: 1 })
+      mockChatRepo.findLastMessages.mockResolvedValue({
+        last: new Map([[thread.id, tagged(thread.id, 'del-A', 'ORD-A')]]),
+        lastSubject: new Map(),
+      })
+
+      const result = await service.listThreads({ tab: 'ALL', page: 1 })
+
+      expect(result.threads[0]?.linkedDeliveryId).toBeNull()
+      expect(result.threads[0]?.linkedOrderReference).toBeNull()
     })
   })
 

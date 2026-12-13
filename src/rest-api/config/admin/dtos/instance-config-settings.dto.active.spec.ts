@@ -223,6 +223,14 @@ describe('InstanceConfigSettingsDto', () => {
     expect(dto.chatRetentionDays).toBe(90)
   })
 
+  // Row 260: the admin settings answer carries dispatch's presets for restaurants, apart from the riders' list.
+  it('exposes chatQuickRepliesDispatchPartner apart from chatQuickRepliesDispatch (row 260)', () => {
+    const restaurantPresets = [{ el: 'Ο διανομέας έρχεται', en: 'The rider is on the way' }]
+    const dto = new InstanceConfigSettingsDto({ ...baseConfigData, chatQuickRepliesDispatchPartner: restaurantPresets })
+    expect(dto.chatQuickRepliesDispatchPartner).toEqual(restaurantPresets)
+    expect(dto.chatQuickRepliesDispatch).toEqual([{ el: 'Περίμενε 5 λεπτά ακόμα', en: 'Wait 5 more minutes' }])
+  })
+
   // Spec 0038 (AC-3, AC-7): InstanceConfigSettingsDto exposes review settings
   it('exposes reviewAnswerDays and reviewCorrectionMaxCents (spec 0038)', () => {
     const dto = new InstanceConfigSettingsDto(baseConfigData)

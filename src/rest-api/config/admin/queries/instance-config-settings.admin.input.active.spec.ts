@@ -2,6 +2,7 @@ import { BadRequestException, ValidationPipe } from '@nestjs/common'
 import { getMetadataStorage } from 'class-validator'
 import { InstanceConfigSettingsAdminInput } from './instance-config-settings.admin.input'
 import { NUMERIC_SETTING_RULES } from 'src/domains/config/instance-config.domain.service'
+import { checkChatQuickReplies } from 'src/domains/config/chat-quick-replies'
 
 // Derive the list of number fields from class-validator metadata for InstanceConfigSettingsAdminInput
 const storage = getMetadataStorage()
@@ -366,6 +367,45 @@ describe('InstanceConfigSettingsAdminInput validation', () => {
     it('leaves quoteCalculationType undefined when omitted', async () => {
       const result = (await transform({})) as InstanceConfigSettingsAdminInput
       expect(result.quoteCalculationType).toBeUndefined()
+    })
+  })
+
+  // Row 260: the admin input takes dispatch's presets for restaurants as a list, like the riders' list.
+  describe('row 260: chatQuickRepliesDispatchPartner', () => {
+    const transformPartner = (value: unknown) =>
+      pipe.transform(
+        { chatQuickRepliesDispatchPartner: value },
+        { type: 'body', metatype: InstanceConfigSettingsAdminInput }
+      )
+
+    // The pipe's implicit conversion hands each { el, en } entry on as an empty Array that still carries `el` and `en`
+    // as properties (class-transformer builds the reflected type, Array, and copies the keys onto it), so a deep
+    // equal with plain objects fails though the values are there. The app then reads them with checkChatQuickReplies,
+    // as setInstanceConfigSettings does; this test takes the same path.
+    it('passes a list of presets through, and the save\'s check reads every { el, en } and text entry', async () => {
+      const result = (await transformPartner([
+        { el: ' Ο διανομέας έρχεται ', en: 'The rider is on the way' },
+        'Ερχόμαστε',
+      ])) as InstanceConfigSettingsAdminInput
+      expect(result.chatQuickRepliesDispatchPartner).toHaveLength(2)
+      expect(checkChatQuickReplies('chatQuickRepliesDispatchPartner', result.chatQuickRepliesDispatchPartner)).toEqual({
+        replies: [
+          { el: 'Ο διανομέας έρχεται', en: 'The rider is on the way' },
+          { el: 'Ερχόμαστε', en: '' },
+        ],
+      })
+    })
+
+    it.each(['Ερχόμαστε', 5, true])('refuses %p (not a list) with 400', async (value) => {
+      await expect(transformPartner(value)).rejects.toBeInstanceOf(BadRequestException)
+    })
+
+    it('leaves it undefined when left out, so a save of other settings never touches it', async () => {
+      const result = (await pipe.transform(
+        {},
+        { type: 'body', metatype: InstanceConfigSettingsAdminInput }
+      )) as InstanceConfigSettingsAdminInput
+      expect(result.chatQuickRepliesDispatchPartner).toBeUndefined()
     })
   })
 })

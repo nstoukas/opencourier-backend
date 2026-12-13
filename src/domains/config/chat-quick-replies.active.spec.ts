@@ -1,7 +1,9 @@
-import { Logger } from '@nestjs/common'
+import { BadRequestException, Logger } from '@nestjs/common'
 import {
   DEFAULT_CHAT_QUICK_REPLIES_COURIER,
   DEFAULT_CHAT_QUICK_REPLIES_DISPATCH,
+  DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER,
+  DEFAULT_FEE_PERCENTAGE_AMOUNT,
   DEFAULT_CHAT_RETENTION_DAYS,
   CHAT_RETENTION_DAYS_MIN,
   CHAT_RETENTION_DAYS_MAX,
@@ -292,6 +294,167 @@ describe('chat-quick-replies and chat config settings (spec 0034, AC-13, AC-18)'
         { el: 'Έφτασα', en: '' },
         { el: 'Κατεβαίνω', en: '' },
       ])
+    })
+  })
+  // Row 260 (Done when: "quick replies are kept per audience"): dispatch's presets in a restaurant's thread are their
+  // own co-op setting, chatQuickRepliesDispatchPartner, read and saved like the two other lists and never mixed with them.
+  describe('row 260: chatQuickRepliesDispatchPartner, dispatch presets for restaurants', () => {
+    let service: InstanceConfigDomainService
+    let configRepository: jest.Mocked<ConfigRepository>
+    let mockTx: any
+    const notFoundError = new Error('Record not found in config table')
+    notFoundError.name = 'NotFoundError'
+    const partnerKey = ConfigKey.CHAT_QUICK_REPLIES_DISPATCH_PARTNER
+
+    beforeEach(() => {
+      mockTx = { $executeRaw: jest.fn(), settingChange: { create: jest.fn() } }
+      configRepository = {
+        getByKey: jest.fn().mockRejectedValue(notFoundError),
+        saveByKey: jest.fn(),
+        inTransaction: jest.fn((callback) => callback(mockTx)),
+      } as any
+      const fileConfigService = {
+        get: jest.fn().mockImplementation((key: string) => (key === DEFAULT_FEE_PERCENTAGE_AMOUNT ? '10' : '200')),
+      } as any
+      service = new InstanceConfigDomainService(configRepository, fileConfigService)
+    })
+
+    test('the key is its own ConfigKey, apart from the riders\' list', () => {
+      expect(partnerKey).toBe('chatQuickRepliesDispatchPartner')
+      expect(partnerKey).not.toBe(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH)
+      expect(partnerKey).not.toBe(ConfigKey.CHAT_QUICK_REPLIES_COURIER)
+    })
+
+    test('no stored row reads quietly as the three restaurant defaults, each in Greek and English', async () => {
+      const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation()
+
+      const result = await service.getChatQuickRepliesDispatchPartner()
+
+      expect(configRepository.getByKey).toHaveBeenCalledWith(partnerKey)
+      expect(result).toEqual(DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER)
+      expect(DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER).toEqual([
+        { el: 'Ψάχνουμε διανομέα, θα σας ενημερώσουμε', en: "We're finding a rider and will let you know" },
+        { el: 'Ο διανομέας έρχεται', en: 'The rider is on the way' },
+        { el: 'Το ελέγχουμε και επανερχόμαστε', en: "We're checking and will get back to you" },
+      ])
+      // Written for restaurants: none of the riders' presets.
+      for (const preset of DEFAULT_CHAT_QUICK_REPLIES_DISPATCH) {
+        expect(result).not.toContainEqual(preset)
+      }
+      expect(warnSpy).not.toHaveBeenCalled()
+      warnSpy.mockRestore()
+    })
+
+    test('the defaults come back as copies: changing what was read never changes the defaults', async () => {
+      const result = await service.getChatQuickRepliesDispatchPartner()
+      ;(result[0] as { en: string }).en = 'changed'
+      expect(DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER[0]?.en).toBe("We're finding a rider and will let you know")
+    })
+
+    test('a stored list is read from its own row and returned trimmed', async () => {
+      configRepository.getByKey.mockImplementation(async (key: string) => {
+        if (key === partnerKey) {
+          return new ConfigEntity({
+            key: partnerKey,
+            value: JSON.stringify([{ el: '  Ερχόμαστε  ', en: ' Coming ' }]),
+            type: 'object',
+          })
+        }
+        throw notFoundError
+      })
+
+      expect(await service.getChatQuickRepliesDispatchPartner()).toEqual([{ el: 'Ερχόμαστε', en: 'Coming' }])
+    })
+
+    test('a stored list that breaks the rule reads as the defaults, with a warning naming the key', async () => {
+      configRepository.getByKey.mockResolvedValue(
+        new ConfigEntity({ key: partnerKey, value: JSON.stringify(['x'.repeat(101)]), type: 'object' })
+      )
+      const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation()
+
+      expect(await service.getChatQuickRepliesDispatchPartner()).toEqual(DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER)
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining(`Invalid ${partnerKey} in config`))
+      warnSpy.mockRestore()
+    })
+
+    test('the settings answer carries the restaurant list beside the riders\' list', async () => {
+      const settings = await service.getInstanceConfigSettings()
+
+      expect(settings.chatQuickRepliesDispatchPartner).toEqual(DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER)
+      expect(settings.chatQuickRepliesDispatch).toEqual(DEFAULT_CHAT_QUICK_REPLIES_DISPATCH)
+    })
+
+    describe('saving', () => {
+      const refusedWith = async (value: unknown, sentence: string) => {
+        const promise = service.setInstanceConfigSettings(
+          { chatQuickRepliesDispatchPartner: value as any },
+          'admin-user-1'
+        )
+        await expect(promise).rejects.toBeInstanceOf(BadRequestException)
+        await expect(promise).rejects.toThrow(sentence)
+        expect(configRepository.saveByKey).not.toHaveBeenCalled()
+        expect(mockTx.settingChange.create).not.toHaveBeenCalled()
+      }
+
+      test('9 presets are refused, naming chatQuickRepliesDispatchPartner, and nothing is written', async () => {
+        await refusedWith(
+          ['1', '2', '3', '4', '5', '6', '7', '8', '9'],
+          'chatQuickRepliesDispatchPartner can have at most 8 presets'
+        )
+      })
+
+      test('a 101 character preset is refused, naming chatQuickRepliesDispatchPartner, and nothing is written', async () => {
+        await refusedWith(
+          [{ el: 'Εντάξει', en: 'a'.repeat(101) }],
+          'chatQuickRepliesDispatchPartner: each preset can be at most 100 characters'
+        )
+      })
+
+      test('a preset empty in both languages is refused, naming chatQuickRepliesDispatchPartner, and nothing is written', async () => {
+        await refusedWith([{ el: '  ', en: '' }], 'chatQuickRepliesDispatchPartner cannot have an empty preset')
+      })
+
+      test('a value that is not a list is refused, naming chatQuickRepliesDispatchPartner', async () => {
+        await refusedWith('Ερχόμαστε', 'chatQuickRepliesDispatchPartner must be a list of presets')
+      })
+
+      test('8 presets of 100 characters are accepted (the limits are the same as the other lists)', async () => {
+        const eight = Array.from({ length: 8 }, (_, i) => ({ el: `${i}`.padEnd(100, 'α'), en: '' }))
+        await service.setInstanceConfigSettings({ chatQuickRepliesDispatchPartner: eight }, 'admin-user-1')
+        expect(configRepository.saveByKey).toHaveBeenCalledWith(partnerKey, eight, mockTx)
+      })
+
+      test('a good list is saved trimmed under its own key only, with its history row', async () => {
+        await service.setInstanceConfigSettings(
+          { chatQuickRepliesDispatchPartner: [{ el: '  Ερχόμαστε ', en: ' Coming  ' }] },
+          'admin-user-1'
+        )
+
+        expect(configRepository.saveByKey).toHaveBeenCalledWith(partnerKey, [{ el: 'Ερχόμαστε', en: 'Coming' }], mockTx)
+        const savedKeys = configRepository.saveByKey.mock.calls.map((call) => call[0])
+        expect(savedKeys).not.toContain(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH)
+        expect(savedKeys).not.toContain(ConfigKey.CHAT_QUICK_REPLIES_COURIER)
+
+        expect(mockTx.settingChange.create).toHaveBeenCalledTimes(1)
+        expect(mockTx.settingChange.create).toHaveBeenCalledWith({
+          data: expect.objectContaining({
+            key: 'chatQuickRepliesDispatchPartner',
+            oldValue: DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER,
+            newValue: [{ el: 'Ερχόμαστε', en: 'Coming' }],
+            changedByUserId: 'admin-user-1',
+          }),
+        })
+      })
+
+      test('saving the riders\' list leaves the restaurant list alone', async () => {
+        await service.setInstanceConfigSettings(
+          { chatQuickRepliesDispatch: [{ el: 'Περίμενε', en: 'Wait' }] },
+          'admin-user-1'
+        )
+        const savedKeys = configRepository.saveByKey.mock.calls.map((call) => call[0])
+        expect(savedKeys).toContain(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH)
+        expect(savedKeys).not.toContain(partnerKey)
+      })
     })
   })
 })

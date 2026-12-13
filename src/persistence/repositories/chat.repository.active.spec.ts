@@ -388,6 +388,231 @@ describe('ChatRepository (spec 0034, AC-1, AC-7, AC-18, AC-19, AC-20)', () => {
     })
   })
 
+  // Row 260 (Done when: "a thread is labelled by its latest subject"; ruling 1 of
+  // docs/reviews/2026-12-13-chat-audience.md): only a message tagged with a delivery (from anyone) or a SYSTEM line
+  // sets a thread's subject. Every other untagged message, a rider's or restaurant's "ok thanks" or a dispatch reply,
+  // keeps the label it had.
+  describe('row 260: a thread is labelled by its latest subject (findLastMessages lastSubject)', () => {
+    type StoredMessage = {
+      id: string
+      threadId: string
+      senderKind: EnumChatSenderKind
+      deliveryId: string | null
+      createdAt: Date
+      delivery: { orderReference: string } | null
+    }
+
+    // A stored message `minute` minutes after 10:00, tagged with `deliveryId` (or not).
+    const stored = (
+      id: string,
+      threadId: string,
+      senderKind: EnumChatSenderKind,
+      minute: number,
+      deliveryId: string | null = null
+    ): StoredMessage => ({
+      id,
+      threadId,
+      senderKind,
+      deliveryId,
+      createdAt: new Date(Date.UTC(2026, 11, 13, 10, minute)),
+      delivery: deliveryId ? { orderReference: `REF-${deliveryId}` } : null,
+    })
+
+    // Turns the extra condition of the DISTINCT ON query into a JS predicate, so the scenarios below run the
+    // repository's own SQL against an in-memory table instead of only reading its text. It understands just the
+    // small grammar this query uses (two columns, = / <>, IS [NOT] NULL, AND / OR, brackets) and throws on
+    // anything else, so a reshaped query fails loudly rather than being read wrong.
+    const predicateFromSql = (condition: string): ((m: StoredMessage) => boolean) => {
+      const trimmed = condition.trim().replace(/^AND\s+/, '')
+      if (trimmed === '') return () => true
+      const js = trimmed
+        .replace(/::text/g, '')
+        .replace(/"senderKind"/g, 'm.senderKind')
+        .replace(/"deliveryId"/g, 'm.deliveryId')
+        .replace(/\bIS NOT NULL\b/g, '!= null')
+        .replace(/\bIS NULL\b/g, '== null')
+        .replace(/<>/g, '!==')
+        .replace(/(^|[^!=<>])=(?!=)/g, '$1===')
+        .replace(/\bOR\b/g, '||')
+        .replace(/\bAND\b/g, '&&')
+      const allowed = /^(\s|m\.senderKind|m\.deliveryId|'[A-Z_]+'|===|!==|!=|==|null|\|\||&&|\(|\))*$/
+      if (!allowed.test(js)) {
+        throw new Error(`predicateFromSql cannot read this SQL condition: ${trimmed}`)
+      }
+      // eslint-disable-next-line @typescript-eslint/no-implied-eval
+      return new Function('m', `return (${js})`) as (m: StoredMessage) => boolean
+    }
+
+    // Wires the Prisma mock to an in-memory ChatMessage table: $queryRaw runs DISTINCT ON ("threadId") with the
+    // query's own condition, newest first; findMany reads the picked ids back.
+    const useTable = (table: StoredMessage[]) => {
+      mockPrisma.$queryRaw.mockImplementation(async (strings: TemplateStringsArray, ...vals: unknown[]) => {
+        const sql = Prisma.sql(strings, ...vals)
+        const match = /WHERE\s+"threadId" IN \(([^)]*)\)([\s\S]*?)ORDER BY/.exec(sql.text)
+        if (!match) throw new Error(`unexpected SQL: ${sql.text}`)
+        const threadIds = sql.values as string[]
+        const keep = predicateFromSql(match[2] ?? '')
+        const rows = table
+          .filter((m) => threadIds.includes(m.threadId) && keep(m))
+          .sort(
+            (a, b) =>
+              a.threadId.localeCompare(b.threadId) ||
+              b.createdAt.getTime() - a.createdAt.getTime() ||
+              b.id.localeCompare(a.id)
+          )
+        const seen = new Set<string>()
+        const picked: { id: string }[] = []
+        for (const row of rows) {
+          if (!seen.has(row.threadId)) {
+            seen.add(row.threadId)
+            picked.push({ id: row.id })
+          }
+        }
+        return picked
+      })
+      mockPrisma.chatMessage.findMany.mockImplementation(async (args: any) =>
+        table.filter((m) => (args.where.id.in as string[]).includes(m.id))
+      )
+    }
+
+    test('the subject query keeps only a SYSTEM line or a message tagged with a delivery; the newest-message query keeps every message', async () => {
+      mockPrisma.$queryRaw.mockResolvedValue([])
+      mockPrisma.chatMessage.findMany.mockResolvedValue([])
+
+      await repository.findLastMessages(['thread-1'])
+
+      const [lastStrings, ...lastVals] = mockPrisma.$queryRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]]
+      const lastSql = Prisma.sql(lastStrings, ...lastVals)
+      expect(lastSql.text).not.toContain('"senderKind"')
+      expect(lastSql.text).not.toContain('"deliveryId"')
+
+      const [subjectStrings, ...subjectVals] = mockPrisma.$queryRaw.mock.calls[1] as [
+        TemplateStringsArray,
+        ...unknown[]
+      ]
+      const subjectSql = Prisma.sql(subjectStrings, ...subjectVals)
+      expect(subjectSql.text).toContain(`AND ("senderKind" = 'SYSTEM' OR "deliveryId" IS NOT NULL)`)
+      // The rule before the ruling: any untagged rider or restaurant message set a new, general subject.
+      expect(subjectSql.text).not.toContain(`"senderKind" <> 'DISPATCH'`)
+      expect(subjectSql.values).toEqual(['thread-1'])
+    })
+
+    test('a tagged rider message then an untagged dispatch reply: the label stays on the order', async () => {
+      useTable([
+        stored('m1', 'thread-1', EnumChatSenderKind.COURIER, 1, 'del-A'),
+        stored('m2', 'thread-1', EnumChatSenderKind.DISPATCH, 2),
+      ])
+
+      const { last, lastSubject } = await repository.findLastMessages(['thread-1'])
+
+      expect(last.get('thread-1')?.id).toBe('m2')
+      expect(lastSubject.get('thread-1')?.deliveryId).toBe('del-A')
+    })
+
+    test('a tagged rider message then an untagged rider follow up ("ok thanks"): the label stays on the order (ruling 1)', async () => {
+      useTable([
+        stored('m1', 'thread-1', EnumChatSenderKind.COURIER, 1, 'del-A'),
+        stored('m2', 'thread-1', EnumChatSenderKind.COURIER, 2),
+      ])
+
+      const { last, lastSubject } = await repository.findLastMessages(['thread-1'])
+
+      expect(last.get('thread-1')?.id).toBe('m2')
+      expect(lastSubject.get('thread-1')?.id).toBe('m1')
+      expect(lastSubject.get('thread-1')?.deliveryId).toBe('del-A')
+    })
+
+    test('a tagged restaurant message then an untagged restaurant follow up and an untagged dispatch reply: the label stays (ruling 1)', async () => {
+      useTable([
+        stored('m1', 'thread-p', EnumChatSenderKind.PARTNER, 1, 'del-A'),
+        stored('m2', 'thread-p', EnumChatSenderKind.PARTNER, 2),
+        stored('m3', 'thread-p', EnumChatSenderKind.DISPATCH, 3),
+      ])
+
+      const { lastSubject } = await repository.findLastMessages(['thread-p'])
+
+      expect(lastSubject.get('thread-p')?.deliveryId).toBe('del-A')
+    })
+
+    test('an untagged message then a dispatch message tagged with order B: the label is B', async () => {
+      useTable([
+        stored('m1', 'thread-1', EnumChatSenderKind.COURIER, 1),
+        stored('m2', 'thread-1', EnumChatSenderKind.DISPATCH, 2, 'del-B'),
+      ])
+
+      const { lastSubject } = await repository.findLastMessages(['thread-1'])
+
+      expect(lastSubject.get('thread-1')?.deliveryId).toBe('del-B')
+    })
+
+    test('a newer message tagged with order B replaces an older order A, whoever wrote it', async () => {
+      useTable([
+        stored('m1', 'thread-1', EnumChatSenderKind.COURIER, 1, 'del-A'),
+        stored('m2', 'thread-1', EnumChatSenderKind.COURIER, 2),
+        stored('m3', 'thread-1', EnumChatSenderKind.PARTNER, 3, 'del-B'),
+        stored('m4', 'thread-1', EnumChatSenderKind.DISPATCH, 4),
+      ])
+
+      const { lastSubject } = await repository.findLastMessages(['thread-1'])
+
+      expect(lastSubject.get('thread-1')?.deliveryId).toBe('del-B')
+    })
+
+    test('a SYSTEM line tagged with order B sets the subject to B over an older order A', async () => {
+      useTable([
+        stored('m1', 'thread-1', EnumChatSenderKind.COURIER, 1, 'del-A'),
+        stored('m2', 'thread-1', EnumChatSenderKind.SYSTEM, 2, 'del-B'),
+      ])
+
+      const { lastSubject } = await repository.findLastMessages(['thread-1'])
+
+      expect(lastSubject.get('thread-1')?.deliveryId).toBe('del-B')
+    })
+
+    test('an untagged SYSTEM line sets the subject, to none: an older order no longer labels the thread', async () => {
+      useTable([
+        stored('m1', 'thread-1', EnumChatSenderKind.COURIER, 1, 'del-A'),
+        stored('m2', 'thread-1', EnumChatSenderKind.SYSTEM, 2),
+        stored('m3', 'thread-1', EnumChatSenderKind.DISPATCH, 3),
+      ])
+
+      const { lastSubject } = await repository.findLastMessages(['thread-1'])
+
+      expect(lastSubject.get('thread-1')?.id).toBe('m2')
+      expect(lastSubject.get('thread-1')?.deliveryId).toBeNull()
+    })
+
+    test('a thread with only untagged rider, restaurant and dispatch messages has no subject', async () => {
+      useTable([
+        stored('m1', 'thread-1', EnumChatSenderKind.COURIER, 1),
+        stored('m2', 'thread-1', EnumChatSenderKind.DISPATCH, 2),
+        stored('m3', 'thread-1', EnumChatSenderKind.COURIER, 3),
+      ])
+
+      const { last, lastSubject } = await repository.findLastMessages(['thread-1'])
+
+      expect(last.get('thread-1')?.id).toBe('m3')
+      expect(lastSubject.has('thread-1')).toBe(false)
+    })
+
+    test('several threads in one call: each gets its own newest subject', async () => {
+      useTable([
+        stored('a1', 'thread-a', EnumChatSenderKind.COURIER, 1, 'del-A'),
+        stored('a2', 'thread-a', EnumChatSenderKind.COURIER, 5),
+        stored('b1', 'thread-b', EnumChatSenderKind.PARTNER, 2, 'del-X'),
+        stored('b2', 'thread-b', EnumChatSenderKind.PARTNER, 3, 'del-Y'),
+        stored('b3', 'thread-b', EnumChatSenderKind.DISPATCH, 6),
+        stored('c1', 'thread-c', EnumChatSenderKind.COURIER, 4),
+      ])
+
+      const { lastSubject } = await repository.findLastMessages(['thread-a', 'thread-b', 'thread-c'])
+
+      expect(lastSubject.get('thread-a')?.deliveryId).toBe('del-A')
+      expect(lastSubject.get('thread-b')?.deliveryId).toBe('del-Y')
+      expect(lastSubject.has('thread-c')).toBe(false)
+    })
+  })
+
   describe('findThreadsByIds (AC-17 board support)', () => {
     test('empty threadIds input returns empty array without querying', async () => {
       const result = await repository.findThreadsByIds([])
