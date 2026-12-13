@@ -18,6 +18,10 @@ export class ProductReportAdminDto {
   @ApiProperty({ type: String, nullable: true })
   reporterEmail: string | null
 
+  // Row 268: a reporting admin's display name, null when not set; the dashboard shows it before the email.
+  @ApiProperty({ type: String, nullable: true })
+  reporterName: string | null
+
   @ApiProperty({ type: String, nullable: true })
   itemName: string | null
 
@@ -39,6 +43,7 @@ export class ProductReportAdminDto {
     kind: EnumProductReportKind
     source: EnumProductReportSource
     reporterEmail?: string | null
+    reporterName?: string | null
     itemName: string | null
     note: string | null
     resolvedAt: Date | null
@@ -50,6 +55,7 @@ export class ProductReportAdminDto {
     this.kind = report.kind
     this.source = report.source
     this.reporterEmail = report.reporterEmail ?? null
+    this.reporterName = report.reporterName ?? null
     this.itemName = report.itemName
     this.note = report.note
     this.resolvedAt = report.resolvedAt

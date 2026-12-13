@@ -21,10 +21,14 @@ export class UserEntity implements User {
   credentialsChangedAt: Date | null
   // The language this person reads the apps in (spec 0054); mails to them use it too.
   language: Language
+  // Row 268: the name an admin goes by in audit lines; null when not set.
+  displayName: string | null
 
   // `& { language?: string }`: the column comes with spec 0054's migration, so this compiles before and
   // after `prisma generate` adds it to User. A missing or unknown value reads as Greek.
-  constructor(data: User & { language?: string }) {
+  // Row 268: `displayName` is optional here for the same reason, so a user built before the column existed still
+  // compiles; it then reads as not set.
+  constructor(data: Omit<User, 'displayName'> & { language?: string; displayName?: string | null }) {
     this.id = data.id
     this.email = data.email
     this.password = data.password
@@ -33,6 +37,8 @@ export class UserEntity implements User {
     this.username = data.username
     this.credentialsChangedAt = data.credentialsChangedAt
     this.language = languageOf(data.language)
+    // `?? null`: a test fixture built before row 268 has no such field.
+    this.displayName = data.displayName ?? null
 
     this.createdAt = data.createdAt
     this.updatedAt = data.updatedAt

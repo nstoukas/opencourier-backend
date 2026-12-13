@@ -160,6 +160,11 @@ export class AuthDomainService {
     await this.userDomainService.setLanguage(userId, language)
   }
 
+  // Row 268: the admin's own display name; answers what was stored (trimmed, or null).
+  async setDisplayName(userId: string, displayName: string | null): Promise<string | null> {
+    return this.userDomainService.setDisplayName(userId, displayName)
+  }
+
   async getMe(userId: string) {
     try {
       return this.userDomainService.findById(userId)

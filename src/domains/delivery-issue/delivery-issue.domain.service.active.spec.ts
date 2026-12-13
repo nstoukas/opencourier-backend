@@ -307,7 +307,7 @@ describe('DeliveryIssueDomainService (clause 3)', () => {
         createdAt: new Date('2026-11-09T10:00:00.000Z'),
         handledAt: new Date('2026-11-09T12:00:00.000Z'),
         handledByUserId: 'admin-1',
-        handledBy: { id: 'admin-1', email: 'admin@coop.gr', username: 'admin' },
+        handledBy: { id: 'admin-1', email: 'admin@coop.gr', username: 'admin', displayName: null },
         courier: { firstName: 'Dimitris', lastName: 'Nikolaou' },
       }
       mockRepository.markHandled.mockResolvedValue(mockHandled)

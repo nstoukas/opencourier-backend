@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { displayNameOf } from 'src/domains/user/admin-label'
 import {
   EnumCourierStatus,
   EnumCourierStatusChangeCause,
@@ -30,6 +31,8 @@ export interface OfflineEventForAdmin {
   cause: EnumCourierStatusChangeCause | null
   followedUpAt: Date | null
   followedUpByEmail: string | null
+  // Row 268: the display name of the admin who followed it up; null when not set (the email shows).
+  followedUpByName: string | null
   courierId: string
   courierName: string
   shiftStartsAt: Date
@@ -240,7 +243,7 @@ export class ShiftBookingRepository extends EntityRepository {
         offlineAt: true,
         cause: true,
         followedUpAt: true,
-        followedUpBy: { select: { email: true } },
+        followedUpBy: { select: { email: true, displayName: true } },
         shiftBooking: {
           select: {
             courierId: true,
@@ -259,6 +262,7 @@ export class ShiftBookingRepository extends EntityRepository {
       cause: row.cause,
       followedUpAt: row.followedUpAt,
       followedUpByEmail: row.followedUpBy?.email ?? null,
+      followedUpByName: displayNameOf(row.followedUpBy),
       courierId: row.shiftBooking.courierId,
       courierName: `${row.shiftBooking.courier.firstName} ${row.shiftBooking.courier.lastName}`.trim(),
       shiftStartsAt: row.shiftBooking.startsAt,

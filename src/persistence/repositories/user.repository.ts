@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { EnumUserRole, Prisma, User } from '@prisma/types'
 import { Language } from 'src/localization/translate'
+import { ADMIN_LABEL_SELECT, AdminLabelSource } from 'src/domains/user/admin-label'
 import { assign } from 'lodash'
 import { UserEntity } from '../../domains/user/entities/user.entity'
 import { IUserRepository } from '../../domains/user/interfaces/IUserRepository'
@@ -205,6 +206,11 @@ export class UserRepository extends EntityRepository implements IUserRepository 
     await this.prisma.user.update({ where: { id: userId }, data: data as Prisma.UserUpdateInput, select: { id: true } })
   }
 
+  // Row 268: stores the admin's own display name (already trimmed; null clears it).
+  async setDisplayName(userId: string, displayName: string | null): Promise<void> {
+    await this.prisma.user.update({ where: { id: userId }, data: { displayName }, select: { id: true } })
+  }
+
   async deleteById(userId: string) {
     const result = await this.prisma.user.delete({
       where: {
@@ -220,11 +226,12 @@ export class UserRepository extends EntityRepository implements IUserRepository 
 
   // Row 255: the login fields of the admins among `ids`, for naming who acted on a record that keeps only a user id
   // (a dispatch stop, a shift slot change, a hand offer's reason). Only admins: a rider's or a restaurant's id gets nothing.
-  async findAdminLogins(ids: string[]): Promise<{ id: string; email: string | null; username: string | null }[]> {
+  // Row 268: with the display name, which the label prefers.
+  async findAdminLogins(ids: string[]): Promise<AdminLabelSource[]> {
     if (ids.length === 0) return []
     return this.prisma.user.findMany({
       where: { id: { in: ids }, role: { has: EnumUserRole.ADMIN } },
-      select: { id: true, email: true, username: true },
+      select: ADMIN_LABEL_SELECT,
     })
   }
 

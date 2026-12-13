@@ -26,7 +26,7 @@ import { boxUnitsFor, wouldOverfillBox, RIDER_BOX_UNITS } from './box'
 import { OrderLeg, missingLegNumbers } from './legs'
 import { STACK_CHANGED_SENTENCE } from './stack'
 import { ADD_ON_NOT_AUTOMATIC_SENTENCE, isAddOnOffer } from './add-on'
-import { adminLabel } from 'src/domains/partner-billing/billing-month'
+import { adminLabel } from 'src/domains/user/admin-label'
 import {
   ConflictException,
   BadRequestException,
@@ -120,7 +120,8 @@ export function arrivalCode(detected?: boolean): 'DETECTED' | 'TAPPED' {
 const DEFAULT_USUAL_PREP_MINUTES = 15
 
 // Spec 0043: the admin who acted, as much as a record needs to name them (adminLabel).
-export type AdminRef = { id: string; email: string | null; username: string | null }
+// Row 268: with their display name when the caller has it, which the label then prefers.
+export type AdminRef = { id: string; email: string | null; username: string | null; displayName?: string | null }
 
 // Row 167: a restaurant's new size as part of its edit: the extra conditions for the edit's conditional write, and
 // the fields it writes. `BoxSize` is the Prisma enum, so `data` can go into the write as it is.

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { ADMIN_LABEL_SELECT } from 'src/domains/user/admin-label'
 import { EnumSosOutcome, Prisma, SosIncident, SosLocationPoint } from '@prisma/types'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
@@ -9,7 +10,8 @@ import { ACTIVE_SOS_WHERE } from 'src/domains/sos/sos-incident-state'
 // widening it, so Prisma still knows exactly which fields come back.
 const ADMIN_INCLUDE = {
   courier: { select: { id: true, firstName: true, lastName: true } },
-  closedBy: { select: { id: true, email: true, username: true } },
+  // Row 268: with the admin's display name, which the dashboard shows first.
+  closedBy: { select: ADMIN_LABEL_SELECT },
 } satisfies Prisma.SosIncidentInclude
 
 export type SosIncidentWithPeople = Prisma.SosIncidentGetPayload<{ include: typeof ADMIN_INCLUDE }>

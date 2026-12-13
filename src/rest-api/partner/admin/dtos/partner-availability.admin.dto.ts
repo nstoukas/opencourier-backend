@@ -55,6 +55,10 @@ export class PartnerAvailabilityChangeAdminDto {
   @ApiProperty({ type: String, nullable: true })
   actorEmail: string | null
 
+  // Row 268: an acting admin's display name, null when not set; the dashboard shows it before the email.
+  @ApiProperty({ type: String, nullable: true })
+  actorName: string | null
+
   @ApiProperty({ type: Number, nullable: true })
   extraMinutes: number | null
 
@@ -72,6 +76,7 @@ export class PartnerAvailabilityChangeAdminDto {
     this.action = data.action
     this.actorRole = data.actorRole
     this.actorEmail = data.actorEmail
+    this.actorName = data.actorName
     this.extraMinutes = data.extraMinutes
     this.pausedUntil = data.pausedUntil
     this.reason = data.reason

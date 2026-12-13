@@ -31,10 +31,15 @@ export class UserAdminDto implements Partial<UserEntity> {
   @ApiProperty({ required: true, enum: ['el', 'en'] })
   language: Language
 
+  // Row 268: the name this admin goes by in audit lines; null when not set (the login shows instead).
+  @ApiProperty({ required: true, nullable: true, type: String })
+  displayName: string | null
+
   constructor(data: UserEntity) {
     this.email = data.email
     this.role = data.role
     this.language = data.language
+    this.displayName = data.displayName
     this.id = data.id
   }
 }

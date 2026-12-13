@@ -40,6 +40,11 @@ model User {
   // use it too. Greek unless they chose English.
   language String @default("el") @postgres.VarChar(5)
 
+  // Row 268: the name an admin goes by, set by the admin on their own account (the sidebar's name
+  // button in adminweb). Audit and history lines name the acting admin by it, falling back to the
+  // login (email, else username) while it is empty. Null: not set. Trimmed, at most 60 characters.
+  displayName String? @postgres.VarChar(60)
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 

@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { ADMIN_LABEL_SELECT } from 'src/domains/user/admin-label'
 import { Prisma, SettingChange } from '@prisma/types'
 import { buildPagination } from 'src/rest-api/Paginator'
 import { PaginatedResult } from 'src/core/models/Pagination'
@@ -30,7 +31,8 @@ export type SettingChangeInput = {
 
 // What the admin Change history reads besides the row: who saved it (spec 0038, AC-13).
 const CHANGED_BY_INCLUDE = {
-  changedBy: { select: { id: true, email: true, username: true } },
+  // Row 268: with the admin's display name, which the dashboard shows first.
+  changedBy: { select: ADMIN_LABEL_SELECT },
 } satisfies Prisma.SettingChangeInclude
 
 export type SettingChangeWithAdmin = Prisma.SettingChangeGetPayload<{ include: typeof CHANGED_BY_INCLUDE }>

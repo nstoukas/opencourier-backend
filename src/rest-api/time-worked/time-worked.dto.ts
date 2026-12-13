@@ -38,7 +38,7 @@ export class WorkedStatusChangeDto {
   @ApiProperty({ enum: EnumCourierStatus }) toStatus: EnumCourierStatus
   @ApiProperty({ enum: EnumCourierStatusChangeCause }) cause: EnumCourierStatusChangeCause
   @ApiProperty({ type: Boolean }) byAdmin: boolean
-  // Admin view only (AC-15): the admin's email, else username.
+  // Admin view only (AC-15): the admin's display name, else email, else username (row 268).
   @ApiProperty({ type: String, nullable: true, required: false }) adminLabel?: string | null
 }
 

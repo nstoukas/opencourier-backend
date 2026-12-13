@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common'
+import { displayNameOf } from 'src/domains/user/admin-label'
 import { EnumCourierAccountChangeKind, EnumDeliveryEventType } from '@prisma/types'
 import { INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
@@ -30,6 +31,8 @@ export interface StatementDownloadRow {
   format: string
   createdAt: Date
   adminEmail: string | null
+  // Row 268: the admin's display name, null when not set (the email shows).
+  adminName: string | null
 }
 
 export function formatOf(value: unknown): StatementFormat {
@@ -197,7 +200,7 @@ export class StatementService {
       orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       // Review fix: the newest 50.
       take: 50,
-      include: { admin: { select: { email: true } } },
+      include: { admin: { select: { email: true, displayName: true } } },
     })
     return rows.map((row) => ({
       id: row.id,
@@ -205,6 +208,7 @@ export class StatementService {
       format: row.format,
       createdAt: row.createdAt,
       adminEmail: row.admin.email,
+      adminName: displayNameOf(row.admin),
     }))
   }
 }

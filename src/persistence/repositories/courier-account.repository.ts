@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { displayNameOf } from 'src/domains/user/admin-label'
 import {
   CourierAccountChange,
   EnumCourierAccountChangeKind,
@@ -29,8 +30,9 @@ export type DeactivateOutcome =
 
 export type ReactivateOutcome = { outcome: 'DONE'; userId: string } | { outcome: 'MISSING' | 'NOT_DEACTIVATED' }
 
-// An account change as admins read it: the admin's email when an admin acted.
-export type AccountChangeWithActor = CourierAccountChange & { actorEmail: string | null }
+// An account change as admins read it: the admin's email when an admin acted, and their display name (row 268,
+// null when not set).
+export type AccountChangeWithActor = CourierAccountChange & { actorEmail: string | null; actorName: string | null }
 
 // Spec 0051 (row 108): deactivating and reactivating a rider, and the record of every account action.
 // Each action runs in one transaction under the rider's row lock, the same lock every offer claim takes
@@ -147,10 +149,16 @@ export class CourierAccountRepository extends EntityRepository {
     })
     const adminIds = [...new Set(rows.map((row) => row.actorUserId).filter((id): id is string => id !== null))]
     const admins = adminIds.length
-      ? await this.prisma.user.findMany({ where: { id: { in: adminIds } }, select: { id: true, email: true } })
+      ? await this.prisma.user.findMany({
+          where: { id: { in: adminIds } },
+          select: { id: true, email: true, displayName: true },
+        })
       : []
-    const emailOf = new Map(admins.map((admin) => [admin.id, admin.email]))
-    return rows.map((row) => ({ ...row, actorEmail: row.actorUserId ? emailOf.get(row.actorUserId) ?? null : null }))
+    const adminOf = new Map(admins.map((admin) => [admin.id, admin]))
+    return rows.map((row) => {
+      const admin = row.actorUserId ? adminOf.get(row.actorUserId) : undefined
+      return { ...row, actorEmail: admin?.email ?? null, actorName: displayNameOf(admin) }
+    })
   }
 }
 

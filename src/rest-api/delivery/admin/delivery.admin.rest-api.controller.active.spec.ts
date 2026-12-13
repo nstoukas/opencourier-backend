@@ -358,7 +358,7 @@ describe('DeliveryAdminRestApiController', () => {
         createdAt: new Date('2026-10-27T08:00:00.000Z'),
         handledAt,
         handledByUserId: 'admin-123',
-        handledBy: { id: 'admin-123', email: 'dispatcher@coop.gr', username: 'dispatcher' },
+        handledBy: { id: 'admin-123', email: 'dispatcher@coop.gr', username: 'dispatcher', displayName: null },
         courier: { firstName: 'Nikos', lastName: 'Papastamou' },
       }
       mockDeliveryIssueDomainService.markHandled.mockResolvedValue(mockHandledIssue)
@@ -368,7 +368,7 @@ describe('DeliveryAdminRestApiController', () => {
       expect(mockDeliveryIssueDomainService.markHandled).toHaveBeenCalledWith(mockDeliveryId, 'issue-1', 'admin-123')
       expect(result.id).toBe('issue-1')
       expect(result.handledAt).toEqual(handledAt)
-      expect(result.handledBy).toEqual({ id: 'admin-123', email: 'dispatcher@coop.gr', username: 'dispatcher' })
+      expect(result.handledBy).toEqual({ id: 'admin-123', email: 'dispatcher@coop.gr', username: 'dispatcher', displayName: null })
     })
 
     test('carries @Roles(ADMIN)', () => {

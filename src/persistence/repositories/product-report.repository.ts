@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { displayNameOf } from 'src/domains/user/admin-label'
 import { EnumProductReportKind, EnumProductReportSource, Prisma, ProductReport } from '@prisma/types'
 import { createPaginator } from '../../rest-api/Paginator'
 import { PrismaService } from '../../services/prisma/prisma.service'
@@ -6,7 +7,8 @@ import { EntityRepository } from '../EntityRepository'
 
 export type ProductReportState = 'open' | 'resolved' | 'all'
 
-export type ProductReportWithReporter = ProductReport & { reporterEmail: string | null }
+// Row 268: with the reporter's display name (an admin's, null when not set).
+export type ProductReportWithReporter = ProductReport & { reporterEmail: string | null; reporterName: string | null }
 
 @Injectable()
 export class ProductReportRepository extends EntityRepository {
@@ -71,9 +73,12 @@ export class ProductReportRepository extends EntityRepository {
   private async withReporters(rows: ProductReport[]): Promise<ProductReportWithReporter[]> {
     const users = await this.prisma.user.findMany({
       where: { id: { in: [...new Set(rows.map((row) => row.reporterUserId))] } },
-      select: { id: true, email: true },
+      select: { id: true, email: true, displayName: true },
     })
-    const emailOf = new Map(users.map((user) => [user.id, user.email]))
-    return rows.map((row) => ({ ...row, reporterEmail: emailOf.get(row.reporterUserId) ?? null }))
+    const userOf = new Map(users.map((user) => [user.id, user]))
+    return rows.map((row) => {
+      const user = userOf.get(row.reporterUserId)
+      return { ...row, reporterEmail: user?.email ?? null, reporterName: displayNameOf(user) }
+    })
   }
 }

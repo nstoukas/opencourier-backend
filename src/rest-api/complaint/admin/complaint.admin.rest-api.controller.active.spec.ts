@@ -56,7 +56,7 @@ describe('ComplaintAdminRestApiController (Spec 0052, AC-3, AC-5, AC-6, AC-9, cr
     },
     filerCourier: null,
     filerPartner: null,
-    filerAdmin: { id: 'admin-u1', email: 'admin@coop.gr', username: 'admin' },
+    filerAdmin: { id: 'admin-u1', email: 'admin@coop.gr', username: 'admin', displayName: null },
     aboutCourier: { id: 'courier-1', firstName: 'Kostas', lastName: 'Rider', deactivatedAt: null },
     replyEnteredBy: null,
     decidedBy: null,

@@ -14,9 +14,11 @@ import { PaginatedResult } from 'src/core/models/Pagination'
 import { isUniqueConstraintError } from 'src/prisma.util'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
+import { ADMIN_LABEL_SELECT } from 'src/domains/user/admin-label'
 
-// An admin's label: email, else username, else id (the spec 0036 rule). Only admin DTOs read it.
-const ADMIN_LABEL = { select: { id: true, email: true, username: true } } as const
+// An admin's label: display name, else email, else username, else id (row 268 on the spec 0036 rule). Only
+// admin DTOs read it.
+const ADMIN_LABEL = { select: ADMIN_LABEL_SELECT } as const
 const RIDER_NAME = { select: { id: true, firstName: true, lastName: true } } as const
 
 // What every reader needs besides the row. Each DTO then copies only the fields its audience may see

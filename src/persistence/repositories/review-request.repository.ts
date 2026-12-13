@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { eventText, storedEventText } from 'src/domains/delivery-event/event-text'
+import { ADMIN_LABEL_SELECT } from 'src/domains/user/admin-label'
 import {
   EnumCourierCompensationReason,
   EnumDeliveryEventSource,
@@ -22,7 +23,7 @@ import { EntityRepository } from '../EntityRepository'
 const REVIEW_INCLUDE = {
   delivery: { select: { id: true, pickupBusinessName: true, createdAt: true } },
   courier: { select: { firstName: true, lastName: true } },
-  answeredBy: { select: { id: true, email: true, username: true } },
+  answeredBy: { select: ADMIN_LABEL_SELECT },
 } satisfies Prisma.ReviewRequestInclude
 
 export type ReviewRequestWithDetails = Prisma.ReviewRequestGetPayload<{ include: typeof REVIEW_INCLUDE }>

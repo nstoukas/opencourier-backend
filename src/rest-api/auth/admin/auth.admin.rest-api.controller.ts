@@ -13,6 +13,7 @@ import { UserEntity } from '../../../domains/user/entities/user.entity'
 import * as errors from '../../../errors'
 import { UserInfoAdminDto } from './dtos/user-info.admin.dto'
 import { UserAdminDto } from './dtos/user.admin.dto'
+import { DisplayNameAdminDto, DisplayNameAdminInput } from './dtos/display-name.admin.dto'
 import { EmailLoginAdminInput } from './queries/email-login.admin.input'
 
 @swagger.ApiBearerAuth()
@@ -56,5 +57,20 @@ export class AuthAdminRestApiController {
   async setLanguage(@CurrentUser() user: UserEntity, @common.Body() body: LanguageInput): Promise<LanguageDto> {
     await this.authDomainService.setLanguage(user.id, body.language)
     return new LanguageDto(body.language)
+  }
+
+  // Row 268: the admin sets the name audit and history lines show for them (from the sidebar's name button).
+  // Their own account only: the user comes from the token, never from the body.
+  @common.Put('display-name')
+  @swagger.ApiBody({ type: DisplayNameAdminInput })
+  @swagger.ApiOkResponse({ type: DisplayNameAdminDto })
+  @Roles(EnumUserRole.ADMIN)
+  async setDisplayName(
+    @CurrentUser() user: UserEntity,
+    @common.Body() body: DisplayNameAdminInput
+  ): Promise<DisplayNameAdminDto> {
+    // Left out reads as clearing it, the same as null or "".
+    const stored = await this.authDomainService.setDisplayName(user.id, body.displayName ?? null)
+    return new DisplayNameAdminDto(stored)
   }
 }

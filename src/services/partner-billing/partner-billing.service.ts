@@ -97,6 +97,8 @@ export interface BillingAdmin {
   id: string
   email: string | null
   username: string | null
+  // Row 268: the admin's display name, which the stored label prefers when set.
+  displayName?: string | null
 }
 
 // Spec 0036: what each restaurant owes, per Athens month, and the bills admins make of it by hand.

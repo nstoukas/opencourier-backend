@@ -23,6 +23,8 @@ export class ShiftOfflineEventAdminDto {
   @ApiProperty({ example: 'The rider switched to Offline' }) causeText: string
   @ApiProperty({ type: Date, nullable: true }) followedUpAt: Date | null
   @ApiProperty({ type: String, nullable: true }) followedUpByEmail: string | null
+  // Row 268: that admin's display name, null when not set; the dashboard shows it before the email.
+  @ApiProperty({ type: String, nullable: true }) followedUpByName: string | null
 
   constructor(event: OfflineEventForAdmin) {
     this.id = event.id
@@ -43,5 +45,6 @@ export class ShiftOfflineEventAdminDto {
     this.causeText = event.cause ? ADMIN_CAUSE_WORDS[event.cause] : 'Cause not recorded'
     this.followedUpAt = event.followedUpAt
     this.followedUpByEmail = event.followedUpByEmail
+    this.followedUpByName = event.followedUpByName
   }
 }

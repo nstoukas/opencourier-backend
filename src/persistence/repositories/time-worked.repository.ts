@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { displayNameOf } from 'src/domains/user/admin-label'
 import {
   EnumCourierStatus,
   EnumDeliveryEventType,
@@ -84,11 +85,15 @@ export class TimeWorkedRepository extends EntityRepository {
     const changes = await this.prisma.courierStatusChange.findMany({
       where: { ...(courierId ? { courierId } : {}), createdAt: { gte: windowStart, lte: windowEnd } },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      include: args.withAdminLabels ? { adminUser: { select: { email: true, username: true } } } : undefined,
+      include: args.withAdminLabels
+        ? { adminUser: { select: { email: true, username: true, displayName: true } } }
+        : undefined,
     })
     const statusChanges = changes.map((c) => {
       // `include` widens the row type only when it is set, so the admin is read through a narrow cast.
-      const admin = (c as { adminUser?: { email: string | null; username: string | null } | null }).adminUser
+      const admin = (
+        c as { adminUser?: { email: string | null; username: string | null; displayName: string | null } | null }
+      ).adminUser
       return {
         id: c.id,
         courierId: c.courierId,
@@ -97,7 +102,10 @@ export class TimeWorkedRepository extends EntityRepository {
         toStatus: c.toStatus,
         cause: c.cause,
         adminUserId: c.adminUserId,
-        ...(args.withAdminLabels ? { adminLabel: c.adminUserId ? admin?.email ?? admin?.username ?? null : null } : {}),
+        // Row 268: the admin's display name first, else email, else username.
+        ...(args.withAdminLabels
+          ? { adminLabel: c.adminUserId ? displayNameOf(admin) ?? admin?.email ?? admin?.username ?? null : null }
+          : {}),
       }
     })
 

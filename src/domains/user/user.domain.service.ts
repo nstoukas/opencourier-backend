@@ -4,17 +4,26 @@ import { UserRepository } from 'src/persistence/repositories/user.repository'
 import { UserEntity } from './entities/user.entity'
 import { IUserUpdate } from './interfaces/IUserUpdate'
 import { IUserCreate } from './interfaces/IUserCreate'
+import { adminLabel, storedDisplayName } from './admin-label'
 
 @Injectable()
 export class UserDomainService {
   private readonly logger = new Logger(UserDomainService.name)
   constructor(private userRepository: UserRepository) {}
 
-  // Row 255: each admin among `ids` with their label, by the spec 0036 rule (email, else username, else id), the label
-  // every admin record already shows. An id that is not an admin's is left out.
+  // Row 255: each admin among `ids` with their label, the label every admin record shows. Row 268: their display
+  // name when set, else the spec 0036 rule (email, else username, else id). An id that is not an admin's is left out.
   async adminLabels(ids: string[]): Promise<{ id: string; label: string }[]> {
     const admins = await this.userRepository.findAdminLogins(ids)
-    return admins.map((admin) => ({ id: admin.id, label: admin.email ?? admin.username ?? admin.id }))
+    return admins.map((admin) => ({ id: admin.id, label: adminLabel(admin) }))
+  }
+
+  // Row 268: an admin sets the name audit lines show for them. Trimmed; empty clears it (the login shows
+  // again); longer than 60 characters is refused with ADMIN_DISPLAY_NAME_LENGTH. Answers what was stored.
+  async setDisplayName(userId: string, sent: string | null): Promise<string | null> {
+    const displayName = storedDisplayName(sent)
+    await this.userRepository.setDisplayName(userId, displayName)
+    return displayName
   }
 
   async create(data: IUserCreate) {

@@ -157,6 +157,7 @@ describe('Rider account upkeep inputs and answers (spec 0051)', () => {
       reason: null,
       createdAt: new Date('2026-11-21T10:00:00Z'),
       actorEmail: 'anna.admin@coop.gr',
+      actorName: null,
       ...overrides,
     })
 

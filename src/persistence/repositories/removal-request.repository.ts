@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { ADMIN_LABEL_SELECT } from 'src/domains/user/admin-label'
 import { DeliveryRemovalRequest, EnumRemovalRequestStatus, Prisma, RemovalReason } from '@prisma/types'
 import { isUniqueConstraintError } from 'src/prisma.util'
 import { PrismaService } from '../../services/prisma/prisma.service'
@@ -26,7 +27,8 @@ export type OpenRemovalRequest = Prisma.DeliveryRemovalRequestGetPayload<{ inclu
 // What the admin's delivery page reads besides the request: the rider and who decided (AC-24).
 const ADMIN_INCLUDE = {
   courier: { select: { firstName: true, lastName: true } },
-  decidedBy: { select: { id: true, email: true, username: true } },
+  // Row 268: with the admin's display name, which the dashboard shows first.
+  decidedBy: { select: ADMIN_LABEL_SELECT },
 } satisfies Prisma.DeliveryRemovalRequestInclude
 
 export type RemovalRequestForAdmin = Prisma.DeliveryRemovalRequestGetPayload<{ include: typeof ADMIN_INCLUDE }>

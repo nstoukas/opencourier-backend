@@ -23,7 +23,8 @@ export const CHAT_ENDED_DELIVERY_STATUSES: EnumDeliveryStatus[] = [
 // Every message is read with its writer's name fields and the delivery's reference, so each audience's
 // DTO can pick what it may show. `satisfies` checks the object against Prisma's type without widening it.
 export const CHAT_MESSAGE_INCLUDE = {
-  senderUser: { select: { username: true, email: true } },
+  // Row 268: with the display name an admin set, which the admin view shows first. Never a rider's or restaurant's DTO.
+  senderUser: { select: { username: true, email: true, displayName: true } },
   delivery: { select: { orderReference: true } },
 } satisfies Prisma.ChatMessageInclude
 

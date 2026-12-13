@@ -140,8 +140,7 @@ export function pickupAddressText(
   return parts.length > 0 ? parts.join(', ') : null
 }
 
-// The label stored for the admin who billed or undid a bill: a copy, so it still reads after the
-// user is deleted (spec 0035's decidedBy precedent).
-export function adminLabel(user: { id: string; email: string | null; username: string | null }): string {
-  return user.email ?? user.username ?? user.id
-}
+// The label stored for the admin who billed or undid a bill is a copy, so it still reads after the
+// user is deleted (spec 0035's decidedBy precedent). Row 268 moved the rule to `src/domains/user/admin-label.ts`,
+// which prefers the admin's display name; it is re-exported here so this file's callers keep their import.
+export { adminLabel } from 'src/domains/user/admin-label'

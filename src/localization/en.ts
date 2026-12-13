@@ -398,6 +398,7 @@ export const en = {
       DISPATCH_STOPPED_ADMIN: 'Dispatch is stopped until {{until, when}}.',
       DISPATCH_STOPPED_ADMIN_OPEN: 'Dispatch is stopped until it is restarted.',
       DISPATCH_STOP_REASON_TEXT_LENGTH: 'Write the reason in 140 characters or fewer.',
+      ADMIN_DISPLAY_NAME_LENGTH: 'Write your name in 60 characters or fewer.',
     },
 
     // Sentences that are not refusals, by code (spec 0054, AC-2, review of 2026-11-22). A dispatch stop's

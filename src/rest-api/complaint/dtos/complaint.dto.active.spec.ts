@@ -147,7 +147,7 @@ describe('Complaint DTOs (Spec 0052, AC-4, AC-6, AC-7, cross check 7)', () => {
         withdrawnByUserId: 'admin-withdrawer-id',
         replyEnteredByUserId: 'admin-phone-id',
         replyEnteredForRider: true,
-        decidedBy: { id: 'admin-decider-id', email: 'admin@coop.gr', username: 'superadmin' },
+        decidedBy: { id: 'admin-decider-id', email: 'admin@coop.gr', username: 'superadmin', displayName: null },
       }
       const dto = new ComplaintCourierDto(recordWithAdminData, 'courier-1')
 
@@ -196,7 +196,7 @@ describe('Complaint DTOs (Spec 0052, AC-4, AC-6, AC-7, cross check 7)', () => {
         riderReply: 'Rider private explanation',
         repliedAt: new Date(),
         decidedByUserId: 'admin-user-id',
-        decidedBy: { id: 'admin-user-id', email: 'admin@coop.gr', username: 'admin' },
+        decidedBy: { id: 'admin-user-id', email: 'admin@coop.gr', username: 'admin', displayName: null },
       }
       const dto = new ComplaintPartnerDto(recordWithSecrets)
 
@@ -235,19 +235,19 @@ describe('Complaint DTOs (Spec 0052, AC-4, AC-6, AC-7, cross check 7)', () => {
     it('formats admin label prioritizing email then username then id', () => {
       const recordWithEmail: ComplaintRecord = {
         ...baseRecord,
-        decidedBy: { id: 'admin-id', email: 'email@coop.gr', username: 'user' },
+        decidedBy: { id: 'admin-id', email: 'email@coop.gr', username: 'user', displayName: null },
       }
       expect(new ComplaintAdminDto(recordWithEmail).decidedBy).toBe('email@coop.gr')
 
       const recordWithUsername: ComplaintRecord = {
         ...baseRecord,
-        decidedBy: { id: 'admin-id', email: null, username: 'adminuser' },
+        decidedBy: { id: 'admin-id', email: null, username: 'adminuser', displayName: null },
       }
       expect(new ComplaintAdminDto(recordWithUsername).decidedBy).toBe('adminuser')
 
       const recordWithIdOnly: ComplaintRecord = {
         ...baseRecord,
-        decidedBy: { id: 'admin-id-only', email: null, username: null },
+        decidedBy: { id: 'admin-id-only', email: null, username: null, displayName: null },
       }
       expect(new ComplaintAdminDto(recordWithIdOnly).decidedBy).toBe('admin-id-only')
     })
@@ -286,7 +286,7 @@ describe('Complaint DTOs (Spec 0052, AC-4, AC-6, AC-7, cross check 7)', () => {
         ...baseRecord,
         riderReply: 'Phone statement recorded by admin',
         replyEnteredByUserId: 'admin-1',
-        replyEnteredBy: { id: 'admin-1', email: 'phone-admin@coop.gr', username: 'phoneadmin' },
+        replyEnteredBy: { id: 'admin-1', email: 'phone-admin@coop.gr', username: 'phoneadmin', displayName: null },
         replyEnteredForRider: true,
       }
       const dto = new ComplaintAdminDto(activeAdminRecord)

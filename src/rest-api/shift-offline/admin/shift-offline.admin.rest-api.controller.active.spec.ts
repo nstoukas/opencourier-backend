@@ -29,6 +29,7 @@ describe('ShiftOfflineAdminRestApiController (spec 0049)', () => {
       cause: 'RIDER',
       followedUpAt: null,
       followedUpByEmail: null,
+      followedUpByName: null,
       courierId: 'rider-1',
       courierName: 'Maria Papadopoulou',
       shiftStartsAt: new Date('2026-11-20T18:00:00.000Z'),

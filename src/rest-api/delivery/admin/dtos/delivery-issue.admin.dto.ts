@@ -27,8 +27,9 @@ export class DeliveryIssueAdminDto {
   @ApiProperty({ type: Date, nullable: true })
   handledAt: Date | null
 
+  // Row 268: `displayName` is the name the admin set (null when not set); the dashboard shows it first.
   @ApiProperty({ nullable: true })
-  handledBy: { id: string; email: string | null; username: string | null } | null
+  handledBy: { id: string; email: string | null; username: string | null; displayName: string | null } | null
 
   constructor(issue: DeliveryIssueForAdmin) {
     this.id = issue.id

@@ -186,7 +186,11 @@ export class DeliveryAdminRestApiController {
   ): Promise<ProductReportAdminDto> {
     const delivery = await this.deliveryDomainService.getByIdOrThrow(deliveryId)
     const report = await this.productReportDomainService.report(delivery, EnumProductReportSource.ADMIN, user.id, input)
-    return new ProductReportAdminDto({ ...report, reporterEmail: user.email ?? null })
+    return new ProductReportAdminDto({
+      ...report,
+      reporterEmail: user.email ?? null,
+      reporterName: user.displayName?.trim() || null,
+    })
   }
 
   @common.Post(':id/submit-event')

@@ -7,17 +7,16 @@ import {
   EnumComplaintStatus,
 } from '@prisma/types'
 import { PaginationDto } from 'src/core/dtos/PaginationDto'
+import { AdminLabelSource, adminLabel } from 'src/domains/user/admin-label'
 import { ComplaintRecord } from 'src/persistence/repositories/complaint.repository'
 
 // Spec 0052. Each DTO is built field by field from an explicit list (cross check 7): a rider's or a
 // restaurant's never carries an admin's id or name (filerAdmin, decidedBy, withdrawnBy, replyEnteredBy).
 // No DTO anywhere carries a number of complaints per rider (AC-8).
 
-type AdminLabel = { id: string; email: string | null; username: string | null } | null
-
-// The admin's label: email, else username, else id (the spec 0036 rule).
-function adminLabel(user: AdminLabel): string | null {
-  return user ? user.email ?? user.username ?? user.id : null
+// The admin's label: their display name, else email, else username, else id (row 268 on the spec 0036 rule).
+function adminLabelOrNull(user: AdminLabelSource | null): string | null {
+  return user ? adminLabel(user) : null
 }
 
 function riderName(rider: { firstName: string; lastName: string } | null): string | null {
@@ -188,7 +187,7 @@ export class ComplaintAdminDto {
         ? riderName(complaint.filerCourier)
         : complaint.filedBy === EnumComplaintFiledBy.RESTAURANT
           ? complaint.filerPartner?.name ?? null
-          : adminLabel(complaint.filerAdmin)
+          : adminLabelOrNull(complaint.filerAdmin)
     this.filerCourierId = complaint.filerCourierId
     this.filerPartnerId = complaint.filerPartnerId
     this.about = complaint.about
@@ -202,15 +201,15 @@ export class ComplaintAdminDto {
     this.createdAt = complaint.createdAt
     this.riderReply = complaint.riderReply
     this.repliedAt = complaint.repliedAt
-    this.replyEnteredBy = adminLabel(complaint.replyEnteredBy)
+    this.replyEnteredBy = adminLabelOrNull(complaint.replyEnteredBy)
     this.replyEnteredForRider = complaint.replyEnteredForRider
     this.finding = complaint.finding
     this.outcome = complaint.outcome
     this.decidedAt = complaint.decidedAt
-    this.decidedBy = adminLabel(complaint.decidedBy)
+    this.decidedBy = adminLabelOrNull(complaint.decidedBy)
     this.withdrawnReason = complaint.withdrawnReason
     this.withdrawnAt = complaint.withdrawnAt
-    this.withdrawnBy = adminLabel(complaint.withdrawnBy)
+    this.withdrawnBy = adminLabelOrNull(complaint.withdrawnBy)
   }
 }
 

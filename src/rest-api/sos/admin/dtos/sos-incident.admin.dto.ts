@@ -15,7 +15,13 @@ export class SosIncidentAdminDto {
   @ApiProperty({ type: Date, nullable: true }) safeAt: Date | null
   @ApiProperty({ type: Date, nullable: true }) falseAlarmAt: Date | null
   @ApiProperty({ type: Date, nullable: true }) closedAt: Date | null
-  @ApiProperty({ nullable: true }) closedBy: { id: string; email: string | null; username: string | null } | null
+  // Row 268: `displayName` is the name the admin set (null when not set); the dashboard shows it first.
+  @ApiProperty({ nullable: true }) closedBy: {
+    id: string
+    email: string | null
+    username: string | null
+    displayName: string | null
+  } | null
   @ApiProperty({ enum: EnumSosOutcome, nullable: true }) outcome: EnumSosOutcome | null
   @ApiProperty({ type: String, nullable: true }) note: string | null
   @ApiProperty({ type: Date, nullable: true }) pointsDeletedAt: Date | null

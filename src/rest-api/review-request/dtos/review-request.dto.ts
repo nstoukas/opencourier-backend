@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger'
 import { EnumReviewOutcome, EnumReviewRequestStatus, EnumReviewTopic } from '@prisma/types'
 import { PaginationDto } from 'src/core/dtos/PaginationDto'
+import { adminLabel } from 'src/domains/user/admin-label'
 import { ReviewRequestRecord } from 'src/persistence/repositories/review-request.repository'
 
 // The delivery a request is about (spec 0038): enough to recognise it, nothing about the customer.
@@ -58,16 +59,14 @@ export class ReviewRequestCourierDto {
 export class ReviewRequestAdminDto extends ReviewRequestCourierDto {
   @ApiProperty({ type: String }) courierId: string
   @ApiProperty({ type: String }) courierName: string
-  // The answering admin's label: email, else username, else id (the spec 0036 rule).
+  // The answering admin's label: display name, else email, else username, else id (row 268 on the spec 0036 rule).
   @ApiProperty({ type: String, nullable: true }) answeredBy: string | null
 
   constructor(request: ReviewRequestRecord, now: Date = new Date()) {
     super(request, now)
     this.courierId = request.courierId
     this.courierName = `${request.courier.firstName} ${request.courier.lastName}`.trim()
-    this.answeredBy = request.answeredBy
-      ? request.answeredBy.email ?? request.answeredBy.username ?? request.answeredBy.id
-      : null
+    this.answeredBy = request.answeredBy ? adminLabel(request.answeredBy) : null
   }
 }
 

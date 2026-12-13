@@ -58,6 +58,8 @@ export class CourierAccountChangeAdminDto {
   @ApiProperty({ type: String, nullable: true }) reason!: string | null
   @ApiProperty() actorIsRider!: boolean
   @ApiProperty({ type: String, nullable: true }) actorEmail!: string | null
+  // Row 268: the acting admin's display name, null when not set; the dashboard shows it before the email.
+  @ApiProperty({ type: String, nullable: true }) actorName!: string | null
   @ApiProperty({ type: Date }) createdAt!: Date
 
   constructor(change: AccountChangeWithActor) {
@@ -69,6 +71,7 @@ export class CourierAccountChangeAdminDto {
     this.reason = change.reason
     this.actorIsRider = change.actorIsRider
     this.actorEmail = change.actorEmail
+    this.actorName = change.actorName
     this.createdAt = change.createdAt
   }
 }

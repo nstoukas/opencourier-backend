@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { EnumPartnerAvailabilityAction, EnumUserRole, Prisma } from '@prisma/types'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
+import { displayNameOf } from 'src/domains/user/admin-label'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 
@@ -49,9 +50,13 @@ export class PartnerAvailabilityChangeRepository extends EntityRepository {
     })
     const users = await this.prisma.user.findMany({
       where: { id: { in: [...new Set(rows.map((row) => row.actorUserId))] } },
-      select: { id: true, email: true },
+      select: { id: true, email: true, displayName: true },
     })
-    const emailOf = new Map(users.map((user) => [user.id, user.email]))
-    return rows.map((row) => ({ ...row, actorEmail: emailOf.get(row.actorUserId) ?? null }))
+    const userOf = new Map(users.map((user) => [user.id, user]))
+    // Row 268: with the admin's display name (null when not set, and always for a restaurant).
+    return rows.map((row) => {
+      const user = userOf.get(row.actorUserId)
+      return { ...row, actorEmail: user?.email ?? null, actorName: displayNameOf(user) }
+    })
   }
 }

@@ -1,4 +1,5 @@
 import { EnumCourierMatcherType } from 'src/shared-types/courier-matching'
+import { adminLabel } from 'src/domains/user/admin-label'
 import { EnumAddOnMoment, EnumTwoOrderPolicy } from 'src/shared-types/stacking'
 import { Injectable } from '@nestjs/common'
 import { PaginatedResult } from 'src/core/models/Pagination'
@@ -386,7 +387,8 @@ export class WorkRulesService {
         subject: change.subject,
         oldValue: change.oldValue,
         newValue: change.newValue,
-        changedBy: change.changedBy ? change.changedBy.email ?? change.changedBy.username ?? change.changedBy.id : null,
+        // Row 268: the admin's display name first, else the spec 0036 login rule.
+        changedBy: change.changedBy ? adminLabel(change.changedBy) : null,
         reason: change.reason,
       })),
       pagination: page.pagination,

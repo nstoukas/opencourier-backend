@@ -27,7 +27,7 @@ describe('ChatMessage DTOs (spec 0034, AC-5 & AC-6)', () => {
     test('ChatMessagePartyDto shows "Dispatch" for DISPATCH sender and never colleague username or email', () => {
       const row = createMessageRow({
         senderKind: EnumChatSenderKind.DISPATCH,
-        senderUser: { username: 'vasilis_admin', email: 'vasilis@opencourier.org' },
+        senderUser: { username: 'vasilis_admin', email: 'vasilis@opencourier.org', displayName: null },
       })
       const dto = new ChatMessagePartyDto(row, null)
 
@@ -41,7 +41,7 @@ describe('ChatMessage DTOs (spec 0034, AC-5 & AC-6)', () => {
     test('ChatMessageAdminDto shows colleague username when present for DISPATCH', () => {
       const row = createMessageRow({
         senderKind: EnumChatSenderKind.DISPATCH,
-        senderUser: { username: 'elena_disp', email: 'elena@opencourier.org' },
+        senderUser: { username: 'elena_disp', email: 'elena@opencourier.org', displayName: null },
       })
       const dto = new ChatMessageAdminDto(row, 'Rider Nikos')
 
@@ -51,7 +51,7 @@ describe('ChatMessage DTOs (spec 0034, AC-5 & AC-6)', () => {
     test('ChatMessageAdminDto falls back to colleague email when username is null or empty for DISPATCH', () => {
       const rowWithoutUsername = createMessageRow({
         senderKind: EnumChatSenderKind.DISPATCH,
-        senderUser: { username: '', email: 'kostas@opencourier.org' },
+        senderUser: { username: '', email: 'kostas@opencourier.org', displayName: null },
       })
       const dto = new ChatMessageAdminDto(rowWithoutUsername, 'Rider Nikos')
 
@@ -59,7 +59,7 @@ describe('ChatMessage DTOs (spec 0034, AC-5 & AC-6)', () => {
 
       const rowWithNullUsername = createMessageRow({
         senderKind: EnumChatSenderKind.DISPATCH,
-        senderUser: { username: null as any, email: 'kostas2@opencourier.org' },
+        senderUser: { username: null as any, email: 'kostas2@opencourier.org', displayName: null },
       })
       const dto2 = new ChatMessageAdminDto(rowWithNullUsername, 'Rider Nikos')
       expect(dto2.senderName).toBe('kostas2@opencourier.org')

@@ -112,7 +112,7 @@ describe('ReviewRequestDto (spec 0038, AC-5, AC-8)', () => {
         outcome: EnumReviewOutcome.CHANGED,
         answer: 'Adjusted pay',
         answeredAt: new Date('2026-11-16T10:00:00.000Z'),
-        answeredBy: { id: 'admin-1', email: 'admin@coop.gr', username: 'admin' },
+        answeredBy: { id: 'admin-1', email: 'admin@coop.gr', username: 'admin', displayName: null },
       }
       const dto = new ReviewRequestAdminDto(record, fixedNow)
       expect(dto.overdue).toBe(false)

@@ -54,6 +54,7 @@ import {
   THIRD_DELIVERY_REFUSED_SENTENCE,
 } from 'src/domains/delivery/stack'
 import { PERSONAL_DATA_WARNING_MESSAGE } from 'src/domains/location-note/personal-data-check'
+import { ADMIN_DISPLAY_NAME_LENGTH_MESSAGE } from 'src/domains/user/admin-label'
 import {
   INVALID_PHONE_MESSAGE,
   OUTSIDE_SERVICE_AREA_MESSAGE,
@@ -226,6 +227,7 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [OFFLINE_EVENT_SENTENCES.missing, 'OFFLINE_ITEM_MISSING'],
   [OFFLINE_EVENT_SENTENCES.already, 'OFFLINE_ITEM_ALREADY_FOLLOWED_UP'],
   [DISPATCH_STOP_REASON_TEXT_LENGTH_MESSAGE, 'DISPATCH_STOP_REASON_TEXT_LENGTH'],
+  [ADMIN_DISPLAY_NAME_LENGTH_MESSAGE, 'ADMIN_DISPLAY_NAME_LENGTH'],
 ]
 
 const BY_SENTENCE = new Map<string, string>(ERROR_SENTENCE_CODES.map(([sentence, code]) => [sentence, code]))

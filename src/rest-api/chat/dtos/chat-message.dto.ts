@@ -5,7 +5,8 @@ import { ChatMessageRow } from 'src/persistence/repositories/chat.repository'
 // Spec 0034 (chat), AC-5: riders and restaurants see every dispatch message as from "Dispatch".
 export const DISPATCH_SENDER_NAME = 'Dispatch'
 
-// A message as an admin sees it (AC-5): the colleague who wrote it, by username, else email.
+// A message as an admin sees it (AC-5): the colleague who wrote it, by display name (row 268), else username,
+// else email.
 // Nothing about whether a rider or restaurant read it exists to put here (AC-6).
 export class ChatMessageAdminDto {
   @ApiProperty() id: string
@@ -38,7 +39,9 @@ export class ChatMessageAdminDto {
 function adminSenderName(message: ChatMessageRow, partyName: string | null): string | null {
   switch (message.senderKind) {
     case EnumChatSenderKind.DISPATCH:
-      return message.senderUser?.username || message.senderUser?.email || null
+      return (
+        message.senderUser?.displayName?.trim() || message.senderUser?.username || message.senderUser?.email || null
+      )
     case EnumChatSenderKind.COURIER:
     case EnumChatSenderKind.PARTNER:
       return partyName

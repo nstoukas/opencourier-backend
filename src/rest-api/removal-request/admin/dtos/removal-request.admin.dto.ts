@@ -17,7 +17,13 @@ export class RemovalRequestAdminDto {
   @ApiProperty({ enum: EnumRemovalRequestStatus }) status: EnumRemovalRequestStatus
   @ApiProperty({ type: Date }) createdAt: Date
   @ApiProperty({ type: Date, nullable: true }) decidedAt: Date | null
-  @ApiProperty({ nullable: true }) decidedBy: { id: string; email: string | null; username: string | null } | null
+  // Row 268: `displayName` is the name the admin set (null when not set); the dashboard shows it first.
+  @ApiProperty({ nullable: true }) decidedBy: {
+    id: string
+    email: string | null
+    username: string | null
+    displayName: string | null
+  } | null
   @ApiProperty({ type: String, nullable: true }) decisionNote: string | null
   @ApiProperty({ type: Number, nullable: true }) payAmount: number | null
   @ApiProperty({ type: String, nullable: true }) payPolicy: string | null

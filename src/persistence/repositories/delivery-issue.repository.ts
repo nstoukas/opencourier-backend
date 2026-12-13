@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common'
+import { ADMIN_LABEL_SELECT } from 'src/domains/user/admin-label'
 import { EnumDeliveryIssueReason, Prisma } from '@prisma/types'
 
 import { PrismaService } from '../../services/prisma/prisma.service'
@@ -20,7 +21,8 @@ export type DeliveryIssueWithCourier = {
 // (spec 0034, AC-7). `satisfies` checks the object against Prisma's type without widening it.
 const ADMIN_INCLUDE = {
   courier: { select: { firstName: true, lastName: true } },
-  handledBy: { select: { id: true, email: true, username: true } },
+  // Row 268: with the admin's display name, which the dashboard shows first.
+  handledBy: { select: ADMIN_LABEL_SELECT },
 } satisfies Prisma.DeliveryIssueInclude
 
 export type DeliveryIssueForAdmin = Prisma.DeliveryIssueGetPayload<{ include: typeof ADMIN_INCLUDE }>
