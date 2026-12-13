@@ -19,6 +19,7 @@ import { ConfigDomainService } from '../config/config.domain.service'
 import {
   ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE,
   ADMIN_REJECTED_REFUSED_MESSAGE,
+  ADMIN_STEP_NEEDS_RIDER_MESSAGE,
   CantUpdateDeliveryStatusError,
 } from 'src/errors'
 import { DeliverySubmitEventAdminInput } from 'src/rest-api/delivery/admin/queries/delivery-submit-event.admin.input'
@@ -1511,6 +1512,131 @@ describe('DeliveryDomainService', () => {
         null
       )
       expect(acceptSpy).not.toHaveBeenCalled()
+    })
+
+    // Row 254: a step only a rider takes (DISPATCHED, PICKED_UP) is refused on the admin route with a coded 400
+    // while no rider holds the delivery, before anything is recorded. The race with a hand back is accepted (review
+    // ruling); only the normal case is pinned here.
+    describe('Row 254: DISPATCHED and PICKED_UP need a rider on the delivery', () => {
+      // An open offer: matched to a rider, but no rider holds it yet.
+      const offeredNoRider = (courierId: string | null) =>
+        ({
+          id: 'del-254',
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          matchedCourierId: 'courier-offered',
+          offeredAt: new Date(),
+          courierId,
+        }) as any
+
+      test.each([
+        ['DISPATCHED', null, EnumDeliveryEventType.DISPATCHED],
+        ['DISPATCHED', '', EnumDeliveryEventType.DISPATCHED],
+        ['PICKED_UP', null, EnumDeliveryEventType.PICKED_UP],
+        ['PICKED_UP', '', EnumDeliveryEventType.PICKED_UP],
+      ])(
+        'refuses %s with BadRequestException(ADMIN_STEP_NEEDS_RIDER_MESSAGE) when courierId is %p, recording nothing',
+        async (_name, courierId, eventType) => {
+          mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(offeredNoRider(courierId))
+
+          const call = service.submitDeliveryEvent({ deliveryId: 'del-254', eventType }, 'admin note')
+
+          await expect(call).rejects.toBeInstanceOf(BadRequestException)
+          await expect(call).rejects.toMatchObject({ status: 400, message: ADMIN_STEP_NEEDS_RIDER_MESSAGE })
+          expect(mockDeliveryRepository.findByIdOrThrow).toHaveBeenCalledWith('del-254', undefined)
+          expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+          expect(mockDeliveryEventService.writeWithEvent).not.toHaveBeenCalled()
+          expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
+          expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+        }
+      )
+
+      test.each([
+        ['DISPATCHED', EnumDeliveryEventType.DISPATCHED, EnumDeliveryStatus.ACCEPTED],
+        ['PICKED_UP', EnumDeliveryEventType.PICKED_UP, EnumDeliveryStatus.DISPATCHED],
+      ])('passes %s on to processDeliveryEvent as the admin when a rider holds the delivery', async (_n, eventType, status) => {
+        mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+          id: 'del-254',
+          status,
+          courierId: 'courier-holding',
+          matchedCourierId: null,
+        } as any)
+
+        await service.submitDeliveryEvent({ deliveryId: 'del-254', eventType }, 'rider phone died')
+
+        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            deliveryId: 'del-254',
+            type: eventType,
+            actor: EnumEventActor.ADMIN,
+            source: EnumDeliveryEventSource.OPENCOURIER,
+          })
+        )
+      })
+
+      test.each([
+        ['DISPATCHED', EnumDeliveryEventType.DISPATCHED],
+        ['PICKED_UP', EnumDeliveryEventType.PICKED_UP],
+      ])('a missing delivery on %s still answers NotFound, not the rider 400', async (_n, eventType) => {
+        mockDeliveryRepository.findByIdOrThrow.mockRejectedValue(new NotFoundException('Delivery not found'))
+
+        const call = service.submitDeliveryEvent({ deliveryId: 'del-missing', eventType })
+
+        await expect(call).rejects.toBeInstanceOf(NotFoundException)
+        await expect(call).rejects.not.toBeInstanceOf(BadRequestException)
+        expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+      })
+
+      // Spec 0015 guarded while this code is touched: CANCELED needs no rider and defaults to COOP.
+      test('an admin CANCELED with no cancelledBy on a delivery with no rider is processed with cancelledBy COOP', async () => {
+        mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(offeredNoRider(null))
+
+        await service.submitDeliveryEvent({ deliveryId: 'del-254', eventType: EnumDeliveryEventType.CANCELED })
+
+        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledWith(
+          expect.objectContaining({
+            deliveryId: 'del-254',
+            type: EnumDeliveryEventType.CANCELED,
+            actor: EnumEventActor.ADMIN,
+            cancelledBy: EnumCancelledBy.COOP,
+          })
+        )
+      })
+
+      test('ACCEPTED with a courierId on a delivery with no rider still goes on to the hand offer (no rider check)', async () => {
+        mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+          id: 'del-254',
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          matchedCourierId: null,
+          courierId: null,
+          boxUnits: 50,
+        } as any)
+        mockDeliveryEventService.offerDeliveryToCourierAsAdmin.mockResolvedValue({ heldUnits: 0, deliveryUnits: 50 })
+
+        await service.submitDeliveryEvent({
+          deliveryId: 'del-254',
+          eventType: EnumDeliveryEventType.ACCEPTED,
+          courierId: 'courier-target',
+        })
+
+        expect(mockDeliveryEventService.offerDeliveryToCourierAsAdmin).toHaveBeenCalledWith(
+          'del-254',
+          'courier-target',
+          undefined,
+          false,
+          null
+        )
+      })
+
+      test('FAILED on a delivery with no rider is still processed (no rider check)', async () => {
+        mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(offeredNoRider(null))
+
+        await service.submitDeliveryEvent({ deliveryId: 'del-254', eventType: EnumDeliveryEventType.FAILED })
+
+        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledWith(
+          expect.objectContaining({ deliveryId: 'del-254', type: EnumDeliveryEventType.FAILED, actor: EnumEventActor.ADMIN })
+        )
+      })
     })
   })
 

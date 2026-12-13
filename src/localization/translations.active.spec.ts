@@ -15,6 +15,7 @@ import {
 import {
   ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE,
   ADMIN_REJECTED_REFUSED_MESSAGE,
+  ADMIN_STEP_NEEDS_RIDER_MESSAGE,
   FINISH_ALREADY_MOVED_MESSAGE,
   FINISH_NO_RIDER_MESSAGE,
   FINISH_NOT_AFTER_PICKUP_MESSAGE,
@@ -349,6 +350,20 @@ describe('Server translations (spec 0054, AC-8)', () => {
     // Greek copy in el.ts must exist and be non-empty.
     expect(typeof el.server.error.ADMIN_REJECTED_REFUSED).toBe('string')
     expect(el.server.error.ADMIN_REJECTED_REFUSED.trim().length).toBeGreaterThan(0)
+  })
+
+  // Row 254: an admin's rider step (DISPATCHED, PICKED_UP) on a delivery with no rider is refused with a coded sentence.
+  test('ADMIN_STEP_NEEDS_RIDER is mapped in ERROR_SENTENCE_CODES and worded in en and el (row 254)', () => {
+    expect(ERROR_SENTENCE_CODES).toContainEqual([ADMIN_STEP_NEEDS_RIDER_MESSAGE, 'ADMIN_STEP_NEEDS_RIDER'])
+    expect(codeForSentence(ADMIN_STEP_NEEDS_RIDER_MESSAGE)).toBe('ADMIN_STEP_NEEDS_RIDER')
+
+    // English copy in en.ts is the thrown sentence word for word.
+    expect(en.server.error.ADMIN_STEP_NEEDS_RIDER).toBe(ADMIN_STEP_NEEDS_RIDER_MESSAGE)
+
+    // Greek copy exists, is non-empty and is not the English left untranslated.
+    expect(typeof el.server.error.ADMIN_STEP_NEEDS_RIDER).toBe('string')
+    expect(el.server.error.ADMIN_STEP_NEEDS_RIDER.trim().length).toBeGreaterThan(0)
+    expect(el.server.error.ADMIN_STEP_NEEDS_RIDER).not.toBe(ADMIN_STEP_NEEDS_RIDER_MESSAGE)
   })
 
   // Spec 0055 (row 182, AC-2, AC-5, AC-6, AC-7): event templates and FINISH_* error sentences

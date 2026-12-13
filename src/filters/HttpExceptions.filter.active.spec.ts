@@ -18,6 +18,7 @@ import { HttpExceptionFilter } from './HttpExceptions.filter'
 import {
   ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE,
   ADMIN_REJECTED_REFUSED_MESSAGE,
+  ADMIN_STEP_NEEDS_RIDER_MESSAGE,
   ApiException,
   CantUpdateDeliveryStatusError,
   DeliveryNotFoundException,
@@ -402,6 +403,18 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
           error: 'Bad Request',
           message: ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE,
           code: 'ADMIN_REASON_ONLY_ON_CANCEL',
+        })
+      })
+
+      it('answers HTTP 400 with code ADMIN_STEP_NEEDS_RIDER for BadRequestException carrying ADMIN_STEP_NEEDS_RIDER_MESSAGE (row 254)', () => {
+        filter.catch(new BadRequestException(ADMIN_STEP_NEEDS_RIDER_MESSAGE), mockHost)
+
+        expect(mockResponse.status).toHaveBeenCalledWith(400)
+        expect(mockResponse.json).toHaveBeenCalledWith({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: ADMIN_STEP_NEEDS_RIDER_MESSAGE,
+          code: 'ADMIN_STEP_NEEDS_RIDER',
         })
       })
 
