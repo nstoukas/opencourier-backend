@@ -16,6 +16,7 @@ import {
 } from '@nestjs/common'
 import { eventText } from 'src/domains/delivery-event/event-text'
 import { CUSTOMER_NAME_LENGTH_SENTENCE, isCustomerNameTooLong } from 'src/domains/delivery/customer-name'
+import { orderNameLengthRefusal } from 'src/domains/delivery/order-name-limits'
 import {
   LEG_LABELS_LOCKED_SENTENCE,
   LEG_REFERENCE_REQUIRED_SENTENCE,
@@ -181,6 +182,9 @@ export class DeliveryPartnerRestApiService {
     // Row 249: a name longer than the limit is refused in the restaurant's words (a 400 with its code), before
     // anything is read. Without this the database refused it at the write, as a 500 with no words at all.
     if (isCustomerNameTooLong(input.dropoffName)) throw new BadRequestException(CUSTOMER_NAME_LENGTH_SENTENCE)
+    // Row 249 rulings: the pickup names and the customer's business name keep to the same limit, in their own words.
+    const nameRefusal = orderNameLengthRefusal(input)
+    if (nameRefusal) throw new BadRequestException(nameRefusal)
 
     const partner = await this.partnerDomainService.getById(partnerId)
 
