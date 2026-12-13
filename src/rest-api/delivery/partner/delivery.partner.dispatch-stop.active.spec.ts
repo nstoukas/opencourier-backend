@@ -90,4 +90,25 @@ describe('Delivery Partner RestApiService - Dispatch Stop (Spec 0014, AC-6)', ()
     expect(mockDeliveryDomainService.getByDeliveryQuoteId).not.toHaveBeenCalled()
     expect(mockDeliveryDomainService.create).not.toHaveBeenCalled()
   })
+
+  // Row 263: a restaurant refused during a stop reads the admin's written reason with the sentence.
+  test('the 503 body of a delivery refused during a stop carries params.reasonText (Row 263)', async () => {
+    mockDispatchStopRepository.findOn.mockResolvedValue({
+      ...activeStop,
+      reason: EnumDispatchStopReason.STORM,
+      endsAt: null,
+      reasonText: 'Κλειστός δρόμος στο λιμάνι',
+    })
+
+    const thrown = await service.create(partnerId, { quoteId: 'quote-123' } as any).catch((error) => error)
+
+    expect(thrown).toBeInstanceOf(ServiceUnavailableException)
+    expect(thrown.getResponse()).toEqual({
+      statusCode: 503,
+      code: 'DISPATCH_STOPPED_RESTAURANT_OPEN',
+      params: { reason: EnumDispatchStopReason.STORM, reasonText: 'Κλειστός δρόμος στο λιμάνι' },
+      message: 'Delivery is stopped until dispatch restarts (storm): Κλειστός δρόμος στο λιμάνι',
+    })
+    expect(mockDeliveryDomainService.create).not.toHaveBeenCalled()
+  })
 })

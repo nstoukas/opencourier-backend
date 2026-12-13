@@ -109,4 +109,44 @@ describe('Delivery Quote Partner - Dispatch Stop (Spec 0014, AC-6)', () => {
       )
     })
   })
+
+  // Row 263: a restaurant refused during a stop reads the admin's written reason with the sentence.
+  describe('A written reason (Row 263)', () => {
+    const stopWithText = { ...activeStop, reason: EnumDispatchStopReason.OTHER, reasonText: 'Road closed at the port' }
+
+    test('the quote refusal sentence carries params.reasonText and ends the message with the words', async () => {
+      mockDispatchStopRepository.findOn.mockResolvedValue(stopWithText)
+
+      const result = await service.create(partnerId, baseInput)
+
+      expect(result.failureSentence).toEqual({
+        code: 'DISPATCH_STOPPED_RESTAURANT',
+        params: {
+          reason: EnumDispatchStopReason.OTHER,
+          until: today17Athens.toISOString(),
+          reasonText: 'Road closed at the port',
+        },
+        message: 'Delivery is stopped until 17:00 (other reasons): Road closed at the port',
+      })
+      expect(result.failureMessage).toBe('Delivery is stopped until 17:00 (other reasons): Road closed at the port')
+    })
+
+    test('the 503 the controller throws carries params.reasonText in its body', async () => {
+      mockDispatchStopRepository.findOn.mockResolvedValue(stopWithText)
+
+      const thrown = await controller.createDeliveryQuote(baseInput, mockPartner).catch((error) => error)
+
+      expect(thrown).toBeInstanceOf(ServiceUnavailableException)
+      expect(thrown.getResponse()).toEqual({
+        statusCode: 503,
+        code: 'DISPATCH_STOPPED_RESTAURANT',
+        params: {
+          reason: EnumDispatchStopReason.OTHER,
+          until: today17Athens.toISOString(),
+          reasonText: 'Road closed at the port',
+        },
+        message: 'Delivery is stopped until 17:00 (other reasons): Road closed at the port',
+      })
+    })
+  })
 })

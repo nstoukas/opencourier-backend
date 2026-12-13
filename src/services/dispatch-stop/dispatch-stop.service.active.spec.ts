@@ -1363,4 +1363,186 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       expect(mockDispatchStopRepository.markEndWorkDone).toHaveBeenCalledWith('stop-missed-window', expect.any(Date))
     })
   })
+
+  // Row 263: a stop can carry the admin's own short words; they are stored, refused when too long before any
+  // write, and reach riders and restaurants with the stop's sentence and on their own.
+  describe('A written reason (Row 263)', () => {
+    const now = new Date('2026-07-15T09:00:00.000Z') // 12:00 Athens
+
+    function makeStop(overrides: Partial<DispatchStop> = {}): DispatchStop {
+      return {
+        id: 'stop-263',
+        reason: EnumDispatchStopReason.OTHER,
+        reasonText: null,
+        startsAt: now,
+        endsAt: new Date('2026-07-15T15:00:00.000Z'), // 18:00 Athens
+        startedAt: now,
+        endedAt: null,
+        cancelledAt: null,
+        createdByUserId: adminUserId,
+        createdAt: now,
+        endedByUserId: null,
+        cancelledByUserId: null,
+        endWorkDoneAt: null,
+        ...overrides,
+      }
+    }
+
+    test('stop now stores the written reason trimmed and folded to one line', async () => {
+      const created = makeStop({ reasonText: 'road closed at the port' })
+      mockDispatchStopRepository.createIfNoOverlap.mockResolvedValue(created)
+      mockDispatchStopRepository.findById.mockResolvedValue(created)
+
+      await service.create(
+        { reason: EnumDispatchStopReason.OTHER, reasonText: '  road closed\n  at the port  ' },
+        adminUserId
+      )
+
+      expect(mockDispatchStopRepository.createIfNoOverlap).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: EnumDispatchStopReason.OTHER, reasonText: 'road closed at the port' }),
+        { stopNow: true }
+      )
+    })
+
+    test('a scheduled stop stores the written reason too (optional for every reason, not only OTHER)', async () => {
+      const futureDate = dayjs().add(2, 'day').format('YYYY-MM-DD')
+      mockDispatchStopRepository.createIfNoOverlap.mockResolvedValue(makeStop({ startedAt: null }))
+
+      await service.create(
+        {
+          reason: EnumDispatchStopReason.HEAT,
+          reasonText: '41 degrees today',
+          startsOn: { date: futureDate, time: '12:00' },
+          endsOn: { date: futureDate, time: '17:00' },
+        },
+        adminUserId
+      )
+
+      expect(mockDispatchStopRepository.createIfNoOverlap).toHaveBeenCalledWith(
+        expect.objectContaining({ reason: EnumDispatchStopReason.HEAT, reasonText: '41 degrees today' }),
+        { stopNow: false }
+      )
+    })
+
+    test('no reason sent, or only spaces, stores null', async () => {
+      const created = makeStop()
+      mockDispatchStopRepository.createIfNoOverlap.mockResolvedValue(created)
+      mockDispatchStopRepository.findById.mockResolvedValue(created)
+
+      await service.create({ reason: EnumDispatchStopReason.STORM }, adminUserId)
+      await service.create({ reason: EnumDispatchStopReason.STORM, reasonText: '   ' }, adminUserId)
+      await service.create({ reason: EnumDispatchStopReason.STORM, reasonText: null }, adminUserId)
+
+      expect(mockDispatchStopRepository.createIfNoOverlap).toHaveBeenCalledTimes(3)
+      for (const [data] of mockDispatchStopRepository.createIfNoOverlap.mock.calls) {
+        expect(data.reasonText).toBeNull()
+      }
+    })
+
+    test('a reason over 140 characters is refused with the coded sentence before anything is written or ended', async () => {
+      const created = makeStop()
+      mockDispatchStopRepository.createIfNoOverlap.mockResolvedValue(created)
+      mockDispatchStopRepository.findById.mockResolvedValue(created)
+
+      await expect(
+        service.create({ reason: EnumDispatchStopReason.OTHER, reasonText: 'x'.repeat(141) }, adminUserId)
+      ).rejects.toThrow('Write the reason in 140 characters or fewer.')
+
+      expect(mockDispatchStopRepository.createIfNoOverlap).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.endAllOpenOffersForDispatchStop).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.returnToWaitingForDispatchStop).not.toHaveBeenCalled()
+      expect(mockDispatchStopRepository.markStarted).not.toHaveBeenCalled()
+      expect(mockDispatchStopNoticeService.stopped).not.toHaveBeenCalled()
+    })
+
+    test('exactly 140 characters are accepted and stored', async () => {
+      const created = makeStop()
+      mockDispatchStopRepository.createIfNoOverlap.mockResolvedValue(created)
+      mockDispatchStopRepository.findById.mockResolvedValue(created)
+
+      await service.create({ reason: EnumDispatchStopReason.OTHER, reasonText: 'y'.repeat(140) }, adminUserId)
+
+      expect(mockDispatchStopRepository.createIfNoOverlap).toHaveBeenCalledWith(
+        expect.objectContaining({ reasonText: 'y'.repeat(140) }),
+        { stopNow: true }
+      )
+    })
+
+    test.each([
+      {
+        audience: 'courier' as const,
+        current: 'Dispatch is stopped until 18:00 (other reasons)',
+        currentCode: 'DISPATCH_STOPPED_RIDER',
+        next: 'Dispatch stops today 19:00 to 21:00 (heat)',
+        nextCode: 'DISPATCH_STOPS_RIDER_SAME_DAY',
+      },
+      {
+        audience: 'partner' as const,
+        current: 'Delivery is stopped until 18:00 (other reasons)',
+        currentCode: 'DISPATCH_STOPPED_RESTAURANT',
+        next: 'Delivery stops today 19:00 to 21:00 (heat)',
+        nextCode: 'DISPATCH_STOPS_RESTAURANT_SAME_DAY',
+      },
+    ])(
+      'dispatch-state for $audience: current and next carry reasonText, in the field, the params and the message',
+      async ({ audience, current, currentCode, next, nextCode }) => {
+        const currentStop = makeStop({ reasonText: 'road closed at the port' })
+        const nextStop = makeStop({
+          id: 'stop-263-next',
+          reason: EnumDispatchStopReason.HEAT,
+          reasonText: 'Καύσωνας 41 βαθμοί',
+          startsAt: new Date('2026-07-15T16:00:00.000Z'), // 19:00 Athens
+          endsAt: new Date('2026-07-15T18:00:00.000Z'), // 21:00 Athens
+          startedAt: null,
+        })
+        mockDispatchStopRepository.findOn.mockResolvedValue(currentStop)
+        mockDispatchStopRepository.findScheduled.mockResolvedValue([nextStop])
+
+        const state = await service.state(audience, now)
+
+        expect(state.current).toEqual({
+          reason: EnumDispatchStopReason.OTHER,
+          reasonText: 'road closed at the port',
+          startsAt: currentStop.startsAt,
+          endsAt: currentStop.endsAt,
+          message: `${current}: road closed at the port`,
+          messageCode: currentCode,
+          messageParams: {
+            reason: EnumDispatchStopReason.OTHER,
+            until: currentStop.endsAt!.toISOString(),
+            reasonText: 'road closed at the port',
+          },
+        })
+        expect(state.next).toEqual({
+          reason: EnumDispatchStopReason.HEAT,
+          reasonText: 'Καύσωνας 41 βαθμοί',
+          startsAt: nextStop.startsAt,
+          endsAt: nextStop.endsAt,
+          message: `${next}: Καύσωνας 41 βαθμοί`,
+          messageCode: nextCode,
+          messageParams: {
+            reason: EnumDispatchStopReason.HEAT,
+            startsAt: nextStop.startsAt.toISOString(),
+            endsAt: nextStop.endsAt!.toISOString(),
+            reasonText: 'Καύσωνας 41 βαθμοί',
+          },
+        })
+      }
+    )
+
+    test('the admin overview rows carry reasonText (current, scheduled and history)', async () => {
+      const on = makeStop({ reasonText: 'road closed' })
+      const scheduled = makeStop({ id: 'stop-263-s', reasonText: 'match day', startedAt: null })
+      const past = makeStop({ id: 'stop-263-h', reasonText: null, endedAt: now })
+      mockDispatchStopRepository.findOn.mockResolvedValue(on)
+      mockDispatchStopRepository.findScheduled.mockResolvedValue([scheduled])
+      mockDispatchStopRepository.findHistory.mockResolvedValue([past, on])
+
+      const overview = await service.adminOverview(now)
+
+      expect(overview.current?.reasonText).toBe('road closed')
+      expect(overview.scheduled.map((stop) => stop.reasonText)).toEqual(['match day'])
+      expect(overview.history.map((stop) => stop.reasonText)).toEqual([null, 'road closed'])
+    })
+  })
 })

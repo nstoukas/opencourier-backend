@@ -687,4 +687,69 @@ describe('DispatchStopNoticeService (Scope row 207, follow up of Spec 0014)', ()
       })
     })
   })
+
+  // Row 263: the admin's written reason reaches riders on the stop notice, live and by push.
+  describe('STOPPED notice with a written reason (Row 263)', () => {
+    test('messageParams.reasonText and the message carry the words, to both the live connection and the push', async () => {
+      const stop = makeStop({ reason: EnumDispatchStopReason.OTHER, reasonText: 'Road closed at the port' })
+
+      await service.stopped(stop, now)
+
+      const expected: DispatchStopNoticeMessage = {
+        kind: 'STOPPED',
+        stopId: stop.id,
+        message: 'Dispatch is stopped until 17:00 (other reasons): Road closed at the port',
+        messageCode: 'DISPATCH_STOPPED_RIDER',
+        messageParams: {
+          reason: EnumDispatchStopReason.OTHER,
+          until: stop.endsAt!.toISOString(),
+          reasonText: 'Road closed at the port',
+        },
+        sentAt: now.toISOString(),
+      }
+      expect(mockWebsocketDispatcher.sendDispatchStopNotice).toHaveBeenCalledWith('user-online-1', expected)
+      expect(mockWebsocketDispatcher.sendDispatchStopNotice).toHaveBeenCalledWith('user-last-call-2', expected)
+      expect(mockOfferPushService.sendDispatchStopNotice).toHaveBeenCalledWith('courier-online-1', expected)
+      expect(mockOfferPushService.sendDispatchStopNotice).toHaveBeenCalledWith('courier-last-call-2', expected)
+    })
+
+    test('the push data a phone receives (through the real OfferPushService) carries reasonText in messageParams', async () => {
+      const sendData = jest.fn().mockResolvedValue({ deadTokens: [], failureCodes: [] })
+      const realPush = new OfferPushService(
+        { isEnabled: () => true, sendData } as any,
+        { findTokensForCourier: jest.fn().mockResolvedValue(['token-1']), deleteByTokens: jest.fn() } as any,
+        {} as any,
+        {} as any,
+        { registerTaskHandler: jest.fn() } as any,
+        {} as any,
+        {} as any
+      )
+      const noticeWithRealPush = new DispatchStopNoticeService(
+        mockCourierRepository as unknown as CourierRepository,
+        mockWebsocketDispatcher as unknown as WebsocketDispatcher,
+        realPush
+      )
+      mockCourierRepository.findOnlineForNotice.mockResolvedValue([onlineRiders[0]])
+      const stop = makeStop({ reason: EnumDispatchStopReason.STORM, endsAt: null, reasonText: 'Κλειστός δρόμος' })
+
+      await noticeWithRealPush.stopped(stop, now)
+
+      expect(sendData).toHaveBeenCalledTimes(1)
+      const data = sendData.mock.calls[0][1] as Record<string, string>
+      expect(data.messageCode).toBe('DISPATCH_STOPPED_RIDER_OPEN')
+      expect(JSON.parse(data.messageParams as string)).toEqual({
+        reason: EnumDispatchStopReason.STORM,
+        reasonText: 'Κλειστός δρόμος',
+      })
+      expect(data.message).toBe('Dispatch is stopped until the co-op restarts it (storm): Κλειστός δρόμος')
+    })
+
+    test('a stop with no written reason sends the notice exactly as before (no reasonText key)', async () => {
+      await service.stopped(makeStop({ reasonText: null }), now)
+
+      const sent: DispatchStopNoticeMessage = mockWebsocketDispatcher.sendDispatchStopNotice.mock.calls[0][1]
+      expect(sent.message).toBe('Dispatch is stopped until 17:00 (heat).')
+      expect(sent.messageParams).not.toHaveProperty('reasonText')
+    })
+  })
 })
