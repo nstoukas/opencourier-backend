@@ -695,6 +695,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       const courierState = await service.state('courier', now)
       expect(courierState.current).toEqual({
         reason: EnumDispatchStopReason.HEAT,
+        reasonText: null,
         startsAt: currentStop.startsAt,
         endsAt: currentStop.endsAt,
         message: 'Dispatch is stopped until 17:00 (heat).',
@@ -706,6 +707,7 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       })
       expect(courierState.next).toEqual({
         reason: EnumDispatchStopReason.STORM,
+        reasonText: null,
         startsAt: nextStop.startsAt,
         endsAt: nextStop.endsAt,
         message: 'Dispatch stops today 18:00 to 21:00 (storm).',
