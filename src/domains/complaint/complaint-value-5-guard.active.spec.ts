@@ -139,6 +139,82 @@ describe('Complaint Value 5 Guard (AC-8 & Cross check 12)', () => {
     })
   })
 
+  // Spec 0075 (row 267), AC-8: a complaint's coded finding is never read by matching, pay or fairness and
+  // never reaches a rider's admin record as a figure. Checked on 13 Dec 2026: neither pattern occurs in
+  // these files today, so no exception is named.
+  describe('Spec 0075 AC-8: the coded finding stays on the complaint', () => {
+    const scannedFolders = [
+      'domains/matching',
+      'services/delivery-calculation',
+      'services/quote-calculation',
+      'domains/delivery-quote',
+      'services/time-worked',
+    ].map((dir) => path.join(rootSrc, dir))
+    const scannedFiles = scannedFolders.flatMap((dir) =>
+      findFiles(dir, (f) => f.endsWith('.ts') && !f.endsWith('.spec.ts'))
+    )
+
+    it('scans the matcher, pay and fairness folders', () => {
+      expect(scannedFiles.length).toBeGreaterThan(0)
+    })
+
+    scannedFiles.forEach((filePath) => {
+      const relativePath = path.relative(rootSrc, filePath)
+      it(`${relativePath} never names a finding`, () => {
+        const content = fs.readFileSync(filePath, 'utf8')
+        expect(content).not.toMatch(/\bfindings?\b/i)
+      })
+    })
+
+    it('CourierAdminDto names no finding (no score, count or rating of a rider)', () => {
+      const content = fs.readFileSync(path.join(rootSrc, 'rest-api/courier/admin/dtos/courier.admin.dto.ts'), 'utf8')
+      expect(content).not.toMatch(/finding/i)
+    })
+
+    it('EnumComplaintFinding is used only by the complaint files and the generated client', () => {
+      const users = findFiles(rootSrc, (f) => f.endsWith('.ts') && !f.endsWith('.spec.ts'))
+        .filter((f) => /EnumComplaintFinding/.test(fs.readFileSync(f, 'utf8')))
+        .map((f) => path.relative(rootSrc, f))
+        .sort()
+      expect(users).toEqual([
+        'domains/complaint/complaint-rules.ts',
+        'persistence/repositories/complaint.repository.ts',
+        'rest-api/complaint/dtos/complaint.dto.ts',
+        'rest-api/complaint/dtos/complaint.inputs.ts',
+        'services/complaint/complaint.service.ts',
+      ])
+    })
+
+    it('the schema puts the finding on Complaint only, and no complaint or finding field on Courier', () => {
+      const schema = fs.readFileSync(path.resolve(rootSrc, '../prisma/schema.prisma'), 'utf8')
+      const modelBody = (name: string) => {
+        const match = schema.match(new RegExp(`\\nmodel ${name} \\{([\\s\\S]*?)\\n\\}`))
+        expect(match).not.toBeNull()
+        return match![1]!
+      }
+      const fieldsUsing = schema
+        .split('\n')
+        .filter((line) => /^\s+\w+\s+EnumComplaintFinding\??\s*$/.test(line))
+        .map((line) => line.trim())
+      expect(fieldsUsing).toEqual(['finding         EnumComplaintFinding?'])
+      expect(modelBody('Complaint')).toMatch(/\n\s+finding\s+EnumComplaintFinding\?/)
+      // Courier fields only (the relation lists to complaints are allowed; a score, count or finding is not).
+      const courierFields = modelBody('Courier')
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => line && !line.startsWith('//') && !line.startsWith('@@'))
+      for (const line of courierFields) {
+        expect(line).not.toMatch(/finding|upheld|complaintCount|complaintScore|rating/i)
+      }
+    })
+
+    it('the patterns catch a finding where it must never be', () => {
+      expect('  @ApiProperty({ type: Number }) upheldFindings: number').toMatch(/finding/i)
+      expect('const findings = await complaints.byRider(courierId)').toMatch(/\bfindings?\b/i)
+      expect('  finding: EnumComplaintFinding | null').toMatch(/\bfindings?\b/i)
+    })
+  })
+
   describe('Guard detection proof: ensures patterns catch violations', () => {
     it('catches prohibited import of complaint repository', () => {
       const violatingSnippet = "import { ComplaintRepository } from 'src/persistence/repositories/complaint.repository'"

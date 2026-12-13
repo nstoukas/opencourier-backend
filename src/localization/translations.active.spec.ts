@@ -32,6 +32,7 @@ import {
 } from 'src/domains/delivery/order-name-limits'
 import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 import { ADDRESS_SEARCH_UNAVAILABLE_MESSAGE } from 'src/services/geocoder/geocoder.service'
+import * as complaintRules from 'src/domains/complaint/complaint-rules'
 import { el } from './el'
 import { en } from './en'
 import { codeForSentence, ERROR_SENTENCE_CODES } from './error-sentences'
@@ -720,5 +721,40 @@ describe('Server translations (spec 0054, AC-8)', () => {
     expect(codeForSentence(ADMIN_REASON_ONLY_ON_CANCEL_MESSAGE)).toBe('ADMIN_REASON_ONLY_ON_CANCEL')
     expect(en.server.error.ADMIN_REASON_ONLY_ON_CANCEL).toBe(expectedEnglish)
     expect(el.server.error.ADMIN_REASON_ONLY_ON_CANCEL).toBe('Γραπτός λόγος στέλνεται μόνο με ακύρωση.')
+  })
+
+  // Spec 0075 (row 267), AC-2: deciding a complaint refuses with three coded sentences, worded in English and
+  // Greek as the spec gives them; the old "outcome" sentence and its code are gone.
+  test('COMPLAINT_FINDING, COMPLAINT_UPHELD_NOTE and COMPLAINT_NOTE_LENGTH map their sentences and carry the spec wording (spec 0075, AC-2)', () => {
+    const cases = [
+      [complaintRules.COMPLAINT_FINDING_MESSAGE, 'COMPLAINT_FINDING', 'Choose a finding.', 'Επιλέξτε εύρημα.'],
+      [
+        complaintRules.COMPLAINT_UPHELD_NOTE_MESSAGE,
+        'COMPLAINT_UPHELD_NOTE',
+        'An upheld complaint needs a note saying why.',
+        'Μια βάσιμη καταγγελία χρειάζεται σημείωμα με την αιτία.',
+      ],
+      [
+        complaintRules.COMPLAINT_NOTE_MESSAGE,
+        'COMPLAINT_NOTE_LENGTH',
+        'Write the note in 1 to 1000 characters.',
+        'Γράψτε το σημείωμα σε 1 έως 1000 χαρακτήρες.',
+      ],
+    ] as const
+
+    for (const [sentence, code, english, greek] of cases) {
+      expect(sentence).toBe(english)
+      expect(ERROR_SENTENCE_CODES).toContainEqual([sentence, code])
+      expect(codeForSentence(sentence)).toBe(code)
+      expect(en.server.error[code]).toBe(english)
+      expect(el.server.error[code]).toBe(greek)
+    }
+  })
+
+  test('the old complaint outcome sentence and its code are removed (spec 0075, AC-2)', () => {
+    expect(Object.keys(complaintRules)).not.toContain('COMPLAINT_OUTCOME_MESSAGE')
+    expect(Object.keys(en.server.error)).not.toContain('COMPLAINT_OUTCOME_LENGTH')
+    expect(Object.keys(el.server.error)).not.toContain('COMPLAINT_OUTCOME_LENGTH')
+    expect(ERROR_SENTENCE_CODES.map(([, code]) => code)).not.toContain('COMPLAINT_OUTCOME_LENGTH')
   })
 })

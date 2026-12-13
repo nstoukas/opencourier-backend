@@ -21,8 +21,10 @@ import {
   COMPLAINT_AWAITING_REPLY,
   COMPLAINT_CATEGORY_MISMATCH,
   COMPLAINT_CLOSED,
+  COMPLAINT_FINDING_MESSAGE,
   COMPLAINT_NO_RIDER,
   COMPLAINT_NOT_FOUND,
+  COMPLAINT_NOTE_MESSAGE,
   COMPLAINT_ORDER_NOT_ENDED,
   COMPLAINT_UPHELD_NOTE_MESSAGE,
   COMPLAINT_REPLY_MESSAGE,
@@ -783,10 +785,190 @@ describe('ComplaintService (Spec 0052, AC-1 to AC-7, AC-9, AC-10)', () => {
       ).rejects.toThrow(new ConflictException(COMPLAINT_CLOSED))
     })
 
-    it('rejects an upheld finding with a blank note with 400', async () => {
-      await expect(
-        service.decide(adminUserId, complaintId, 'UPHELD', '   ')
-      ).rejects.toThrow(new BadRequestException(COMPLAINT_UPHELD_NOTE_MESSAGE))
+  })
+
+  // --------------------------------------------------------------------------
+  // Spec 0075 (row 267): a decision carries a coded finding; the text is its note
+  // --------------------------------------------------------------------------
+  describe('decide with a coded finding (spec 0075, AC-2, AC-3, AC-8)', () => {
+    const findings = ['NO_FAULT', 'UPHELD', 'UNCLEAR'] as const
+
+    // An OPEN complaint the admin may decide, and the record read back after the write.
+    function openComplaint() {
+      const openRecord = makeComplaintRecord({ status: EnumComplaintStatus.OPEN })
+      mockComplaintRepository.findById.mockResolvedValue(openRecord)
+      mockComplaintRepository.decide.mockResolvedValue(true)
+      return openRecord
+    }
+
+    describe('the finding (AC-2)', () => {
+      it.each([
+        ['missing', undefined],
+        ['null', null],
+        ['an empty string', ''],
+        ['an unknown code', 'BOGUS'],
+        ['a lower case code', 'no_fault'],
+        ['a number', 5],
+        ['an array holding a finding', ['UPHELD']],
+        ['an object', { finding: 'UPHELD' }],
+      ])('refuses a finding that is %s with 400 COMPLAINT_FINDING_MESSAGE and stores nothing', async (_label, finding) => {
+        openComplaint()
+
+        await expect(service.decide(adminUserId, complaintId, finding, 'A note.')).rejects.toThrow(
+          new BadRequestException(COMPLAINT_FINDING_MESSAGE)
+        )
+        expect(mockComplaintRepository.decide).not.toHaveBeenCalled()
+      })
+
+      it.each(findings)('stores %s as the finding, in the same conditional write as the decision', async (finding) => {
+        openComplaint()
+
+        await service.decide(adminUserId, complaintId, finding, 'Read both sides.')
+
+        expect(mockComplaintRepository.decide).toHaveBeenCalledTimes(1)
+        expect(mockComplaintRepository.decide).toHaveBeenCalledWith(complaintId, finding, 'Read both sides.', adminUserId)
+      })
+    })
+
+    describe('the note (AC-2)', () => {
+      it.each([
+        ['absent', undefined],
+        ['null', null],
+        ['empty', ''],
+        ['blank', '   \n\t '],
+      ])('refuses UPHELD with a note that is %s, with 400 COMPLAINT_UPHELD_NOTE_MESSAGE, and stores nothing', async (_label, note) => {
+        openComplaint()
+
+        await expect(
+          service.decide(adminUserId, complaintId, 'UPHELD', note as string | null)
+        ).rejects.toThrow(new BadRequestException(COMPLAINT_UPHELD_NOTE_MESSAGE))
+        expect(mockComplaintRepository.decide).not.toHaveBeenCalled()
+      })
+
+      for (const finding of ['NO_FAULT', 'UNCLEAR'] as const) {
+        it.each([
+          ['absent', undefined],
+          ['null', null],
+          ['empty', ''],
+          ['blank', '   \n\t '],
+        ])(`decides ${finding} with a note that is %s and stores the note as null`, async (_label, note) => {
+          openComplaint()
+
+          await service.decide(adminUserId, complaintId, finding, note as string | null)
+
+          expect(mockComplaintRepository.decide).toHaveBeenCalledWith(complaintId, finding, null, adminUserId)
+        })
+      }
+
+      it.each(findings)('refuses a note over 1000 characters for %s with 400 COMPLAINT_NOTE_MESSAGE', async (finding) => {
+        openComplaint()
+
+        await expect(
+          service.decide(adminUserId, complaintId, finding, 'a'.repeat(1001))
+        ).rejects.toThrow(new BadRequestException(COMPLAINT_NOTE_MESSAGE))
+        expect(mockComplaintRepository.decide).not.toHaveBeenCalled()
+      })
+
+      it.each(findings)('accepts a note of exactly 1000 characters for %s', async (finding) => {
+        openComplaint()
+
+        await service.decide(adminUserId, complaintId, finding, 'a'.repeat(1000))
+
+        expect(mockComplaintRepository.decide).toHaveBeenCalledWith(complaintId, finding, 'a'.repeat(1000), adminUserId)
+      })
+
+      it.each(findings)('stores the note trimmed for %s', async (finding) => {
+        openComplaint()
+
+        await service.decide(adminUserId, complaintId, finding, '   The rider was stuck behind a closed road.  \n')
+
+        expect(mockComplaintRepository.decide).toHaveBeenCalledWith(
+          complaintId,
+          finding,
+          'The rider was stuck behind a closed road.',
+          adminUserId
+        )
+      })
+
+      it('measures 1000 characters after trimming, so spaces around a full note are not too long', async () => {
+        openComplaint()
+
+        await service.decide(adminUserId, complaintId, 'UPHELD', `  ${'a'.repeat(1000)}  `)
+
+        expect(mockComplaintRepository.decide).toHaveBeenCalledWith(complaintId, 'UPHELD', 'a'.repeat(1000), adminUserId)
+      })
+    })
+
+    describe('a finding is final (AC-3)', () => {
+      it.each([EnumComplaintStatus.DECIDED, EnumComplaintStatus.WITHDRAWN])(
+        'refuses to decide a %s complaint again with 409 and writes nothing',
+        async (status) => {
+          mockComplaintRepository.findById.mockResolvedValue(
+            makeComplaintRecord({ status, finding: status === EnumComplaintStatus.DECIDED ? 'NO_FAULT' : null })
+          )
+
+          await expect(service.decide(adminUserId, complaintId, 'UPHELD', 'Changed my mind.')).rejects.toThrow(
+            new ConflictException(COMPLAINT_CLOSED)
+          )
+          expect(mockComplaintRepository.decide).not.toHaveBeenCalled()
+        }
+      )
+
+      it('answers 409 when another admin decided between the read and the write', async () => {
+        mockComplaintRepository.findById
+          .mockResolvedValueOnce(makeComplaintRecord({ status: EnumComplaintStatus.OPEN }))
+          .mockResolvedValueOnce(makeComplaintRecord({ status: EnumComplaintStatus.DECIDED, finding: 'NO_FAULT' }))
+        mockComplaintRepository.decide.mockResolvedValue(false)
+
+        await expect(service.decide(adminUserId, complaintId, 'UPHELD', 'Too late.')).rejects.toThrow(
+          new ConflictException(COMPLAINT_CLOSED)
+        )
+      })
+
+      it('still waits for the rider reply, whatever the finding (409)', async () => {
+        mockComplaintRepository.findById.mockResolvedValue(
+          makeComplaintRecord({ about: EnumComplaintAbout.RIDER, status: EnumComplaintStatus.AWAITING_REPLY })
+        )
+
+        for (const finding of findings) {
+          await expect(service.decide(adminUserId, complaintId, finding, 'A note.')).rejects.toThrow(
+            new ConflictException(COMPLAINT_AWAITING_REPLY)
+          )
+        }
+        expect(mockComplaintRepository.decide).not.toHaveBeenCalled()
+      })
+    })
+
+    describe('no push, no event, nothing on the rider (AC-8, value 5)', () => {
+      it('sends no push and touches nothing but the complaint row when deciding UPHELD against a rider', async () => {
+        mockComplaintRepository.findById.mockResolvedValue(
+          makeComplaintRecord({
+            about: EnumComplaintAbout.RIDER,
+            filedBy: EnumComplaintFiledBy.RESTAURANT,
+            aboutCourierId: courierId,
+            riderReply: 'I was on time.',
+            status: EnumComplaintStatus.OPEN,
+          })
+        )
+        mockComplaintRepository.decide.mockResolvedValue(true)
+
+        await service.decide(adminUserId, complaintId, 'UPHELD', 'The food arrived cold.')
+
+        expect(mockOfferPushService.complaintNeedsReply).not.toHaveBeenCalled()
+        // Only the complaint is read and written: no rider record, no count, no other repository call.
+        const called = Object.entries(mockComplaintRepository)
+          .filter(([, fn]) => (fn as jest.Mock).mock.calls.length > 0)
+          .map(([name]) => name)
+          .sort()
+        expect(called).toEqual(['decide', 'findById'])
+        // The write carries the complaint id, the finding, the note and the admin, never the rider.
+        expect(mockComplaintRepository.decide.mock.calls[0]).toEqual([
+          complaintId,
+          'UPHELD',
+          'The food arrived cold.',
+          adminUserId,
+        ])
+      })
     })
   })
 

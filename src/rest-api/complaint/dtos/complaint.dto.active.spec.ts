@@ -315,4 +315,60 @@ describe('Complaint DTOs (Spec 0052, AC-4, AC-6, AC-7, cross check 7)', () => {
       expect((dto as any).currentItems).toBeUndefined()
     })
   })
+  // Spec 0075 (row 267), AC-4: each reader gets the coded finding beside the note, and only the admin
+  // learns who decided.
+  describe('the coded finding on every DTO (spec 0075, AC-4)', () => {
+    const decided: ComplaintRecord = {
+      ...baseRecord,
+      status: EnumComplaintStatus.DECIDED,
+      riderReply: 'I was stuck behind a closed road.',
+      repliedAt: new Date('2026-11-20T14:00:00Z'),
+      finding: 'NO_FAULT',
+      outcome: null,
+      decidedAt: new Date('2026-11-21T09:00:00Z'),
+      decidedByUserId: 'admin-1',
+      decidedBy: { id: 'admin-1', email: 'admin@coop.gr', username: 'admin' },
+      openFor: null,
+    }
+
+    it.each(['NO_FAULT', 'UPHELD', 'UNCLEAR'] as const)('the courier DTO carries the finding %s', (finding) => {
+      const dto = new ComplaintCourierDto({ ...decided, finding, outcome: 'Note' }, 'courier-1')
+      expect(dto.finding).toBe(finding)
+      expect(dto.outcome).toBe('Note')
+    })
+
+    it.each(['NO_FAULT', 'UPHELD', 'UNCLEAR'] as const)('the partner DTO carries the finding %s', (finding) => {
+      const dto = new ComplaintPartnerDto({ ...decided, finding, outcome: 'Note' })
+      expect(dto.finding).toBe(finding)
+      expect(dto.outcome).toBe('Note')
+    })
+
+    it.each(['NO_FAULT', 'UPHELD', 'UNCLEAR'] as const)('the admin DTO carries the finding %s', (finding) => {
+      const dto = new ComplaintAdminDto({ ...decided, finding, outcome: 'Note' })
+      expect(dto.finding).toBe(finding)
+      expect(dto.outcome).toBe('Note')
+    })
+
+    it('a decision with no note carries the finding and a null note to every reader', () => {
+      expect(new ComplaintCourierDto(decided, 'courier-1')).toMatchObject({ finding: 'NO_FAULT', outcome: null })
+      expect(new ComplaintPartnerDto(decided)).toMatchObject({ finding: 'NO_FAULT', outcome: null })
+      expect(new ComplaintAdminDto(decided)).toMatchObject({ finding: 'NO_FAULT', outcome: null })
+    })
+
+    it('an old decision keeps its text and carries finding null, never left out of the answer', () => {
+      const old: ComplaintRecord = { ...decided, finding: null, outcome: 'Spoke with the rider.' }
+      for (const dto of [new ComplaintCourierDto(old, 'courier-1'), new ComplaintPartnerDto(old), new ComplaintAdminDto(old)]) {
+        expect(dto).toHaveProperty('finding', null)
+        expect(dto.outcome).toBe('Spoke with the rider.')
+      }
+    })
+
+    it('the courier and partner DTOs still never say who decided', () => {
+      for (const dto of [new ComplaintCourierDto(decided, 'courier-1'), new ComplaintPartnerDto(decided)]) {
+        expect(dto).not.toHaveProperty('decidedBy')
+        expect(dto).not.toHaveProperty('decidedByUserId')
+      }
+      expect(new ComplaintAdminDto(decided).decidedBy).toBe('admin@coop.gr')
+    })
+  })
 })

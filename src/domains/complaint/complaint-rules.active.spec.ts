@@ -2,18 +2,22 @@ import {
   EnumComplaintAbout,
   EnumComplaintCategory,
   EnumComplaintFiledBy,
+  EnumComplaintFinding,
   EnumComplaintStatus,
   EnumDeliveryStatus,
 } from '@prisma/types'
 import {
   ABOUT_ALLOWED_FOR,
   COMPLAINT_CATEGORIES,
+  COMPLAINT_FINDINGS,
   COMPLAINT_OPEN_STATUSES,
   COMPLAINT_TEXT_MAX,
   RESTAURANT_COMPLAINT_STATUSES,
   categoryFits,
   cleanText,
+  isComplaintFinding,
   openForKey,
+  readNote,
   startingStatus,
 } from './complaint-rules'
 
@@ -159,6 +163,55 @@ describe('ComplaintRules (Spec 0052, AC-1, AC-3, AC-5, cross check 6)', () => {
       const tooLong = 'a'.repeat(1001)
       expect(cleanText(tooLong)).toBeNull()
       expect(cleanText(`  ${tooLong}  `)).toBeNull()
+    })
+  })
+  // Spec 0075 (row 267), AC-1, AC-2: a decision's coded finding and its note.
+  describe('COMPLAINT_FINDINGS & isComplaintFinding (spec 0075, AC-1, AC-2)', () => {
+    it('lists exactly the three findings: no fault, upheld, unclear', () => {
+      expect([...COMPLAINT_FINDINGS].sort()).toEqual(['NO_FAULT', 'UNCLEAR', 'UPHELD'])
+      expect(Object.values(EnumComplaintFinding).sort()).toEqual(['NO_FAULT', 'UNCLEAR', 'UPHELD'])
+    })
+
+    it.each(['NO_FAULT', 'UPHELD', 'UNCLEAR'])('accepts %s', (value) => {
+      expect(isComplaintFinding(value)).toBe(true)
+    })
+
+    it.each([
+      ['missing', undefined],
+      ['null', null],
+      ['an empty string', ''],
+      ['an unknown code', 'BOGUS'],
+      ['a lower case code', 'upheld'],
+      ['a code with spaces around it', ' UPHELD '],
+      ['a number', 5],
+      ['an array holding a finding', ['UPHELD']],
+      ['an object', { finding: 'UPHELD' }],
+      ['a boolean', true],
+    ])('refuses %s', (_label, value) => {
+      expect(isComplaintFinding(value)).toBe(false)
+    })
+  })
+
+  describe('readNote (spec 0075, AC-2)', () => {
+    it('tells blank (no note) apart from too long', () => {
+      expect(readNote(undefined)).toEqual({ tooLong: false, note: null })
+      expect(readNote(null)).toEqual({ tooLong: false, note: null })
+      expect(readNote('')).toEqual({ tooLong: false, note: null })
+      expect(readNote('  \n\t ')).toEqual({ tooLong: false, note: null })
+      expect(readNote('a'.repeat(COMPLAINT_TEXT_MAX + 1))).toEqual({ tooLong: true })
+    })
+
+    it('trims the note and keeps 1 to 1000 characters', () => {
+      expect(readNote('  Rider was on time.  ')).toEqual({ tooLong: false, note: 'Rider was on time.' })
+      expect(readNote('x')).toEqual({ tooLong: false, note: 'x' })
+      expect(readNote('a'.repeat(COMPLAINT_TEXT_MAX))).toEqual({ tooLong: false, note: 'a'.repeat(COMPLAINT_TEXT_MAX) })
+    })
+
+    it('measures the length after trimming', () => {
+      // 1000 characters with spaces around them is a fine note, not a too long one.
+      const padded = `   ${'a'.repeat(COMPLAINT_TEXT_MAX)}   `
+      expect(readNote(padded)).toEqual({ tooLong: false, note: 'a'.repeat(COMPLAINT_TEXT_MAX) })
+      expect(readNote(`  ${'a'.repeat(COMPLAINT_TEXT_MAX + 1)}  `)).toEqual({ tooLong: true })
     })
   })
 })

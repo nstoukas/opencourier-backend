@@ -237,6 +237,51 @@ describe('ComplaintRepository (Spec 0052, AC-1, AC-3, AC-5, AC-6, AC-7)', () => 
     })
   })
 
+  // Spec 0075 (row 267), AC-1, AC-3: the finding is written once, with the decision.
+  describe('decide with a coded finding (spec 0075)', () => {
+    it('writes the finding and a null note in the same conditional update that moves OPEN to DECIDED', async () => {
+      mockPrisma.complaint.updateMany.mockResolvedValue({ count: 1 })
+
+      const success = await repository.decide(complaintId, 'NO_FAULT', null, 'admin-1')
+
+      expect(success).toBe(true)
+      expect(mockPrisma.complaint.updateMany).toHaveBeenCalledTimes(1)
+      const call = mockPrisma.complaint.updateMany.mock.calls[0][0]
+      expect(call.where).toEqual({ id: complaintId, status: EnumComplaintStatus.OPEN })
+      expect(call.data.status).toBe(EnumComplaintStatus.DECIDED)
+      expect(call.data.finding).toBe('NO_FAULT')
+      expect(call.data.outcome).toBeNull()
+    })
+
+    it('changes nothing and answers false on a complaint that is no longer OPEN, so the first finding stays', async () => {
+      mockPrisma.complaint.updateMany.mockResolvedValue({ count: 0 })
+
+      const success = await repository.decide(complaintId, 'UPHELD', 'Second try', 'admin-2')
+
+      expect(success).toBe(false)
+      // The write is guarded by status OPEN, so a DECIDED row (with its finding) never matches it.
+      expect(mockPrisma.complaint.updateMany.mock.calls[0][0].where).toEqual({
+        id: complaintId,
+        status: EnumComplaintStatus.OPEN,
+      })
+    })
+
+    it('writes no finding on a withdrawal', async () => {
+      await repository.withdraw(complaintId, 'Caller withdrew', 'admin-1')
+
+      expect(mockPrisma.complaint.updateMany.mock.calls[0][0].data).not.toHaveProperty('finding')
+    })
+
+    it('touches only the complaint table: no rider row, no event, no count', async () => {
+      await repository.decide(complaintId, 'UPHELD', 'Cold food', 'admin-1')
+
+      expect(mockPrisma.courier.findMany).not.toHaveBeenCalled()
+      expect(mockPrisma.deliveryEvent.findMany).not.toHaveBeenCalled()
+      expect(mockPrisma.complaint.count).not.toHaveBeenCalled()
+      expect(mockPrisma.complaint.findMany).not.toHaveBeenCalled()
+    })
+  })
+
   describe('withdraw (AC-5, cross check 6)', () => {
     it('conditionally updates row where status is OPEN or AWAITING_REPLY', async () => {
       mockPrisma.complaint.updateMany.mockResolvedValue({ count: 1 })
@@ -352,6 +397,35 @@ describe('ComplaintRepository (Spec 0052, AC-1, AC-3, AC-5, AC-6, AC-7)', () => 
           skip: 0,
         })
       )
+    })
+    // Spec 0075, AC-6: the admin list filters by finding too, and never by rider.
+    it('findPageForAdmin filters by finding beside status and about (spec 0075, AC-6)', async () => {
+      await repository.findPageForAdmin(
+        { status: EnumComplaintStatus.DECIDED, about: EnumComplaintAbout.RIDER, finding: 'UPHELD' },
+        { page: 1, perPage: 10 }
+      )
+
+      expect(mockPrisma.complaint.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { status: EnumComplaintStatus.DECIDED, about: EnumComplaintAbout.RIDER, finding: 'UPHELD' },
+        })
+      )
+    })
+
+    it('findPageForAdmin with only a finding filters on the finding alone, with no rider in the query', async () => {
+      await repository.findPageForAdmin({ finding: 'NO_FAULT' }, { page: 1, perPage: 10 })
+
+      const call = mockPrisma.complaint.findMany.mock.calls[0][0]
+      expect(call.where).toEqual({ finding: 'NO_FAULT' })
+      // The rows include who filed and who it is about, but nothing filters or sorts by a rider.
+      expect(JSON.stringify(call.where)).not.toMatch(/courier/i)
+      expect(JSON.stringify(call.orderBy)).not.toMatch(/courier/i)
+    })
+
+    it('findPageForAdmin with no finding adds no finding condition', async () => {
+      await repository.findPageForAdmin({ status: EnumComplaintStatus.DECIDED }, { page: 1, perPage: 10 })
+
+      expect(mockPrisma.complaint.findMany.mock.calls[0][0].where).toEqual({ status: EnumComplaintStatus.DECIDED })
     })
   })
 })
