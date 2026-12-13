@@ -78,6 +78,16 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     return this.toDomain(delivery)
   }
 
+  // Row 242: the route minutes of a quote (`duration`, fixed when the order was priced), which the delivery's
+  // estimated delivery time is built from. Null for an unknown quote.
+  async findRouteMinutes(deliveryQuoteId: string): Promise<number | null> {
+    const quote = await this.prisma.deliveryQuote.findUnique({
+      where: { id: deliveryQuoteId },
+      select: { duration: true },
+    })
+    return quote?.duration ?? null
+  }
+
   async update(deliveryId: string, input: IDeliveryUpdate) {
     const delivery = await this.prisma.delivery.update({
       where: {

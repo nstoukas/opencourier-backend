@@ -11,6 +11,7 @@ import {
 } from 'src/domains/delivery/stack'
 import { TwoOrderService, StackPlan, AddOnPlan } from 'src/services/two-order/two-order.service'
 import { addOnFigures, addOnJobIdOf, addOnPart } from 'src/domains/delivery/add-on'
+import { etaFrom, usableRouteMinutes } from 'src/domains/delivery/dropoff-eta'
 import { randomUUID } from 'crypto'
 import { OfferReasonInput, addOnOfferReason, adminOfferReason, stackOfferReason } from 'src/domains/matching/offer-reason'
 import { BoxOverCapacityException, OFFER_NOT_OPEN_SENTENCE } from 'src/errors'
@@ -688,8 +689,12 @@ export class DeliveryEventService {
           // The tap time when the step waited on the phone for signal (spec 0009, AC-12).
           const pickedUpAt = deliveryEvent.occurredAt ?? new Date()
           const waitPayOwed = await this.isWaitPayOwed(dbDelivery, pickedUpAt)
+          // Row 242: from pickup on, the estimated delivery time is the pickup moment plus the route minutes. It rides
+          // in the status write, so a pickup that lost its race moves nothing, and the PICKED_UP record says why it moved.
+          const dropoffEta = etaFrom(pickedUpAt, await this.routeMinutesOf(dbDelivery.deliveryQuoteId))
           await this.updateDeliveryAndSendNotifications(deliveryEvent, newStatus, currentStatus, {
             pickupReadyAt: pickedUpAt,
+            ...(dropoffEta ? { dropoffEta } : {}),
             ...(waitPayOwed ? { waitPayOwedAt: new Date() } : {}),
           })
           if (waitPayOwed) await this.settleWaitPay(deliveryId)
@@ -1099,6 +1104,18 @@ export class DeliveryEventService {
     // Still nobody: try again later. No new event, it is the same waiting spell.
     if (isNobody(result)) {
       await this.scheduleNoCourierRetry(payload.deliveryId)
+    }
+  }
+
+  // Row 242: the route minutes the estimated delivery time is built from, or null. The estimate is only shown on
+  // pages, so a failed read must never stop a pickup: it is logged and the estimate left as it is.
+  private async routeMinutesOf(deliveryQuoteId: string | null | undefined): Promise<number | null> {
+    if (!deliveryQuoteId) return null
+    try {
+      return usableRouteMinutes(await this.deliveryRepository.findRouteMinutes(deliveryQuoteId))
+    } catch (error) {
+      this.logger.warn(`Could not read the route minutes of quote ${deliveryQuoteId}: ${errorSummaryForLog(error)}`)
+      return null
     }
   }
 
