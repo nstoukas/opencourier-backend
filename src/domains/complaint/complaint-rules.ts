@@ -1,4 +1,11 @@
-import { EnumComplaintAbout, EnumComplaintCategory, EnumComplaintFiledBy, EnumComplaintStatus, EnumDeliveryStatus } from '@prisma/types'
+import {
+  EnumComplaintAbout,
+  EnumComplaintCategory,
+  EnumComplaintFiledBy,
+  EnumComplaintFinding,
+  EnumComplaintStatus,
+  EnumDeliveryStatus,
+} from '@prisma/types'
 
 // Spec 0052 (row 83): the rules of complaints, as pure values and functions so a test can read them
 // without a database. Nothing here, or anywhere, turns complaints into a count, list or score of a
@@ -74,7 +81,10 @@ export const COMPLAINT_TEXT_MAX = 1000
 export const COMPLAINT_NOT_FOUND = 'Complaint not found'
 export const COMPLAINT_TEXT_MESSAGE = 'Write the complaint in 1 to 1000 characters.'
 export const COMPLAINT_REPLY_MESSAGE = 'Write your reply in 1 to 1000 characters.'
-export const COMPLAINT_OUTCOME_MESSAGE = 'Write the outcome in 1 to 1000 characters.'
+// Spec 0075 (row 267): deciding needs a coded finding, and the admin's text is now a note.
+export const COMPLAINT_FINDING_MESSAGE = 'Choose a finding.'
+export const COMPLAINT_UPHELD_NOTE_MESSAGE = 'An upheld complaint needs a note saying why.'
+export const COMPLAINT_NOTE_MESSAGE = 'Write the note in 1 to 1000 characters.'
 export const COMPLAINT_WITHDRAW_REASON_MESSAGE = 'Write why the complaint is withdrawn, in 1 to 1000 characters.'
 export const COMPLAINT_ABOUT_NOT_ALLOWED = 'You cannot file a complaint about that.'
 export const COMPLAINT_CATEGORY_MISMATCH = 'That category does not fit who the complaint is about.'
@@ -93,4 +103,25 @@ export const COMPLAINT_RIDER_CAN_REPLY =
 export function cleanText(value: string): string | null {
   const text = value.trim()
   return text.length >= 1 && text.length <= COMPLAINT_TEXT_MAX ? text : null
+}
+
+// Spec 0075, AC-2: the three findings a decision may carry. Read from the Prisma enum, so a new value
+// there reaches this check. Never counted or grouped per rider (value 5).
+export const COMPLAINT_FINDINGS: readonly EnumComplaintFinding[] = Object.values(EnumComplaintFinding)
+
+// True when a value sent in a request is one of the three findings. `value is EnumComplaintFinding` is a
+// type guard: once it returns true, TypeScript treats the value as a finding in the caller's code.
+export function isComplaintFinding(value: unknown): value is EnumComplaintFinding {
+  return typeof value === 'string' && (COMPLAINT_FINDINGS as readonly string[]).includes(value)
+}
+
+// Spec 0075, AC-2: the decision's note, trimmed. Unlike `cleanText`, it tells blank (no note: null)
+// apart from too long, since a blank note is fine for NO_FAULT and UNCLEAR but a too long one never is.
+// The return type is a "discriminated union": `tooLong` says which of the two shapes you hold.
+export function readNote(
+  value: string | null | undefined
+): { tooLong: true } | { tooLong: false; note: string | null } {
+  const text = (value ?? '').trim()
+  if (text.length > COMPLAINT_TEXT_MAX) return { tooLong: true }
+  return { tooLong: false, note: text.length === 0 ? null : text }
 }

@@ -33,7 +33,10 @@ export class ComplaintAdminRestApiController {
   @swagger.ApiOperation({ summary: 'Complaints, newest first, filtered by status and about' })
   @Roles(EnumUserRole.ADMIN)
   async list(@common.Query() args: ComplaintListAdminArgs): Promise<ComplaintAdminPageDto> {
-    const page = await this.complaintService.listForAdmin({ status: args.status, about: args.about }, args)
+    const page = await this.complaintService.listForAdmin(
+      { status: args.status, about: args.about, finding: args.finding },
+      args
+    )
     return { data: page.data.map((complaint) => new ComplaintAdminDto(complaint)), pagination: page.pagination }
   }
 
@@ -95,14 +98,16 @@ export class ComplaintAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiConflictResponse({ description: "Waiting for the rider's reply, or already decided or withdrawn" })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
-  @swagger.ApiOperation({ summary: 'Record the outcome (only after the rider replied, for a complaint about a rider)' })
+  @swagger.ApiOperation({
+    summary: 'Record the finding and its note (only after the rider replied, for a complaint about a rider)',
+  })
   @Roles(EnumUserRole.ADMIN)
   async decide(
     @common.Param('id') id: string,
     @common.Body() input: ComplaintDecideAdminInput,
     @CurrentUser() admin: UserEntity
   ): Promise<ComplaintAdminDto> {
-    return new ComplaintAdminDto(await this.complaintService.decide(admin.id, id, input.outcome))
+    return new ComplaintAdminDto(await this.complaintService.decide(admin.id, id, input.finding, input.outcome ?? null))
   }
 
   @common.Post(':id/withdraw')

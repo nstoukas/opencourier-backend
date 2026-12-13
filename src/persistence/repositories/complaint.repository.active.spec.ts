@@ -220,13 +220,14 @@ describe('ComplaintRepository (Spec 0052, AC-1, AC-3, AC-5, AC-6, AC-7)', () => 
     it('conditionally updates row where status is OPEN and clears openFor', async () => {
       mockPrisma.complaint.updateMany.mockResolvedValue({ count: 1 })
 
-      const success = await repository.decide(complaintId, 'Outcome decided', 'admin-1')
+      const success = await repository.decide(complaintId, 'UPHELD', 'Outcome decided', 'admin-1')
 
       expect(success).toBe(true)
       expect(mockPrisma.complaint.updateMany).toHaveBeenCalledWith({
         where: { id: complaintId, status: EnumComplaintStatus.OPEN },
         data: {
           status: EnumComplaintStatus.DECIDED,
+          finding: 'UPHELD',
           outcome: 'Outcome decided',
           decidedAt: expect.any(Date),
           decidedByUserId: 'admin-1',

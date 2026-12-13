@@ -41,6 +41,7 @@ describe('ComplaintAdminRestApiController (Spec 0052, AC-3, AC-5, AC-6, AC-9, cr
     repliedAt: null,
     replyEnteredByUserId: null,
     replyEnteredForRider: false,
+    finding: null,
     outcome: null,
     decidedAt: null,
     decidedByUserId: null,
@@ -135,9 +136,9 @@ describe('ComplaintAdminRestApiController (Spec 0052, AC-3, AC-5, AC-6, AC-9, cr
   })
 
   it('decide delegates to complaintService.decide with admin user id', async () => {
-    const result = await controller.decide('comp-admin-1', { outcome: 'Settled' }, adminUser)
+    const result = await controller.decide('comp-admin-1', { finding: 'UPHELD', outcome: 'Settled' }, adminUser)
 
-    expect(mockComplaintService.decide).toHaveBeenCalledWith('admin-u1', 'comp-admin-1', 'Settled')
+    expect(mockComplaintService.decide).toHaveBeenCalledWith('admin-u1', 'comp-admin-1', 'UPHELD', 'Settled')
     expect(result.status).toBe(EnumComplaintStatus.DECIDED)
   })
 

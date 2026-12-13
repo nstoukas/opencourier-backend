@@ -1,5 +1,11 @@
 import { ApiProperty } from '@nestjs/swagger'
-import { EnumComplaintAbout, EnumComplaintCategory, EnumComplaintFiledBy, EnumComplaintStatus } from '@prisma/types'
+import {
+  EnumComplaintAbout,
+  EnumComplaintCategory,
+  EnumComplaintFiledBy,
+  EnumComplaintFinding,
+  EnumComplaintStatus,
+} from '@prisma/types'
 import { PaginationDto } from 'src/core/dtos/PaginationDto'
 import { ComplaintRecord } from 'src/persistence/repositories/complaint.repository'
 
@@ -57,6 +63,10 @@ export class ComplaintCourierDto {
   // True when an admin entered the reply from a phone call, the rider's account being deactivated. Read
   // from the stored flag (row 126), so it stays true after that admin's account is deleted.
   @ApiProperty({ type: Boolean }) replyEnteredForRider: boolean
+  // Spec 0075: the decision's coded finding, worded by each app; null on old decisions and open or
+  // withdrawn complaints. `outcome` beside it is now the admin's note.
+  @ApiProperty({ enum: EnumComplaintFinding, nullable: true })
+  finding: EnumComplaintFinding | null
   @ApiProperty({ type: String, nullable: true }) outcome: string | null
   @ApiProperty({ type: Date, nullable: true }) decidedAt: Date | null
   @ApiProperty({ type: String, nullable: true }) withdrawnReason: string | null
@@ -77,6 +87,7 @@ export class ComplaintCourierDto {
     this.riderReply = complaint.riderReply
     this.repliedAt = complaint.repliedAt
     this.replyEnteredForRider = complaint.replyEnteredForRider
+    this.finding = complaint.finding
     this.outcome = complaint.outcome
     this.decidedAt = complaint.decidedAt
     this.withdrawnReason = complaint.withdrawnReason
@@ -101,6 +112,10 @@ export class ComplaintPartnerDto {
   @ApiProperty({ type: String }) text: string
   @ApiProperty({ enum: ComplaintPartnerStatus }) status: ComplaintPartnerStatus
   @ApiProperty({ type: Date }) createdAt: Date
+  // Spec 0075: the decision's coded finding, worded by each app; null on old decisions and open or
+  // withdrawn complaints. `outcome` beside it is now the admin's note.
+  @ApiProperty({ enum: EnumComplaintFinding, nullable: true })
+  finding: EnumComplaintFinding | null
   @ApiProperty({ type: String, nullable: true }) outcome: string | null
   @ApiProperty({ type: Date, nullable: true }) decidedAt: Date | null
   @ApiProperty({ type: String, nullable: true }) withdrawnReason: string | null
@@ -118,6 +133,7 @@ export class ComplaintPartnerDto {
           ? ComplaintPartnerStatus.WITHDRAWN
           : ComplaintPartnerStatus.OPEN
     this.createdAt = complaint.createdAt
+    this.finding = complaint.finding
     this.outcome = complaint.outcome
     this.decidedAt = complaint.decidedAt
     this.withdrawnReason = complaint.withdrawnReason
@@ -152,6 +168,10 @@ export class ComplaintAdminDto {
   @ApiProperty({ type: String, nullable: true }) replyEnteredBy: string | null
   // Row 126: an admin entered the reply for the rider, whether or not that admin still exists.
   @ApiProperty({ type: Boolean }) replyEnteredForRider: boolean
+  // Spec 0075: the decision's coded finding, worded by each app; null on old decisions and open or
+  // withdrawn complaints. `outcome` beside it is now the admin's note.
+  @ApiProperty({ enum: EnumComplaintFinding, nullable: true })
+  finding: EnumComplaintFinding | null
   @ApiProperty({ type: String, nullable: true }) outcome: string | null
   @ApiProperty({ type: Date, nullable: true }) decidedAt: Date | null
   @ApiProperty({ type: String, nullable: true }) decidedBy: string | null
@@ -184,6 +204,7 @@ export class ComplaintAdminDto {
     this.repliedAt = complaint.repliedAt
     this.replyEnteredBy = adminLabel(complaint.replyEnteredBy)
     this.replyEnteredForRider = complaint.replyEnteredForRider
+    this.finding = complaint.finding
     this.outcome = complaint.outcome
     this.decidedAt = complaint.decidedAt
     this.decidedBy = adminLabel(complaint.decidedBy)

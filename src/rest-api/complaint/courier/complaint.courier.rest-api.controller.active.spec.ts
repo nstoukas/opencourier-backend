@@ -40,6 +40,7 @@ describe('ComplaintCourierRestApiController (Spec 0052, AC-2, AC-5, AC-7, AC-9)'
     repliedAt: null,
     replyEnteredByUserId: null,
     replyEnteredForRider: false,
+    finding: null,
     outcome: null,
     decidedAt: null,
     decidedByUserId: null,

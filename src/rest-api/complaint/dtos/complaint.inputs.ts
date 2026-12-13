@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger'
-import { EnumComplaintAbout, EnumComplaintCategory, EnumComplaintStatus } from '@prisma/types'
+import { EnumComplaintAbout, EnumComplaintCategory, EnumComplaintFinding, EnumComplaintStatus } from '@prisma/types'
 import { IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator'
 import { RefuseIfNotSentAsString } from 'src/decorators/refuseIfNotSentAsString.decorator'
 
@@ -67,12 +67,21 @@ export class ComplaintReplyInput {
   text: string
 }
 
+// Spec 0075 (row 267): a decision is a coded finding plus an optional note. Neither carries a
+// class-validator rule for its value: ComplaintService checks both, so each refusal answers with its
+// own coded sentence (a decorator's message has no code). `unknown` says the value is whatever the
+// request sent; the service narrows it to a finding or refuses with COMPLAINT_FINDING_MESSAGE.
 export class ComplaintDecideAdminInput {
-  @ApiProperty({ type: String, maxLength: 1000, description: 'Shown to the rider and the filer (AC-7)' })
-  @RefuseIfNotSentAsString()
+  @ApiProperty({ enum: EnumComplaintFinding, description: 'The coded finding, worded by each app' })
+  finding: unknown
+
+  // The note: required (not blank) for UPHELD, else optional; trimmed, at most 1000 characters (the
+  // service checks the length). Shown to the rider and the filer (spec 0052 AC-7).
+  @ApiProperty({ type: String, required: false, nullable: true, maxLength: 1000 })
+  @IsOptional()
+  @RefuseIfNotSentAsString({ allowNull: true })
   @IsString()
-  @MaxLength(1000)
-  outcome: string
+  outcome?: string | null
 }
 
 export class ComplaintWithdrawAdminInput {
@@ -118,4 +127,11 @@ export class ComplaintListAdminArgs extends ComplaintPageArgs {
   @IsOptional()
   @IsEnum(EnumComplaintAbout)
   about?: EnumComplaintAbout
+
+  // Spec 0075, AC-6: by finding (the admin page sets status to Decided with it). An unknown value is a
+  // plain validator 400, like status and about. Never add a rider filter beside it (value 5).
+  @ApiProperty({ required: false, enum: EnumComplaintFinding })
+  @IsOptional()
+  @IsEnum(EnumComplaintFinding)
+  finding?: EnumComplaintFinding
 }

@@ -41,6 +41,7 @@ describe('Complaint DTOs (Spec 0052, AC-4, AC-6, AC-7, cross check 7)', () => {
     repliedAt: null,
     replyEnteredByUserId: null,
     replyEnteredForRider: false,
+    finding: null,
     outcome: null,
     decidedAt: null,
     decidedByUserId: null,

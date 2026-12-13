@@ -1,7 +1,13 @@
 import { BadRequestException, ConflictException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { randomUUID } from 'crypto'
 import { Readable } from 'stream'
-import { EnumComplaintAbout, EnumComplaintCategory, EnumComplaintFiledBy, EnumComplaintStatus } from '@prisma/types'
+import {
+  EnumComplaintAbout,
+  EnumComplaintCategory,
+  EnumComplaintFiledBy,
+  EnumComplaintFinding,
+  EnumComplaintStatus,
+} from '@prisma/types'
 import { PaginatedResult } from 'src/core/models/Pagination'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import {
@@ -19,20 +25,24 @@ import {
   COMPLAINT_AWAITING_REPLY,
   COMPLAINT_CATEGORY_MISMATCH,
   COMPLAINT_CLOSED,
+  COMPLAINT_FINDING_MESSAGE,
   COMPLAINT_NOT_AWAITING_REPLY,
   COMPLAINT_NOT_FOUND,
+  COMPLAINT_NOTE_MESSAGE,
   COMPLAINT_NO_RIDER,
   COMPLAINT_ORDER_NOT_ENDED,
-  COMPLAINT_OUTCOME_MESSAGE,
   COMPLAINT_REPLY_MESSAGE,
   COMPLAINT_RIDER_CAN_REPLY,
   COMPLAINT_RIDER_NOT_ON_ORDER,
   COMPLAINT_TEXT_MESSAGE,
+  COMPLAINT_UPHELD_NOTE_MESSAGE,
   COMPLAINT_WITHDRAW_REASON_MESSAGE,
   RESTAURANT_COMPLAINT_STATUSES,
   categoryFits,
   cleanText,
+  isComplaintFinding,
   openForKey,
+  readNote,
   startingStatus,
 } from 'src/domains/complaint/complaint-rules'
 import { NotFoundException } from 'src/errors'
@@ -214,7 +224,7 @@ export class ComplaintService {
   }
 
   async listForAdmin(
-    filters: { status?: EnumComplaintStatus; about?: EnumComplaintAbout },
+    filters: { status?: EnumComplaintStatus; about?: EnumComplaintAbout; finding?: EnumComplaintFinding },
     options: PageOptions
   ): Promise<PaginatedResult<ComplaintRecord>> {
     return this.complaintRepository.findPageForAdmin(filters, options)
@@ -272,12 +282,21 @@ export class ComplaintService {
   // --- The admin's decision -----------------------------------------------------------------
 
   // AC-5: never before the rider's reply, with no deadline (409 "Waiting for the rider's reply").
-  async decide(adminUserId: string, id: string, outcomeText: string): Promise<ComplaintRecord> {
-    const outcome = cleanText(outcomeText)
-    if (!outcome) throw new BadRequestException(COMPLAINT_OUTCOME_MESSAGE)
+  // Spec 0075 (row 267): a decision carries a coded finding, checked here rather than by a class
+  // validator decorator, whose message has no code. `finding` is `unknown` because it is what the
+  // request sent, not yet known to be a finding. The note is required (not blank) only for UPHELD, so
+  // the person a complaint goes against always learns why; for NO_FAULT and UNCLEAR a blank note is
+  // stored as null. A finding is final: the conditional write below only moves an OPEN complaint.
+  async decide(adminUserId: string, id: string, finding: unknown, noteText: string | null): Promise<ComplaintRecord> {
+    if (!isComplaintFinding(finding)) throw new BadRequestException(COMPLAINT_FINDING_MESSAGE)
+    const read = readNote(noteText)
+    if (read.tooLong) throw new BadRequestException(COMPLAINT_NOTE_MESSAGE)
+    if (finding === EnumComplaintFinding.UPHELD && read.note === null) {
+      throw new BadRequestException(COMPLAINT_UPHELD_NOTE_MESSAGE)
+    }
     const complaint = await this.get(id)
     this.refuseIfNotOpen(complaint.status)
-    if (!(await this.complaintRepository.decide(id, outcome, adminUserId))) {
+    if (!(await this.complaintRepository.decide(id, finding, read.note, adminUserId))) {
       this.refuseIfNotOpen((await this.get(id)).status)
       throw new ConflictException(COMPLAINT_CLOSED)
     }

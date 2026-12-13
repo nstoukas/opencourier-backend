@@ -3,6 +3,7 @@ import {
   EnumComplaintAbout,
   EnumComplaintCategory,
   EnumComplaintFiledBy,
+  EnumComplaintFinding,
   EnumComplaintStatus,
   EnumDeliveryEventType,
   EnumDeliveryStatus,
@@ -155,11 +156,24 @@ export class ComplaintRepository extends EntityRepository {
     return count === 1
   }
 
-  // AC-5: only from OPEN, so a complaint about a rider can never be decided before the reply.
-  async decide(id: string, outcome: string, decidedByUserId: string): Promise<boolean> {
+  // AC-5: only from OPEN, so a complaint about a rider can never be decided before the reply. Spec
+  // 0075: the finding is written in this same conditional write, so it is set once, with the decision.
+  async decide(
+    id: string,
+    finding: EnumComplaintFinding,
+    outcome: string | null,
+    decidedByUserId: string
+  ): Promise<boolean> {
     const { count } = await this.prisma.complaint.updateMany({
       where: { id, status: EnumComplaintStatus.OPEN },
-      data: { status: EnumComplaintStatus.DECIDED, outcome, decidedAt: new Date(), decidedByUserId, openFor: null },
+      data: {
+        status: EnumComplaintStatus.DECIDED,
+        finding,
+        outcome,
+        decidedAt: new Date(),
+        decidedByUserId,
+        openFor: null,
+      },
     })
     return count === 1
   }
@@ -207,12 +221,14 @@ export class ComplaintRepository extends EntityRepository {
   // AC-6, cross check 13: newest first, filtered by status and `about` only. This query takes no rider
   // id: the admin list is never filtered, grouped, counted or sorted by rider.
   async findPageForAdmin(
-    filters: { status?: EnumComplaintStatus; about?: EnumComplaintAbout },
+    filters: { status?: EnumComplaintStatus; about?: EnumComplaintAbout; finding?: EnumComplaintFinding },
     options: PageOptions
   ): Promise<PaginatedResult<ComplaintRecord>> {
     const where: Prisma.ComplaintWhereInput = {}
     if (filters.status) where.status = filters.status
     if (filters.about) where.about = filters.about
+    // Spec 0075, AC-6: by finding too. Never by rider: no rider filter, group, count or sort here.
+    if (filters.finding) where.finding = filters.finding
     return this.findPage(where, options)
   }
 

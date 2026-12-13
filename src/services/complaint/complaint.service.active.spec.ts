@@ -24,7 +24,7 @@ import {
   COMPLAINT_NO_RIDER,
   COMPLAINT_NOT_FOUND,
   COMPLAINT_ORDER_NOT_ENDED,
-  COMPLAINT_OUTCOME_MESSAGE,
+  COMPLAINT_UPHELD_NOTE_MESSAGE,
   COMPLAINT_REPLY_MESSAGE,
   COMPLAINT_RIDER_CAN_REPLY,
   COMPLAINT_RIDER_NOT_ON_ORDER,
@@ -86,6 +86,7 @@ describe('ComplaintService (Spec 0052, AC-1 to AC-7, AC-9, AC-10)', () => {
       repliedAt: null,
       replyEnteredByUserId: null,
       replyEnteredForRider: false,
+      finding: null,
       outcome: null,
       decidedAt: null,
       decidedByUserId: null,
@@ -740,7 +741,7 @@ describe('ComplaintService (Spec 0052, AC-1 to AC-7, AC-9, AC-10)', () => {
       mockComplaintRepository.findById.mockResolvedValue(awaitingRecord)
 
       await expect(
-        service.decide(adminUserId, complaintId, 'Rider at fault.')
+        service.decide(adminUserId, complaintId, 'UPHELD', 'Rider at fault.')
       ).rejects.toThrow(new ConflictException(COMPLAINT_AWAITING_REPLY))
 
       expect(mockComplaintRepository.decide).not.toHaveBeenCalled()
@@ -761,11 +762,12 @@ describe('ComplaintService (Spec 0052, AC-1 to AC-7, AC-9, AC-10)', () => {
         .mockResolvedValueOnce(decidedRecord)
       mockComplaintRepository.decide.mockResolvedValue(true)
 
-      const result = await service.decide(adminUserId, complaintId, 'Restaurant agreed to improve packaging.')
+      const result = await service.decide(adminUserId, complaintId, 'UPHELD', 'Restaurant agreed to improve packaging.')
 
       expect(result).toBe(decidedRecord)
       expect(mockComplaintRepository.decide).toHaveBeenCalledWith(
         complaintId,
+        'UPHELD',
         'Restaurant agreed to improve packaging.',
         adminUserId
       )
@@ -777,14 +779,14 @@ describe('ComplaintService (Spec 0052, AC-1 to AC-7, AC-9, AC-10)', () => {
       mockComplaintRepository.findById.mockResolvedValue(alreadyDecided)
 
       await expect(
-        service.decide(adminUserId, complaintId, 'Second decision')
+        service.decide(adminUserId, complaintId, 'UPHELD', 'Second decision')
       ).rejects.toThrow(new ConflictException(COMPLAINT_CLOSED))
     })
 
-    it('rejects empty outcome text with 400', async () => {
+    it('rejects an upheld finding with a blank note with 400', async () => {
       await expect(
-        service.decide(adminUserId, complaintId, '   ')
-      ).rejects.toThrow(new BadRequestException(COMPLAINT_OUTCOME_MESSAGE))
+        service.decide(adminUserId, complaintId, 'UPHELD', '   ')
+      ).rejects.toThrow(new BadRequestException(COMPLAINT_UPHELD_NOTE_MESSAGE))
     })
   })
 

@@ -1744,6 +1744,14 @@ enum EnumComplaintStatus {
   WITHDRAWN
 }
 
+// Spec 0075 (row 267): a decision's coded finding, worded by each app in its reader's language.
+// Never counted, grouped or tallied per rider (binding value 5, spec 0052 AC-8).
+enum EnumComplaintFinding {
+  NO_FAULT
+  UPHELD
+  UNCLEAR
+}
+
 // One list for every `about`; which categories fit which `about` is checked in
 // src/domains/complaint/complaint-rules.ts (AC-1). The apps word them from translation keys.
 enum EnumComplaintCategory {
@@ -1806,7 +1814,14 @@ model Complaint {
   // goes null when that admin's account is deleted, so the reply never turns into the rider's own words.
   replyEnteredForRider Boolean   @default(false)
 
+  // Since spec 0075 the admin's note on the decision: required (not blank) only when the finding is
+  // UPHELD, else null or text. Old decisions keep their text here with no finding.
   outcome         String?   @postgres.VarChar(1000)
+  // Spec 0075: the coded finding of a decision. Null on old decisions and on open or withdrawn
+  // complaints. Two hand written CHECKs (migration 20261213150000_complaint_finding, which Prisma
+  // cannot see) keep it on a DECIDED complaint only, and an UPHELD finding always with a note that is
+  // not blank. The service, not the database, requires a finding on every new decision.
+  finding         EnumComplaintFinding?
   decidedAt       DateTime?
   decidedByUserId String?
   decidedBy       User?     @relation(name: "complaintDecidedBy", fields: [decidedByUserId], references: [id], onDelete: SetNull)
