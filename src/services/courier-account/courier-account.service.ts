@@ -17,6 +17,7 @@ import { ACCOUNT_SENTENCES, RIDER_DEACTIVATED_SENTENCE } from 'src/domains/couri
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import {
   EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE,
+  emergencyPhoneEdit,
   normalizeEmergencyContactPhone,
 } from 'src/domains/courier/emergency-contact-phone'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
@@ -141,6 +142,11 @@ export class CourierAccountService {
     })
     if (!current) throw new errors.NotFoundException('Courier not found')
 
+    // Row 269: a changed emergency phone must be + and the country code, the rule the rider's own save follows (row 227).
+    // Checked before anything is written, the status included, so a refused edit changes nothing.
+    const emergencyPhone = emergencyPhoneEdit(input.emergencyContactPhone, current.emergencyContactPhone)
+    if (emergencyPhone.kind === 'refused') throw new BadRequestException(EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE)
+
     // The status first, as before (spec 0040, spec 0002), refused for a deactivated rider unless Offline.
     if (input.status) {
       if (current.deactivatedAt && input.status !== EnumCourierStatus.OFFLINE) {
@@ -177,7 +183,11 @@ export class CourierAccountService {
     const phone = input.phoneNumber === undefined ? undefined : input.phoneNumber?.replace(/\s+/g, '') || null
     consider('phoneNumber', phone, current.phoneNumber)
     consider('emergencyContactName', blankToNull(input.emergencyContactName), current.emergencyContactName)
-    consider('emergencyContactPhone', blankToNull(input.emergencyContactPhone), current.emergencyContactPhone)
+    consider(
+      'emergencyContactPhone',
+      emergencyPhone.kind === 'set' ? emergencyPhone.phone : undefined,
+      current.emergencyContactPhone
+    )
     consider('deliverySetting', input.deliverySetting, current.deliverySetting)
 
     // Cross check 11: the email trimmed and lower cased, unique ignoring case.

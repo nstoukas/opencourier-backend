@@ -21,3 +21,22 @@ export function normalizeEmergencyContactPhone(typed: string): string | null {
   }
   return INTERNATIONAL_NUMBER.test(compact) ? compact : null
 }
+
+// Row 269: what an admin's edit of the rider page does to the emergency phone. The page sends the whole form, so the phone
+// usually comes back as it was: that is never refused, even when the stored number is an old one that is not
+// international (an unrelated edit, such as the rider's name, must still save; decision run8.21). Only a changed number
+// is checked by the rule above.
+export type EmergencyPhoneEdit =
+  | { kind: 'unchanged' } // not sent, or the number stored
+  | { kind: 'refused' } // a new number that is not international
+  | { kind: 'set'; phone: string | null } // the number to store; null clears it
+
+export function emergencyPhoneEdit(typed: string | null | undefined, stored: string | null): EmergencyPhoneEdit {
+  if (typed === undefined) return { kind: 'unchanged' }
+  const trimmed = (typed ?? '').trim()
+  // As stored, or as stored once spaces and the like are taken out: the same number either way.
+  if (trimmed === (stored ?? '') || trimmed.replace(/[\s().-]/g, '') === (stored ?? '')) return { kind: 'unchanged' }
+  const normalized = normalizeEmergencyContactPhone(trimmed)
+  if (normalized === null) return { kind: 'refused' }
+  return { kind: 'set', phone: normalized || null }
+}
