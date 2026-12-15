@@ -658,7 +658,7 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
 
 // Personal data kept outside the database. No test can find these, so this list is kept by hand, for the notices
 // (spec 0078, AC-26) and for whoever adds a new place:
-// - Redis: password reset codes (they expire within the hour) and job payloads, which hold ids only.
+// - Redis: password reset codes (gone after 15 minutes) and job payloads, which hold ids only.
 // - The photo storage (MinIO, bucket `complaints`): complaint photos, deleted with their complaint's text.
 // - Server logs: ids and counts only, kept 30 days.
 // - Each app's own storage on the phone or in the browser: the login, the language, and in the courier app the

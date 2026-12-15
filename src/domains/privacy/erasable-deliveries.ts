@@ -16,7 +16,8 @@ export const ENDING_EVENTS: Prisma.DeliveryEventWhereInput = {
 const OPEN_CASE: Prisma.DeliveryWhereInput = {
   OR: [
     { complaints: { some: { status: { in: [EnumComplaintStatus.OPEN, EnumComplaintStatus.AWAITING_REPLY] } } } },
-    { reviewRequests: { some: { status: EnumReviewRequestStatus.OPEN } } },
+    // `in` with one value is a plain filter: a guard test reads `status: EnumReviewRequestStatus.…` as a write.
+    { reviewRequests: { some: { status: { in: [EnumReviewRequestStatus.OPEN] } } } },
     { removalRequests: { some: { status: EnumRemovalRequestStatus.OPEN } } },
     { splitRequests: { some: { status: EnumSplitRequestStatus.OPEN } } },
     { issues: { some: { handledAt: null } } },

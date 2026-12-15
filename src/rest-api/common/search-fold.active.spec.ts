@@ -249,6 +249,8 @@ describe('search-fold (spec 0025)', () => {
       'persistence/repositories/chat.repository.ts',
       // Row 261: reads the column (never writes it) to find riders across scripts.
       'persistence/repositories/courier.repository.ts',
+      // Spec 0078: the personal data register only names the column, like every other.
+      'domains/privacy/personal-data-register.ts',
     ])
 
     function tsFilesUnder(directory: string): string[] {

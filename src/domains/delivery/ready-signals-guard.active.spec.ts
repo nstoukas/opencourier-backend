@@ -67,6 +67,8 @@ describe('ready time ownership guard (spec 0023, AC-10, AC-11)', () => {
         'rest-api/delivery/courier/dtos/delivery.courier.dto.ts',
         'rest-api/delivery/courier/dtos/in-progress-delivery.courier.dto.ts',
         'rest-api/delivery/partner/dtos/delivery.partner.dto.ts',
+        // The personal data register names every column (spec 0078: a list, read by its own test only).
+        'domains/privacy/personal-data-register.ts',
         // Telling the holding rider (reads only).
         'services/delivery-event/delivery-event.service.ts',
         'services/pushNotification/offer-push.service.ts',

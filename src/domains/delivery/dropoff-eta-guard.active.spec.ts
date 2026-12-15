@@ -68,6 +68,8 @@ describe('dropoffEta is read by display code only (row 242, decision run9.49)', 
         'rest-api/delivery/admin/dtos/delivery.admin.dto.ts',
         'rest-api/delivery/courier/dtos/delivery.courier.dto.ts',
         'rest-api/delivery/partner/dtos/delivery.partner.dto.ts',
+        // The personal data register names every column (spec 0078: a list, read by its own test only).
+        'domains/privacy/personal-data-register.ts',
         'rest-api/delivery-quote/partner/dtos/delivery-quote.partner.dto.ts',
       ].sort()
     )
