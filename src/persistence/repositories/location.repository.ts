@@ -13,6 +13,18 @@ import { ILocationCreate } from 'src/domains/location/interfaces/ILocationCreate
 import { Exact } from 'src/types'
 import { ILocationUpdate } from 'src/domains/location/interfaces/ILocationUpdate'
 
+// Row 166: no delivery, quote or restaurant points at the row. `none: {}` means "no row of that relation".
+const NO_ORDER_OR_RESTAURANT = {
+  pickupDelivery: { none: {} },
+  dropoffDelivery: { none: {} },
+  pickupDeliveryQuotes: { none: {} },
+  dropoffDeliveryQuotes: { none: {} },
+  partnerPickups: { none: {} },
+} satisfies Prisma.LocationWhereInput
+
+// `Pick<Location, ...>`: the Location type with only these fields.
+export type AreaOnlyPlace = Pick<Location, 'area' | 'city' | 'countryCode' | 'latitude' | 'longitude'>
+
 @Injectable()
 export class LocationRepository extends EntityRepository implements ILocationRepository {
   constructor(prisma: PrismaService) {
@@ -52,7 +64,8 @@ export class LocationRepository extends EntityRepository implements ILocationRep
   }
 
   async findByAddress(input: LocationFindByAddressArgs) {
-    const addressQueryData: Prisma.LocationWhereInput = {}
+    // Spec 0078 (AC-2): never an erased customer's neighbourhood, or a new order would go to a point 1 km off.
+    const addressQueryData: Prisma.LocationWhereInput = { isAreaOnly: false }
 
     if (input.street) {
       addressQueryData.street = input.street
@@ -132,20 +145,49 @@ export class LocationRepository extends EntityRepository implements ILocationRep
   // every foreign key onto Location cascades (a quote, a delivery or a note on it would go too), and a partner's
   // pickup is set to null (Fable review of row 166, major). `findOrCreate` can hand this row to a new quote for the
   // same address and pin, so "made by this edit" is not enough. Answers whether the row was removed.
-  async deleteIfUnused(locationId: string): Promise<boolean> {
-    const result = await this.prisma.location.deleteMany({
-      where: {
-        id: locationId,
-        // `none: {}`: no row of that relation points here.
-        locationNotes: { none: {} },
-        pickupDelivery: { none: {} },
-        dropoffDelivery: { none: {} },
-        pickupDeliveryQuotes: { none: {} },
-        dropoffDeliveryQuotes: { none: {} },
-        partnerPickups: { none: {} },
-      },
+  // `tx`: the transaction to delete in (spec 0078); left out, the delete stands on its own.
+  async deleteIfUnused(locationId: string, tx: Prisma.TransactionClient = this.prisma): Promise<boolean> {
+    const result = await tx.location.deleteMany({
+      where: { id: locationId, locationNotes: { none: {} }, ...NO_ORDER_OR_RESTAURANT },
     })
     return result.count > 0
+  }
+
+  // Spec 0078 (AC-2): removes the address an erased delivery left behind, unless something else still uses it. Its
+  // address notes stay (they carry their own point since spec 0053) and only stop naming the row.
+  //
+  // The order is a safety rule, because deleting a Location deletes every delivery, quote and note that points at it:
+  // 1. Lock the row. Writing an order that points here needs this row too, so one being saved right now finishes
+  //    first and is seen below, and a later one waits. Without the lock, the delete could miss an order saved at
+  //    the same moment and take it along.
+  // 2. Only then look whether an order or a restaurant uses it; if so, leave everything as it is.
+  // 3. Detach the notes, and delete through `deleteIfUnused`, which asks the same once more.
+  async removeErasedAddress(locationId: string, tx: Prisma.TransactionClient): Promise<boolean> {
+    await tx.$queryRaw`SELECT "id" FROM "Location" WHERE "id" = ${locationId} FOR UPDATE`
+    const unused = await tx.location.count({ where: { id: locationId, ...NO_ORDER_OR_RESTAURANT } })
+    if (unused === 0) return false
+    await tx.locationNote.updateMany({ where: { locationId }, data: { locationId: null } })
+    return this.deleteIfUnused(locationId, tx)
+  }
+
+  // Spec 0078 (AC-2): the row holding only a neighbourhood and its rounded point, shared by every erased delivery of
+  // that neighbourhood. A range instead of `=` on the point, because a coordinate can come back from the database
+  // with other last digits. Two nights running at once could each make the same row: harmless.
+  async findOrCreateAreaOnly(place: AreaOnlyPlace, tx: Prisma.TransactionClient): Promise<string> {
+    const existing = await tx.location.findFirst({
+      where: {
+        isAreaOnly: true,
+        area: place.area,
+        city: place.city,
+        countryCode: place.countryCode,
+        latitude: { gte: place.latitude - 0.001, lte: place.latitude + 0.001 },
+        longitude: { gte: place.longitude - 0.001, lte: place.longitude + 0.001 },
+      },
+      select: { id: true },
+    })
+    if (existing) return existing.id
+    const created = await tx.location.create({ data: { ...place, isAreaOnly: true }, select: { id: true } })
+    return created.id
   }
 
   // Spec 0072 (AC-1): the only writer of `area`. Conditional: it writes only while the row's `area` is still null,
