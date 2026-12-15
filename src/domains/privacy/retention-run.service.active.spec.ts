@@ -177,4 +177,16 @@ describe('RetentionRunService (spec 0078, AC-12)', () => {
         .sort()
     ).toEqual(['newest-success', 'other-old', 'recent-failure'])
   })
+
+  test('a job that never succeeded keeps its oldest row, so a restart after 90 days does not hide the warning', async () => {
+    const days = (n: number) => hoursAgo(24 * n)
+    run('first', days(100))
+    run('old-failure', days(95), { succeeded: false })
+
+    expect(await service.deleteOldRuns(NOW)).toBe(1)
+    expect(runs().map((r) => r.id)).toEqual(['first'])
+
+    await service.addMissingFirstRuns()
+    expect(await stateOf()).toMatchObject({ lastSuccessAt: null, warning: true })
+  })
 })

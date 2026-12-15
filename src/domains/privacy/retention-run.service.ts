@@ -79,12 +79,16 @@ export class RetentionRunService implements OnModuleInit {
     return states
   }
 
-  // Rows older than 90 days, keeping each job's newest success, so "last success" never becomes "never".
+  // Rows older than 90 days, keeping each job's newest success, so "last success" never becomes "never". A job that
+  // never succeeded keeps its oldest row instead: the warning counts from it, and without it the next restart would
+  // write a fresh one and hide the warning for 48 hours.
   async deleteOldRuns(now: Date = new Date()): Promise<number> {
     const keepIds: string[] = []
     for (const job of RETENTION_JOBS) {
-      const newestSuccess = await this.retentionRunRepository.findNewestSuccess(job)
-      if (newestSuccess) keepIds.push(newestSuccess.id)
+      const kept =
+        (await this.retentionRunRepository.findNewestSuccess(job)) ??
+        (await this.retentionRunRepository.findFirstRun(job))
+      if (kept) keepIds.push(kept.id)
     }
     const cutoff = new Date(now.getTime() - RETENTION_RUN_KEPT_DAYS * 24 * HOUR_MS)
     return this.retentionRunRepository.deleteOlderThan(cutoff, keepIds)

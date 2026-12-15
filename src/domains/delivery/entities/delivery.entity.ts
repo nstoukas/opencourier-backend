@@ -9,9 +9,9 @@ import {
   BoxSize,
 } from '@prisma/types'
 
-// What a delivery is built from. The entity never reads searchFold (spec 0025), so callers need not have it, and a
-// caller written before spec 0078 may leave out customerErasedAt, which then reads as "not erased".
-export type DeliveryColumns = Omit<Delivery, 'searchFold' | 'customerErasedAt'> & { customerErasedAt?: Date | null }
+// What a delivery is built from. The entity never reads searchFold (spec 0025), so callers need not have it.
+// customerErasedAt is required: a query that forgot it would show an erased order as holding its customer.
+export type DeliveryColumns = Omit<Delivery, 'searchFold'>
 
 export class DeliveryEntity implements Delivery {
   id: string
@@ -206,7 +206,7 @@ export class DeliveryEntity implements Delivery {
     this.cancellationPayoutPolicy = data.cancellationPayoutPolicy
     this.foodOutcome = data.foodOutcome
     this.foodOutcomeAt = data.foodOutcomeAt
-    this.customerErasedAt = data.customerErasedAt ?? null
+    this.customerErasedAt = data.customerErasedAt
 
     this.createdAt = data.createdAt
     this.updatedAt = data.updatedAt

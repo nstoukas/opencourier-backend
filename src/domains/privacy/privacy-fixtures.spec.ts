@@ -120,6 +120,18 @@ export class FakeDatabase {
       this.onLock(table, id)
       return []
     }
+    // The one raw write the eraser makes: emptying a column that names something about to go. Like the real database,
+    // and unlike a write through Prisma, it leaves `updatedAt` alone.
+    client.$executeRaw = async (strings: TemplateStringsArray, value: string) => {
+      const emptied = /^UPDATE "(\w+)" SET "(\w+)" = NULL WHERE "(\w+)" = $/.exec(strings[0] ?? '')
+      const [, model = '', column = '', by = ''] = emptied ?? []
+      if (!emptied || column !== by || strings[1] !== '') throw new Error(`Unknown SQL: ${strings.join('?')}`)
+      const table = model.charAt(0).toLowerCase() + model.slice(1)
+      this.write(`${table}.empty ${column}`, {})
+      const rows = this.rows(table).filter((row) => row[column] === value)
+      rows.forEach((row) => (row[column] = null))
+      return rows.length
+    }
     // All or nothing: a throw puts every table back.
     client.$transaction = async (work: (tx: unknown) => Promise<unknown>) => {
       const before = Object.fromEntries(
@@ -226,6 +238,8 @@ export class FakeDatabase {
   private assign(row: Row, data: Where): void {
     // `Prisma.DbNull` is how Prisma writes an empty value into a Json column.
     for (const [key, value] of Object.entries(data)) row[key] = value === Prisma.DbNull ? null : value
+    // Prisma's @updatedAt: any write through Prisma moves it.
+    if ('updatedAt' in row && !('updatedAt' in data)) row.updatedAt = new Date()
   }
 
   private delegate(table: string) {

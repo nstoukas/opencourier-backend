@@ -166,7 +166,8 @@ export class LocationRepository extends EntityRepository implements ILocationRep
     await tx.$queryRaw`SELECT "id" FROM "Location" WHERE "id" = ${locationId} FOR UPDATE`
     const unused = await tx.location.count({ where: { id: locationId, ...NO_ORDER_OR_RESTAURANT } })
     if (unused === 0) return false
-    await tx.locationNote.updateMany({ where: { locationId }, data: { locationId: null } })
+    // Raw SQL on purpose: Prisma's @updatedAt would also move `updatedAt`, and the admin page reads that as "edited".
+    await tx.$executeRaw`UPDATE "LocationNote" SET "locationId" = NULL WHERE "locationId" = ${locationId}`
     return this.deleteIfUnused(locationId, tx)
   }
 

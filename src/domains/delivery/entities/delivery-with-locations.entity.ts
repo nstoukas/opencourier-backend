@@ -212,7 +212,7 @@ export class DeliveryWithLocationsEntity implements Delivery {
     this.cancellationPayoutPolicy = data.cancellationPayoutPolicy
     this.foodOutcome = data.foodOutcome
     this.foodOutcomeAt = data.foodOutcomeAt
-    this.customerErasedAt = data.customerErasedAt ?? null
+    this.customerErasedAt = data.customerErasedAt
 
     this.createdAt = data.createdAt
     this.updatedAt = data.updatedAt

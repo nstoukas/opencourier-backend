@@ -16,5 +16,5 @@ export type RetentionJob = (typeof RETENTION_JOBS)[number]
 // A job with no success for this long shows a warning (AC-12): one missed night is not one yet, two are.
 export const RETENTION_WARNING_HOURS = 48
 
-// Runs older than this are deleted, keeping each job's newest success.
+// Runs older than this are deleted, keeping each job's newest success, or its oldest run when it has none.
 export const RETENTION_RUN_KEPT_DAYS = 90

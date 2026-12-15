@@ -111,9 +111,13 @@ export class CustomerErasureRepository extends EntityRepository {
       data: { ...ERASED_QUOTE_VALUES, dropoffLocationId: quoteAreaId },
     })
     await this.erasePinMoves(tx, deliveryId)
+    await this.detachAddressNotes(tx, deliveryId)
 
-    // 4. Last, the old addresses, each only if nothing else uses it. A Set drops the second of two equal ids.
-    for (const old of new Set([oldDropoff, oldQuoteDropoff].filter((l) => !l.isAreaOnly).map((l) => l.id))) {
+    // 4. Last, the old addresses, each only if nothing else uses it. A Set drops the second of two equal ids, and the
+    //    sort makes two erases running at once lock the same two addresses in the same order, so neither waits for
+    //    the other for ever (a deadlock).
+    const oldIds = [oldDropoff, oldQuoteDropoff].filter((l) => !l.isAreaOnly).map((l) => l.id)
+    for (const old of [...new Set(oldIds)].sort()) {
       await this.locationRepository.removeErasedAddress(old, tx)
     }
     return true
@@ -135,6 +139,13 @@ export class CustomerErasureRepository extends EntityRepository {
       },
       tx
     )
+  }
+
+  // An address note holds its own exact point, so a note that also named this delivery would still give the customer's
+  // door. The note stays for the next rider and only stops naming the delivery.
+  // Raw SQL on purpose: Prisma's @updatedAt would also move `updatedAt`, and the admin page reads that as "edited".
+  private async detachAddressNotes(tx: Prisma.TransactionClient, deliveryId: string): Promise<void> {
+    await tx.$executeRaw`UPDATE "LocationNote" SET "deliveryId" = NULL WHERE "deliveryId" = ${deliveryId}`
   }
 
   // The door inside each "pin moved" record. Rows from before spec 0054 have no code and are left as they are: they

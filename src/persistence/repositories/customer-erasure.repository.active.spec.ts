@@ -228,15 +228,45 @@ describe('CustomerErasureRepository (spec 0078)', () => {
       expect(db.get('locationNote', 'note').locationId).toBe('shared')
     })
 
-    test('an address note outlives the address it was written for, with its own point', async () => {
+    test('an address note outlives the address it was written for, with its own point, and does not look edited', async () => {
       addDelivery(db, 'd', OLD)
-      const note = { note: 'The bell is at the back', latitude: 39.1, longitude: 22.1 }
+      const note = { note: 'The bell is at the back', latitude: 39.1, longitude: 22.1, createdAt: OLD, updatedAt: OLD }
       db.add('locationNote', { id: 'note', locationId: 'door-d', ...note })
 
       await erase('d')
 
       expect(db.has('location', 'door-d')).toBe(false)
       expect(db.get('locationNote', 'note')).toEqual({ id: 'note', locationId: null, ...note })
+    })
+
+    test('a note written on the erased delivery no longer names it, stays whole and does not look edited', async () => {
+      // The address is still used by another order, so only the link to the delivery can go.
+      db.add('location', addressRow('shared'))
+      addDelivery(db, 'd', OLD, {}, { dropoffLocationId: 'shared' })
+      addDelivery(db, 'recent', RECENT, {}, { dropoffLocationId: 'shared' })
+      const note = { locationId: 'shared', latitude: 39.365678, longitude: 22.948765, createdAt: OLD, updatedAt: OLD }
+      db.add('locationNote', { id: 'mine', deliveryId: 'd', ...note })
+      db.add('locationNote', { id: 'other', deliveryId: 'recent', ...note })
+
+      await erase('d')
+
+      expect(db.get('locationNote', 'mine')).toEqual({ id: 'mine', deliveryId: null, ...note })
+      expect(db.get('locationNote', 'other')).toEqual({ id: 'other', deliveryId: 'recent', ...note })
+    })
+
+    test.each([
+      ['a', 'b'],
+      ['b', 'a'],
+    ])('the two old addresses are locked in one fixed order (delivery at %s, quote at %s)', async (door, quoted) => {
+      // Two erases at once on crossed addresses would otherwise wait for each other for ever.
+      db.add('location', addressRow('a'))
+      db.add('location', addressRow('b'))
+      addDelivery(db, 'd', OLD, {}, { dropoffLocationId: door })
+      db.get('deliveryQuote', 'quote-d').dropoffLocationId = quoted
+
+      await erase('d')
+
+      expect(db.log.filter((line) => line.startsWith('lock Location'))).toEqual(['lock Location a', 'lock Location b'])
     })
 
     test('a quote priced for another address (the pin moved since) loses that one too', async () => {
@@ -287,29 +317,32 @@ describe('CustomerErasureRepository (spec 0078)', () => {
       expect(step('delivery.update')).toBeLessThan(step('lock Location door-d'))
       expect(step('deliveryQuote.update')).toBeLessThan(step('lock Location door-d'))
       expect(step('lock Location door-d')).toBeLessThan(step('location.deleteMany'))
-      expect(step('locationNote.updateMany')).toBeLessThan(step('location.deleteMany'))
+      expect(step('locationNote.empty locationId')).toBeLessThan(step('location.deleteMany'))
       expect(db.log[db.log.length - 1]).toBe('commit')
     })
 
-    test.each(['delivery.update', 'deliveryQuote.update', 'deliveryEvent.update', 'location.deleteMany'])(
-      'a failure at %s leaves the delivery whole, customer and address included',
-      async (write) => {
-        addDelivery(db, 'd', OLD)
-        addEvent(db, 'move', 'd', OLD, {
-          type: 'DROPOFF_POINT_CORRECTED',
-          messageCode: 'DROPOFF_MOVED_BY_RESTAURANT',
-          messageParams: { metres: 70, from: OLD_POINT, to: NEW_POINT },
-        })
-        const before = JSON.stringify(db.tables)
-        db.failOn = (name) => name === write
+    test.each([
+      'delivery.update',
+      'deliveryQuote.update',
+      'deliveryEvent.update',
+      'locationNote.empty deliveryId',
+      'location.deleteMany',
+    ])('a failure at %s leaves the delivery whole, customer and address included', async (write) => {
+      addDelivery(db, 'd', OLD)
+      addEvent(db, 'move', 'd', OLD, {
+        type: 'DROPOFF_POINT_CORRECTED',
+        messageCode: 'DROPOFF_MOVED_BY_RESTAURANT',
+        messageParams: { metres: 70, from: OLD_POINT, to: NEW_POINT },
+      })
+      const before = JSON.stringify(db.tables)
+      db.failOn = (name) => name === write
 
-        await expect(erase('d')).rejects.toThrow('the database went away')
+      await expect(erase('d')).rejects.toThrow('the database went away')
 
-        expect(JSON.stringify(db.tables)).toBe(before)
-        db.failOn = null
-        expect(await erase('d')).toBe(true)
-      }
-    )
+      expect(JSON.stringify(db.tables)).toBe(before)
+      db.failOn = null
+      expect(await erase('d')).toBe(true)
+    })
 
     test('a complaint filed after the list was read and before the lock stops the erasing', async () => {
       addDelivery(db, 'd', OLD)
