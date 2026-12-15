@@ -1,0 +1,19 @@
+{
+  // Fallow reads a file or package as unused when nothing imports it. The ones below are used by
+  // name or by hand. Anything else it reports is a real lead: do not add it here to silence it.
+  "supportEntry": [
+    "scripts/**/*.ts" // run by hand with ts-node, never imported by the server
+  ],
+  "dynamicallyLoaded": [
+    "src/swagger/swagger.css" // src/swagger.ts gives its URL to the API docs page (customCssUrl)
+  ],
+  "ignoreDependencies": [
+    "@prisma/client", // the generated client in prisma/client (not in git) loads its runtime
+    "@types/multer", // gives the global type Express.Multer.File, used with no import
+    "@types/validator", // class-validator's own types import it
+    "cache-loader", // webpack.config.js names it as a loader
+    "stripe", // its beta version is pinned on purpose (workspace AGENTS.md, Boundaries)
+    "thread-loader", // webpack.config.js names it as a loader
+    "tsconfig-paths" // ts-node loads it (tsconfig.json, "require": tsconfig-paths/register)
+  ]
+}

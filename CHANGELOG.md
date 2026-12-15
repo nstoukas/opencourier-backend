@@ -9,6 +9,8 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 277 (Fallow knows each component's entry points, from the Fallow run) was built on the branch `chore/fallow-entry-points` and merged in on 15 December. A new `.fallowrc.json` names what the unused code check cannot see is in use: the scripts run by hand, the API docs stylesheet, and seven packages used by name or kept on purpose, each with its reason. 17 false findings are gone (275 to 258) and nothing else is hidden. No app code changes.
+
 Scope row 274 (remove the unused dependencies, from the Fallow run) was built on the branch `chore/remove-unused-packages` and merged in on 15 December. 37 packages nothing used are gone, mostly upstream's GraphQL server, Twilio, Slack, crypto wallet and session packages, with Twilio's unused settings (`ea64673`, `b338c33`). The lockfile goes from 1,679 entries to 1,415 and no package that stays changed its version.
 
 Scope row 273 (every package a component imports is declared, from the Fallow run) was built on the branch `fix/declared-packages` and merged in on 15 December. Five packages the code imports were missing from `package.json` and worked only because another package installed them: `ioredis` (BullMQ and the caches), `jsonwebtoken` (sign in), `body-parser`, `qs` and `@sentry/types`. Each is declared at exactly the version already installed, so no installed package changed. No code changes; 461 suites, 11558 tests pass.
