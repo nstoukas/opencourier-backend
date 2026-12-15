@@ -4,7 +4,7 @@ import { RetentionJobState } from 'src/domains/privacy/retention-run.service'
 import { WaitingDeliveries } from 'src/persistence/repositories/customer-erasure.repository'
 
 // Spec 0078 (AC-12): one erasing job on the Privacy page.
-export class RetentionJobAdminDto {
+class RetentionJobAdminDto {
   @ApiProperty({ enum: RETENTION_JOBS })
   job!: RetentionJob
 
@@ -22,7 +22,7 @@ export class RetentionJobAdminDto {
 }
 
 // AC-3: ended deliveries past the period whose customer is kept until an open case closes.
-export class DeliveriesWaitingAdminDto {
+class DeliveriesWaitingAdminDto {
   @ApiProperty({ type: Number })
   count!: number
 

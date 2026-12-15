@@ -53,6 +53,8 @@ class FakeLocationTable {
     const row: Row = { ...data, id: `loc-${this.rows.length + 1}` }
     // The database stores a column that was not given as null.
     row.houseNumber = data.houseNumber ?? null
+    // And this one as false (spec 0078).
+    row.isAreaOnly = data.isAreaOnly ?? false
     this.rows.push(row)
     return Promise.resolve(row)
   }

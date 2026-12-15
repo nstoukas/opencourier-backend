@@ -13,7 +13,7 @@ export const ENDING_EVENTS: Prisma.DeliveryEventWhereInput = {
 }
 
 // An open case (spec 0078): someone still has to answer it, and may need to know who the customer was.
-export const OPEN_CASE: Prisma.DeliveryWhereInput = {
+const OPEN_CASE: Prisma.DeliveryWhereInput = {
   OR: [
     { complaints: { some: { status: { in: [EnumComplaintStatus.OPEN, EnumComplaintStatus.AWAITING_REPLY] } } } },
     { reviewRequests: { some: { status: EnumReviewRequestStatus.OPEN } } },

@@ -858,6 +858,9 @@ describe('InstanceConfigDomainService', () => {
             payload = { boxUnitsSmall: rule.max, boxUnitsMedium: 100, boxUnitsLarge: 100 }
           } else if (rule.key === 'boxUnitsMedium') {
             payload = { boxUnitsMedium: rule.max, boxUnitsLarge: 100 }
+          } else if (rule.key === 'restaurantHistoryDays') {
+            // Spec 0078 (AC-4): a year of history needs customer details kept at least as long.
+            payload = { restaurantHistoryDays: rule.max, customerDetailsRetentionMonths: 36 }
           }
           await service.setInstanceConfigSettings(payload)
           expect(configRepository.saveByKey).toHaveBeenCalledWith(rule.key, rule.max, mockTx)
@@ -1274,7 +1277,8 @@ describe('InstanceConfigDomainService', () => {
         configRepository.getByKey.mockRejectedValue(notFoundError)
 
         for (const validVal of [1, 30, 365]) {
-          await service.setInstanceConfigSettings({ restaurantHistoryDays: validVal })
+          // Spec 0078 (AC-4): 365 days of history need customer details kept at least as long.
+          await service.setInstanceConfigSettings({ restaurantHistoryDays: validVal, customerDetailsRetentionMonths: 36 })
           expect(configRepository.saveByKey).toHaveBeenCalledWith(
             ConfigKey.RESTAURANT_HISTORY_DAYS,
             validVal,
@@ -2537,6 +2541,7 @@ describe('InstanceConfigDomainService', () => {
       offerTimingCandidates: 5,
       savedCustomerRetentionMonths: 12,
       restaurantHistoryDays: 30,
+      customerDetailsRetentionMonths: 6,
       handBackSeconds: 60,
       sosLocationRetentionDays: 30,
       arrivalRadiusMetres: 50,
