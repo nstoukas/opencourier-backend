@@ -62,6 +62,6 @@ export function sellerNoteAfterEdit(
   // more than the admin text had room for behind the line: only a changed note replaces it.
   if (after.note === before.note) return undefined
   // Never cut: both columns are VarChar(255) and the text sent must fit `dropoffNotes`, so what is left of it always
-  // fits the rider's copy. A longer text is refused by the database as a whole, never saved shortened.
+  // fits the rider's copy. A longer text is refused before it gets here (note-limits.ts), never saved shortened.
   return after.note
 }

@@ -17,6 +17,7 @@ import {
 } from '@nestjs/common'
 import { eventText } from 'src/domains/delivery-event/event-text'
 import { CUSTOMER_NAME_LENGTH_SENTENCE, isCustomerNameTooLong } from 'src/domains/delivery/customer-name'
+import { noteLengthRefusal } from 'src/domains/delivery/note-limits'
 import { orderNameLengthRefusal } from 'src/domains/delivery/order-name-limits'
 import {
   LEG_LABELS_LOCKED_SENTENCE,
@@ -186,6 +187,9 @@ export class DeliveryPartnerRestApiService {
     // Row 249 rulings: the pickup names and the customer's business name keep to the same limit, in their own words.
     const nameRefusal = orderNameLengthRefusal(input)
     if (nameRefusal) throw new BadRequestException(nameRefusal)
+    // Row 281: a note longer than its column is refused the same way, never cut and never a 500 from the database.
+    const noteRefusal = noteLengthRefusal(input)
+    if (noteRefusal) throw new BadRequestException(noteRefusal)
 
     const partner = await this.partnerDomainService.getById(partnerId)
 
@@ -374,6 +378,10 @@ export class DeliveryPartnerRestApiService {
   // again. So the answer is the one for the order as it is now: row 152's refusal for the new status, or the edit
   // with a held order's tip kept.
   async update(deliveryId: string, partnerId: string, input: DeliveryUpdatePartnerInput) {
+    // Row 281: the create's rule, before anything is read. A left out note is not checked: it keeps the stored one.
+    const noteRefusal = noteLengthRefusal(input)
+    if (noteRefusal) throw new BadRequestException(noteRefusal)
+
     // Row 166: a point move makes one Location row for the whole edit, reused by every try, and removed at the end
     // unless a landed write points the delivery at it. So a lost race leaves no address row pointing at nothing.
     const madePoint: MadePoint = { id: null, copiedFrom: null, used: false }
