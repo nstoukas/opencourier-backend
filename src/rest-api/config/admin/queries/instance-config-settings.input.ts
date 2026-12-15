@@ -85,4 +85,10 @@ export class InstanceConfigSettingsInput {
   addressNoteRetentionDays?: number
   reviewAnswerDays?: number
   reviewCorrectionMaxCents?: number
+  customerDetailsRetentionMonths?: number
+  unusedQuoteRetentionDays?: number
+  caseTextRetentionMonths?: number
+  offerComparisonRetentionMonths?: number
+  recordsRetentionYears?: number
+  livePositionRetentionMinutes?: number
 }

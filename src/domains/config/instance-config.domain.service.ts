@@ -94,6 +94,25 @@ import {
   DEFAULT_REVIEW_CORRECTION_MAX_CENTS,
   REVIEW_CORRECTION_MAX_CENTS_MIN,
   REVIEW_CORRECTION_MAX_CENTS_MAX,
+  DEFAULT_CUSTOMER_DETAILS_RETENTION_MONTHS,
+  CUSTOMER_DETAILS_RETENTION_MONTHS_MIN,
+  CUSTOMER_DETAILS_RETENTION_MONTHS_MAX,
+  DEFAULT_UNUSED_QUOTE_RETENTION_DAYS,
+  UNUSED_QUOTE_RETENTION_DAYS_MIN,
+  UNUSED_QUOTE_RETENTION_DAYS_MAX,
+  DEFAULT_CASE_TEXT_RETENTION_MONTHS,
+  CASE_TEXT_RETENTION_MONTHS_MIN,
+  CASE_TEXT_RETENTION_MONTHS_MAX,
+  DEFAULT_OFFER_COMPARISON_RETENTION_MONTHS,
+  OFFER_COMPARISON_RETENTION_MONTHS_MIN,
+  OFFER_COMPARISON_RETENTION_MONTHS_MAX,
+  DEFAULT_RECORDS_RETENTION_YEARS,
+  RECORDS_RETENTION_YEARS_MIN,
+  RECORDS_RETENTION_YEARS_MAX,
+  DEFAULT_LIVE_POSITION_RETENTION_MINUTES,
+  LIVE_POSITION_RETENTION_MINUTES_MIN,
+  LIVE_POSITION_RETENTION_MINUTES_MAX,
+  CUSTOMER_DETAILS_DAYS_PER_MONTH,
   DEFAULT_CHAT_QUICK_REPLIES_DISPATCH,
   DEFAULT_CHAT_QUICK_REPLIES_DISPATCH_PARTNER,
   DEFAULT_CHAT_QUICK_REPLIES_COURIER,
@@ -403,6 +422,50 @@ export const NUMERIC_SETTING_RULES: {
     min: REVIEW_CORRECTION_MAX_CENTS_MIN,
     max: REVIEW_CORRECTION_MAX_CENTS_MAX,
   },
+  // Privacy periods (spec 0078). That restaurantHistoryDays fits inside customerDetailsRetentionMonths (AC-4) is
+  // checked inside the save's transaction.
+  {
+    key: 'customerDetailsRetentionMonths',
+    whyZeroIsRefused: "a customer's details would be erased the night after their order",
+    mustBeInteger: true,
+    min: CUSTOMER_DETAILS_RETENTION_MONTHS_MIN,
+    max: CUSTOMER_DETAILS_RETENTION_MONTHS_MAX,
+  },
+  {
+    key: 'unusedQuoteRetentionDays',
+    whyZeroIsRefused: 'a quote would be deleted the night it was made',
+    mustBeInteger: true,
+    min: UNUSED_QUOTE_RETENTION_DAYS_MIN,
+    max: UNUSED_QUOTE_RETENTION_DAYS_MAX,
+  },
+  {
+    key: 'caseTextRetentionMonths',
+    whyZeroIsRefused: "a case's text would be erased the night it closed",
+    mustBeInteger: true,
+    min: CASE_TEXT_RETENTION_MONTHS_MIN,
+    max: CASE_TEXT_RETENTION_MONTHS_MAX,
+  },
+  {
+    key: 'offerComparisonRetentionMonths',
+    whyZeroIsRefused: 'nobody could check why an offer went to its rider',
+    mustBeInteger: true,
+    min: OFFER_COMPARISON_RETENTION_MONTHS_MIN,
+    max: OFFER_COMPARISON_RETENTION_MONTHS_MAX,
+  },
+  {
+    key: 'recordsRetentionYears',
+    whyZeroIsRefused: 'hours and offers could not be checked the next day',
+    mustBeInteger: true,
+    min: RECORDS_RETENTION_YEARS_MIN,
+    max: RECORDS_RETENTION_YEARS_MAX,
+  },
+  {
+    key: 'livePositionRetentionMinutes',
+    whyZeroIsRefused: 'matching would lose every rider between two reports of their position',
+    mustBeInteger: true,
+    min: LIVE_POSITION_RETENTION_MINUTES_MIN,
+    max: LIVE_POSITION_RETENTION_MINUTES_MAX,
+  },
   // Order history (spec 0017): how far back a restaurant sees its own orders.
   {
     key: 'restaurantHistoryDays',
@@ -502,6 +565,18 @@ export function assertFeeWithinCeiling(fee: number | null, ceiling: number, ceil
     'SETTING_FEE_ABOVE_CEILING',
     { setting: 'feePercentageAmount', ceiling },
     `feePercentageAmount can be at most ${ceiling}, the co-op's fee ceiling (feePercentageCeiling). Raise the ceiling first if the co-op decided a higher fee.`
+  )
+}
+
+// Spec 0078 (AC-4): refuses a restaurant's order history longer than the time customer details are kept, so a
+// restaurant never opens an order in its history with the customer already gone. Exported so the tests can call it.
+export function assertHistoryWithinCustomerDetails(historyDays: number, customerDetailsMonths: number): void {
+  const maxDays = customerDetailsMonths * CUSTOMER_DETAILS_DAYS_PER_MONTH
+  if (historyDays <= maxDays) return
+  throw settingRefusal(
+    'SETTING_HISTORY_PAST_CUSTOMER_DETAILS',
+    { setting: 'restaurantHistoryDays', days: historyDays, months: customerDetailsMonths, maxDays },
+    `restaurantHistoryDays (${historyDays}) cannot be longer than customerDetailsRetentionMonths (${customerDetailsMonths} months, counted as ${maxDays} days): restaurants would open orders whose customer is already erased`
   )
 }
 
@@ -620,6 +695,12 @@ export class InstanceConfigDomainService {
     const addressNoteRetentionDays = await this.getAddressNoteRetentionDays()
     const reviewAnswerDays = await this.getReviewAnswerDays()
     const reviewCorrectionMaxCents = await this.getReviewCorrectionMaxCents()
+    const customerDetailsRetentionMonths = await this.getCustomerDetailsRetentionMonths()
+    const unusedQuoteRetentionDays = await this.getUnusedQuoteRetentionDays()
+    const caseTextRetentionMonths = await this.getCaseTextRetentionMonths()
+    const offerComparisonRetentionMonths = await this.getOfferComparisonRetentionMonths()
+    const recordsRetentionYears = await this.getRecordsRetentionYears()
+    const livePositionRetentionMinutes = await this.getLivePositionRetentionMinutes()
 
     // Instance courier defaults
     const defaultCourierPayRate = await this.getDefaultCourierPayRate()
@@ -698,6 +779,12 @@ export class InstanceConfigDomainService {
       addressNoteRetentionDays,
       reviewAnswerDays,
       reviewCorrectionMaxCents,
+      customerDetailsRetentionMonths,
+      unusedQuoteRetentionDays,
+      caseTextRetentionMonths,
+      offerComparisonRetentionMonths,
+      recordsRetentionYears,
+      livePositionRetentionMinutes,
     }
   }
 
@@ -1214,6 +1301,25 @@ export class InstanceConfigDomainService {
     if (data.reviewCorrectionMaxCents !== undefined) {
       save(ConfigKey.REVIEW_CORRECTION_MAX_CENTS, data.reviewCorrectionMaxCents)
     }
+    // Privacy periods (spec 0078).
+    if (data.customerDetailsRetentionMonths !== undefined) {
+      save(ConfigKey.CUSTOMER_DETAILS_RETENTION_MONTHS, data.customerDetailsRetentionMonths)
+    }
+    if (data.unusedQuoteRetentionDays !== undefined) {
+      save(ConfigKey.UNUSED_QUOTE_RETENTION_DAYS, data.unusedQuoteRetentionDays)
+    }
+    if (data.caseTextRetentionMonths !== undefined) {
+      save(ConfigKey.CASE_TEXT_RETENTION_MONTHS, data.caseTextRetentionMonths)
+    }
+    if (data.offerComparisonRetentionMonths !== undefined) {
+      save(ConfigKey.OFFER_COMPARISON_RETENTION_MONTHS, data.offerComparisonRetentionMonths)
+    }
+    if (data.recordsRetentionYears !== undefined) {
+      save(ConfigKey.RECORDS_RETENTION_YEARS, data.recordsRetentionYears)
+    }
+    if (data.livePositionRetentionMinutes !== undefined) {
+      save(ConfigKey.LIVE_POSITION_RETENTION_MINUTES, data.livePositionRetentionMinutes)
+    }
 
     // Spec 0038 (AC-12): the whole save is one transaction, and each key whose value in effect
     // moved gets a SettingChange row in it. "In effect" is what the app used before the save (the
@@ -1277,6 +1383,14 @@ export class InstanceConfigDomainService {
             'fairnessWeightRoadTime, fairnessWeightEarnings and fairnessWeightWaiting cannot all be 0: the fairness matcher would have nothing to weigh'
           )
         }
+      }
+      // Spec 0078 (AC-4): a restaurant's history may not reach orders whose customer is already erased, on the
+      // values in effect after this save, checked only when the save sends one of the two.
+      if (data.customerDetailsRetentionMonths !== undefined || data.restaurantHistoryDays !== undefined) {
+        assertHistoryWithinCustomerDetails(
+          data.restaurantHistoryDays ?? (before.restaurantHistoryDays as number),
+          data.customerDetailsRetentionMonths ?? (before.customerDetailsRetentionMonths as number)
+        )
       }
       for (const write of writes) {
         await this.configRepository.saveByKey(write.key, write.stored, tx)
@@ -2147,6 +2261,67 @@ export class InstanceConfigDomainService {
     )
   }
 
+  // Privacy periods (spec 0078), read by the nightly erasing jobs.
+  // AC-1: months after a delivery ended before its customer's details are erased.
+  async getCustomerDetailsRetentionMonths(): Promise<number> {
+    return this.getQuietWholeNumberInRange(
+      ConfigKey.CUSTOMER_DETAILS_RETENTION_MONTHS,
+      DEFAULT_CUSTOMER_DETAILS_RETENTION_MONTHS,
+      CUSTOMER_DETAILS_RETENTION_MONTHS_MIN,
+      CUSTOMER_DETAILS_RETENTION_MONTHS_MAX
+    )
+  }
+
+  // AC-6: days a quote no delivery used is kept.
+  async getUnusedQuoteRetentionDays(): Promise<number> {
+    return this.getQuietWholeNumberInRange(
+      ConfigKey.UNUSED_QUOTE_RETENTION_DAYS,
+      DEFAULT_UNUSED_QUOTE_RETENTION_DAYS,
+      UNUSED_QUOTE_RETENTION_DAYS_MIN,
+      UNUSED_QUOTE_RETENTION_DAYS_MAX
+    )
+  }
+
+  // AC-7: months after a case closed before its free text and photo are erased.
+  async getCaseTextRetentionMonths(): Promise<number> {
+    return this.getQuietWholeNumberInRange(
+      ConfigKey.CASE_TEXT_RETENTION_MONTHS,
+      DEFAULT_CASE_TEXT_RETENTION_MONTHS,
+      CASE_TEXT_RETENTION_MONTHS_MIN,
+      CASE_TEXT_RETENTION_MONTHS_MAX
+    )
+  }
+
+  // AC-8: months the list of the other riders compared for an offer is kept.
+  async getOfferComparisonRetentionMonths(): Promise<number> {
+    return this.getQuietWholeNumberInRange(
+      ConfigKey.OFFER_COMPARISON_RETENTION_MONTHS,
+      DEFAULT_OFFER_COMPARISON_RETENTION_MONTHS,
+      OFFER_COMPARISON_RETENTION_MONTHS_MIN,
+      OFFER_COMPARISON_RETENTION_MONTHS_MAX
+    )
+  }
+
+  // AC-9, AC-11, AC-19: years work records, and a former rider's or restaurant's name, are kept.
+  async getRecordsRetentionYears(): Promise<number> {
+    return this.getQuietWholeNumberInRange(
+      ConfigKey.RECORDS_RETENTION_YEARS,
+      DEFAULT_RECORDS_RETENTION_YEARS,
+      RECORDS_RETENTION_YEARS_MIN,
+      RECORDS_RETENTION_YEARS_MAX
+    )
+  }
+
+  // AC-10: minutes a rider's live position is kept when their phone stops refreshing it.
+  async getLivePositionRetentionMinutes(): Promise<number> {
+    return this.getQuietWholeNumberInRange(
+      ConfigKey.LIVE_POSITION_RETENTION_MINUTES,
+      DEFAULT_LIVE_POSITION_RETENTION_MINUTES,
+      LIVE_POSITION_RETENTION_MINUTES_MIN,
+      LIVE_POSITION_RETENTION_MINUTES_MAX
+    )
+  }
+
   // Chat (spec 0034, AC-13): the presets dispatch sees above its message box.
   async getChatQuickRepliesDispatch(): Promise<ChatPreset[]> {
     return this.getChatQuickReplies(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, DEFAULT_CHAT_QUICK_REPLIES_DISPATCH)
@@ -2264,8 +2439,34 @@ export class InstanceConfigDomainService {
   // customer, use the default and log a warning so it gets fixed.
   private async getWholeNumberInRange(key: ConfigKey, fallback: number, min: number, max: number): Promise<number> {
     const stored = await this.getConfigValueOrDefault(key, fallback)
-    const value = stored.value
+    return this.inRangeOrDefault(key, stored.value, fallback, min, max)
+  }
 
+  // The same read for a setting whose row is missing until a representative first saves it: a missing row is the
+  // normal state, so it reads as the default with no warning. A bad stored value still warns.
+  private async getQuietWholeNumberInRange(
+    key: ConfigKey,
+    fallback: number,
+    min: number,
+    max: number
+  ): Promise<number> {
+    let value: string | number | boolean | null
+    try {
+      value = (await this.configRepository.getByKey(key)).normalizedValue
+    } catch (error) {
+      if (error instanceof Error && isRecordNotFoundError(error)) return fallback
+      throw error
+    }
+    return this.inRangeOrDefault(key, value, fallback, min, max)
+  }
+
+  private inRangeOrDefault(
+    key: ConfigKey,
+    value: string | number | boolean | null,
+    fallback: number,
+    min: number,
+    max: number
+  ): number {
     if (typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max) {
       return value
     }

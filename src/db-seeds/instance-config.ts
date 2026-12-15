@@ -59,6 +59,12 @@ import {
   DEFAULT_ADDRESS_NOTE_RETENTION_DAYS,
   DEFAULT_REVIEW_ANSWER_DAYS,
   DEFAULT_REVIEW_CORRECTION_MAX_CENTS,
+  DEFAULT_CUSTOMER_DETAILS_RETENTION_MONTHS,
+  DEFAULT_UNUSED_QUOTE_RETENTION_DAYS,
+  DEFAULT_CASE_TEXT_RETENTION_MONTHS,
+  DEFAULT_OFFER_COMPARISON_RETENTION_MONTHS,
+  DEFAULT_RECORDS_RETENTION_YEARS,
+  DEFAULT_LIVE_POSITION_RETENTION_MINUTES,
 } from 'src/constants'
 import { SEEDED_QUOTE_RATE_PER_DISTANCE_UNIT, SEEDED_QUOTE_BASE_FEE } from './instance-pay-defaults'
 
@@ -164,6 +170,13 @@ export async function seedInitialInstanceConfig(prisma: PrismaClient) {
     // Review requests (spec 0038): the days to answer, and the largest pay correction in cents.
     reviewAnswerDays: DEFAULT_REVIEW_ANSWER_DAYS,
     reviewCorrectionMaxCents: DEFAULT_REVIEW_CORRECTION_MAX_CENTS,
+    // Privacy periods (spec 0078), until the lawyer confirms them.
+    customerDetailsRetentionMonths: DEFAULT_CUSTOMER_DETAILS_RETENTION_MONTHS,
+    unusedQuoteRetentionDays: DEFAULT_UNUSED_QUOTE_RETENTION_DAYS,
+    caseTextRetentionMonths: DEFAULT_CASE_TEXT_RETENTION_MONTHS,
+    offerComparisonRetentionMonths: DEFAULT_OFFER_COMPARISON_RETENTION_MONTHS,
+    recordsRetentionYears: DEFAULT_RECORDS_RETENTION_YEARS,
+    livePositionRetentionMinutes: DEFAULT_LIVE_POSITION_RETENTION_MINUTES,
   }
 
   for (const [key, value] of Object.entries(initialConfigsData)) {

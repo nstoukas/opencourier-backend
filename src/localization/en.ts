@@ -275,6 +275,9 @@ export const en = {
         '$t(server.enum.boxSize.{{smaller}}) ({{smallerUnits}} units) cannot take more room than $t(server.enum.boxSize.{{larger}}) ({{largerUnits}} units).',
       SETTING_FAIRNESS_ALL_ZERO:
         'The three core fairness weights (road time, earnings, waiting) cannot all be 0: the fairness matcher would have nothing to weigh.',
+      // Spec 0078 (AC-4): the order history against the period customer details are kept.
+      SETTING_HISTORY_PAST_CUSTOMER_DETAILS:
+        'Restaurants would open orders whose customer is already erased: they see {{days}} days of orders, and customer details are kept for {{months}} months (counted as {{maxDays}} days).',
       SETTING_POLICY_VALUES: '{{setting}}: each payout policy must be a number from 0 to 100',
       SETTING_POLICY_NOT_IN_MENU: "{{setting}} '{{policy}}' is not in the payout policy menu. Allowed: {{allowed}}",
       SETTING_MENU_DROPS_POLICY:

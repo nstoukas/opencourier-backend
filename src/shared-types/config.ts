@@ -117,6 +117,19 @@ export type InstanceConfigSettings = {
   // Review requests (spec 0038): whole days a person has to answer, and the largest pay correction in cents.
   reviewAnswerDays: number
   reviewCorrectionMaxCents: number
+  // Privacy periods (spec 0078): how long personal data is kept before the nightly jobs erase it.
+  // AC-1: months after a delivery ended before its customer's details are erased.
+  customerDetailsRetentionMonths: number
+  // AC-6: days a quote no delivery used is kept.
+  unusedQuoteRetentionDays: number
+  // AC-7: months after a case closed before its free text and photo are erased.
+  caseTextRetentionMonths: number
+  // AC-8: months the list of the other riders compared for an offer is kept.
+  offerComparisonRetentionMonths: number
+  // AC-9, AC-11, AC-19: years work records, and a former rider's or restaurant's name, are kept.
+  recordsRetentionYears: number
+  // AC-10: minutes a rider's live position is kept when their phone stops refreshing it.
+  livePositionRetentionMinutes: number
 }
 
 export type InstanceDetails = {
@@ -227,6 +240,12 @@ export enum ConfigKey {
   ADDRESS_NOTE_RETENTION_DAYS = 'addressNoteRetentionDays',
   REVIEW_ANSWER_DAYS = 'reviewAnswerDays',
   REVIEW_CORRECTION_MAX_CENTS = 'reviewCorrectionMaxCents',
+  CUSTOMER_DETAILS_RETENTION_MONTHS = 'customerDetailsRetentionMonths',
+  UNUSED_QUOTE_RETENTION_DAYS = 'unusedQuoteRetentionDays',
+  CASE_TEXT_RETENTION_MONTHS = 'caseTextRetentionMonths',
+  OFFER_COMPARISON_RETENTION_MONTHS = 'offerComparisonRetentionMonths',
+  RECORDS_RETENTION_YEARS = 'recordsRetentionYears',
+  LIVE_POSITION_RETENTION_MINUTES = 'livePositionRetentionMinutes',
 }
 
 // Fallbacks used ONLY when the Config row is missing (same role as DEFAULT_CURRENCY).

@@ -216,6 +216,38 @@ export const SAVED_CUSTOMER_RETENTION_MONTHS_MAX = 36
 export const DEFAULT_CHAT_RETENTION_DAYS = 90
 export const CHAT_RETENTION_DAYS_MIN = 7
 export const CHAT_RETENTION_DAYS_MAX = 365
+// Privacy periods (spec 0078, row 46). How long personal data is kept before the nightly jobs erase it. The
+// operative values are the co-op settings named beside each; these are their fallbacks when the Config row is
+// missing, and the ranges they must stay in. The lawyer confirms the numbers before any real customer.
+// customerDetailsRetentionMonths. AC-1: months after a delivery ended before its customer's details are erased.
+export const DEFAULT_CUSTOMER_DETAILS_RETENTION_MONTHS = 6
+export const CUSTOMER_DETAILS_RETENTION_MONTHS_MIN = 3
+export const CUSTOMER_DETAILS_RETENTION_MONTHS_MAX = 36
+// unusedQuoteRetentionDays. AC-6: days a quote no delivery used is kept.
+export const DEFAULT_UNUSED_QUOTE_RETENTION_DAYS = 7
+export const UNUSED_QUOTE_RETENTION_DAYS_MIN = 1
+export const UNUSED_QUOTE_RETENTION_DAYS_MAX = 30
+// caseTextRetentionMonths. AC-7: months after a case closed before its free text and photo are erased.
+export const DEFAULT_CASE_TEXT_RETENTION_MONTHS = 24
+export const CASE_TEXT_RETENTION_MONTHS_MIN = 6
+export const CASE_TEXT_RETENTION_MONTHS_MAX = 60
+// offerComparisonRetentionMonths. AC-8: months the list of the other riders compared for an offer is kept.
+export const DEFAULT_OFFER_COMPARISON_RETENTION_MONTHS = 24
+export const OFFER_COMPARISON_RETENTION_MONTHS_MIN = 6
+export const OFFER_COMPARISON_RETENTION_MONTHS_MAX = 60
+// recordsRetentionYears. AC-9, AC-11, AC-19: years work records, and a former rider's or restaurant's name, are kept.
+export const DEFAULT_RECORDS_RETENTION_YEARS = 5
+export const RECORDS_RETENTION_YEARS_MIN = 1
+export const RECORDS_RETENTION_YEARS_MAX = 10
+// livePositionRetentionMinutes. AC-10: minutes a rider's live position is kept when their phone stops refreshing it.
+// Never under 60, the highest positionMaxAgeMinutes, so erasing is never stricter than matching's own rule.
+export const DEFAULT_LIVE_POSITION_RETENTION_MINUTES = 60
+export const LIVE_POSITION_RETENTION_MINUTES_MIN = 60
+export const LIVE_POSITION_RETENTION_MINUTES_MAX = 1440
+// AC-4: a month counts as this many days when customerDetailsRetentionMonths is compared with restaurantHistoryDays
+// (the shortest month, so a restaurant's history never reaches an order whose customer is already erased).
+export const CUSTOMER_DETAILS_DAYS_PER_MONTH = 28
+
 // Address notes (spec 0053, AC-6): a courier note nobody upvotes for this many days is deleted by the
 // nightly job. The operative value is the co-op setting addressNoteRetentionDays; row 46's lawyer
 // confirms the number. 30 to 730 whole days, default 182 (about 6 months).

@@ -242,6 +242,25 @@ export class InstanceConfigSettingsDto {
   @ApiProperty({ type: Number })
   reviewCorrectionMaxCents: number
 
+  // Privacy periods (spec 0078).
+  @ApiProperty({ type: Number })
+  customerDetailsRetentionMonths: number
+
+  @ApiProperty({ type: Number })
+  unusedQuoteRetentionDays: number
+
+  @ApiProperty({ type: Number })
+  caseTextRetentionMonths: number
+
+  @ApiProperty({ type: Number })
+  offerComparisonRetentionMonths: number
+
+  @ApiProperty({ type: Number })
+  recordsRetentionYears: number
+
+  @ApiProperty({ type: Number })
+  livePositionRetentionMinutes: number
+
   constructor(data: InstanceConfigSettings) {
     this.courierMatcherType = data.courierMatcherType as EnumCourierMatcherType
     this.quoteCalculationType = data.quoteCalculationType as EnumQuoteCalculationType
@@ -318,5 +337,11 @@ export class InstanceConfigSettingsDto {
     this.addressNoteRetentionDays = data.addressNoteRetentionDays
     this.reviewAnswerDays = data.reviewAnswerDays
     this.reviewCorrectionMaxCents = data.reviewCorrectionMaxCents
+    this.customerDetailsRetentionMonths = data.customerDetailsRetentionMonths
+    this.unusedQuoteRetentionDays = data.unusedQuoteRetentionDays
+    this.caseTextRetentionMonths = data.caseTextRetentionMonths
+    this.offerComparisonRetentionMonths = data.offerComparisonRetentionMonths
+    this.recordsRetentionYears = data.recordsRetentionYears
+    this.livePositionRetentionMinutes = data.livePositionRetentionMinutes
   }
 }

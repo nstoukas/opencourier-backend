@@ -438,6 +438,48 @@ export class InstanceConfigSettingsAdminInput implements InstanceConfigSettingsI
   @RefuseIfNotSentAsNumber()
   reviewCorrectionMaxCents?: number
 
+  // Spec 0078, AC-1: months after a delivery ended before its customer's details are erased. Whole months; the 3 to 36 range lives in NUMERIC_SETTING_RULES.
+  @ApiProperty({ type: Number, required: false })
+  @IsOptional()
+  @IsNumber()
+  @RefuseIfNotSentAsNumber()
+  customerDetailsRetentionMonths?: number
+
+  // Spec 0078, AC-6: days a quote no delivery used is kept. Whole days, 1 to 30.
+  @ApiProperty({ type: Number, required: false })
+  @IsOptional()
+  @IsNumber()
+  @RefuseIfNotSentAsNumber()
+  unusedQuoteRetentionDays?: number
+
+  // Spec 0078, AC-7: months after a case closed before its free text and photo are erased. Whole months, 6 to 60.
+  @ApiProperty({ type: Number, required: false })
+  @IsOptional()
+  @IsNumber()
+  @RefuseIfNotSentAsNumber()
+  caseTextRetentionMonths?: number
+
+  // Spec 0078, AC-8: months the list of the other riders compared for an offer is kept. Whole months, 6 to 60.
+  @ApiProperty({ type: Number, required: false })
+  @IsOptional()
+  @IsNumber()
+  @RefuseIfNotSentAsNumber()
+  offerComparisonRetentionMonths?: number
+
+  // Spec 0078, AC-9, AC-11, AC-19: years work records, and a former rider's or restaurant's name, are kept. Whole years, 1 to 10.
+  @ApiProperty({ type: Number, required: false })
+  @IsOptional()
+  @IsNumber()
+  @RefuseIfNotSentAsNumber()
+  recordsRetentionYears?: number
+
+  // Spec 0078, AC-10: minutes a rider's live position is kept when their phone stops refreshing it. Whole minutes, 60 to 1440.
+  @ApiProperty({ type: Number, required: false })
+  @IsOptional()
+  @IsNumber()
+  @RefuseIfNotSentAsNumber()
+  livePositionRetentionMinutes?: number
+
   // The first on/off setting. It needs @RefuseIfNotSentAsBoolean(): without it the text "false" saves as true.
   @ApiProperty({ type: Boolean, required: false })
   @IsOptional()
