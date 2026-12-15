@@ -6,10 +6,12 @@ import { EnumDeliverableAction, EnumDeliveryStatus, EnumUndeliverableAction, Pri
 import { DeliveryWithLocationsEntity } from 'src/domains/delivery/entities/delivery-with-locations.entity'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { LocationEntity } from 'src/domains/location/entities/location.entity'
+import { streetLine } from 'src/domains/location/street-line'
 import { OFFER_EXPIRY_GRACE_SECONDS } from 'src/constants'
 
 const formatAddress = (address: LocationEntity) => {
-  const { street, city, state } = address
+  const { city, state } = address
+  const street = streetLine(address)
   let formattedAddress = ''
   if (street) formattedAddress += `${street}, `
   if (city) formattedAddress += `${city}, `

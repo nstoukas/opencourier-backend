@@ -52,7 +52,7 @@ export class LocationRepository extends EntityRepository implements ILocationRep
   }
 
   async findByAddress(input: LocationFindByAddressArgs) {
-    const addressQueryData: LocationFindByAddressArgs = {}
+    const addressQueryData: Prisma.LocationWhereInput = {}
 
     if (input.street) {
       addressQueryData.street = input.street
@@ -74,6 +74,14 @@ export class LocationRepository extends EntityRepository implements ILocationRep
     }
     if (input.city) {
       addressQueryData.city = input.city
+    }
+    // Row 279: the number is part of the address. Two doors of one street often share a point (the map knows the
+    // street, not its numbers), so without this the second order got the first one's row, and its number. An address
+    // with no number matches only rows with none, stored as null or as an empty text.
+    if (input.houseNumber) {
+      addressQueryData.houseNumber = input.houseNumber
+    } else {
+      addressQueryData.OR = [{ houseNumber: null }, { houseNumber: '' }]
     }
 
     const location = await this.prisma.location.findFirst({

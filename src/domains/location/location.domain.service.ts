@@ -40,6 +40,7 @@ export class LocationDomainService {
       state: input.state,
       latitude: input.latitude,
       longitude: input.longitude,
+      houseNumber: input.houseNumber || null,
     })
 
     if (location) {

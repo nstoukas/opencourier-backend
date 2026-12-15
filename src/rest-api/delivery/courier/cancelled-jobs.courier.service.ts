@@ -13,6 +13,7 @@ import { CourierCompensationRepository } from 'src/persistence/repositories/cour
 import { TakenAwayJobCourierDto } from './dtos/taken-away-job.courier.dto'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { DELIVERY_ONGOING_STATUSES, DELIVERY_PICKED_UP_STATUSES } from 'src/shared-types'
+import { streetLine } from 'src/domains/location/street-line'
 import { DeliveryNotFoundException } from 'src/errors'
 import { CancelledJobCourierDto } from './dtos/cancelled-job.courier.dto'
 import { FoodOutcomeCourierInput } from './queries/food-outcome.courier.input'
@@ -176,7 +177,8 @@ export class CancelledJobsCourierService {
     const location = row.pickupLocation
     // `||`, not `??`: a stored formattedAddress can be an empty text, which must fall back too.
     const address =
-      location?.formattedAddress || [location?.street, location?.city, location?.state].filter(Boolean).join(', ')
+      location?.formattedAddress ||
+      [location && streetLine(location), location?.city, location?.state].filter(Boolean).join(', ')
     return new CancelledJobCourierDto({
       id: row.id,
       orderReference: row.orderReference,
