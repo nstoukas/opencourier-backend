@@ -1353,4 +1353,44 @@ describe('DeliveryCourierDto - Customer Phone Number Privacy (Row 33, Decision 3
       expect('dropoffBusinessName' in JSON.parse(JSON.stringify(droppedOff))).toBe(false)
     })
   })
+
+  // Row 279: a partner may send the house number in its own field. Operator's rule: a number is never dropped, and
+  // showing it twice is fine, so a street that already holds its number keeps both.
+  describe('Row 279: the address lines carry a house number sent in its own field', () => {
+    const lines: [string | null, string | null, string][] = [
+      // Street, number in its own field, the line the rider reads.
+      ['Iasonos', '45', 'Iasonos 45, Volos, Thessaly'],
+      ['Ermou 120', '120', 'Ermou 120 120, Volos, Thessaly'],
+      ['Parodos 3', '3', 'Parodos 3 3, Volos, Thessaly'],
+      ['25 Martiou', '25', '25 Martiou 25, Volos, Thessaly'],
+      ['Iasonos 45', null, 'Iasonos 45, Volos, Thessaly'],
+      ['Iasonos 45', '', 'Iasonos 45, Volos, Thessaly'],
+      [null, '45', '45, Volos, Thessaly'],
+    ]
+
+    test.each(lines)('street %p with number %p reads %p', (street, houseNumber, line) => {
+      // Each stop is checked against another address at the other stop, so neither line can borrow the other's.
+      const address = { street, houseNumber, city: 'Volos', state: 'Thessaly' }
+      const other = { street: 'Dimitriados', houseNumber: '7', city: 'Volos', state: 'Thessaly' }
+      const otherLine = 'Dimitriados 7, Volos, Thessaly'
+
+      const atPickup = new DeliveryCourierDto(
+        createMockDelivery(EnumDeliveryStatus.ACCEPTED, {
+          pickupLocation: address,
+          dropoffLocation: other,
+        } as unknown as Partial<DeliveryEntity>)
+      )
+      expect(atPickup.pickupLocationFormattedAddress).toBe(line)
+      expect(atPickup.dropoffLocationFormattedAddress).toBe(otherLine)
+
+      const atDropoff = new DeliveryCourierDto(
+        createMockDelivery(EnumDeliveryStatus.ACCEPTED, {
+          pickupLocation: other,
+          dropoffLocation: address,
+        } as unknown as Partial<DeliveryEntity>)
+      )
+      expect(atDropoff.pickupLocationFormattedAddress).toBe(otherLine)
+      expect(atDropoff.dropoffLocationFormattedAddress).toBe(line)
+    })
+  })
 })

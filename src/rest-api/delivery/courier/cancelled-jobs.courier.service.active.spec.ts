@@ -176,6 +176,35 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
         const jobs = await service.getMyCancelledJobs(courierId)
         expect(jobs[0]!.pickupAddress).toBe('Dimitriadis 12, Volos')
       })
+
+      // Row 279: the house number may come in its own field.
+      const pickupAddressOf = async (pickupLocation: Record<string, unknown> | null) => {
+        mockDeliveryRepository.findCancelledJobsForCourier.mockResolvedValueOnce([
+          { ...sampleCancelledRow, pickupLocation } as any,
+        ])
+        return (await service.getMyCancelledJobs(courierId))[0]!.pickupAddress
+      }
+      const numberApart = { street: 'Iasonos', houseNumber: '45', city: 'Volos', state: 'Thessaly' }
+
+      it.each([null, ''])(
+        'carries a house number sent in its own field when formattedAddress is %p (Row 279)',
+        async (formattedAddress) => {
+          expect(await pickupAddressOf({ ...numberApart, formattedAddress })).toBe('Iasonos 45, Volos, Thessaly')
+          // A street that already holds its number keeps both: twice is better than missing.
+          expect(await pickupAddressOf({ ...numberApart, street: 'Parodos 45', formattedAddress })).toBe(
+            'Parodos 45 45, Volos, Thessaly'
+          )
+        }
+      )
+
+      it('a stored formattedAddress still wins over the street and its number (Row 279)', async () => {
+        const formattedAddress = 'Iasonos 45, 2nd door, Volos'
+        expect(await pickupAddressOf({ ...numberApart, formattedAddress })).toBe(formattedAddress)
+      })
+
+      it('answers the job with an empty address when its pickup location is missing (Row 279)', async () => {
+        expect(await pickupAddressOf(null)).toBe('')
+      })
     })
 
     describe('pickedUp and payAmount mapping', () => {
