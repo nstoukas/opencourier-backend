@@ -1,6 +1,11 @@
 import { EnumCountryCode, Location } from '@prisma/types'
 
-export class LocationEntity implements Location {
+// Spec 0078 (AC-2): `isAreaOnly` is left out of the entity on purpose. Only the customer eraser's own query and
+// `findByAddress` read it, so a row carrying just a neighbourhood looks like any other row everywhere else.
+// `Omit<Location, 'isAreaOnly'>` is the Location type without that one field.
+export type LocationColumns = Omit<Location, 'isAreaOnly'>
+
+export class LocationEntity implements LocationColumns {
   id: string
   addressLine1: string | null
   addressLine2: string | null
@@ -21,7 +26,7 @@ export class LocationEntity implements Location {
   createdAt: Date
   updatedAt: Date
 
-  constructor(data: Location) {
+  constructor(data: LocationColumns) {
     this.id = data.id
     this.addressLine1 = data.addressLine1
     this.addressLine2 = data.addressLine2

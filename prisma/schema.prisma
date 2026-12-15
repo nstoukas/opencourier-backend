@@ -86,6 +86,10 @@ model User {
   complaintRepliesEntered Complaint[] @relation("complaintReplyEnteredBy")
   complaintsDecided       Complaint[] @relation("complaintDecidedBy")
   complaintsWithdrawn     Complaint[] @relation("complaintWithdrawnBy")
+  // Spec 0078: notices this admin approved, people's requests they closed, and each act on a request.
+  privacyNoticesApproved  PrivacyNoticeVersion[]
+  dataRequestsClosed      DataRequest[]
+  dataRequestActions      DataRequestAction[]
 }
 
 model Comment {
@@ -123,6 +127,8 @@ model Courier {
   // Spec 0051 (AC-4, cross check 12): the rider's emergency contact, kept on the server.
   emergencyContactName  String?                       @postgres.VarChar(120)
   emergencyContactPhone String?                       @postgres.VarChar(32)
+  // Spec 0078 (AC-11): when a former rider's name, phone and login were erased. Null: never.
+  personalErasedAt      DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -171,6 +177,8 @@ model Courier {
   // Every change of this rider's status (spec 0040), the source of their time worked. Never
   // counted across riders except in the co-op totals, which carry no rider id (binding value 5).
   statusChanges         CourierStatusChange[]
+  // Spec 0078: this rider's own requests about their data (see, correct, delete, object).
+  dataRequests          DataRequest[]
   // The admin search's folded names and phone (spec 0025). Written only by the database trigger
   // `courier_search_fold`; Prisma code never sets it, and no entity or DTO carries it.
   searchFold            String?
@@ -226,7 +234,11 @@ model Location {
   // Spec 0072: the Greek name of the smallest named place around the point (a neighbourhood), from the
   // address service's reverse lookup when a delivery is created; null when never asked or no answer.
   // Only GeocoderService.nameDropoffArea writes it (LocationRepository.setArea, while it is still null).
+  // Since spec 0078 the customer eraser also writes it, on the area only rows it makes (below).
   area             String?         @postgres.VarChar(120)
+  // Spec 0078 (AC-2): true on a row that holds a neighbourhood and a point rounded to about 1 km, never a
+  // door. Only erased deliveries and their quotes point here; `findOrCreate` never returns one to a new order.
+  isAreaOnly       Boolean         @default(false)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -258,6 +270,8 @@ model Partner {
   // An admin disabled this restaurant, with this reason.
   disabledAt     DateTime?
   disabledReason String?   @postgres.VarChar(200)
+  // Spec 0078 (AC-19): when this former restaurant's name and phone were erased. Null: never.
+  personalErasedAt DateTime?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -273,6 +287,8 @@ model Partner {
   chatThread     ChatThread?
   // Spec 0052: complaints this restaurant filed about a rider.
   complaintsFiled Complaint[]
+  // Spec 0078: this restaurant's own requests about its data.
+  dataRequests   DataRequest[]
 
   userId String? @unique
   user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -523,6 +539,10 @@ model Delivery {
   foodOutcome              EnumFoodOutcome?
   foodOutcomeAt            DateTime?
 
+  // Spec 0078 (AC-1): when the customer's details were erased from this delivery. Null: still held. The text
+  // columns that can't be null are then empty strings, and the apps show "Customer details erased".
+  customerErasedAt         DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -569,6 +589,8 @@ model Delivery {
   @@index([offerGroupId])
   // Row 157: the once a minute wait pay sweep (findWaitPayToSettle) reads waitPayOwedAt by range.
   @@index([waitPayOwedAt])
+  // Spec 0078: the nightly eraser reads only the deliveries not erased yet.
+  @@index([customerErasedAt])
 }
 
 model DeliveryEvent {
@@ -995,6 +1017,8 @@ model DeliveryIssue {
   // Open until an admin marks it handled on the Dispatch board (spec 0034, AC-7). No way back.
   handledAt       DateTime?
   handledByUserId String?
+  // Spec 0078 (AC-7): when the free text of this closed case was erased. Null: never.
+  textErasedAt DateTime?
   handledBy       User?             @relation(fields: [handledByUserId], references: [id], onDelete: SetNull)
 
   // The admin reads a delivery's reports in time order.
@@ -1026,6 +1050,8 @@ model ProductReport {
   resolvedAt       DateTime?
   resolvedByUserId String?
   resolution       String?                 @postgres.VarChar(500)
+  // Spec 0078 (AC-7): when the free text of this closed case was erased. Null: never.
+  textErasedAt DateTime?
   createdAt        DateTime                @default(now())
 
   @@index([resolvedAt, createdAt])
@@ -1111,6 +1137,9 @@ model SplitRequest {
   // minute sweep retries a stamped request for 24 h (row 11 review).
   waitOwedAt     DateTime?
 
+  // Spec 0078 (AC-7): when the free text of this closed case was erased. Null: never.
+  textErasedAt DateTime?
+
   @@index([status, createdAt])
   @@index([deliveryId, createdAt])
   @@index([waitOwedAt])
@@ -1179,6 +1208,9 @@ model DeliveryRemovalRequest {
   afterPickup         Boolean                  @default(false)
   // Set once every piece of this approval is written (the pay, the charge, their events).
   settledAt           DateTime?
+
+  // Spec 0078 (AC-7): when the free text of this closed case was erased. Null: never.
+  textErasedAt DateTime?
 
   @@index([status, createdAt])
   @@index([deliveryId, createdAt])
@@ -1486,6 +1518,9 @@ model SosIncident {
   // When the retention job deleted this incident's points.
   pointsDeletedAt DateTime?       @postgres.Timestamptz(6)
 
+  // Spec 0078 (AC-7): when the free text of this closed case was erased. Null: never.
+  textErasedAt DateTime?
+
   points SosLocationPoint[]
 
   @@unique([courierId, clientId])
@@ -1712,6 +1747,9 @@ model ReviewRequest {
   answer      String?                 @postgres.VarChar(2000)
   withdrawnAt DateTime?
 
+  // Spec 0078 (AC-7): when the free text of this closed case was erased. Null: never.
+  textErasedAt DateTime?
+
   courierId        String
   courier          Courier   @relation(fields: [courierId], references: [id])
   // Null for a general request.
@@ -1836,6 +1874,11 @@ model Complaint {
   withdrawnByUserId String?
   withdrawnBy       User?     @relation(name: "complaintWithdrawnBy", fields: [withdrawnByUserId], references: [id], onDelete: SetNull)
 
+  // Spec 0078 (AC-7): when the free text of this closed case was erased. Null: never.
+  textErasedAt DateTime?
+  // The CHECK "Complaint_upheld_has_note" (rewritten in migration 20261216120000_privacy_and_legal) lets an
+  // upheld complaint's note be blank only while textErasedAt is set.
+
   @@index([status, createdAt])
   @@index([about, createdAt])
   @@index([deliveryId])
@@ -1935,4 +1978,157 @@ model StatementDownload {
   createdAt   DateTime @default(now())
 
   @@index([courierId, createdAt])
+}
+
+// ---- Spec 0078 (row 46): privacy notices, people's requests about their data, and the erasing jobs' record ----
+
+// Who a privacy notice is written for.
+enum EnumPrivacyNoticeAudience {
+  RIDER
+  RESTAURANT
+  CUSTOMER
+}
+
+// One version of a notice, in both languages. A draft (approvedAt null) is edited in place; once approved a
+// version never changes. At most one draft per audience: a partial unique index, hand written in migration
+// 20261216120000_privacy_and_legal (Prisma's schema cannot say "unique only where approvedAt is null").
+model PrivacyNoticeVersion {
+  id               String                    @id @default(cuid())
+  audience         EnumPrivacyNoticeAudience
+  contentEl        String                    @postgres.Text
+  contentEn        String                    @postgres.Text
+  createdAt        DateTime                  @default(now())
+  updatedAt        DateTime                  @updatedAt
+  approvedAt       DateTime?
+  approvedByUserId String?
+  approvedBy       User?                     @relation(fields: [approvedByUserId], references: [id], onDelete: SetNull)
+  // The admin ticked "Show this to everyone again" while approving (AC-24).
+  showAgain        Boolean                   @default(false)
+
+  @@index([audience, approvedAt])
+}
+
+enum EnumDataRequestKind {
+  ACCESS
+  ERASURE
+  CORRECTION
+  OBJECTION
+}
+
+enum EnumDataRequestSubjectKind {
+  CUSTOMER
+  RIDER
+  RESTAURANT
+}
+
+enum EnumDataRequestStatus {
+  OPEN
+  CLOSED
+}
+
+enum EnumDataRequestOutcome {
+  DONE
+  // Something is kept by law, or still waits for a delivery or a case to end.
+  PARTLY_DONE
+  NOTHING_FOUND
+  REFUSED
+  WITHDRAWN
+}
+
+// Why a request was refused; only beside the outcome REFUSED.
+enum EnumDataRequestRefusalReason {
+  IDENTITY_NOT_CONFIRMED
+  KEPT_BY_LAW
+  MEMBERSHIP_ACTIVE
+}
+
+// One person's request about their data (AC-13). Two hand written CHECKs in migration
+// 20261216120000_privacy_and_legal: the ids match subjectKind, and `phone` only on an OPEN customer request.
+model DataRequest {
+  id                  String                        @id @default(cuid())
+  kind                EnumDataRequestKind
+  subjectKind         EnumDataRequestSubjectKind
+  // The customer's number, normalised; erased when the request closes (AC-20).
+  phone               String?                       @postgres.VarChar(32)
+  courierId           String?
+  courier             Courier?                      @relation(fields: [courierId], references: [id], onDelete: Restrict)
+  partnerId           String?
+  partner             Partner?                      @relation(fields: [partnerId], references: [id], onDelete: Restrict)
+  receivedAt          DateTime
+  // One calendar month after receivedAt, Athens time.
+  dueAt               DateTime
+  identityConfirmedAt DateTime?
+  status              EnumDataRequestStatus         @default(OPEN)
+  outcome             EnumDataRequestOutcome?
+  refusalReason       EnumDataRequestRefusalReason?
+  closedAt            DateTime?
+  closedByUserId      String?
+  closedBy            User?                         @relation(fields: [closedByUserId], references: [id], onDelete: SetNull)
+  createdAt           DateTime                      @default(now())
+
+  actions       DataRequestAction[]
+  erasedRecords ErasedRecord[]
+
+  @@index([status, dueAt])
+}
+
+enum EnumDataRequestActionKind {
+  OPENED
+  SEARCHED
+  IDENTITY_CONFIRMED
+  DOWNLOADED
+  ERASED
+  CLOSED
+}
+
+// Every act on a request, with the admin and the time (AC-20). Added to, never edited. `counts` holds numbers
+// only: never a name, a phone or an address.
+model DataRequestAction {
+  id          String                    @id @default(cuid())
+  requestId   String
+  request     DataRequest               @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  adminUserId String?
+  adminUser   User?                     @relation(fields: [adminUserId], references: [id], onDelete: SetNull)
+  action      EnumDataRequestActionKind
+  counts      Json?
+  createdAt   DateTime                  @default(now())
+
+  @@index([requestId, createdAt])
+}
+
+enum EnumErasedRecordType {
+  DELIVERY
+  QUOTE
+  SAVED_CUSTOMER
+  COURIER
+  PARTNER
+}
+
+// One record erased (or waiting to be) on a person's request, by type and id only. The list is run again after a
+// backup is restored (AC-28). `erasedAt` null: waiting for the delivery or its case to end (AC-17).
+model ErasedRecord {
+  id         String               @id @default(cuid())
+  requestId  String
+  request    DataRequest          @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  recordType EnumErasedRecordType
+  // A plain id with no foreign key: the record itself may be deleted.
+  recordId   String
+  createdAt  DateTime             @default(now())
+  erasedAt   DateTime?
+
+  @@unique([recordType, recordId])
+  @@index([requestId])
+}
+
+// One run of an erasing job (AC-12): when it started and finished, whether it worked, and how many records it
+// erased. A row with no finish is a run under way, one that died, or a job that never ran yet.
+model RetentionRun {
+  id          String    @id @default(cuid())
+  job         String    @postgres.VarChar(100)
+  startedAt   DateTime  @default(now())
+  finishedAt  DateTime?
+  succeeded   Boolean?
+  erasedCount Int?
+
+  @@index([job, startedAt])
 }

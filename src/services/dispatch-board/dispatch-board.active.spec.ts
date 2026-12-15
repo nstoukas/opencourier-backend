@@ -834,6 +834,7 @@ describe('Dispatch Board pure functions (spec 0034)', () => {
       const issues: OpenDeliveryIssue[] = [
         {
           id: 'issue-1',
+          textErasedAt: null,
           deliveryId: 'del-1',
           courierId: 'c-1',
           reason: EnumDeliveryIssueReason.WRONG_ADDRESS,
@@ -853,6 +854,7 @@ describe('Dispatch Board pure functions (spec 0034)', () => {
         },
         {
           id: 'issue-2',
+          textErasedAt: null,
           deliveryId: 'del-2',
           courierId: 'c-2',
           reason: EnumDeliveryIssueReason.NO_SIGNAL,

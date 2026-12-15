@@ -29,6 +29,7 @@ describe('Complaint DTOs (Spec 0052, AC-4, AC-6, AC-7, cross check 7)', () => {
     category: EnumComplaintCategory.LATE,
     text: 'Rider took 50 minutes to deliver.',
     status: EnumComplaintStatus.AWAITING_REPLY,
+    textErasedAt: null,
     createdAt: new Date('2026-11-20T13:00:00Z'),
     openFor: 'RESTAURANT:partner-1:del-1:RIDER',
     photoKey: null,

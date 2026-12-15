@@ -1,7 +1,10 @@
-import { Location, Partner } from '@prisma/types'
-import { LocationEntity } from 'src/domains/location/entities/location.entity'
+import { Partner } from '@prisma/types'
+import { LocationColumns, LocationEntity } from 'src/domains/location/entities/location.entity'
 
-export class PartnerEntity implements Partner {
+// Spec 0078: `personalErasedAt` is left out of the entity; the erasing jobs read it with their own query.
+export type PartnerColumns = Omit<Partner, 'personalErasedAt'>
+
+export class PartnerEntity implements PartnerColumns {
   id: string
   name: string
   logo: string | null
@@ -31,11 +34,11 @@ export class PartnerEntity implements Partner {
   updatedAt: Date
 
   constructor(
-    data: Partner & {
+    data: PartnerColumns & {
       // `apiKeyCreatedAt` is required whenever the user is loaded (spec 0037 review): a query that
       // loads the email but forgets the key's date fails typecheck instead of showing "No API key".
       user?: { email: string | null; apiKeyCreatedAt: Date | null; apiKeyRemovedByResetAt: Date | null } | null
-      pickupLocation?: Location | null
+      pickupLocation?: LocationColumns | null
     },
   ) {
     this.id = data.id

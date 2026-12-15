@@ -9,6 +9,10 @@ import {
   BoxSize,
 } from '@prisma/types'
 
+// What a delivery is built from. The entity never reads searchFold (spec 0025), so callers need not have it, and a
+// caller written before spec 0078 may leave out customerErasedAt, which then reads as "not erased".
+export type DeliveryColumns = Omit<Delivery, 'searchFold' | 'customerErasedAt'> & { customerErasedAt?: Date | null }
+
 export class DeliveryEntity implements Delivery {
   id: string
   pickupName: string
@@ -105,6 +109,8 @@ export class DeliveryEntity implements Delivery {
   cancellationPayoutPolicy: string | null
   foodOutcome: EnumFoodOutcome | null
   foodOutcomeAt: Date | null
+  // Spec 0078 (AC-1): when the customer's details were erased from this delivery; null while they are held.
+  customerErasedAt: Date | null
 
   // Spec 0025: the admin search's folded copy of the searched fields. Declared because the Prisma
   // model has it, never copied from the row: folded personal data stops at the repository.
@@ -115,8 +121,7 @@ export class DeliveryEntity implements Delivery {
   createdAt: Date
   updatedAt: Date
 
-  // Omit: the entity never reads searchFold (spec 0025), so callers need not have it.
-  constructor(data: Omit<Delivery, 'searchFold'>) {
+  constructor(data: DeliveryColumns) {
     this.id = data.id
     this.pickupName = data.pickupName
     this.pickupPhoneNumber = data.pickupPhoneNumber
@@ -201,6 +206,7 @@ export class DeliveryEntity implements Delivery {
     this.cancellationPayoutPolicy = data.cancellationPayoutPolicy
     this.foodOutcome = data.foodOutcome
     this.foodOutcomeAt = data.foodOutcomeAt
+    this.customerErasedAt = data.customerErasedAt ?? null
 
     this.createdAt = data.createdAt
     this.updatedAt = data.updatedAt

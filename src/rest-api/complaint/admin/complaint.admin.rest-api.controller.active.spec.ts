@@ -29,6 +29,7 @@ describe('ComplaintAdminRestApiController (Spec 0052, AC-3, AC-5, AC-6, AC-9, cr
     category: EnumComplaintCategory.RUDE,
     text: 'Customer Maria called in: rider was rude',
     status: EnumComplaintStatus.AWAITING_REPLY,
+    textErasedAt: null,
     createdAt: new Date(),
     openFor: null,
     photoKey: 'photo-admin.jpg',

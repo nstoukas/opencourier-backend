@@ -1,7 +1,8 @@
 import { Courier, EnumCourierDeliverySetting, EnumCourierStatus, EnumStripeAccountStatus } from '@prisma/types'
 import { GeoPosition } from 'src/shared-types'
 
-export class CourierEntity implements Courier {
+// Spec 0078: `personalErasedAt` is left out of the entity; the erasing jobs read it with their own query.
+export class CourierEntity implements Omit<Courier, 'personalErasedAt'> {
   id: string
   node_uri: string | null
   firstName: string
@@ -52,6 +53,7 @@ export class CourierEntity implements Courier {
       | 'deactivatedByUserId'
       | 'emergencyContactName'
       | 'emergencyContactPhone'
+      | 'personalErasedAt'
     > & { currentLocation?: GeoPosition | null; deactivatedAt?: Date | null }
   ) {
     this.id = data.id

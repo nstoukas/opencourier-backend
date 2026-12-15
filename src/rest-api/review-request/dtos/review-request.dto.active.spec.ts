@@ -12,6 +12,7 @@ describe('ReviewRequestDto (spec 0038, AC-5, AC-8)', () => {
     topic: EnumReviewTopic.PAY,
     note: 'Pay amount looks incorrect for distance',
     status: EnumReviewRequestStatus.OPEN,
+    textErasedAt: null,
     createdAt: new Date('2026-11-01T10:00:00.000Z'),
     dueAt: pastDate,
     openFor: 'courier-1:del-1',

@@ -65,6 +65,7 @@ describe('RemovalRequestService - Approve & Sweep (Spec 0035 AC-8, AC-10, AC-13)
     note: 'Engine died',
     status: EnumRemovalRequestStatus.OPEN,
     openFor: deliveryId,
+    textErasedAt: null,
     createdAt: new Date('2026-11-09T10:00:00.000Z'),
     decidedAt: null,
     decidedByUserId: null,

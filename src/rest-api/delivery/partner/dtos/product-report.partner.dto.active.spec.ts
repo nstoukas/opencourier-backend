@@ -11,6 +11,7 @@ describe('ProductReportPartnerDto (Row 247)', () => {
 
   const resolvedRowWithInternalFields: ProductReport & { reporterEmail?: string } = {
     id: 'rep-partner-1',
+    textErasedAt: null,
     deliveryId: 'del-100',
     kind: EnumProductReportKind.MISSING_ITEM,
     source: EnumProductReportSource.PARTNER,
@@ -57,6 +58,7 @@ describe('ProductReportPartnerDto (Row 247)', () => {
   it('sets resolved to false and resolvedAt to null when the report is still open', () => {
     const openRow: ProductReport = {
       id: 'rep-partner-2',
+      textErasedAt: null,
       deliveryId: 'del-100',
       kind: EnumProductReportKind.WRONG_ITEM,
       source: EnumProductReportSource.PARTNER,
@@ -83,6 +85,7 @@ describe('ProductReportPartnerDto (Row 247)', () => {
     // Even if a row somehow carried resolution text while resolvedAt is null, resolved stays false.
     const inconsistentRow: ProductReport = {
       id: 'rep-partner-3',
+      textErasedAt: null,
       deliveryId: 'del-100',
       kind: EnumProductReportKind.MISSING_ITEM,
       source: EnumProductReportSource.PARTNER,

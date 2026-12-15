@@ -28,6 +28,7 @@ describe('ComplaintCourierRestApiController (Spec 0052, AC-2, AC-5, AC-7, AC-9)'
     category: EnumComplaintCategory.LONG_WAIT,
     text: 'Long wait for food',
     status: EnumComplaintStatus.OPEN,
+    textErasedAt: null,
     createdAt: new Date(),
     openFor: 'RIDER:courier-c1:del-1:RESTAURANT',
     photoKey: null,

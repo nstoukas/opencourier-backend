@@ -98,6 +98,7 @@ describe('Row 265: Older payouts saved with their events in one transaction', ()
     note: 'Flat tyre',
     status: EnumRemovalRequestStatus.APPROVED,
     openFor: null,
+    textErasedAt: null,
     createdAt: new Date('2026-12-13T10:00:00.000Z'),
     decidedAt: new Date('2026-12-13T10:01:00.000Z'),
     decidedByUserId: 'admin-1',

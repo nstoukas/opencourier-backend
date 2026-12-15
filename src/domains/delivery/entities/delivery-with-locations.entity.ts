@@ -7,9 +7,9 @@ import {
   Prisma,
   EnumUndeliverableAction,
   EnumDeliverableAction,
-  Location,
 } from '@prisma/types'
-import { LocationEntity } from 'src/domains/location/entities/location.entity'
+import { LocationColumns, LocationEntity } from 'src/domains/location/entities/location.entity'
+import { DeliveryColumns } from './delivery.entity'
 
 export class DeliveryWithLocationsEntity implements Delivery {
   id: string
@@ -107,6 +107,8 @@ export class DeliveryWithLocationsEntity implements Delivery {
   cancellationPayoutPolicy: string | null
   foodOutcome: EnumFoodOutcome | null
   foodOutcomeAt: Date | null
+  // Spec 0078 (AC-1): when the customer's details were erased from this delivery; null while they are held.
+  customerErasedAt: Date | null
 
   pickupLocation: LocationEntity | null
   dropoffLocation: LocationEntity | null
@@ -120,8 +122,9 @@ export class DeliveryWithLocationsEntity implements Delivery {
   createdAt: Date
   updatedAt: Date
 
-  // Omit: the entity never reads searchFold (spec 0025), so callers need not have it.
-  constructor(data: Omit<Delivery, 'searchFold'> & { pickupLocation: Location | null; dropoffLocation: Location | null }) {
+  constructor(
+    data: DeliveryColumns & { pickupLocation: LocationColumns | null; dropoffLocation: LocationColumns | null }
+  ) {
     this.id = data.id
     this.pickupName = data.pickupName
     this.pickupPhoneNumber = data.pickupPhoneNumber
@@ -209,6 +212,7 @@ export class DeliveryWithLocationsEntity implements Delivery {
     this.cancellationPayoutPolicy = data.cancellationPayoutPolicy
     this.foodOutcome = data.foodOutcome
     this.foodOutcomeAt = data.foodOutcomeAt
+    this.customerErasedAt = data.customerErasedAt ?? null
 
     this.createdAt = data.createdAt
     this.updatedAt = data.updatedAt

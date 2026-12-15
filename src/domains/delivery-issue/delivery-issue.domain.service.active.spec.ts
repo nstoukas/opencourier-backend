@@ -304,6 +304,7 @@ describe('DeliveryIssueDomainService (clause 3)', () => {
         courierId: 'courier-202',
         reason: EnumDeliveryIssueReason.WRONG_ADDRESS,
         note: null,
+        textErasedAt: null,
         createdAt: new Date('2026-11-09T10:00:00.000Z'),
         handledAt: new Date('2026-11-09T12:00:00.000Z'),
         handledByUserId: 'admin-1',

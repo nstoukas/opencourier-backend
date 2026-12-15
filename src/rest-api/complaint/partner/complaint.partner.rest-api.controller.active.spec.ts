@@ -28,6 +28,7 @@ describe('ComplaintPartnerRestApiController (Spec 0052, AC-3, AC-7)', () => {
     category: EnumComplaintCategory.LATE,
     text: 'Courier arrived 40 min late',
     status: EnumComplaintStatus.AWAITING_REPLY,
+    textErasedAt: null,
     createdAt: new Date(),
     openFor: 'RESTAURANT:partner-p1:del-1:RIDER',
     photoKey: null,

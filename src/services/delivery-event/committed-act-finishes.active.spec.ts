@@ -113,6 +113,7 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
     note: 'Rear tyre punctured',
     status: EnumRemovalRequestStatus.OPEN,
     openFor: deliveryId,
+    textErasedAt: null,
     createdAt: new Date('2026-12-03T11:50:00.000Z'),
     decidedAt: null,
     decidedByUserId: null,
