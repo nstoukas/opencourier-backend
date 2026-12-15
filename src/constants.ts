@@ -53,15 +53,6 @@ export const CHECKMATE_BASE_URL = 'CHECKMATE_BASE_URL'
 export const SHIPDAY_API_KEY = 'SHIPDAY_API_KEY'
 export const SHIPDAY_BASE_URL = 'SHIPDAY_BASE_URL'
 
-//twilio
-export const TWILIO_ACCOUNT_SID = 'TWILIO_ACCOUNT_SID'
-export const TWILIO_AUTH_TOKEN = 'TWILIO_AUTH_TOKEN'
-export const TWILIO_VERIFICATIONS_SERVICE_SID = 'TWILIO_VERIFICATIONS_SERVICE_SID'
-export const TWILIO_API_KEY_SID = 'TWILIO_API_KEY_SID'
-export const TWILIO_API_KEY_SECRET = 'TWILIO_API_KEY_SECRET'
-export const TWILIO_CONVERSATIONS_SERVICE_SID = 'TWILIO_CONVERSATIONS_SERVICE_SID'
-export const TWILIO_PHONE_NUMBER = 'TWILIO_PHONE_NUMBER'
-
 // Firebase Cloud Messaging (offer push, spec 0003): the path to the co-op's service account JSON
 // on the backend host. Unset means push is off. The file itself never goes into git or a log.
 export const FIREBASE_SERVICE_ACCOUNT_PATH = 'FIREBASE_SERVICE_ACCOUNT_PATH'

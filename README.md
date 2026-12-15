@@ -209,7 +209,6 @@ This server integrates with a variety of logistics, menu management, and point-o
 - checkmate
 - shipday
 - stripe
-- twilio
 
 ### creating new integrations
 
