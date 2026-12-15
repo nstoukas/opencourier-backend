@@ -52,13 +52,29 @@ MAX_BYTES=$((FIRST_CUT_BYTES * 4))
 BOUNDS_TOLERANCE=0.0001
 
 say() { printf 'tiles: %s\n' "$*"; }
-die() { printf 'tiles: ERROR: %s\n' "$*" >&2; ping_heartbeat /fail; exit 1; }
+die() { printf 'tiles: ERROR: %s\n' "$*" >&2; ping_heartbeat /fail; REPORTED=1; exit 1; }
 
 # A failed ping never fails the refresh: the heartbeat only reports it.
 ping_heartbeat() {
   [[ -n "$HEARTBEAT_URL" ]] || return 0
   curl -fsS -m 10 --retry 3 -o /dev/null "${HEARTBEAT_URL%/}${1:-}" || say "could not ping the heartbeat"
 }
+
+# Runs on every way out. `set -e` stops the script at any command that fails, without a word, so a stop
+# that `die` did not report (a full disk, a rename refused) is said and pinged here: the monthly run on a
+# server has nobody watching. Only the run holding the lock removes the new files, never a refused second run.
+REPORTED=0
+NEW_TILES=""
+NEW_JSON=""
+on_exit() {
+  local status=$?
+  [[ -z "$NEW_TILES" ]] || rm -f "$NEW_TILES" "$NEW_JSON"
+  if ((status != 0 && REPORTED == 0)); then
+    printf 'tiles: ERROR: stopped unexpectedly (exit %s)\n' "$status" >&2
+    ping_heartbeat /fail
+  fi
+}
+trap on_exit EXIT
 
 while (($#)); do
   case "$1" in
@@ -76,9 +92,8 @@ exec 9>"$DATA_DIR/.refresh.lock"
 flock -n 9 || die "another refresh is running"
 
 NEW_TILES="$DATA_DIR/area.new.pmtiles"
+# The new files carry temporary names until the swap; any way out removes them (on_exit).
 NEW_JSON="$DATA_DIR/area.new.json"
-# The new files carry temporary names until the swap; any way out removes them.
-trap 'rm -f "$NEW_TILES" "$NEW_JSON"' EXIT
 rm -f "$NEW_TILES" "$NEW_JSON"
 
 # The cutter in a container, pinned, as a non root user, with a memory limit, for this run only.
@@ -139,8 +154,9 @@ fi
 # ------------------------------------------------------------------ 4. the checks
 
 header="$(pmtiles show --header-json /data/area.new.pmtiles | tr -d '[:space:]')" || die "could not read the cut's header"
-bounds="$(grep -oE '"bounds":\[[^]]*\]' <<<"$header" | grep -oE '\[.*\]' | tr -d '[]')"
-maxzoom="$(grep -oE '"maxzoom":[0-9]+' <<<"$header" | grep -oE '[0-9]+$')"
+# `|| true`: a header without one of these leaves it empty, and the checks below say so.
+bounds="$(grep -oE '"bounds":\[[^]]*\]' <<<"$header" | grep -oE '\[.*\]' | tr -d '[]' || true)"
+maxzoom="$(grep -oE '"maxzoom":[0-9]+' <<<"$header" | grep -oE '[0-9]+$' || true)"
 [[ -n "$bounds" ]] || die "the cut's header has no bounds"
 awk -F, -v w="$WEST" -v s="$SOUTH" -v e="$EAST" -v n="$NORTH" -v t="$BOUNDS_TOLERANCE" \
   '{ exit !($1 <= w + t && $2 <= s + t && $3 >= e - t && $4 >= n - t) }' <<<"$bounds" \
