@@ -14,6 +14,7 @@ import {
   notesForStop,
 } from './address-note-point'
 import { LocationNoteEntity } from './entities/location-note.entity'
+import { streetLine } from 'src/domains/location/street-line'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { DEFAULT_ADDRESS_NOTE_RETENTION_DAYS } from 'src/constants'
 
@@ -57,8 +58,10 @@ export type AddressNoteAdminView = AddressNoteForAdmin & { address: string | nul
 function addressLineOf(note: AddressNoteForAdmin): string | null {
   const location = note.locations
   if (!location) return null
-  const street = [location.street, location.houseNumber].filter(Boolean).join(' ')
-  const line = location.formattedAddress || location.addressLine1 || [street, location.city].filter(Boolean).join(', ')
+  const line =
+    location.formattedAddress ||
+    location.addressLine1 ||
+    [streetLine(location), location.city].filter(Boolean).join(', ')
   return line || null
 }
 
