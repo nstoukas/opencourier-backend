@@ -664,6 +664,24 @@ describe('Server translations (spec 0054, AC-8)', () => {
     }
   })
 
+  // Row 281: the two note length refusals, so a Greek restaurant never reads the English one.
+  test.each([
+    [
+      'PICKUP_NOTE_LENGTH',
+      'Write the pickup note in 255 characters or fewer.',
+      'Γράψτε τη σημείωση παραλαβής σε έως 255 χαρακτήρες.',
+    ],
+    [
+      'DROPOFF_NOTE_LENGTH',
+      'Write the drop off note in 255 characters or fewer.',
+      'Γράψτε τη σημείωση παράδοσης σε έως 255 χαρακτήρες.',
+    ],
+  ] as const)('%s is found from its sentence and worded in English and Greek (Row 281)', (code, english, greek) => {
+    expect(codeForSentence(english)).toBe(code)
+    expect(en.server.error[code]).toBe(english)
+    expect(el.server.error[code]).toBe(greek)
+  })
+
   // Row 253: admin cancel with reason (CANCELED_BY_ADMIN_WITH_NOTE) and non-cancel reason refusal (ADMIN_REASON_ONLY_ON_CANCEL).
   test('CANCELED_BY_ADMIN_WITH_NOTE renders in English and Greek with the admin reason verbatim (Row 253)', () => {
     expect(EVENT_MESSAGE_CODES.CANCELED_BY_ADMIN_WITH_NOTE).toEqual(['cancelledBy', 'note'])

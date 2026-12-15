@@ -4343,4 +4343,211 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
       })
     })
   })
+
+  // Row 281: the note columns hold 255 characters. A longer note used to fail at the database as a bare 500. Now it is
+  // refused in words before anything is read, and a note that fits is written whole. Sentences and numbers are
+  // written out here, not imported, so a wrong change in the source cannot change the test with it.
+  describe('note length limits on create and edit (Row 281)', () => {
+    const PICKUP_SENTENCE = 'Write the pickup note in 255 characters or fewer.'
+    const DROPOFF_SENTENCE = 'Write the drop off note in 255 characters or fewer.'
+
+    // 255 characters with a last one that differs, so a note cut by even one character is seen.
+    const longestNote = (character: string) => `${character.repeat(254)}Ω`
+
+    const createInput = (overrides: Record<string, unknown> = {}) =>
+      ({
+        quoteId: 'quote-281',
+        pickupName: 'Nikos',
+        pickupBusinessName: 'Nosh',
+        pickupNotes: 'Back door',
+        dropoffName: 'Maria',
+        dropoffBusinessName: '',
+        dropoffNotes: 'Ring twice',
+        dropoffSellerNotes: 'Ring twice',
+        pickupAddress: { addressLine1: 'Iasonos 10' },
+        dropoffAddress: { addressLine1: 'Ermou 50' },
+        pickupLatitude: 39.362,
+        pickupLongitude: 22.942,
+        dropoffLatitude: 39.365,
+        dropoffLongitude: 22.948,
+        orderReference: 'ORD-281',
+        ...overrides,
+      } as any)
+
+    const storedDelivery = (overrides: Record<string, unknown> = {}) => ({
+      id: 'del-281',
+      partnerId,
+      status: EnumDeliveryStatus.ASSIGNING_COURIER,
+      createdAt: new Date(),
+      deliveryQuoteId: 'quote-281',
+      pickupLocationId: 'loc-pickup',
+      dropoffLocationId: 'loc-dropoff',
+      orderReference: 'ORD-281',
+      pickupNotes: 'Back door',
+      dropoffNotes: 'Ring twice',
+      dropoffSellerNotes: 'Ring twice',
+      dropoffFloor: null,
+      dropoffDoorbell: null,
+      tips: 0,
+      currencyCode: 'EUR',
+      boxSize: BoxSize.SMALL,
+      boxUnits: 30,
+      boxSizeAssumed: false,
+      legNumber: null,
+      legCount: null,
+      matchedCourierId: null,
+      courierId: null,
+      ...overrides,
+    })
+
+    beforeEach(() => {
+      // Everything a create or an edit needs to land, so a missing check shows up as a write and not as another error.
+      mockPartnerDomainService.getById = jest
+        .fn()
+        .mockResolvedValue({ id: partnerId, disabledAt: null, pausedUntil: null })
+      mockDeliveryQuoteDomainService.getByIdOrThrow.mockResolvedValue({
+        id: 'quote-281',
+        expiresAt: new Date(Date.now() + 10 * 60_000),
+        pickupLocationId: 'loc-pickup',
+        dropoffLocationId: 'loc-dropoff',
+        currency: 'EUR',
+        quote: 300,
+      })
+      mockDeliveryDomainService.getByDeliveryQuoteId = jest.fn().mockResolvedValue(null)
+      mockDeliveryDomainService.create = jest.fn().mockResolvedValue({ id: 'del-281' })
+      mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue(storedDelivery())
+      mockLocationDomainService.getByIds.mockResolvedValue([
+        { id: 'loc-pickup', latitude: 39.362, longitude: 22.942 },
+        { id: 'loc-dropoff', latitude: 39.365, longitude: 22.948 },
+      ])
+      mockLocationDomainService.findOrCreate = jest.fn().mockResolvedValue({ id: 'loc-found' })
+    })
+
+    // Every method of every service the code could read or write through. None may have been called.
+    const expectNothingReadOrWritten = () => {
+      const services = {
+        mockDeliveryQuoteDomainService,
+        mockDeliveryDomainService,
+        mockPartnerDomainService,
+        mockLocationDomainService,
+        mockCourierDomainService,
+        mockQuoteToDeliveryConversionService,
+        mockDispatchStopRepository,
+        mockDeliveryEventService,
+      }
+      const called = Object.entries(services).flatMap(([name, methods]) =>
+        Object.entries(methods as Record<string, jest.Mock>)
+          .filter(([, method]) => method.mock.calls.length > 0)
+          .map(([method]) => `${name}.${method}`)
+      )
+      expect(called).toEqual([])
+    }
+
+    const refusalOf = async (attempt: Promise<unknown>): Promise<any> => {
+      try {
+        await attempt
+      } catch (error) {
+        return error
+      }
+      throw new Error('expected a refusal, but the note was accepted')
+    }
+
+    describe('create', () => {
+      it.each([
+        ['pickupNotes', PICKUP_SENTENCE],
+        ['dropoffNotes', DROPOFF_SENTENCE],
+        ['dropoffSellerNotes', DROPOFF_SENTENCE],
+      ])('refuses a 256 character %s with a 400 and its sentence, before anything is read or written', async (field, sentence) => {
+        const refusal = await refusalOf(service.create(partnerId, createInput({ [field]: 'a'.repeat(256) })))
+
+        expect(refusal).toBeInstanceOf(BadRequestException)
+        expect(refusal.getStatus()).toBe(400)
+        expect(refusal.message).toBe(sentence)
+        expectNothingReadOrWritten()
+      })
+
+      // Each note has its own text, so a note written to the wrong column is seen too.
+      it('writes three notes of exactly 255 characters whole, emoji included', async () => {
+        const notes = {
+          pickupNotes: longestNote('a'),
+          dropoffNotes: longestNote('α'),
+          dropoffSellerNotes: longestNote('🔔'),
+        }
+
+        await service.create(partnerId, createInput(notes))
+
+        expect(mockDeliveryDomainService.create).toHaveBeenCalledTimes(1)
+        const [written] = mockDeliveryDomainService.create.mock.calls[0]
+        expect(written.pickupNotes).toBe(notes.pickupNotes)
+        expect(written.dropoffNotes).toBe(notes.dropoffNotes)
+        expect(written.dropoffSellerNotes).toBe(notes.dropoffSellerNotes)
+      })
+    })
+
+    describe('edit', () => {
+      const editedData = () => {
+        expect(mockDeliveryEventService.writeWithEvents).toHaveBeenCalledTimes(1)
+        return mockDeliveryEventService.writeWithEvents.mock.calls[0][2]
+      }
+
+      it.each([
+        ['pickupNotes', PICKUP_SENTENCE],
+        ['dropoffNotes', DROPOFF_SENTENCE],
+      ])('refuses a 256 character %s with a 400 and its sentence, before anything is read or written', async (field, sentence) => {
+        const refusal = await refusalOf(service.update('del-281', partnerId, { [field]: 'a'.repeat(256) } as any))
+
+        expect(refusal).toBeInstanceOf(BadRequestException)
+        expect(refusal.getStatus()).toBe(400)
+        expect(refusal.message).toBe(sentence)
+        expectNothingReadOrWritten()
+      })
+
+      // One bad note refuses the whole edit: the good changes beside it are not saved on their own.
+      it('refuses the whole edit when only one of its fields is too long', async () => {
+        const refusal = await refusalOf(
+          service.update('del-281', partnerId, {
+            orderReference: 'ORD-NEW',
+            pickupNotes: 'Side door',
+            dropoffNotes: 'a'.repeat(256),
+          } as any)
+        )
+
+        expect(refusal.message).toBe(DROPOFF_SENTENCE)
+        expectNothingReadOrWritten()
+      })
+
+      it.each([
+        ['letters', 'a'],
+        ['emoji', '🔔'],
+      ])("writes notes of exactly 255 characters (%s) whole, the rider's copy of the drop off note too", async (_name, character) => {
+        const pickupNotes = longestNote(character)
+        const dropoffNotes = `Δ${character.repeat(254)}`
+
+        await service.update('del-281', partnerId, { pickupNotes, dropoffNotes } as any)
+
+        const data = editedData()
+        expect(data.pickupNotes).toBe(pickupNotes)
+        expect(data.dropoffNotes).toBe(dropoffNotes)
+        // The rider app shows dropoffSellerNotes (row 266), so a cut there would hide part of the note from the rider.
+        expect(data.dropoffSellerNotes).toBe(dropoffNotes)
+      })
+
+      // undefined tells Prisma to leave the column alone. The stored notes here are longer than the limit, which the
+      // database could not hold, to prove that the check looks only at what was sent.
+      it('keeps the stored notes, and never refuses for them, when the edit leaves them out', async () => {
+        const tooLong = 'a'.repeat(300)
+        mockDeliveryDomainService.getByIdOrThrow.mockResolvedValue(
+          storedDelivery({ pickupNotes: tooLong, dropoffNotes: tooLong, dropoffSellerNotes: tooLong })
+        )
+
+        await service.update('del-281', partnerId, { orderReference: 'ORD-NEW' } as any)
+
+        const data = editedData()
+        expect(data.orderReference).toBe('ORD-NEW')
+        expect(data.pickupNotes).toBeUndefined()
+        expect(data.dropoffNotes).toBeUndefined()
+        expect(data.dropoffSellerNotes).toBeUndefined()
+      })
+    })
+  })
 })
