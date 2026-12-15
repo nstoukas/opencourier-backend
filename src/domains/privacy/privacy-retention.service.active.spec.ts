@@ -1,0 +1,143 @@
+import { Logger } from '@nestjs/common'
+import { INSTANCE_TIMEZONE } from 'src/constants'
+import { ChatRetentionService } from 'src/domains/chat/chat-retention.service'
+import { AddressNoteRetentionService } from 'src/domains/location-note/address-note-retention.service'
+import { SavedCustomerRetentionService } from 'src/domains/saved-customer/saved-customer-retention.service'
+import { SosService } from 'src/services/sos/sos.service'
+import { CustomerEraserService } from './customer-eraser.service'
+import { PrivacyRetentionService } from './privacy-retention.service'
+import { RETENTION_JOBS, RetentionJob } from './retention-jobs'
+import { RetentionRunService } from './retention-run.service'
+
+describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
+  // The task bus keeps each job's handler by name; the queue calls it when the job comes due.
+  let handlers: Map<string, () => Promise<void>>
+  let taskBus: never
+  let bullMQ: { addRepeatableJob: jest.Mock }
+  let recorded: { job: RetentionJob; outcome: number | string }[]
+  let retentionRuns: { record: jest.Mock; deleteOldRuns: jest.Mock }
+
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+    handlers = new Map()
+    taskBus = {
+      registerTaskHandler: (name: string, handler: () => Promise<void>) => handlers.set(name, handler),
+    } as never
+    bullMQ = { addRepeatableJob: jest.fn().mockResolvedValue(undefined) }
+    recorded = []
+    retentionRuns = {
+      record: jest.fn(async (job: RetentionJob, work: () => Promise<number>) => {
+        try {
+          const count = await work()
+          recorded.push({ job, outcome: count })
+          return count
+        } catch (error) {
+          recorded.push({ job, outcome: 'failed' })
+          throw error
+        }
+      }),
+      deleteOldRuns: jest.fn().mockResolvedValue(0),
+    }
+  })
+
+  afterEach(() => jest.restoreAllMocks())
+
+  const nightly = (eraseDue: () => Promise<number>) =>
+    new PrivacyRetentionService(
+      { eraseDue: jest.fn(eraseDue) } as unknown as CustomerEraserService,
+      retentionRuns as unknown as RetentionRunService,
+      bullMQ as never,
+      taskBus
+    )
+  const due = async (name: string) => {
+    const handler = handlers.get(name)
+    if (!handler) throw new Error(`No handler for ${name}`)
+    await handler()
+  }
+
+  // The four jobs that existed before, each with what its own delete answers.
+  const olderJobs = (answer: () => Promise<number>) => {
+    const record = retentionRuns as unknown as RetentionRunService
+    const settings = {
+      instanceConfig: {
+        getChatRetentionDays: async () => 90,
+        getAddressNoteRetentionDays: async () => 182,
+        getSosLocationRetentionDays: async () => 30,
+      },
+    } as never
+    new ChatRetentionService({ deleteMessagesOlderThan: answer } as never, settings, bullMQ as never, taskBus, record)
+    new AddressNoteRetentionService({ deleteExpired: answer } as never, settings, bullMQ as never, taskBus, record)
+    new SavedCustomerRetentionService({ deleteUnused: answer } as never, bullMQ as never, taskBus, record)
+    new SosService({ deleteOldPoints: answer } as never, {} as never, settings, bullMQ as never, taskBus, record)
+  }
+  const OLDER = ['address-note-retention', 'saved-customer-retention', 'sos-location-retention', 'chat-retention']
+
+  describe('the new nightly job', () => {
+    test('is scheduled at 04:40 Athens time under a fixed name', async () => {
+      await nightly(async () => 0).schedule()
+      expect(bullMQ.addRepeatableJob).toHaveBeenCalledWith('privacy-retention', {}, '40 4 * * *', INSTANCE_TIMEZONE)
+      expect(INSTANCE_TIMEZONE).toBe('Europe/Athens')
+    })
+
+    test("a queue that can't be reached does not stop the server from starting", async () => {
+      bullMQ.addRepeatableJob.mockRejectedValue(new Error('Connection is closed.'))
+      await expect(nightly(async () => 0).schedule()).resolves.toBeUndefined()
+    })
+
+    test('when it comes due, erases the customers and records the run with its count', async () => {
+      nightly(async () => 7)
+      await due('privacy-retention')
+      expect(recorded).toEqual([{ job: 'customer-details-retention', outcome: 7 }])
+      expect(retentionRuns.deleteOldRuns).toHaveBeenCalledTimes(1)
+    })
+
+    test('a failed step is recorded, the rest of the night still runs, and the queue is told', async () => {
+      nightly(async () => {
+        throw new Error('broken')
+      })
+      await expect(due('privacy-retention')).rejects.toThrow('customer-details-retention')
+      expect(recorded).toEqual([{ job: 'customer-details-retention', outcome: 'failed' }])
+      expect(retentionRuns.deleteOldRuns).toHaveBeenCalledTimes(1)
+    })
+
+    test("old records that can't be deleted do not make a good night fail", async () => {
+      retentionRuns.deleteOldRuns.mockRejectedValue(new Error('broken'))
+      nightly(async () => 1)
+      await expect(due('privacy-retention')).resolves.toBeUndefined()
+    })
+  })
+
+  describe('the four older jobs', () => {
+    test('each records its run under its own name, with how many it deleted', async () => {
+      olderJobs(async () => 4)
+      for (const name of OLDER) await due(name)
+      expect(recorded).toEqual(OLDER.map((job) => ({ job, outcome: 4 })))
+    })
+
+    test('each records a failure too, and still throws so the queue tries again', async () => {
+      olderJobs(async () => {
+        throw new Error('broken')
+      })
+      for (const name of OLDER) await expect(due(name)).rejects.toThrow('broken')
+      expect(recorded).toEqual(OLDER.map((job) => ({ job, outcome: 'failed' })))
+    })
+
+    test('a failure of one never stops another', async () => {
+      nightly(async () => 2)
+      olderJobs(async () => {
+        throw new Error('broken')
+      })
+      await Promise.allSettled([...handlers.values()].map((handler) => handler()))
+      expect(recorded).toContainEqual({ job: 'customer-details-retention', outcome: 2 })
+      expect(recorded).toHaveLength(RETENTION_JOBS.length)
+    })
+  })
+
+  test('every job the Privacy page lists really writes a record: none is listed that nobody runs', async () => {
+    nightly(async () => 0)
+    olderJobs(async () => 0)
+    for (const handler of handlers.values()) await handler()
+    expect(recorded.map((r) => r.job).sort()).toEqual([...RETENTION_JOBS].sort())
+  })
+})
