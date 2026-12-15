@@ -24,6 +24,8 @@ export type TaskName =
   | 'shift-offline-sweep'
   // Spec 0061: every minute, ends late offers and offers again waiting orders whose timer was lost.
   | 'waiting-order-sweep'
+  // Spec 0078: every night, erases the customer from old deliveries (and, slice by slice, what else expires).
+  | 'privacy-retention'
 
 export abstract class TaskBusScheduler {
   abstract scheduleTask<T>(taskName: TaskName, scheduleAt: Date, payload: T): Promise<void>

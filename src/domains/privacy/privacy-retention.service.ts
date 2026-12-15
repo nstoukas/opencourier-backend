@@ -1,0 +1,72 @@
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
+import { INSTANCE_TIMEZONE } from 'src/constants'
+import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
+import { TaskBusService } from 'src/services/taskBus/taskBus.service'
+import { errorSummaryForLog } from 'src/utils/errorForLog'
+import { CustomerEraserService } from './customer-eraser.service'
+import { RetentionJob } from './retention-jobs'
+import { RetentionRunService } from './retention-run.service'
+
+const PRIVACY_RETENTION_JOB_NAME = 'privacy-retention'
+// Every night at 04:40 Volos time, after the four older retention jobs.
+const PRIVACY_RETENTION_JOB_PATTERN = '40 4 * * *'
+
+// Spec 0078: the nightly job that runs the new erasing, one kind after the other, each with its own record.
+@Injectable()
+export class PrivacyRetentionService implements OnModuleInit {
+  private readonly logger = new Logger(PrivacyRetentionService.name)
+
+  constructor(
+    private readonly customerEraserService: CustomerEraserService,
+    private readonly retentionRunService: RetentionRunService,
+    private readonly bullMQService: BullMQService,
+    private readonly taskBusService: TaskBusService
+  ) {
+    // When the job comes due, BullMQProcessor hands it to the task bus by name, which calls this.
+    this.taskBusService.registerTaskHandler(PRIVACY_RETENTION_JOB_NAME, async () => {
+      await this.runAll()
+    })
+  }
+
+  // Not awaited, like the other retention jobs: startup must not wait for Redis.
+  onModuleInit(): void {
+    void this.schedule()
+  }
+
+  // A fixed id, so every backend instance that starts adds the same one schedule.
+  async schedule(): Promise<void> {
+    try {
+      await this.bullMQService.addRepeatableJob(
+        PRIVACY_RETENTION_JOB_NAME,
+        {},
+        PRIVACY_RETENTION_JOB_PATTERN,
+        INSTANCE_TIMEZONE
+      )
+    } catch (error) {
+      this.logger.error(`Could not schedule the privacy retention job: ${errorSummaryForLog(error)}`)
+    }
+  }
+
+  // AC-12: a step that fails never stops the next one. When any failed, this throws at the end, so the queue tries
+  // again; a step that already worked then finds nothing left to erase.
+  async runAll(): Promise<void> {
+    const steps: { job: RetentionJob; work: () => Promise<number> }[] = [
+      { job: 'customer-details-retention', work: () => this.customerEraserService.eraseDue() },
+    ]
+    const failed: RetentionJob[] = []
+    for (const step of steps) {
+      try {
+        await this.retentionRunService.record(step.job, step.work)
+      } catch (error) {
+        failed.push(step.job)
+        this.logger.error(`${step.job} failed: ${errorSummaryForLog(error)}`)
+      }
+    }
+    try {
+      await this.retentionRunService.deleteOldRuns()
+    } catch (error) {
+      this.logger.error(`Could not delete the old retention runs: ${errorSummaryForLog(error)}`)
+    }
+    if (failed.length > 0) throw new Error(`Privacy retention failed for: ${failed.join(', ')}`)
+  }
+}

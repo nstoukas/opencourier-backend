@@ -23,6 +23,7 @@ import { ChatAdminRestApiModule } from './chat/admin/chat.admin.rest-api.module'
 import { PartnerChargeAdminRestApiModule } from './partner-charge/admin/partner-charge.admin.rest-api.module'
 import { TimeWorkedAdminRestApiModule } from './time-worked/admin/time-worked.admin.rest-api.module'
 import { ComplaintAdminRestApiModule } from './complaint/admin/complaint.admin.rest-api.module'
+import { RetentionRunAdminRestApiModule } from './retention-run/admin/retention-run.admin.rest-api.module'
 
 @Module({
   imports: [
@@ -56,6 +57,8 @@ import { ComplaintAdminRestApiModule } from './complaint/admin/complaint.admin.r
     ChatAdminRestApiModule,
     // What each restaurant owes, and bills made by hand (spec 0036).
     PartnerChargeAdminRestApiModule,
+    // Whether the erasing jobs still run (spec 0078).
+    RetentionRunAdminRestApiModule,
   ],
 })
 export class AdminRestApiModule {}

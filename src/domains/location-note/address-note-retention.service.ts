@@ -1,6 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { INSTANCE_TIMEZONE } from 'src/constants'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { RetentionRunService } from 'src/domains/privacy/retention-run.service'
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
 import { TaskBusService } from 'src/services/taskBus/taskBus.service'
 import { LocationNoteDomainService } from './location-note.domain.service'
@@ -21,11 +22,13 @@ export class AddressNoteRetentionService implements OnModuleInit {
     private readonly locationNoteDomainService: LocationNoteDomainService,
     private readonly configDomainService: ConfigDomainService,
     private readonly bullMQService: BullMQService,
-    private readonly taskBusService: TaskBusService
+    private readonly taskBusService: TaskBusService,
+    private readonly retentionRunService: RetentionRunService
   ) {
     // When the job comes due, BullMQProcessor hands it to the task bus by name, which calls this.
     this.taskBusService.registerTaskHandler(ADDRESS_NOTE_RETENTION_JOB_NAME, async () => {
-      await this.deleteExpired()
+      // Spec 0078 (AC-12): recorded, so a job that stopped shows on the Privacy page.
+      await this.retentionRunService.record(ADDRESS_NOTE_RETENTION_JOB_NAME, () => this.deleteExpired())
     })
   }
 

@@ -11,6 +11,7 @@ import {
   SosIncidentWithPeople,
 } from 'src/persistence/repositories/sos-incident.repository'
 import { TaskBusService } from 'src/services/taskBus/taskBus.service'
+import { RetentionRunService } from 'src/domains/privacy/retention-run.service'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
 
 const RETENTION_JOB_NAME = 'sos-location-retention'
@@ -46,11 +47,13 @@ export class SosService implements OnModuleInit {
     private readonly deliveryRepository: DeliveryRepository,
     private readonly configDomainService: ConfigDomainService,
     private readonly bullMQService: BullMQService,
-    private readonly taskBusService: TaskBusService
+    private readonly taskBusService: TaskBusService,
+    private readonly retentionRunService: RetentionRunService
   ) {
     // When the daily job comes due, BullMQProcessor hands it to the task bus by name, which calls this.
     this.taskBusService.registerTaskHandler(RETENTION_JOB_NAME, async () => {
-      await this.deleteOldPoints(new Date())
+      // Spec 0078 (AC-12): recorded, so a job that stopped shows on the Privacy page.
+      await this.retentionRunService.record(RETENTION_JOB_NAME, () => this.deleteOldPoints(new Date()))
     })
   }
 

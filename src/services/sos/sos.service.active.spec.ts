@@ -59,7 +59,9 @@ describe('SosService', () => {
       mockDeliveryRepository,
       mockConfigDomainService as ConfigDomainService,
       mockBullMQService,
-      mockTaskBusService
+      mockTaskBusService,
+      // Spec 0078: the run record only wraps the work here.
+      { record: (_job: string, work: () => Promise<number>) => work() } as any
     )
   })
 

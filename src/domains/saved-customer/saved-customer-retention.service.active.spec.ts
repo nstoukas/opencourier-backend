@@ -30,7 +30,9 @@ describe('SavedCustomerRetentionService (AC-7)', () => {
     service = new SavedCustomerRetentionService(
       savedCustomerDomainService,
       bullMQService,
-      taskBusService
+      taskBusService,
+      // Spec 0078: the run record only wraps the work here.
+      { record: (_job: string, work: () => Promise<number>) => work() } as any
     )
   })
 

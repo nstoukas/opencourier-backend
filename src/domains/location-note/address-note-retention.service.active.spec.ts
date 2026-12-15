@@ -40,7 +40,9 @@ describe('AddressNoteRetentionService (Spec 0053 AC-6, AC-9, cross check 10)', (
       mockLocationNoteDomainService,
       mockConfigDomainService as unknown as ConfigDomainService,
       mockBullMQService,
-      mockTaskBusService
+      mockTaskBusService,
+      // Spec 0078: the run record only wraps the work here.
+      { record: (_job: string, work: () => Promise<number>) => work() } as any
     )
   })
 

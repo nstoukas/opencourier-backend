@@ -1,5 +1,6 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { INSTANCE_TIMEZONE } from 'src/constants'
+import { RetentionRunService } from 'src/domains/privacy/retention-run.service'
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
 import { TaskBusService } from 'src/services/taskBus/taskBus.service'
 import { SavedCustomerDomainService } from './saved-customer.domain.service'
@@ -19,11 +20,13 @@ export class SavedCustomerRetentionService implements OnModuleInit {
   constructor(
     private readonly savedCustomerDomainService: SavedCustomerDomainService,
     private readonly bullMQService: BullMQService,
-    private readonly taskBusService: TaskBusService
+    private readonly taskBusService: TaskBusService,
+    private readonly retentionRunService: RetentionRunService
   ) {
     // When the job comes due, BullMQProcessor hands it to the task bus by name, which calls this.
     this.taskBusService.registerTaskHandler(RETENTION_JOB_NAME, async () => {
-      await this.savedCustomerDomainService.deleteUnused()
+      // Spec 0078 (AC-12): recorded, so a job that stopped shows on the Privacy page.
+      await this.retentionRunService.record(RETENTION_JOB_NAME, () => this.savedCustomerDomainService.deleteUnused())
     })
   }
 

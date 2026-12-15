@@ -69,6 +69,7 @@ import { DeliveryMatchingModule } from './services/delivery-matching/delivery-ma
 import { GeoCalculationModule } from './services/geo-calculation/geo-calculation.module'
 import { PartnerWebhookModule } from './services/partner-webhooks/partner-webhooks.module'
 import { PushNotificationModule } from './services/pushNotification/pushNotification.module'
+import { PrivacyDomainModule } from './domains/privacy/privacy.domain.module'
 
 const DOMAIN_MODULES: ModuleMetadata['imports'] = [
   AuthDomainModule,
@@ -85,6 +86,8 @@ const DOMAIN_MODULES: ModuleMetadata['imports'] = [
   SavedCustomerDomainModule,
   // Spec 0034 (chat): imported here too so its daily retention job is scheduled at startup.
   ChatDomainModule,
+  // Spec 0078: imported here so the nightly privacy job is scheduled at startup.
+  PrivacyDomainModule,
 ]
 
 const REST_API_MODULES: ModuleMetadata['imports'] = [

@@ -32,6 +32,8 @@ import { TimeWorkedRepository } from './repositories/time-worked.repository'
 import { ReviewRequestRepository } from './repositories/review-request.repository'
 import { PartnerBillingRepository } from './repositories/partner-billing.repository'
 import { ChatRepository } from './repositories/chat.repository'
+import { CustomerErasureRepository } from './repositories/customer-erasure.repository'
+import { RetentionRunRepository } from './repositories/retention-run.repository'
 
 @Global()
 @Module({
@@ -69,6 +71,8 @@ import { ChatRepository } from './repositories/chat.repository'
     ChatRepository,
     PartnerBillingRepository,
     ComplaintRepository,
+    CustomerErasureRepository,
+    RetentionRunRepository,
   ],
   exports: [
     ConfigRepository,
@@ -104,6 +108,8 @@ import { ChatRepository } from './repositories/chat.repository'
     ChatRepository,
     PartnerBillingRepository,
     ComplaintRepository,
+    CustomerErasureRepository,
+    RetentionRunRepository,
   ],
 })
 export class PersistenceModule {}
