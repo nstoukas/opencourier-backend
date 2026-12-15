@@ -57,6 +57,8 @@ export class EarningsWeekDto extends EarningsFiguresDto {
 export class EarningsJobDto extends WorkedJobDto {
   @ApiProperty({ type: Number, nullable: true }) paidKm: number | null
   @ApiProperty({ type: String, nullable: true }) dropoffArea: string | null
+  // Spec 0078 (AC-5): set once the customer's details were erased; the area above is then all that is kept.
+  @ApiProperty({ type: Date, nullable: true }) customerErasedAt: Date | null
   @ApiProperty({ type: Number, nullable: true }) pickupWaitSeconds: number | null
   @ApiProperty({ type: Boolean }) cancelledAfterPickup: boolean
   @ApiProperty({ enum: EnumJobEndLabel, nullable: true }) endLabel: EnumJobEndLabel | null
@@ -135,6 +137,8 @@ export class EarningsDeliveryDto {
   @ApiProperty({ type: String }) currencyCode: string
   @ApiProperty({ type: String }) pickupName: string
   @ApiProperty({ type: String, nullable: true }) dropoffArea: string | null
+  // Spec 0078 (AC-5): set once the customer's details were erased; the area above is then all that is kept.
+  @ApiProperty({ type: Date, nullable: true }) customerErasedAt: Date | null
   @ApiProperty({ type: Number }) paidKm: number
   @ApiProperty({ type: () => [EarningsJobOnDeliveryDto] }) jobs: EarningsJobOnDeliveryDto[]
   @ApiProperty({ type: () => EarningsBreakdownDto }) breakdown: EarningsBreakdownDto
@@ -190,6 +194,7 @@ export function toEarningsJobDto(job: WorkedJob): EarningsJobDto {
     })),
     paidKm: job.paidKm,
     dropoffArea: job.dropoffArea,
+    customerErasedAt: job.customerErasedAt,
     pickupWaitSeconds: job.pickupWaitSeconds,
     cancelledAfterPickup: job.cancelledAfterPickup,
     endLabel: job.endLabel,
@@ -234,6 +239,7 @@ export function toEarningsDeliveryDto(detail: EarningsDeliveryDetail): EarningsD
     currencyCode: detail.currencyCode,
     pickupName: detail.pickupName,
     dropoffArea: detail.dropoffArea,
+    customerErasedAt: detail.customerErasedAt,
     paidKm: detail.paidKm,
     jobs: detail.jobs.map((j) => ({
       acceptedAt: j.acceptedAt,

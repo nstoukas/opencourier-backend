@@ -139,6 +139,7 @@ describe('EarningsCourierRestApiController (spec 0042 AC-6, AC-17)', () => {
         deliveryId: 'del-999',
         pickupName: 'Souvlaki Bar',
         dropoffArea: 'Downtown',
+        customerErasedAt: null,
         currencyCode: 'EUR',
         paidKm: 3.5,
         jobs: [
@@ -176,6 +177,7 @@ describe('EarningsCourierRestApiController (spec 0042 AC-6, AC-17)', () => {
         deliveryId: 'del-999',
         pickupName: 'Souvlaki Bar',
         dropoffArea: 'Neapoli',
+        customerErasedAt: null,
         currencyCode: 'EUR',
         paidKm: 3.5,
         jobs: [],

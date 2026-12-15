@@ -50,6 +50,8 @@ export interface DeliveryPayRow {
   // Spec 0072: the drop off location's stored neighbourhood as it is (raw `Location.area`), or null. The service that
   // answers the reader applies the town and the language (dropoffAreaFor); no address line is ever read here.
   dropoffArea: string | null
+  // Spec 0078 (AC-5): when the customer's details were erased; null while they are held.
+  customerErasedAt: Date | null
 }
 
 function paidKmOf(quote: { distance: number; distanceUnit: EnumDistanceUnit }): number {
@@ -175,6 +177,7 @@ export class TimeWorkedRepository extends EntityRepository {
                     delivery: { select: { distance: true, distanceUnit: true } },
                     // Spec 0072: the neighbourhood only; the street, house number and city are never selected.
                     dropoffLocation: { select: { area: true } },
+                    customerErasedAt: true,
                   }
                 : {}),
             },
@@ -184,6 +187,7 @@ export class TimeWorkedRepository extends EntityRepository {
       const extra = d as {
         delivery?: { distance: number; distanceUnit: EnumDistanceUnit }
         dropoffLocation?: { area: string | null } | null
+        customerErasedAt?: Date | null
       }
       return {
         id: d.id,
@@ -196,6 +200,7 @@ export class TimeWorkedRepository extends EntityRepository {
           ? {
               paidKm: extra.delivery ? paidKmOf(extra.delivery) : null,
               dropoffArea: extra.dropoffLocation?.area ?? null,
+              customerErasedAt: extra.customerErasedAt ?? null,
             }
           : {}),
       }
@@ -263,6 +268,7 @@ export class TimeWorkedRepository extends EntityRepository {
         pickupBusinessName: true,
         delivery: { select: { baseFee: true, distanceFee: true, distance: true, distanceUnit: true } },
         dropoffLocation: { select: { area: true } },
+        customerErasedAt: true,
       },
     })
     if (!row) return null
@@ -277,6 +283,7 @@ export class TimeWorkedRepository extends EntityRepository {
       distanceFee: row.delivery.distanceFee,
       paidKm: paidKmOf(row.delivery),
       dropoffArea: row.dropoffLocation?.area ?? null,
+      customerErasedAt: row.customerErasedAt,
     }
   }
 

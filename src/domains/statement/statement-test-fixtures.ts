@@ -37,6 +37,7 @@ export function workedJob(overrides: Partial<WorkedJob> = {}): WorkedJob {
     compensations: [],
     paidKm: 2.5,
     dropoffArea: 'Ermou',
+    customerErasedAt: null,
     pickupWaitSeconds: null,
     cancelledAfterPickup: false,
     endLabel: null,

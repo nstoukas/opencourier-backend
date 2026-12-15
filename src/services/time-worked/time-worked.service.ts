@@ -71,6 +71,8 @@ export interface EarningsDeliveryDetail {
   whyYou: WhyYou | null
   pickupName: string
   dropoffArea: string | null
+  // Spec 0078 (AC-5).
+  customerErasedAt: Date | null
   paidKm: number
   jobs: Array<{
     acceptedAt: Date
@@ -518,6 +520,7 @@ export class TimeWorkedService {
       whyYou: whyYouFrom(ownReason),
       pickupName: pay.pickupName,
       dropoffArea: shownArea(pay.dropoffArea),
+      customerErasedAt: pay.customerErasedAt,
       paidKm: pay.paidKm,
       jobs: held.map((j) => ({
         acceptedAt: j.acceptedAt,

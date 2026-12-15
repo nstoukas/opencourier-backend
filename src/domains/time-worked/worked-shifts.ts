@@ -49,6 +49,8 @@ export interface JobDeliveryRow {
   // area as the reader sees it, applied by TimeWorkedService before this function runs).
   paidKm?: number | null
   dropoffArea?: string | null
+  // Spec 0078 (AC-5): when the customer's details were erased from the delivery.
+  customerErasedAt?: Date | null
 }
 
 export interface CompensationRow {
@@ -123,6 +125,8 @@ export interface WorkedJob {
   // Spec 0042: null when the read did not ask for job details.
   paidKm: number | null
   dropoffArea: string | null
+  // Spec 0078 (AC-5): null while the customer's details are held, or when the read did not ask for job details.
+  customerErasedAt: Date | null
   // Arrival at the restaurant to pickup, in whole seconds; null when the job has no such pair (AC-4).
   pickupWaitSeconds: number | null
   // A CANCELED from PICKED_UP or later ended it, or the trip back did (decision 75.23).
@@ -442,6 +446,7 @@ function toWorkedJob(
     })),
     paidKm: delivery?.paidKm ?? null,
     dropoffArea: delivery?.dropoffArea ?? null,
+    customerErasedAt: delivery?.customerErasedAt ?? null,
     pickupWaitSeconds: pickupWaitSecondsOf(j),
     cancelledAfterPickup: j.cancelledAfterPickup,
     endLabel: endLabelOf(j),

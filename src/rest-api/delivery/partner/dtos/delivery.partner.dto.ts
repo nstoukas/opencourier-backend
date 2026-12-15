@@ -174,6 +174,11 @@ export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
   @ApiProperty({ type: String, nullable: true })
   customerPhoneNumber: string | null
 
+  // Spec 0078 (AC-5): when the customer's details were erased; null while they are held. Once set, the customer's
+  // fields are empty and the app shows "Customer details erased" in their place.
+  @ApiProperty({ type: Date, nullable: true })
+  customerErasedAt: Date | null
+
   @ApiProperty({ type: Date })
   createdAt: Date
 
@@ -182,6 +187,7 @@ export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
 
     this.id = data.id
     this.quoteId = data.deliveryQuoteId
+    this.customerErasedAt = data.customerErasedAt ?? null
     this.createdAt = data.createdAt
 
     this.courier = courierWithSettings

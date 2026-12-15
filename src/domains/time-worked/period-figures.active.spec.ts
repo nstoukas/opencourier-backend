@@ -44,6 +44,7 @@ describe('Period Figures (spec 0042 AC-1, AC-5, decision 75.34)', () => {
       compensations: [],
       paidKm: 2.5,
       dropoffArea: 'Iasonos',
+      customerErasedAt: null,
       pickupWaitSeconds: 120,
       cancelledAfterPickup: false,
       endLabel: null,

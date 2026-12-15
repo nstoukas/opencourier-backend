@@ -127,6 +127,7 @@ describe('Earnings Privacy (spec 0042 AC-11, AC-12)', () => {
               ],
               paidKm: 3.5,
               dropoffArea: 'Iasonos',
+              customerErasedAt: null,
               pickupWaitSeconds: 120,
               cancelledAfterPickup: false,
               endLabel: null,
@@ -147,6 +148,7 @@ describe('Earnings Privacy (spec 0042 AC-11, AC-12)', () => {
           compensations: [],
           paidKm: 1.0,
           dropoffArea: 'Volos',
+          customerErasedAt: null,
           pickupWaitSeconds: null,
           cancelledAfterPickup: false,
           endLabel: null,
@@ -176,6 +178,7 @@ describe('Earnings Privacy (spec 0042 AC-11, AC-12)', () => {
       currencyCode: 'EUR',
       pickupName: 'Taverna Nosh',
       dropoffArea: 'Dimitriadis',
+      customerErasedAt: null,
       paidKm: 2.8,
       jobs: [
         {
@@ -308,6 +311,7 @@ describe('Why this offer privacy guard (spec 0045 AC-5, cross check 1)', () => {
       currencyCode: 'EUR',
       pickupName: 'Taverna Nosh',
       dropoffArea: 'Dimitriadis',
+      customerErasedAt: null,
       paidKm: 2.8,
       jobs: [],
       breakdown: {
