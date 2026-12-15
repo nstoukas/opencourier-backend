@@ -54,14 +54,7 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
     ],
   },
   Courier: {
-    RIDER: [
-      'firstName',
-      'lastName',
-      'phoneNumber',
-      'emergencyContactName',
-      'emergencyContactPhone',
-      'stripeAccountId',
-    ],
+    RIDER: ['firstName', 'lastName', 'phoneNumber', 'emergencyContactName', 'emergencyContactPhone', 'stripeAccountId'],
     // Prisma cannot read `currentLocation` (a PostGIS point), so its own column list leaves it out.
     POSITION: ['currentLocation', 'currentLocationAt'],
     SEARCH_COPY: ['searchFold'],
