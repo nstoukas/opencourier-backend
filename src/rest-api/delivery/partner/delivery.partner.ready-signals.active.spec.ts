@@ -138,7 +138,7 @@ describe('Partner ready routes (spec 0023)', () => {
         delayReady: jest.fn().mockResolvedValue(answered),
         markFoodReady: jest.fn().mockResolvedValue({ ...answered, foodReadyAt: new Date('2026-11-03T12:10:00.000Z') }),
       }
-      controller = new DeliveryPartnerRestApiController(restApiService, {} as any)
+      controller = new DeliveryPartnerRestApiController(restApiService)
     })
 
     test('ready-delay turns expectedReadyAt into a Date and answers the partner delivery DTO with readyAt and foodReadyAt', async () => {

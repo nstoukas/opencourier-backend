@@ -37,7 +37,7 @@ describe('DeliveryPartnerRestApiController - splitOutcome (spec 0047)', () => {
     const splitRequestRepository = {
       findOutcomesForDeliveries: jest.fn().mockResolvedValue(new Map(Object.entries(outcomes))),
     }
-    const controller = new DeliveryPartnerRestApiController(service as any, {} as any, splitRequestRepository as any)
+    const controller = new DeliveryPartnerRestApiController(service as any, splitRequestRepository as any)
     return { controller, service, splitRequestRepository }
   }
 

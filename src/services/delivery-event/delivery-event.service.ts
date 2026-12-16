@@ -1579,14 +1579,13 @@ export class DeliveryEventService {
     }
   }
 
-  // For the two upstream test routes (partner `test/:deliveryId/assign-courier`, admin
-  // `testing/match-delivery-to-courier`). They used to write matchedCourierId on its own, with no
-  // offeredAt, no OFFERED row and no timer; now they run the same offer step as real matching, so
-  // the invariant "offeredAt is set if and only if matchedCourierId is set" holds for them too.
+  // For the admin test route (`testing/match-delivery-to-courier`); the partner one is gone (row 289). It
+  // used to write matchedCourierId on its own, with no offeredAt, no OFFERED row and no timer; now it runs the same
+  // offer step as real matching, so the invariant "offeredAt is set if and only if matchedCourierId is set" holds.
   // Returns the rider offered and the delivery, or undefined when nobody is free (which is recorded
   // like any other "nobody free", with its backstop retry).
   async offerWaitingDeliveryNow(deliveryId: string) {
-    // The admin test routes offer at once, like a hand offer: no hold (spec 0031).
+    // The admin test route offers at once, like a hand offer: no hold (spec 0031).
     const result = await this.offerToNextCourier(deliveryId, { ignoreTiming: true })
     if (isNobody(result)) {
       await this.recordNoCourierAvailable(deliveryId, result === 'NOBODY_FOUND')

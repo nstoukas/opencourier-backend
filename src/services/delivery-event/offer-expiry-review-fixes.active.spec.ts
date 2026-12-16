@@ -25,11 +25,9 @@ import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CacheService } from '../cache/cache.service'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { BoxOverCapacityException, CantUpdateDeliveryStatusError } from 'src/errors'
-import { DeliveryPartnerRestApiController } from 'src/rest-api/delivery/partner/delivery.partner.rest-api.controller'
 import { DeliveryPartnerRestApiService } from 'src/rest-api/delivery/partner/delivery.partner.rest-api.service'
 import { TestingAdminRestApiController } from 'src/rest-api/testing/admin/testing.admin.rest-api.controller'
 import { TestingAdminRestApiService } from 'src/rest-api/testing/admin/testing.admin.rest-api.service'
-import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
 import { EventEmitter2 } from '@nestjs/event-emitter'
 import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
@@ -510,20 +508,6 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
       mockDeliveryRepository.claimOfferWithinBox.mockResolvedValueOnce('NOT_WAITING')
 
       await expect(service.offerWaitingDeliveryNow('del-not-waiting')).rejects.toThrow(CantUpdateDeliveryStatusError)
-    })
-
-    it('partner test route refuses another partner delivery (404) and calls offerWaitingDeliveryNow', async () => {
-      const mockDeliveryPartnerRestApiService: any = {
-        getByIdWithRelations: jest.fn().mockRejectedValue(new Error('Not found')),
-      }
-      const partnerController = new DeliveryPartnerRestApiController(mockDeliveryPartnerRestApiService, service)
-      const partner = new PartnerEntity({ id: 'partner-1' } as any)
-
-      await expect(partnerController.findCourier('del-other-partner', partner)).rejects.toThrow()
-      expect(mockDeliveryPartnerRestApiService.getByIdWithRelations).toHaveBeenCalledWith(
-        'del-other-partner',
-        'partner-1'
-      )
     })
 
     it('admin test route calls offerWaitingDeliveryNow', async () => {

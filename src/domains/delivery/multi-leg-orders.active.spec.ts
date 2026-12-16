@@ -590,7 +590,7 @@ describe('Multi leg orders (spec 0046)', () => {
             missingLegNumbers: [2, 3],
           }),
         }
-        const controller = new DeliveryPartnerRestApiController(restApiService, {} as any)
+        const controller = new DeliveryPartnerRestApiController(restApiService)
 
         const answer = await controller.getOrderLegs('del-1', new PartnerEntity({ id: partnerId } as any))
 

@@ -19,7 +19,6 @@ import { DeliveryFindManyPartnerArgs } from './queries/delivery-find-many.partne
 import { DeliveryCancelPartnerInput } from './queries/delivery-cancel.partner.input'
 import { DeliveryPartnerPaginatedDto } from './dtos/delivery.partner.paginated.dto'
 import { DeliveryUpdatePartnerInput } from './queries/delivery-update.partner.input'
-import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { fillCancellationCharges, fillSplitOutcomes, partnerDeliveryAnswer } from './partner-delivery-answer'
 import { ApiKeyAuth } from 'src/decorators/api-key-auth.decorator'
 
@@ -29,7 +28,6 @@ import { ApiKeyAuth } from 'src/decorators/api-key-auth.decorator'
 export class DeliveryPartnerRestApiController {
   constructor(
     private readonly deliveryPartnerRestApiService: DeliveryPartnerRestApiService,
-    private readonly deliveryEventService: DeliveryEventService,
     // Spec 0047: optional for the tests that build this controller by hand; Nest always injects it.
     private readonly splitRequestRepository?: SplitRequestRepository,
     // Row 243: optional for the same reason; it reads this restaurant's cancellation charges.
@@ -262,33 +260,5 @@ export class DeliveryPartnerRestApiController {
   ): Promise<ProductReportPartnerDto[]> {
     const reports = await this.deliveryPartnerRestApiService.listProductReports(deliveryId, partner.id)
     return reports.map((report) => new ProductReportPartnerDto(report))
-  }
-
-  @common.Post('test/:deliveryId/assign-courier')
-  @swagger.ApiNotFoundResponse({
-    type: errors.NotFoundException,
-  })
-  @swagger.ApiForbiddenResponse({
-    type: errors.ForbiddenException,
-  })
-  @swagger.ApiOperation({ summary: 'Test endpoint: assigning courier for delivery' })
-  @ApiKeyAuth()
-  @Roles(EnumUserRole.PARTNER)
-  async findCourier(
-    @common.Param('deliveryId') deliveryId: string,
-    @CurrentUserPartner() partner: PartnerEntity
-  ): Promise<any> {
-    // A partner may only trigger an offer for its own delivery (row 61 review). This throws the same
-    // 404 for an unknown id and for another partner's delivery, so the route tells neither apart.
-    await this.deliveryPartnerRestApiService.getByIdWithRelations(deliveryId, partner.id)
-
-    // The real offer step (offeredAt, OFFERED event, expiry timer), never a bare matchedCourierId.
-    const courier = await this.deliveryEventService.offerWaitingDeliveryNow(deliveryId)
-
-    if (!courier) {
-      throw new errors.NotFoundException('No couriers are available.')
-    }
-
-    return courier
   }
 }

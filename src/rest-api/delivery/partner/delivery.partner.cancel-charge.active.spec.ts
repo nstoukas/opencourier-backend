@@ -174,7 +174,6 @@ describe('Partner delivery cancel fields and cancellation charge (row 243)', () 
       }
       const controller = new DeliveryPartnerRestApiController(
         service as any,
-        {} as any,
         undefined,
         partnerChargeRepository as any
       )
@@ -239,7 +238,7 @@ describe('Partner delivery cancel fields and cancellation charge (row 243)', () 
           pagination: undefined,
         }),
       }
-      const controller = new DeliveryPartnerRestApiController(service as any, {} as any, undefined, realRepo)
+      const controller = new DeliveryPartnerRestApiController(service as any, undefined, realRepo)
 
       const result = await controller.listDeliveries({ page: 1, perPage: 20 }, signedInPartner)
 
@@ -450,7 +449,7 @@ describe('Partner delivery cancel fields and cancellation charge (row 243)', () 
           .fn()
           .mockResolvedValue(withRelations(makeCancelledDelivery('del-no-repo', EnumCancelledBy.RESTAURANT))),
       }
-      const controller = new DeliveryPartnerRestApiController(service as any, {} as any)
+      const controller = new DeliveryPartnerRestApiController(service as any)
 
       const dto = await controller.getDelivery('del-no-repo', signedInPartner)
 

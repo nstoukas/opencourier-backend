@@ -107,10 +107,7 @@ describe('Partner Product Report (Spec 0032, AC-3, AC-8)', () => {
       listProductReports: jest.fn().mockResolvedValue([mockCreatedReport]),
     }
 
-    controller = new DeliveryPartnerRestApiController(
-      mockDeliveryPartnerRestApiService as any,
-      {} as any
-    )
+    controller = new DeliveryPartnerRestApiController(mockDeliveryPartnerRestApiService as any)
   })
 
   describe('controller endpoint', () => {
