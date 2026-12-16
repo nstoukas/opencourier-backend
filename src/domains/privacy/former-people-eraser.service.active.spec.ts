@@ -1,0 +1,413 @@
+import { ConflictException, Logger } from '@nestjs/common'
+import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { ACCOUNT_SENTENCES } from 'src/domains/courier/account-upkeep'
+import { CourierAccountRepository } from 'src/persistence/repositories/courier-account.repository'
+import { FormerPeopleErasureRepository } from 'src/persistence/repositories/former-people-erasure.repository'
+import { CourierAccountService } from 'src/services/courier-account/courier-account.service'
+import { FormerPeopleEraserService } from './former-people-eraser.service'
+import { addDelivery, FakeDatabase, Row } from './privacy-fixtures.spec'
+
+const NOW = new Date('2026-12-16T02:40:00Z')
+const DAY_MS = 24 * 60 * 60 * 1000
+const CUTOFF = new Date('2021-12-16T02:40:00Z')
+const OLD = new Date(CUTOFF.getTime() - DAY_MS)
+const LATER = new Date(CUTOFF.getTime() + DAY_MS)
+
+const RIDER_SECRETS = [
+  'Nikos',
+  'Pappas',
+  '+306900000001',
+  'nikos@example.gr',
+  'nikos-login',
+  'hash',
+  'Maria',
+  '+306900000002',
+  'acct_1',
+]
+
+describe('people who left (spec 0078, AC-11, AC-19)', () => {
+  let db: FakeDatabase
+  let years: number
+  let service: FormerPeopleEraserService
+  let accounts: CourierAccountRepository
+
+  beforeEach(() => {
+    for (const level of ['log', 'error', 'warn'] as const) {
+      jest.spyOn(Logger.prototype, level).mockImplementation(() => undefined)
+    }
+    years = 5
+    db = new FakeDatabase()
+    const prisma = db.prisma
+    accounts = new CourierAccountRepository(prisma)
+    service = new FormerPeopleEraserService(new FormerPeopleErasureRepository(prisma), {
+      instanceConfig: { getRecordsRetentionYears: async () => years },
+    } as unknown as ConfigDomainService)
+  })
+
+  afterEach(() => jest.restoreAllMocks())
+
+  // A rider with everything the co-op can hold about them.
+  const rider = (id: string, extra: Partial<Row> = {}, role: string[] = ['COURIER']) => {
+    db.add('user', {
+      id: `user-${id}`,
+      email: 'nikos@example.gr',
+      username: 'nikos-login',
+      password: 'hash',
+      role,
+      language: 'el',
+      credentialsChangedAt: null,
+    })
+    db.add('courierDevice', { id: `device-${id}`, courierId: id, token: 'push-token' })
+    db.add('courierSetting', {
+      id: `setting-${id}`,
+      courierId: id,
+      preferredAreas: ['Κέντρο'],
+      foodPreferences: ['vegan'],
+    })
+    const edit = (field: string, oldValue: string, newValue: string) =>
+      db.add('courierAccountChange', {
+        id: `${id}-${field}`,
+        courierId: id,
+        kind: 'FIELD_EDITED',
+        field,
+        oldValue,
+        newValue,
+        reason: null,
+        actorUserId: 'admin-1',
+        createdAt: OLD,
+      })
+    edit('emergencyContactName', 'Maria', 'Maria Pappa')
+    edit('emergencyContactPhone', '+306900000002', '+306900000003')
+    edit('lastName', 'Papas', 'Pappas')
+    return db.add('courier', {
+      id,
+      userId: `user-${id}`,
+      firstName: 'Nikos',
+      lastName: 'Pappas',
+      phoneNumber: '+306900000001',
+      emergencyContactName: 'Maria',
+      emergencyContactPhone: '+306900000002',
+      stripeAccountId: 'acct_1',
+      status: 'OFFLINE',
+      currentLocation: 'POINT(22.94 39.36)',
+      currentLocationAt: NOW,
+      createdAt: OLD,
+      deactivatedAt: null,
+      deactivatedByUserId: null,
+      personalErasedAt: null,
+      ...extra,
+    })
+  }
+
+  describe('the day a rider is deactivated (AC-11)', () => {
+    const leave = (id = 'r1') => accounts.deactivate(id, 'admin-1', 'left the co-op', NOW)
+
+    test('emergency contact, push tokens, preferences and position go at once, and the past contacts with them', async () => {
+      rider('r1')
+      rider('r2')
+      expect(await leave()).toMatchObject({ outcome: 'DONE' })
+
+      expect(db.get('courier', 'r1')).toMatchObject({
+        deactivatedAt: NOW,
+        emergencyContactName: null,
+        emergencyContactPhone: null,
+        currentLocation: null,
+        currentLocationAt: null,
+      })
+      expect(db.has('courierDevice', 'device-r1')).toBe(false)
+      expect(db.has('courierSetting', 'setting-r1')).toBe(false)
+      for (const field of ['emergencyContactName', 'emergencyContactPhone']) {
+        // The row stays, with who and when: only its two values go.
+        expect(db.get('courierAccountChange', `r1-${field}`)).toEqual({
+          id: `r1-${field}`,
+          courierId: 'r1',
+          kind: 'FIELD_EDITED',
+          field,
+          oldValue: null,
+          newValue: null,
+          reason: null,
+          actorUserId: 'admin-1',
+          createdAt: OLD,
+        })
+      }
+    })
+
+    test('the name, the phone, the login and the other past edits stay for their own period', async () => {
+      rider('r1')
+      await leave()
+      expect(db.get('courier', 'r1')).toMatchObject({
+        firstName: 'Nikos',
+        lastName: 'Pappas',
+        phoneNumber: '+306900000001',
+      })
+      expect(db.get('user', 'user-r1')).toMatchObject({ email: 'nikos@example.gr', username: 'nikos-login' })
+      expect(db.get('courierAccountChange', 'r1-lastName')).toMatchObject({ oldValue: 'Papas', newValue: 'Pappas' })
+    })
+
+    test('nobody else loses anything', async () => {
+      rider('r1')
+      rider('r2')
+      const of = (id: string) => [
+        { ...db.get('courier', id) },
+        { ...db.get('courierDevice', `device-${id}`) },
+        { ...db.get('courierSetting', `setting-${id}`) },
+        { ...db.get('courierAccountChange', `${id}-emergencyContactName`) },
+      ]
+      const other = of('r2')
+      await leave()
+      expect(of('r2')).toEqual(other)
+    })
+
+    test('a rider who can not be deactivated, because of a job in hand, keeps everything', async () => {
+      rider('r1')
+      db.add('delivery', {
+        id: 'd',
+        courierId: 'r1',
+        matchedCourierId: 'r1',
+        status: 'ON_THE_WAY',
+        deliveryQuoteId: null,
+      })
+      const all = JSON.stringify(db.tables)
+      expect(await leave()).toEqual({ outcome: 'HOLDS_JOB' })
+      expect(JSON.stringify(db.tables)).toBe(all)
+    })
+
+    test('a failure in the middle leaves the rider as they were, not half erased', async () => {
+      rider('r1')
+      const all = JSON.stringify(db.tables)
+      db.failOn = (write) => write === 'courierAccountChange.updateMany'
+      await expect(leave()).rejects.toThrow()
+      expect(JSON.stringify(db.tables)).toBe(all)
+    })
+
+    test('a reactivated rider starts again from the default preferences', async () => {
+      rider('r1')
+      await leave()
+      expect(await accounts.reactivate('r1', 'admin-1', null, NOW)).toMatchObject({ outcome: 'DONE' })
+      const settings = (db.tables.courierSetting ?? []).filter((row) => row.courierId === 'r1')
+      expect(settings).toHaveLength(1)
+      // The database's defaults, which the write must leave alone.
+      expect(settings[0]).toMatchObject({ preferredAreas: [], foodPreferences: [], deliverySpeed: 'REGULAR' })
+      expect(db.get('courier', 'r1')).toMatchObject({ deactivatedAt: null, emergencyContactName: null })
+    })
+  })
+
+  describe('5 years after a rider left (AC-11)', () => {
+    test('the name, the phone and the login go; their pay and everything they did stay', async () => {
+      rider('r1', { deactivatedAt: OLD })
+      addDelivery(db, 'd1', OLD, { courierId: 'r1' })
+      db.add('courierCompensation', { id: 'p1', courierId: 'r1', amount: 350 })
+      const kept = JSON.stringify([
+        db.tables.delivery,
+        db.tables.deliveryQuote,
+        db.tables.deliveryEvent,
+        db.tables.courierCompensation,
+      ])
+
+      expect(await service.eraseDue(NOW)).toBe(1)
+
+      expect(db.get('courier', 'r1')).toMatchObject({
+        firstName: 'Πρώην διανομέας',
+        lastName: '',
+        phoneNumber: null,
+        stripeAccountId: null,
+        personalErasedAt: NOW,
+        deactivatedAt: OLD,
+      })
+      expect(db.get('user', 'user-r1')).toMatchObject({ email: null, username: null, password: null })
+      const about = JSON.stringify([
+        db.tables.courier,
+        db.tables.user,
+        db.tables.courierAccountChange,
+        db.tables.courierDevice,
+        db.tables.courierSetting,
+      ])
+      for (const secret of [...RIDER_SECRETS, 'push-token', 'vegan']) expect(about).not.toContain(secret)
+      expect(
+        JSON.stringify([
+          db.tables.delivery,
+          db.tables.deliveryQuote,
+          db.tables.deliveryEvent,
+          db.tables.courierCompensation,
+        ])
+      ).toBe(kept)
+    })
+
+    test('one who left a day less than 5 years ago, and one who never left, are untouched', async () => {
+      rider('late', { deactivatedAt: LATER })
+      rider('active')
+      const all = JSON.stringify(db.tables)
+      expect(await service.eraseDue(NOW)).toBe(0)
+      expect(JSON.stringify(db.tables)).toBe(all)
+      years = 4
+      expect(await service.eraseDue(NOW)).toBe(1)
+      expect(db.get('courier', 'active').firstName).toBe('Nikos')
+    })
+
+    test('when the login has become an admin’s since, the login stays', async () => {
+      rider('r1', { deactivatedAt: OLD }, ['COURIER', 'ADMIN'])
+      const login = { ...db.get('user', 'user-r1') }
+      expect(await service.eraseDue(NOW)).toBe(1)
+      expect(db.get('courier', 'r1').firstName).toBe('Πρώην διανομέας')
+      expect(db.get('user', 'user-r1')).toEqual(login)
+    })
+
+    test('a request they made stops waiting; one about somebody else does not', async () => {
+      rider('r1', { deactivatedAt: OLD })
+      const record = (id: string, recordType: string, recordId: string) =>
+        db.add('erasedRecord', { id, requestId: 'q', recordType, recordId, erasedAt: null })
+      record('mine', 'COURIER', 'r1')
+      record('other', 'COURIER', 'r2')
+      record('same-id-other-kind', 'DELIVERY', 'r1')
+      await service.eraseDue(NOW)
+      expect(['mine', 'other', 'same-id-other-kind'].map((id) => db.get('erasedRecord', id).erasedAt)).toEqual([
+        NOW,
+        null,
+        null,
+      ])
+    })
+
+    test('an admin who reactivates the rider just before the erasing wins, and nothing is erased', async () => {
+      rider('r1', { deactivatedAt: OLD })
+      db.onLock = (table, id) => {
+        if (table === 'Courier') db.get('courier', id).deactivatedAt = null
+      }
+      expect(await service.eraseDue(NOW)).toBe(0)
+      expect(db.get('courier', 'r1')).toMatchObject({ firstName: 'Nikos', personalErasedAt: null })
+      expect(db.get('user', 'user-r1').email).toBe('nikos@example.gr')
+    })
+
+    test('can not be brought back: 409, and nothing is written', async () => {
+      rider('r1', { deactivatedAt: OLD })
+      await service.eraseDue(NOW)
+      const all = JSON.stringify(db.tables)
+      // The refusal comes before anything else of the service is used, so only its repository is given.
+      const admin: CourierAccountService = Object.assign(Object.create(CourierAccountService.prototype), { accounts })
+      const reactivation = admin.reactivate('r1', 'admin-1', 'came back')
+      await expect(reactivation).rejects.toBeInstanceOf(ConflictException)
+      await expect(reactivation).rejects.toThrow(ACCOUNT_SENTENCES.erased)
+      expect(JSON.stringify(db.tables)).toBe(all)
+    })
+
+    test('one that fails is left whole, the next is erased, and the next night finishes', async () => {
+      for (const id of ['r1', 'r2']) rider(id, { deactivatedAt: OLD })
+      const whole = { ...db.get('courier', 'r1') }
+      db.failOn = (write, where) => write === 'user.update' && where.id === 'user-r1'
+      await expect(service.eraseDue(NOW)).rejects.toThrow('former riders')
+      expect(db.get('courier', 'r1')).toEqual(whole)
+      expect(db.get('courier', 'r2').firstName).toBe('Πρώην διανομέας')
+      db.failOn = null
+      expect(await service.eraseDue(NOW)).toBe(1)
+    })
+  })
+
+  describe('a restaurant that asked to be erased, at the last step (AC-19)', () => {
+    // A disabled restaurant with two ended orders, the newest made at `lastOrderAt`.
+    const shop = (id: string, disabledAt: Date | null, lastOrderAt: Date, asked = true) => {
+      db.add('partner', {
+        id,
+        name: 'Nosh',
+        logo: 'nosh.png',
+        phoneNumber: '2421000000',
+        webhookUrl: 'https://nosh.example/hook',
+        disabledAt,
+        disabledReason: 'closed for good',
+        pickupLocationId: 'restaurant',
+        personalErasedAt: null,
+      })
+      for (const [n, at] of [
+        [1, new Date('2019-05-05T18:00:00Z')],
+        [2, lastOrderAt],
+      ] as const) {
+        addDelivery(db, `${id}-${n}`, at, { partnerId: id, createdAt: at })
+        Object.assign(db.get('deliveryQuote', `quote-${id}-${n}`), {
+          partnerId: id,
+          pickupName: 'Nosh',
+          pickupPhoneNumber: '2421000000',
+        })
+      }
+      db.add('partnerBill', { id: `bill-${id}`, partnerId: id, month: '2021-03', reference: 'A-1' })
+      if (asked)
+        db.add('erasedRecord', {
+          id: `asked-${id}`,
+          requestId: 'q',
+          recordType: 'PARTNER',
+          recordId: id,
+          erasedAt: null,
+        })
+    }
+
+    test('the name and the contacts go from it and from its orders; the pickup address, pay and bills stay', async () => {
+      shop('p1', OLD, OLD)
+      const order = { ...db.get('delivery', 'p1-1') }
+      const quote = { ...db.get('deliveryQuote', 'quote-p1-1') }
+      const still = JSON.stringify([db.tables.location, db.tables.deliveryEvent, db.tables.partnerBill])
+
+      expect(await service.eraseDue(NOW)).toBe(1)
+
+      expect(db.get('partner', 'p1')).toEqual({
+        id: 'p1',
+        name: 'Πρώην κατάστημα',
+        logo: null,
+        phoneNumber: null,
+        webhookUrl: null,
+        disabledAt: OLD,
+        disabledReason: null,
+        pickupLocationId: 'restaurant',
+        personalErasedAt: NOW,
+      })
+      expect(db.get('delivery', 'p1-1')).toEqual({
+        ...order,
+        pickupBusinessName: 'Πρώην κατάστημα',
+        pickupName: '',
+        pickupPhoneNumber: '',
+        updatedAt: expect.any(Date),
+      })
+      expect(db.get('deliveryQuote', 'quote-p1-1')).toEqual({ ...quote, pickupName: '', pickupPhoneNumber: '' })
+      expect(db.get('delivery', 'p1-2').pickupBusinessName).toBe('Πρώην κατάστημα')
+      expect(JSON.stringify([db.tables.location, db.tables.deliveryEvent, db.tables.partnerBill])).toBe(still)
+      expect(db.get('erasedRecord', 'asked-p1').erasedAt).toEqual(NOW)
+    })
+
+    test.each([
+      ['never asked', OLD, OLD, false],
+      ['was disabled less than 5 years ago', LATER, OLD, true],
+      ['had an order less than 5 years ago, though disabled before', OLD, LATER, true],
+      ['is open again', null, OLD, true],
+    ])('one that %s is untouched', async (_why, disabledAt, lastOrderAt, asked) => {
+      shop('p1', disabledAt, lastOrderAt, asked)
+      const all = JSON.stringify(db.tables)
+      expect(await service.eraseDue(NOW)).toBe(0)
+      expect(JSON.stringify(db.tables)).toBe(all)
+    })
+
+    test('the orders of another restaurant keep its name', async () => {
+      shop('p1', OLD, OLD)
+      shop('p2', null, OLD, false)
+      await service.eraseDue(NOW)
+      expect(db.get('partner', 'p2').name).toBe('Nosh')
+      expect(['p2-1', 'p2-2'].map((id) => db.get('delivery', id).pickupBusinessName)).toEqual(['Nosh', 'Nosh'])
+      expect(db.get('deliveryQuote', 'quote-p2-1').pickupName).toBe('Nosh')
+    })
+
+    test('a failure in the middle changes nothing of it', async () => {
+      shop('p1', OLD, OLD)
+      const all = JSON.stringify(db.tables)
+      db.failOn = (write) => write === 'deliveryQuote.updateMany'
+      await expect(service.eraseDue(NOW)).rejects.toThrow('former restaurants')
+      expect(JSON.stringify(db.tables)).toBe(all)
+    })
+  })
+
+  test('running it again changes nothing, and the dry run before it counted the same', async () => {
+    rider('r1', { deactivatedAt: OLD })
+    rider('r2', { deactivatedAt: LATER })
+    const untouched = JSON.stringify(db.tables)
+    expect(await service.dryRun(NOW)).toEqual({ years: 5, riders: 1, restaurants: 0 })
+    expect(JSON.stringify(db.tables)).toBe(untouched)
+    expect(await service.eraseDue(NOW)).toBe(1)
+    const once = JSON.stringify(db.tables)
+    expect(await service.eraseDue(new Date(NOW.getTime() + DAY_MS / 24))).toBe(0)
+    expect(JSON.stringify(db.tables)).toBe(once)
+  })
+})

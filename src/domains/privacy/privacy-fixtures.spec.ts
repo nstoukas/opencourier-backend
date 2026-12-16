@@ -1,5 +1,6 @@
 import { Prisma } from '@prisma/types'
 import { PrismaService } from 'src/services/prisma/prisma.service'
+import { readSql, SqlTables, writeSql } from './privacy-sql-fixtures.spec'
 
 // Test fixtures for spec 0078 (row 46), with no test of their own: Jest runs only `*.active.spec.ts`. The name ends in
 // `.spec.ts` so the guard tests that read all of src know this is not the app's code (the fake below names tables and
@@ -8,8 +9,8 @@ import { PrismaService } from 'src/services/prisma/prisma.service'
 // A small database in memory that reads Prisma's `where` conditions for real, so a test asks "is this delivery
 // found?" and not "was this object passed?". It also does what the real database does when a Location goes: every
 // delivery, quote and note on it goes too. It knows only the operators the privacy code uses and throws on any other,
-// so a condition it can't read fails a test instead of passing it. The same rules were run once on a copy of the
-// real database, because only Postgres can prove the SQL that Prisma makes of them.
+// so a condition it can't read fails a test instead of passing it. Raw SQL goes through privacy-sql-fixtures.spec.ts.
+// The same rules were run once on a copy of the real database, because only Postgres can prove the SQL itself.
 
 export type Row = Record<string, unknown> & { id: string }
 type Where = Record<string, unknown>
@@ -43,21 +44,57 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     partnerPickups: { table: 'partner', many: 'pickupLocationId' },
     locationNotes: { table: 'locationNote', many: 'locationId' },
   },
+  deliveryEvent: { delivery: { table: 'delivery', one: 'deliveryId' } },
+  courier: { user: { table: 'user', one: 'userId' } },
+  partner: { deliveries: { table: 'delivery', many: 'partnerId' } },
+  shiftBooking: { events: { table: 'shiftBookingEvent', many: 'shiftBookingId' } },
+  dataRequest: {
+    partner: { table: 'partner', one: 'partnerId' },
+    actions: { table: 'dataRequestAction', many: 'requestId' },
+    erasedRecords: { table: 'erasedRecord', many: 'requestId' },
+  },
 }
 
 const TABLES = [
   ...new Set(Object.values(RELATIONS).flatMap((relations) => Object.values(relations).map((r) => r.table))),
-  'delivery',
+  'courier',
+  'courierAccountChange',
+  'courierCompensation',
+  'courierDevice',
+  'courierSetting',
+  'courierStatusChange',
+  'dataRequest',
+  'dispatchStop',
+  'offerReason',
+  'partnerAvailabilityChange',
+  'partnerBill',
+  'partnerCharge',
   'retentionRun',
+  'shiftBooking',
+  'statementDownload',
 ]
 
+// What the database itself fills in when a row is made without it.
+const DEFAULTS: Record<string, () => Record<string, unknown>> = {
+  retentionRun: () => ({ startedAt: new Date(), finishedAt: null, succeeded: null, erasedCount: null }),
+  courierSetting: () => ({ preferredAreas: [], foodPreferences: [], deliverySpeed: 'REGULAR' }),
+}
+
+// The database's own rule (a CHECK): an upheld complaint has a note that is not blank, unless its text was erased.
+function refuseUpheldWithoutNote(table: string, row: Row): void {
+  if (table !== 'complaint' || row.finding !== 'UPHELD' || row.textErasedAt) return
+  if (String(row.outcome ?? '').trim() === '') throw new Error('violates check constraint "Complaint_upheld_has_note"')
+}
+
 function comparable(value: unknown): unknown {
+  // `Prisma.DbNull` is how Prisma asks for, or writes, an empty value in a Json column.
+  if (value === Prisma.DbNull) return null
   return value instanceof Date ? value.getTime() : value
 }
 
 // One column against one condition. As in SQL, a comparison with an empty value is never true.
 function columnMatches(value: unknown, condition: unknown): boolean {
-  if (condition === null || typeof condition !== 'object' || condition instanceof Date) {
+  if (condition === Prisma.DbNull || condition === null || typeof condition !== 'object' || condition instanceof Date) {
     return comparable(value ?? null) === comparable(condition)
   }
   return Object.entries(condition).every(([operator, wanted]) => {
@@ -111,27 +148,12 @@ export class FakeDatabase {
   // The fake standing in for PrismaService (and for the `tx` a transaction gets: the same object).
   get prisma(): PrismaService {
     const client: Record<string, unknown> = Object.fromEntries(TABLES.map((table) => [table, this.delegate(table)]))
-    // A tagged template: `strings` are the fixed parts of the SQL, `id` the value put between them.
-    client.$queryRaw = async (strings: TemplateStringsArray, id: string) => {
-      const locked = /^SELECT "id" FROM "(\w+)" WHERE "id" = $/.exec(strings[0] ?? '')
-      if (!locked || strings[1] !== ' FOR UPDATE') throw new Error(`Unknown SQL: ${strings.join('?')}`)
-      const table = locked[1] ?? ''
-      this.log.push(`lock ${table} ${id}`)
-      this.onLock(table, id)
-      return []
-    }
-    // The one raw write the eraser makes: emptying a column that names something about to go. Like the real database,
-    // and unlike a write through Prisma, it leaves `updatedAt` alone.
-    client.$executeRaw = async (strings: TemplateStringsArray, value: string) => {
-      const emptied = /^UPDATE "(\w+)" SET "(\w+)" = NULL WHERE "(\w+)" = $/.exec(strings[0] ?? '')
-      const [, model = '', column = '', by = ''] = emptied ?? []
-      if (!emptied || column !== by || strings[1] !== '') throw new Error(`Unknown SQL: ${strings.join('?')}`)
-      const table = model.charAt(0).toLowerCase() + model.slice(1)
-      this.write(`${table}.empty ${column}`, {})
-      const rows = this.rows(table).filter((row) => row[column] === value)
-      rows.forEach((row) => (row[column] = null))
-      return rows.length
-    }
+    // A tagged template: `strings` are the fixed parts of the SQL, `values` what is put between them.
+    client.$queryRaw = async (strings: TemplateStringsArray, ...values: unknown[]) =>
+      readSql(this.sqlTables, Prisma.sql(strings, ...values))
+    // Like the real database, and unlike a write through Prisma, this leaves `updatedAt` alone.
+    client.$executeRaw = async (strings: TemplateStringsArray, ...values: unknown[]) =>
+      writeSql(this.sqlTables, Prisma.sql(strings, ...values))
     // All or nothing: a throw puts every table back.
     client.$transaction = async (work: (tx: unknown) => Promise<unknown>) => {
       const before = Object.fromEntries(
@@ -149,6 +171,18 @@ export class FakeDatabase {
       }
     }
     return client as unknown as PrismaService
+  }
+
+  private get sqlTables(): SqlTables {
+    return {
+      rows: (table) => this.rows(table),
+      remove: (table, row) => this.remove(table, row),
+      write: (name) => this.write(name, {}),
+      lock: (model, id) => {
+        this.log.push(`lock ${model} ${id}`)
+        this.onLock(model, id)
+      },
+    }
   }
 
   private rows(table: string): Row[] {
@@ -177,6 +211,8 @@ export class FakeDatabase {
         return columnMatches(row[key], condition)
       }
       const related = this.related(table, row, relation)
+      // `{ partner: { … } }`: the one row this column names.
+      if (relation.one) return related.some((other) => this.matches(relation.table, other, condition as Where))
       return Object.entries(condition as Where).every(([how, part]) => {
         const some = related.some((other) => this.matches(relation.table, other, part as Where))
         if (how === 'some') return some
@@ -188,13 +224,15 @@ export class FakeDatabase {
 
   private find(table: string, args: Where): Row[] {
     const found = this.rows(table).filter((row) => this.matches(table, row, (args.where ?? {}) as Where))
-    const [column, direction] = Object.entries((args.orderBy ?? {}) as Record<string, string>)[0] ?? []
-    if (column) {
-      found.sort((a, b) => {
+    const orders = [args.orderBy ?? []].flat() as Record<string, string>[]
+    const keys = orders.flatMap((order) => Object.entries(order))
+    found.sort((a, b) => {
+      for (const [column, direction] of keys) {
         const [x, y] = [comparable(a[column]), comparable(b[column])] as [number, number]
-        return (x < y ? -1 : x > y ? 1 : 0) * (direction === 'desc' ? -1 : 1)
-      })
-    }
+        if (x !== y) return (x < y ? -1 : 1) * (direction === 'desc' ? -1 : 1)
+      }
+      return 0
+    })
     return found.slice(0, (args.take as number | undefined) ?? found.length)
   }
 
@@ -214,11 +252,19 @@ export class FakeDatabase {
   }
 
   private remove(table: string, row: Row): void {
+    if (table === 'shiftBooking' && this.rows('shiftBookingEvent').some((event) => event.shiftBookingId === row.id)) {
+      throw new Error('violates foreign key constraint "ShiftBookingEvent_shiftBookingId_fkey"')
+    }
     this.tables[table] = this.rows(table).filter((r) => r.id !== row.id)
     if (table === 'deliveryQuote') {
       this.rows('delivery')
         .filter((d) => d.deliveryQuoteId === row.id)
         .forEach((d) => this.remove('delivery', d))
+    }
+    if (table === 'dataRequest') {
+      for (const child of ['dataRequestAction', 'erasedRecord']) {
+        this.tables[child] = this.rows(child).filter((r) => r.requestId !== row.id)
+      }
     }
     if (table !== 'location') return
     // Every foreign key onto Location cascades; a restaurant's pickup is set to null.
@@ -236,10 +282,16 @@ export class FakeDatabase {
   }
 
   private assign(row: Row, data: Where): void {
-    // `Prisma.DbNull` is how Prisma writes an empty value into a Json column.
-    for (const [key, value] of Object.entries(data)) row[key] = value === Prisma.DbNull ? null : value
+    const next: Row = { ...row }
+    for (const [key, value] of Object.entries(data)) next[key] = value === Prisma.DbNull ? null : value
     // Prisma's @updatedAt: any write through Prisma moves it.
-    if ('updatedAt' in row && !('updatedAt' in data)) row.updatedAt = new Date()
+    if ('updatedAt' in row && !('updatedAt' in data)) next.updatedAt = new Date()
+    refuseUpheldWithoutNote(this.tableOf(row), next)
+    Object.assign(row, next)
+  }
+
+  private tableOf(row: Row): string {
+    return Object.keys(this.tables).find((table) => this.rows(table).includes(row)) ?? ''
   }
 
   private delegate(table: string) {
@@ -250,10 +302,24 @@ export class FakeDatabase {
         const row = this.find(table, args)[0]
         return row ? this.read(table, row, args.select as Where | undefined) : null
       },
+      findUnique: async (args: Where) => {
+        const row = this.find(table, args)[0]
+        return row ? this.read(table, row, args.select as Where | undefined) : null
+      },
+      // Only what the code asks of it: the smallest value of one column.
+      aggregate: async (args: { _min: Where }) => {
+        const column = Object.keys(args._min)[0] ?? ''
+        const smallest = this.find(table, { orderBy: { [column]: 'asc' } })[0]
+        return { _min: { [column]: smallest?.[column] ?? null } }
+      },
       count: async (args: Where) => this.find(table, args).length,
       create: async (args: Where) => {
         this.write(`${table}.create`, {})
-        const row = this.add(table, { id: `${table}-new-${this.nextId++}`, ...(args.data as Where) })
+        const row = this.add(table, {
+          id: `${table}-new-${this.nextId++}`,
+          ...DEFAULTS[table]?.(),
+          ...(args.data as Where),
+        })
         return this.read(table, row, args.select as Where | undefined)
       },
       update: async (args: Where) => {
@@ -262,6 +328,12 @@ export class FakeDatabase {
         if (!row) throw new Error(`Nothing to update in ${table}`)
         this.assign(row, args.data as Where)
         return { ...row }
+      },
+      upsert: async (args: Where) => {
+        const row = this.find(table, args)[0]
+        this.write(`${table}.upsert`, args.where as Where)
+        if (row) this.assign(row, args.update as Where)
+        else this.add(table, { id: `${table}-new-${this.nextId++}`, ...DEFAULTS[table]?.(), ...(args.create as Where) })
       },
       updateMany: async (args: Where) => {
         this.write(`${table}.updateMany`, args.where as Where)

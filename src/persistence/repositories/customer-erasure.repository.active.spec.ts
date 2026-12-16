@@ -218,7 +218,7 @@ describe('CustomerErasureRepository (spec 0078)', () => {
       db.add('location', addressRow('shared'))
       addDelivery(db, 'd', OLD, {}, { dropoffLocationId: 'shared' })
       db.add(table, { id: 'user', ...uses })
-      db.add('locationNote', { id: 'note', locationId: 'shared', note: 'The bell is at the back' })
+      db.add('locationNote', { id: 'note', locationId: 'shared', deliveryId: null, note: 'The bell is at the back' })
       const before = { ...db.get('location', 'shared') }
 
       await erase('d')
@@ -231,12 +231,12 @@ describe('CustomerErasureRepository (spec 0078)', () => {
     test('an address note outlives the address it was written for, with its own point, and does not look edited', async () => {
       addDelivery(db, 'd', OLD)
       const note = { note: 'The bell is at the back', latitude: 39.1, longitude: 22.1, createdAt: OLD, updatedAt: OLD }
-      db.add('locationNote', { id: 'note', locationId: 'door-d', ...note })
+      db.add('locationNote', { id: 'note', locationId: 'door-d', deliveryId: null, ...note })
 
       await erase('d')
 
       expect(db.has('location', 'door-d')).toBe(false)
-      expect(db.get('locationNote', 'note')).toEqual({ id: 'note', locationId: null, ...note })
+      expect(db.get('locationNote', 'note')).toEqual({ id: 'note', locationId: null, deliveryId: null, ...note })
     })
 
     test('a note written on the erased delivery no longer names it, stays whole and does not look edited', async () => {
