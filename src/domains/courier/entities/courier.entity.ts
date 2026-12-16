@@ -19,8 +19,8 @@ export class CourierEntity implements Omit<Courier, 'personalErasedAt'> {
 
   // Spec 0025: the admin search's folded copy of the searched fields. Declared because the Prisma
   // model has it, never copied from the row: folded personal data stops at the repository.
-  // `declare` emits nothing at runtime, so a serialised entity (the partner webhook posts whole
-  // entities) never gains a "searchFold" key (row 98 review, decision 98.3).
+  // `declare` emits nothing at runtime, so a serialised entity never gains a "searchFold" key
+  // (row 98 review, decision 98.3).
   declare searchFold: string | null
 
   // Spec 0034: when the position was last written. Declared because the Prisma model has it, never
@@ -32,7 +32,7 @@ export class CourierEntity implements Omit<Courier, 'personalErasedAt'> {
   deactivatedAt: Date | null
 
   // Spec 0051: declared, never copied, like searchFold: the emergency contact and the deactivating admin
-  // are read only through their own queries, so a serialised entity (the partner webhook) never carries them.
+  // are read only through their own queries, so a serialised entity never carries them.
   declare deactivatedByUserId: string | null
   declare emergencyContactName: string | null
   declare emergencyContactPhone: string | null

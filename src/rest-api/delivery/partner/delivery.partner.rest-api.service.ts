@@ -48,6 +48,7 @@ import {
 import type { DeliveryDropoffPointCorrectedEvent, DeliveryTipChangedEvent } from 'src/shared-types/delivery-events'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { partnerHistoryWhere, refuseIfNotVisibleToPartner } from './partner-history'
+import { readPartnerDeliveryRelations } from './partner-delivery-answer'
 import { DispatchStopRepository } from 'src/persistence/repositories/dispatch-stop.repository'
 import { stoppedSentence } from 'src/domains/dispatch-stop/dispatch-stop-time'
 import { DeliveryQuoteDomainService } from 'src/domains/delivery-quote/delivery-quote.domain.service'
@@ -150,21 +151,7 @@ export class DeliveryPartnerRestApiService {
       throw new DeliveryNotFoundException('Delivery not found')
     }
 
-    const locations = await this.locationDomainService.getByIds([delivery.pickupLocationId, delivery.dropoffLocationId])
-
-    const pickupLocation = locations.find((location) => location.id === delivery.pickupLocationId)
-    const dropoffLocation = locations.find((location) => location.id === delivery.dropoffLocationId)
-
-    const courierWithSettings = delivery.courierId
-      ? await this.courierDomainService.getByIdWithSettings(delivery.courierId)
-      : null
-
-    return {
-      delivery,
-      courierWithSettings,
-      pickupLocation,
-      dropoffLocation,
-    }
+    return readPartnerDeliveryRelations(delivery, this.locationDomainService, this.courierDomainService)
   }
 
   // Spec 0046 (AC-3, AC-6, cross check 4): the legs of the order this delivery is a leg of, each with its

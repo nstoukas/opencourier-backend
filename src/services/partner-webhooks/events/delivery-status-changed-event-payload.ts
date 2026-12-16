@@ -1,9 +1,20 @@
 import { EnumDeliveryEventType, EnumDeliveryStatus } from '@prisma/types'
-import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
-import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
+import { DeliveryCourierPartnerDto } from 'src/rest-api/delivery/partner/dtos/delivery-courier.partner.dto'
+import { DeliveryDropoffPartnerDto } from 'src/rest-api/delivery/partner/dtos/delivery-dropoff.partner.dto'
+import { DeliveryPartnerDto } from 'src/rest-api/delivery/partner/dtos/delivery.partner.dto'
 import { PartnerWebhookEventType } from '../enums/partner-webhook-event-type.enum'
 import { IPartnerWebhookPayload } from '../interfaces/IPartnerWebhookPayload'
 
+// Row 288: the partner API's answer for this delivery, whose customer's name and phone are null once erased.
+// `Omit<A, 'x'> & { x: ... }` is type A with another type for x.
+export type PartnerWebhookDelivery = Omit<DeliveryPartnerDto, 'dropoff'> & {
+  dropoff: Omit<DeliveryDropoffPartnerDto, 'dropoffName' | 'dropoffPhoneNumber'> & {
+    dropoffName: string | null
+    dropoffPhoneNumber: string | null
+  }
+}
+
+// This leaves the co-op: never put a stored row or an entity in it, only what the restaurant may already read.
 export class DeliveryStatusChangedEventPayload implements IPartnerWebhookPayload {
   eventType: PartnerWebhookEventType
   event: EnumDeliveryEventType
@@ -11,6 +22,8 @@ export class DeliveryStatusChangedEventPayload implements IPartnerWebhookPayload
   deliveryId: string
   oldStatus: EnumDeliveryStatus
   newStatus: EnumDeliveryStatus
-  delivery: DeliveryEntity
-  courier: CourierEntity | null
+  // Null when the partner API would no longer open this delivery (ended and past restaurantHistoryDays).
+  delivery: PartnerWebhookDelivery | null
+  // The same rider as `delivery.courier`; null while no rider holds the order.
+  courier: DeliveryCourierPartnerDto | null
 }

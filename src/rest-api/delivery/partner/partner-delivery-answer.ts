@@ -1,0 +1,69 @@
+import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
+import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
+import { LocationDomainService } from 'src/domains/location/location.domain.service'
+import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
+import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
+import { DeliveryPartnerDto, DeliveryPartnerDtoRelations } from './dtos/delivery.partner.dto'
+
+// Row 288: how one delivery becomes the answer its restaurant reads. The partner API and the webhook to the
+// restaurant's own system both build it here, so neither can show a field the other does not.
+
+// `extends` takes every field of the relations type and adds the delivery itself.
+export interface PartnerDeliveryWithRelations extends DeliveryPartnerDtoRelations {
+  delivery: DeliveryEntity
+}
+
+// The rider is the one who holds the order (`courierId`), so null until a rider accepts; a rider who was only offered
+// it is never read. The caller checks first that this restaurant may see the delivery (partner-history.ts).
+export async function readPartnerDeliveryRelations(
+  delivery: DeliveryEntity,
+  locationDomainService: LocationDomainService,
+  courierDomainService: CourierDomainService
+): Promise<PartnerDeliveryWithRelations> {
+  const locations = await locationDomainService.getByIds([delivery.pickupLocationId, delivery.dropoffLocationId])
+
+  return {
+    delivery,
+    courierWithSettings: delivery.courierId ? await courierDomainService.getByIdWithSettings(delivery.courierId) : null,
+    pickupLocation: locations.find((location) => location.id === delivery.pickupLocationId),
+    dropoffLocation: locations.find((location) => location.id === delivery.dropoffLocationId),
+  }
+}
+
+// The answer of GET /deliveries/:id.
+export async function partnerDeliveryAnswer(
+  order: PartnerDeliveryWithRelations,
+  partnerId: string,
+  splitRequestRepository?: SplitRequestRepository,
+  partnerChargeRepository?: PartnerChargeRepository
+): Promise<DeliveryPartnerDto> {
+  const answer = new DeliveryPartnerDto(order.delivery, order)
+  await fillSplitOutcomes([answer], splitRequestRepository)
+  await fillCancellationCharges([answer], partnerId, partnerChargeRepository)
+  return answer
+}
+
+// Spec 0047 (AC-8, AC-10): tells the restaurant which of these orders were split at pickup or left unsplit.
+export async function fillSplitOutcomes(
+  answers: DeliveryPartnerDto[],
+  splitRequestRepository?: SplitRequestRepository
+): Promise<void> {
+  if (!splitRequestRepository) return
+  const outcomes = await splitRequestRepository.findOutcomesForDeliveries(
+    answers.map((answer) => ({ id: answer.id, deliveryQuoteId: answer.quoteId }))
+  )
+  for (const answer of answers) answer.splitOutcome = outcomes.get(answer.id) ?? null
+}
+
+// Row 243: this restaurant's own cancellation charge on each cancelled order, read once for the whole
+// list. Only cancelled orders are asked about, and the read is limited to this partner's charges.
+export async function fillCancellationCharges(
+  answers: DeliveryPartnerDto[],
+  partnerId: string,
+  partnerChargeRepository?: PartnerChargeRepository
+): Promise<void> {
+  if (!partnerChargeRepository) return
+  const cancelledIds = answers.filter((answer) => answer.cancelledAt !== null).map((answer) => answer.id)
+  const charges = await partnerChargeRepository.findCancellationChargesForPartner(partnerId, cancelledIds)
+  for (const answer of answers) answer.partnerCharge = charges.get(answer.id) ?? null
+}
