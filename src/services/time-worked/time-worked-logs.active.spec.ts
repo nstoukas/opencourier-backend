@@ -50,6 +50,7 @@ describe('Time Worked Logs (spec 0040, AC-19)', () => {
       instanceConfig: {
         getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
         getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
+        getRecordsErasedBefore: jest.fn().mockResolvedValue(null),
         getCurrency: jest.fn().mockResolvedValue('EUR'),
       },
     }

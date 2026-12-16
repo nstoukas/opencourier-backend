@@ -91,6 +91,7 @@ export class CourierAdminRestApiController {
       where: { id },
       select: {
         deactivatedAt: true,
+        personalErasedAt: true,
         emergencyContactName: true,
         emergencyContactPhone: true,
         user: { select: { email: true } },

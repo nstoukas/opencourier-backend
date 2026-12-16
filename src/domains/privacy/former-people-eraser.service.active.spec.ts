@@ -361,8 +361,9 @@ describe('people who left (spec 0078, AC-11, AC-19)', () => {
         pickupBusinessName: 'Πρώην κατάστημα',
         pickupName: '',
         pickupPhoneNumber: '',
-        updatedAt: expect.any(Date),
       })
+      // Erasing changes no time, and `updatedAt` is the last thing that tells when an order ended.
+      expect(db.get('delivery', 'p1-1').updatedAt).toEqual(order.updatedAt)
       expect(db.get('deliveryQuote', 'quote-p1-1')).toEqual({ ...quote, pickupName: '', pickupPhoneNumber: '' })
       expect(db.get('delivery', 'p1-2').pickupBusinessName).toBe('Πρώην κατάστημα')
       expect(JSON.stringify([db.tables.location, db.tables.deliveryEvent, db.tables.partnerBill])).toBe(still)
@@ -393,7 +394,7 @@ describe('people who left (spec 0078, AC-11, AC-19)', () => {
     test('a failure in the middle changes nothing of it', async () => {
       shop('p1', OLD, OLD)
       const all = JSON.stringify(db.tables)
-      db.failOn = (write) => write === 'deliveryQuote.updateMany'
+      db.failOn = (write) => write === 'deliveryQuote.sql update'
       await expect(service.eraseDue(NOW)).rejects.toThrow('former restaurants')
       expect(JSON.stringify(db.tables)).toBe(all)
     })

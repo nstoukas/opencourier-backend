@@ -56,6 +56,34 @@ describe('The privacy periods (spec 0078)', () => {
 
   const save = (settings: Record<string, unknown>) => service.setInstanceConfigSettings(settings as never, 'admin-1')
 
+  // AC-9: what makes deleted years stay "no longer kept" when the period gets longer again.
+  describe('how far work records were ever deleted', () => {
+    const [EARLIER, LATER] = [new Date('2021-12-16T02:40:00Z'), new Date('2025-12-16T02:40:00Z')] as const
+
+    test('nothing before the job first ran; then the latest moment, which never moves back', async () => {
+      expect(await service.getRecordsErasedBefore()).toBeNull()
+      await service.rememberRecordsErasedBefore(EARLIER)
+      expect(await service.getRecordsErasedBefore()).toEqual(EARLIER)
+      await service.rememberRecordsErasedBefore(LATER)
+      await service.rememberRecordsErasedBefore(EARLIER)
+      expect(await service.getRecordsErasedBefore()).toEqual(LATER)
+    })
+
+    test('it is no setting: it leaves no history, and the settings page does not carry it', async () => {
+      await service.rememberRecordsErasedBefore(EARLIER)
+      expect(changes).toEqual([])
+      expect(JSON.stringify(await service.getInstanceConfigSettings())).not.toContain('ErasedBefore')
+    })
+
+    test('a database that does not answer is an error, never "nothing was deleted"', async () => {
+      const broken = new InstanceConfigDomainService(
+        { getByKey: jest.fn().mockRejectedValue(new Error('connection lost')) } as unknown as ConfigRepository,
+        { get: () => '200' } as unknown as ConfigService
+      )
+      await expect(broken.getRecordsErasedBefore()).rejects.toThrow('connection lost')
+    })
+  })
+
   describe.each(PERIODS)('$key', ({ key, byDefault, min, max, read }) => {
     test(`reads ${byDefault} before anyone saved it, without a warning`, async () => {
       const warn = jest.spyOn((service as unknown as { logger: { warn: () => void } }).logger, 'warn')

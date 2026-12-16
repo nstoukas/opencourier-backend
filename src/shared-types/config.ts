@@ -246,6 +246,8 @@ export enum ConfigKey {
   OFFER_COMPARISON_RETENTION_MONTHS = 'offerComparisonRetentionMonths',
   RECORDS_RETENTION_YEARS = 'recordsRetentionYears',
   LIVE_POSITION_RETENTION_MINUTES = 'livePositionRetentionMinutes',
+  // Spec 0078 (AC-9): not a setting. The latest moment the nightly job deleted work records up to; only it writes this.
+  RECORDS_ERASED_BEFORE = 'recordsErasedBefore',
 }
 
 // Fallbacks used ONLY when the Config row is missing (same role as DEFAULT_CURRENCY).

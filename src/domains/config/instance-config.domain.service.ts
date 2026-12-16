@@ -2312,6 +2312,26 @@ export class InstanceConfigDomainService {
     )
   }
 
+  // AC-9: the latest moment work records were ever deleted up to; null when they never were. It only moves forward, so a
+  // longer period set later can't make deleted years look like years nobody worked. No representative sets it, so it is
+  // not among the settings admin reads and has no history.
+  async getRecordsErasedBefore(): Promise<Date | null> {
+    try {
+      const stored = new Date(String((await this.configRepository.getByKey(ConfigKey.RECORDS_ERASED_BEFORE)).value))
+      return Number.isNaN(stored.getTime()) ? null : stored
+    } catch (error) {
+      if (error instanceof Error && isRecordNotFoundError(error)) return null
+      throw error
+    }
+  }
+
+  // Called before anything is deleted, never after: a job that stops half way has then already said so.
+  async rememberRecordsErasedBefore(cutoff: Date): Promise<void> {
+    const stored = await this.getRecordsErasedBefore()
+    if (stored !== null && stored >= cutoff) return
+    await this.configRepository.saveByKey(ConfigKey.RECORDS_ERASED_BEFORE, cutoff.toISOString())
+  }
+
   // AC-10: minutes a rider's live position is kept when their phone stops refreshing it.
   async getLivePositionRetentionMinutes(): Promise<number> {
     return this.getQuietWholeNumberInRange(

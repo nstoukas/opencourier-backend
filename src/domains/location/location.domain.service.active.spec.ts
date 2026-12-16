@@ -61,6 +61,13 @@ class FakeLocationTable {
 
   findFirst = ({ where }: { where: Row }) => Promise.resolve(this.rows.find((row) => this.matches(row, where)) ?? null)
 
+  // Spec 0078: a stored address is marked as about to be used before it is handed out.
+  updateMany = ({ where, data }: { where: Row; data: Row }) => {
+    const rows = this.rows.filter((row) => this.matches(row, where))
+    rows.forEach((row) => Object.assign(row, data))
+    return Promise.resolve({ count: rows.length })
+  }
+
   private matches(row: Row, where: Row): boolean {
     return Object.entries(where).every(([key, wanted]) => {
       if (key === 'OR') return (wanted as Row[]).some((branch) => this.matches(row, branch))

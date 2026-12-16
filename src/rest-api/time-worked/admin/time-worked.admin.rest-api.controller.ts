@@ -11,7 +11,7 @@ import {
   TimeWorkedService,
   parseDayRange,
 } from 'src/services/time-worked/time-worked.service'
-import { EarningsViewDto, toEarningsViewDto } from '../earnings.dto'
+import { EarningsViewAdminDto, toEarningsViewAdminDto } from '../earnings.dto'
 import { CurrentUser } from 'src/decorators/currentUser.decorator'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
 import { languageOf } from 'src/localization/translate'
@@ -32,7 +32,7 @@ export class TimeWorkedAdminRestApiController {
   // Spec 0042 (AC-15): the same days, weeks, figures and job rows the rider's Earnings screen shows,
   // with no reach limit, one rider per call.
   @common.Get('courier/:id/time-worked')
-  @swagger.ApiOkResponse({ type: EarningsViewDto })
+  @swagger.ApiOkResponse({ type: EarningsViewAdminDto })
   @swagger.ApiBadRequestResponse({ description: 'A malformed date, from after to, or more than 31 days' })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({
@@ -44,7 +44,7 @@ export class TimeWorkedAdminRestApiController {
     @common.Query() args: TimeWorkedRangeArgs,
     // The signed in admin: their language writes each job's drop off area (spec 0072, AC-5).
     @CurrentUser() admin: UserEntity
-  ): Promise<EarningsViewDto> {
+  ): Promise<EarningsViewAdminDto> {
     const range = parseDayRange(args.from, args.to, RIDER_RANGE_MAX_DAYS)
     const courier = await this.courierRepository.findById(id)
     if (!courier) throw new errors.NotFoundException('Courier not found')
@@ -53,7 +53,7 @@ export class TimeWorkedAdminRestApiController {
       { from: range.from, to: range.to, reachFrom: null },
       { withAdminLabels: true, language: languageOf(admin.language) }
     )
-    return toEarningsViewDto(view, true)
+    return toEarningsViewAdminDto(view)
   }
 
   @common.Get('time-worked-totals')
@@ -64,6 +64,6 @@ export class TimeWorkedAdminRestApiController {
   async totals(@common.Query() args: TimeWorkedTotalsArgs): Promise<TimeWorkedTotalsDto> {
     const range = parseDayRange(args.from, args.to, TOTALS_RANGE_MAX_DAYS)
     const result = await this.timeWorkedService.totals(range, args.by)
-    return { currencyCode: result.currencyCode, rows: result.rows.map(toTotalsRowDto) }
+    return { currencyCode: result.currencyCode, keptFrom: result.keptFrom, rows: result.rows.map(toTotalsRowDto) }
   }
 }

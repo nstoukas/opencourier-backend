@@ -135,6 +135,8 @@ export class TimeWorkedTotalsRowDto {
 
 export class TimeWorkedTotalsDto {
   @ApiProperty({ type: String }) currencyCode: string
+  @ApiProperty({ type: String, description: 'YYYY-MM-DD, the first day whose hours are still kept (spec 0078)' })
+  keptFrom: string
   @ApiProperty({ type: () => [TimeWorkedTotalsRowDto] }) rows: TimeWorkedTotalsRowDto[]
 }
 

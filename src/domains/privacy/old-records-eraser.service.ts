@@ -32,6 +32,8 @@ export class OldRecordsEraserService {
   // AC-9: answers how many records went. One kind failing never stops the others.
   async eraseOldRecords(now: Date = new Date()): Promise<number> {
     const { cutoff } = await this.recordsPeriod(now)
+    // First, so time worked refuses these days from before the first of them is gone. If this fails, nothing is deleted.
+    await this.configDomainService.instanceConfig.rememberRecordsErasedBefore(cutoff)
     const records = this.oldRecordsErasureRepository
     const take = RETENTION_BATCH_SIZE
     return runRetentionSteps(

@@ -1,8 +1,7 @@
 import { Courier, EnumCourierDeliverySetting, EnumCourierStatus, EnumStripeAccountStatus } from '@prisma/types'
 import { GeoPosition } from 'src/shared-types'
 
-// Spec 0078: `personalErasedAt` is left out of the entity; the erasing jobs read it with their own query.
-export class CourierEntity implements Omit<Courier, 'personalErasedAt'> {
+export class CourierEntity implements Courier {
   id: string
   node_uri: string | null
   firstName: string
@@ -31,6 +30,10 @@ export class CourierEntity implements Omit<Courier, 'personalErasedAt'> {
   // matching and the admin page read it.
   deactivatedAt: Date | null
 
+  // Spec 0078 (AC-11): when a former rider's name, phone and login were erased; null otherwise. Admins read it, and an
+  // erased rider can't be edited.
+  personalErasedAt: Date | null
+
   // Spec 0051: declared, never copied, like searchFold: the emergency contact and the deactivating admin
   // are read only through their own queries, so a serialised entity never carries them.
   declare deactivatedByUserId: string | null
@@ -54,7 +57,7 @@ export class CourierEntity implements Omit<Courier, 'personalErasedAt'> {
       | 'emergencyContactName'
       | 'emergencyContactPhone'
       | 'personalErasedAt'
-    > & { currentLocation?: GeoPosition | null; deactivatedAt?: Date | null }
+    > & { currentLocation?: GeoPosition | null; deactivatedAt?: Date | null; personalErasedAt?: Date | null }
   ) {
     this.id = data.id
     this.node_uri = data.node_uri
@@ -70,6 +73,7 @@ export class CourierEntity implements Omit<Courier, 'personalErasedAt'> {
     this.currentLocation = data.currentLocation
 
     this.deactivatedAt = data.deactivatedAt ?? null
+    this.personalErasedAt = data.personalErasedAt ?? null
 
     this.userId = data.userId
     this.createdAt = data.createdAt

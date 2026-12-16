@@ -52,6 +52,7 @@ function mockStatements() {
   return {
     offeredMonths: jest.fn().mockResolvedValue(['2026-10', '2026-09']),
     downloads: jest.fn().mockResolvedValue([]),
+    keptFrom: jest.fn().mockResolvedValue('2021-11-22'),
     file: jest.fn().mockResolvedValue(PDF),
     fileForAdmin: jest.fn().mockResolvedValue(CSV),
   }
@@ -237,7 +238,7 @@ describe("the admin's statement routes (spec 0050 AC-9, cross check 14)", () => 
 
     const answer = await controller.list('courier-7')
 
-    expect(answer).toEqual({ months: ['2026-10', '2026-09'], downloads })
+    expect(answer).toEqual({ months: ['2026-10', '2026-09'], downloads, keptFrom: '2021-11-22' })
     expect(statements.offeredMonths).toHaveBeenCalledWith('courier-7')
     expect(statements.downloads).toHaveBeenCalledWith('courier-7')
   })

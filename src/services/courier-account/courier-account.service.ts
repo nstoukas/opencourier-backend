@@ -142,6 +142,9 @@ export class CourierAccountService {
       include: { user: { select: { id: true, email: true, role: true } } },
     })
     if (!current) throw new errors.NotFoundException('Courier not found')
+    // Spec 0078 (AC-11): the nightly job never looks at an erased rider again, so a name or phone typed here would stay
+    // for good.
+    if (current.personalErasedAt) throw new ConflictException(ACCOUNT_SENTENCES.erased)
 
     // Row 269: a changed emergency phone must be + and the country code, the rule the rider's own save follows (row 227).
     // Checked before anything is written, the status included, so a refused edit changes nothing.

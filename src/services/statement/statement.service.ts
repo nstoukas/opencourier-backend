@@ -5,6 +5,7 @@ import { INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
 import * as errors from 'src/errors'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { firstKeptMonth } from 'src/domains/time-worked/time-worked-kept'
 import { StatementLang } from 'src/domains/statement/statement-labels'
 import { buildStatement, StatementModel } from 'src/domains/statement/statement-model'
 import { statementCsv } from 'src/domains/statement/statement-csv'
@@ -84,9 +85,17 @@ export class StatementService {
       .format('YYYY-MM')
     // Review fix: a month before the time record began holds no recorded jobs, so it is not offered.
     const recordedFrom = await this.timeWorkedService.recordedFrom(now)
-    const firstMonth = monthOf(firstAt)
-    const first = recordedFrom && monthOf(recordedFrom) > firstMonth ? monthOf(recordedFrom) : firstMonth
+    // Spec 0078 (AC-9): and only months whose days are all still kept. The statement of a month that lost its first days
+    // would show less pay than was paid.
+    const keptMonth = firstKeptMonth(await this.timeWorkedService.keptFrom(now))
+    const starts = [monthOf(firstAt), keptMonth, ...(recordedFrom ? [monthOf(recordedFrom)] : [])]
+    const first = starts.reduce((latest, month) => (month > latest ? month : latest))
     return first > last ? [] : monthsBetween(first, last)
+  }
+
+  // Spec 0078 (AC-9): the first day whose hours are still kept, for admin.
+  async keptFrom(): Promise<string> {
+    return this.timeWorkedService.keptFrom()
   }
 
   // AC-2, AC-3, AC-10: the month's model. A month outside the offered ones answers 400.

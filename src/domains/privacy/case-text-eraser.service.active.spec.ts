@@ -445,6 +445,25 @@ describe('CaseTextEraserService (spec 0078, AC-7)', () => {
       expect(db.get('deliveryEvent', 'plain')).toEqual(plain)
     })
 
+    test('what another eraser wrote into the event since the list was read is kept, not undone', async () => {
+      note('old', monthsAgo(24))
+      db.onLock = (table) => {
+        if (table !== 'DeliveryEvent') return
+        const event = db.get('deliveryEvent', 'old')
+        event.messageParams = { ...(event.messageParams as object), cancelledBy: '' }
+      }
+      expect(await service.eraseDue(NOW)).toBe(1)
+      expect(db.get('deliveryEvent', 'old').messageParams).toEqual({ cancelledBy: '', note: '', noteErased: true })
+    })
+
+    test('one whose note went just before the lock is left as it is, and not counted', async () => {
+      note('old', monthsAgo(24))
+      db.onLock = (table) => {
+        if (table === 'DeliveryEvent') db.get('deliveryEvent', 'old').messageParams = { note: '', noteErased: true }
+      }
+      expect(await service.eraseDue(NOW)).toBe(0)
+    })
+
     test('one that fails is tried again the next night, and the others are erased', async () => {
       for (const id of ['e1', 'e2', 'e3']) note(id, monthsAgo(24))
       db.failOn = (write, where) => write === 'deliveryEvent.update' && where.id === 'e2'

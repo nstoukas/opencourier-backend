@@ -48,6 +48,7 @@ describe('Earnings Privacy (spec 0042 AC-11, AC-12)', () => {
       from: '2026-11-01',
       to: '2026-11-20',
       recordedFrom: new Date('2026-01-01T00:00:00Z'),
+      keptFrom: '2021-11-21',
       currencyCode: 'EUR',
       days: [
         {

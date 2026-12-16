@@ -32,17 +32,21 @@ export class CourierReactivateAdminInput {
 export class CourierAccountAdminDto {
   @ApiProperty({ type: String, nullable: true }) email!: string | null
   @ApiProperty({ type: Date, nullable: true }) deactivatedAt!: Date | null
+  // Spec 0078 (AC-11): set once this former rider's name, phone and login were erased.
+  @ApiProperty({ type: Date, nullable: true }) personalErasedAt!: Date | null
   @ApiProperty({ type: String, nullable: true }) emergencyContactName!: string | null
   @ApiProperty({ type: String, nullable: true }) emergencyContactPhone!: string | null
 
   constructor(data: {
     email: string | null
     deactivatedAt: Date | null
+    personalErasedAt: Date | null
     emergencyContactName: string | null
     emergencyContactPhone: string | null
   }) {
     this.email = data.email
     this.deactivatedAt = data.deactivatedAt
+    this.personalErasedAt = data.personalErasedAt
     this.emergencyContactName = data.emergencyContactName
     this.emergencyContactPhone = data.emergencyContactPhone
   }

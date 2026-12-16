@@ -10,7 +10,8 @@ async function main() {
 
   console.log(`Relocating all couriers to coordinates: (${latitude}, ${longitude})...`)
 
-  const couriers = await db.courier.findMany()
+  // Not a rider who left: their position was erased for good when they were deactivated (spec 0078, AC-11).
+  const couriers = await db.courier.findMany({ where: { deactivatedAt: null }, select: { id: true } })
   
   for (const courier of couriers) {
     await db.$queryRaw`

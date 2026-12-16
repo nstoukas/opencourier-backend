@@ -621,8 +621,10 @@ describe('CourierAdminRestApiController (scope row 97 & row 16 Spec 0013)', () =
 
     test('account answers the login email, the deactivation and the emergency contact of this rider (AC-6, cross check 12)', async () => {
       const deactivatedAt = new Date('2026-11-21T10:00:00Z')
+      const personalErasedAt = new Date('2031-11-22T02:40:00Z')
       mockPrisma.courier.findUnique.mockResolvedValue({
         deactivatedAt,
+        personalErasedAt,
         emergencyContactName: 'Maria Rider',
         emergencyContactPhone: '+306922222222',
         user: { email: 'giorgos@coop.gr' },
@@ -635,9 +637,18 @@ describe('CourierAdminRestApiController (scope row 97 & row 16 Spec 0013)', () =
       expect({ ...result }).toEqual({
         email: 'giorgos@coop.gr',
         deactivatedAt,
+        personalErasedAt,
         emergencyContactName: 'Maria Rider',
         emergencyContactPhone: '+306922222222',
       })
+    })
+
+    // Spec 0078 (decision 46.54): the fixed name that replaces theirs is no sign of it, because anyone could type it.
+    test("the rider's answer says when their details were erased, and null while they were not", () => {
+      const personalErasedAt = new Date('2031-11-22T02:40:00Z')
+      const erased = new CourierEntity({ ...mockCourier, personalErasedAt })
+      expect(new CourierAdminDto(erased).personalErasedAt).toEqual(personalErasedAt)
+      expect(new CourierAdminDto(new CourierEntity({ ...mockCourier })).personalErasedAt).toBeNull()
     })
 
     test('account answers 404 for an unknown rider', async () => {

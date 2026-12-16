@@ -6,9 +6,9 @@ import { errorSummaryForLog } from 'src/utils/errorForLog'
 import { inBatches, RETENTION_BATCH_SIZE, runRetentionSteps } from './retention-steps'
 
 const HOUR_MS = 60 * 60 * 1000
-// An address is saved a moment before the quote or the restaurant that uses it. One made in the last hour is left for
-// the next night, so the sweep never takes it from under an order being written.
-const NEW_ADDRESS_LEFT_MS = HOUR_MS
+// An address is saved, or an old one handed out again, a moment before the quote or the restaurant that uses it. One
+// touched in the last hour is left for the next night, so the sweep never takes it from under an order being written.
+const TOUCHED_ADDRESS_LEFT_MS = HOUR_MS
 
 export interface UnusedQuoteDryRun {
   days: number
@@ -50,7 +50,7 @@ export class UnusedQuoteEraserService {
     return {
       days,
       quotes: await this.unusedQuoteErasureRepository.countDue(cutoff),
-      addresses: await this.locationRepository.countUnused(madeBefore(now)),
+      addresses: await this.locationRepository.countUnused(untouchedSince(now)),
     }
   }
 
@@ -62,11 +62,11 @@ export class UnusedQuoteEraserService {
     let afterId: string | null = null
     let ids: string[]
     do {
-      ids = await this.locationRepository.findUnusedIds(madeBefore(now), afterId, RETENTION_BATCH_SIZE)
+      ids = await this.locationRepository.findUnusedIds(untouchedSince(now), afterId, RETENTION_BATCH_SIZE)
       for (const id of ids) {
         afterId = id
         try {
-          if (await this.locationRepository.removeUnusedAddress(id)) erased++
+          if (await this.locationRepository.removeUnusedAddress(id, untouchedSince(now))) erased++
         } catch (error) {
           failed++
           this.logger.error(`Could not remove the unused address ${id}: ${errorSummaryForLog(error)}`)
@@ -83,6 +83,6 @@ export class UnusedQuoteEraserService {
   }
 }
 
-function madeBefore(now: Date): Date {
-  return new Date(now.getTime() - NEW_ADDRESS_LEFT_MS)
+function untouchedSince(now: Date): Date {
+  return new Date(now.getTime() - TOUCHED_ADDRESS_LEFT_MS)
 }

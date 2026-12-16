@@ -181,6 +181,7 @@ describe('Drop off area across Earnings, Admin time worked and Statements (Spec 
       instanceConfig: {
         getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
         getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
+        getRecordsErasedBefore: jest.fn().mockResolvedValue(null),
         getCurrency: jest.fn().mockResolvedValue('EUR'),
         getTownName: jest.fn().mockImplementation(townNameResult),
         getDetails: jest.fn().mockResolvedValue({ name: 'Volos Riders' }),

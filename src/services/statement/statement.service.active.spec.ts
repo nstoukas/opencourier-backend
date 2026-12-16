@@ -192,6 +192,7 @@ function setup(
     instanceConfig: {
       getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
       getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
+      getRecordsErasedBefore: jest.fn().mockResolvedValue(null),
       getCurrency: jest.fn().mockResolvedValue('EUR'),
       getTownName: jest.fn().mockResolvedValue(options.townName ?? ''),
       getDetails: jest

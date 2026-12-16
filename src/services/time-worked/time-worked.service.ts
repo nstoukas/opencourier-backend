@@ -23,6 +23,7 @@ import {
   pairJobs,
 } from 'src/domains/time-worked/worked-shifts'
 import {
+  firstKeptDay,
   laterOfOldestAndCutoff,
   recordsCutoff,
   TIME_WORKED_NOT_KEPT_MESSAGE,
@@ -53,7 +54,8 @@ export type EarningsWeek = PeriodFigures & {
   weekStart: string
   // The week holds today, so it runs to now (AC-5).
   soFar: boolean
-  // The week holds the rider's first reachable day, so its figures start there (AC-5).
+  // The week holds the first day that can be read, so its figures start there: the rider's reach (AC-5), or the first
+  // kept day (spec 0078).
   cutAtReach: boolean
 }
 
@@ -61,6 +63,8 @@ export interface EarningsView {
   from: string
   to: string
   recordedFrom: Date | null
+  // Spec 0078 (AC-9): the first day whose hours are all still kept; a range can't start before it.
+  keptFrom: string
   currencyCode: string
   days: EarningsDay[]
   weeks: EarningsWeek[]
@@ -256,14 +260,27 @@ export class TimeWorkedService {
     return laterOfOldestAndCutoff(await this.timeWorkedRepository.findRecordedFrom(), await this.keptSince(now))
   }
 
+  // The start of the kept period today, or the latest moment the nightly job ever deleted up to, whichever is later.
   private async keptSince(now: Date): Promise<Date> {
-    return recordsCutoff(now, await this.configDomainService.instanceConfig.getRecordsRetentionYears())
+    const config = this.configDomainService.instanceConfig
+    const [years, erasedBefore] = await Promise.all([
+      config.getRecordsRetentionYears(),
+      config.getRecordsErasedBefore(),
+    ])
+    const cutoff = recordsCutoff(now, years)
+    return erasedBefore !== null && erasedBefore > cutoff ? erasedBefore : cutoff
   }
 
-  // Spec 0078 (AC-9): days that all lie before the kept period have no hours to show, so they are refused rather than
-  // answered with zeros. `rangeEnd` is the first moment after the last day asked for.
-  private async refuseIfNotKept(rangeEnd: Date, now: Date): Promise<void> {
-    if (rangeEnd <= (await this.keptSince(now))) throw new BadRequestException(TIME_WORKED_NOT_KEPT_MESSAGE)
+  // Spec 0078 (AC-9): the first day (YYYY-MM-DD) whose hours are all still kept. Admin reads it to know which days it
+  // can ask for, and the statement to know its first whole month.
+  async keptFrom(now = new Date()): Promise<string> {
+    return firstKeptDay(await this.keptSince(now))
+  }
+
+  // Spec 0078 (AC-9): a range that starts before that day is refused, also when only its first days are too old. Its sums
+  // would leave those days out and still look whole: a part of the pay shown as all of it.
+  private refuseIfNotKept(from: string, keptFrom: string): void {
+    if (from < keptFrom) throw new BadRequestException(TIME_WORKED_NOT_KEPT_MESSAGE)
   }
 
   // Runs the one pure function for each rider found in the records. Logs only ids (AC-19).
@@ -377,9 +394,12 @@ export class TimeWorkedService {
   ): Promise<EarningsView> {
     const { from, to, reachFrom } = days
     const today = todayIn(now)
-    await this.refuseIfNotKept(dayStart(nextDate(to)), now)
+    const keptFrom = await this.keptFrom(now)
+    this.refuseIfNotKept(from, keptFrom)
     const lastWeekEnd = dayjs.utc(weekStartOf(to)).add(6, 'day').format('YYYY-MM-DD')
-    const readFrom = earningsReadFrom(from, reachFrom)
+    // The week around `from` can begin before the kept days; like a rider's reach, they cut it, and it says so.
+    const figuresFrom = reachFrom ? maxDate(reachFrom, keptFrom) : keptFrom
+    const readFrom = earningsReadFrom(from, figuresFrom)
     const result = await this.forRider(
       courierId,
       { rangeStart: dayStart(readFrom), rangeEnd: dayStart(nextDate(lastWeekEnd)) },
@@ -411,7 +431,7 @@ export class TimeWorkedService {
           ...figuresOf(result.days.filter((day) => weekStartOf(day.date) === weekStart)),
           weekStart,
           soFar: weekStart <= today && today <= weekEnd,
-          cutAtReach: reachFrom !== null && weekStart < reachFrom,
+          cutAtReach: weekStart < figuresFrom,
         }
       })
 
@@ -431,6 +451,7 @@ export class TimeWorkedService {
       from,
       to,
       recordedFrom: result.recordedFrom,
+      keptFrom,
       currencyCode: result.currencyCode,
       days: result.days
         .filter((day) => day.date >= from && day.date <= to)
@@ -665,9 +686,10 @@ export class TimeWorkedService {
     range: DayRange,
     by: 'day' | 'week',
     now = new Date()
-  ): Promise<{ currencyCode: string; rows: TotalsRow[] }> {
+  ): Promise<{ currencyCode: string; keptFrom: string; rows: TotalsRow[] }> {
     const settings = await this.settings()
-    await this.refuseIfNotKept(range.rangeEnd, now)
+    const keptFrom = await this.keptFrom(now)
+    this.refuseIfNotKept(range.from, keptFrom)
     const recordedFrom = await this.recordedFrom(now)
     const window = this.windowFor(range, now)
     const records = await this.timeWorkedRepository.findRecords({ ...window, withAdminLabels: false })
@@ -718,7 +740,7 @@ export class TimeWorkedService {
       riderCount: ridersInPeriod.size,
       centsPerHour: centsPerHour(row.moneyCents - row.unlinkedMoneyCents, row.workSeconds),
     }))
-    return { currencyCode: settings.currencyCode, rows }
+    return { currencyCode: settings.currencyCode, keptFrom, rows }
   }
 
   // This week and last week for the rider's Co-op this week card (AC-12). A week with fewer than

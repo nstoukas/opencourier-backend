@@ -11,6 +11,7 @@ import {
 } from '@prisma/types'
 import * as errors from 'src/errors'
 import { resetKeys } from 'src/domains/auth/password-reset.service'
+import { ACCOUNT_SENTENCES } from 'src/domains/courier/account-upkeep'
 import { EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE } from 'src/domains/courier/emergency-contact-phone'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
@@ -395,6 +396,17 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       await expect(call).rejects.toBeInstanceOf(errors.NotFoundException)
       expect(prisma.$transaction).not.toHaveBeenCalled()
       expect(accounts.record).not.toHaveBeenCalled()
+    })
+
+    test('a rider whose details were erased is refused (409), whatever is edited, and nothing is written (spec 0078)', async () => {
+      prisma.courier.findUnique.mockResolvedValue(storedRow({ deactivatedAt: new Date('2020-01-01T00:00:00Z'), personalErasedAt: new Date('2025-01-01T00:00:00Z') }))
+      for (const edit of [{ firstName: 'Nikos' }, { email: 'nikos@example.gr' }, { status: EnumCourierStatus.OFFLINE }]) {
+        const call = service.editByAdmin(COURIER_ID, edit, ADMIN_ID)
+        await expect(call).rejects.toBeInstanceOf(ConflictException)
+        await expect(call).rejects.toThrow(ACCOUNT_SENTENCES.erased)
+      }
+      expect(prisma.$transaction).not.toHaveBeenCalled()
+      expect(courierDomainService.changeStatus).not.toHaveBeenCalled()
     })
 
     test('`deactivatedAt`, `node_uri` and the Stripe fields in the input change nothing and leave no row', async () => {

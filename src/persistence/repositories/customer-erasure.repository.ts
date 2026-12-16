@@ -151,6 +151,8 @@ export class CustomerErasureRepository extends EntityRepository {
   // The door inside each "pin moved" record. Rows from before spec 0054 have no code and are left as they are: they
   // exist only on dev (spec 0078, "What is erased").
   private async erasePinMoves(tx: Prisma.TransactionClient, deliveryId: string): Promise<void> {
+    // Locked before they are read, so this never writes an older copy over what the case text job just erased.
+    await tx.$queryRaw`SELECT "id" FROM "DeliveryEvent" WHERE "deliveryId" = ${deliveryId} ORDER BY "id" FOR UPDATE`
     const moves = await tx.deliveryEvent.findMany({
       where: { deliveryId, type: EnumDeliveryEventType.DROPOFF_POINT_CORRECTED, messageCode: { not: null } },
       select: { id: true, messageCode: true, messageParams: true },

@@ -483,6 +483,7 @@ describe('Spec 0068 AC-4: countedCents, worked-shifts totals, job detail and DTO
         instanceConfig: {
           getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
           getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
+          getRecordsErasedBefore: jest.fn().mockResolvedValue(null),
           getCurrency: jest.fn().mockResolvedValue(currencyCode),
         },
       }

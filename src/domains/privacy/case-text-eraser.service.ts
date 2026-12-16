@@ -82,21 +82,19 @@ export class CaseTextEraserService {
     let erased = 0
     let failed = 0
     let afterId: string | null = null
-    let eventCount: number
+    let ids: string[]
     do {
-      const events = await this.caseTextErasureRepository.findEventNotesDue(cutoff, afterId, RETENTION_BATCH_SIZE)
-      eventCount = events.length
-      for (const event of events) {
-        afterId = event.id
+      ids = await this.caseTextErasureRepository.findEventNotesDue(cutoff, afterId, RETENTION_BATCH_SIZE)
+      for (const id of ids) {
+        afterId = id
         try {
-          await this.caseTextErasureRepository.eraseEventNote(event)
-          erased++
+          if (await this.caseTextErasureRepository.eraseEventNote(id)) erased++
         } catch (error) {
           failed++
-          this.logger.error(`Could not erase the note of event ${event.id}: ${errorSummaryForLog(error)}`)
+          this.logger.error(`Could not erase the note of event ${id}: ${errorSummaryForLog(error)}`)
         }
       }
-    } while (eventCount === RETENTION_BATCH_SIZE)
+    } while (ids.length === RETENTION_BATCH_SIZE)
     if (failed > 0) throw new Error(`The notes of ${failed} events could not be erased; ${erased} were`)
     return erased
   }

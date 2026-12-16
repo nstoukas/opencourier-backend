@@ -80,6 +80,12 @@ export class EarningsViewDto {
   @ApiProperty({ type: () => [EarningsJobDto] }) jobsInNoShift: EarningsJobDto[]
 }
 
+// Spec 0078 (AC-9): an admin can ask for any range, so admin learns the first day whose hours are still kept. A rider's
+// own reach is far shorter and never meets it.
+export class EarningsViewAdminDto extends EarningsViewDto {
+  @ApiProperty({ type: String, description: 'YYYY-MM-DD, the first day whose hours are still kept' }) keptFrom: string
+}
+
 export class EarningsMonthDto extends EarningsViewDto {
   @ApiProperty({ type: String, description: 'YYYY-MM' }) month: string
   @ApiProperty({ type: String, description: 'The first day the rider can open' }) reachFrom: string
@@ -216,6 +222,10 @@ export function toEarningsViewDto(view: EarningsView, withAdminLabels: boolean):
     shifts: view.shifts.map((s) => toEarningsShiftDto(s, withAdminLabels)),
     jobsInNoShift: view.jobsInNoShift.map(toEarningsJobDto),
   }
+}
+
+export function toEarningsViewAdminDto(view: EarningsView): EarningsViewAdminDto {
+  return { ...toEarningsViewDto(view, true), keptFrom: view.keptFrom }
 }
 
 export function toEarningsMonthDto(view: EarningsView & { month: string; reachFrom: string }): EarningsMonthDto {

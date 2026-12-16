@@ -33,13 +33,9 @@ export const ERASED_PARTNER_VALUES = {
   disabledReason: null,
 } satisfies Prisma.PartnerUncheckedUpdateInput
 
+// On its deliveries. Their quotes lose the last two.
 export const ERASED_PICKUP_VALUES = {
   pickupBusinessName: FORMER_RESTAURANT_NAME,
   pickupName: '',
   pickupPhoneNumber: '',
 } satisfies Prisma.DeliveryUncheckedUpdateManyInput
-
-export const ERASED_QUOTE_PICKUP_VALUES = {
-  pickupName: '',
-  pickupPhoneNumber: '',
-} satisfies Prisma.DeliveryQuoteUncheckedUpdateManyInput

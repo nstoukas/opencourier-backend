@@ -24,6 +24,7 @@ import {
 import { WorkedShift } from 'src/domains/time-worked/worked-shifts'
 import { TimeWorkedAdminRestApiController } from './admin/time-worked.admin.rest-api.controller'
 import { TimeWorkedRecords } from 'src/persistence/repositories/time-worked.repository'
+import { toEarningsMonthDto } from './earnings.dto'
 
 describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
   const FORBIDDEN_COURIER_ADMIN_KEYS = [
@@ -196,6 +197,7 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
       instanceConfig: {
         getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
         getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
+        getRecordsErasedBefore: jest.fn().mockResolvedValue(null),
         getCurrency: jest.fn().mockResolvedValue('EUR'),
       },
     }
@@ -317,6 +319,7 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
       instanceConfig: {
         getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
         getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
+        getRecordsErasedBefore: jest.fn().mockResolvedValue(null),
         getCurrency: jest.fn().mockResolvedValue('EUR'),
       },
     }
@@ -329,6 +332,7 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
     // Case 1: 2 riders (fewer than COOP_TOTALS_MIN_RIDERS)
     jest.spyOn(service, 'totals').mockResolvedValueOnce({
       currencyCode: 'EUR',
+      keptFrom: '2021-11-21',
       rows: [
         {
           period: '2026-11-16', // thisWeek
@@ -434,6 +438,7 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
       instanceConfig: {
         getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
         getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
+        getRecordsErasedBefore: jest.fn().mockResolvedValue(null),
         getCurrency: jest.fn().mockResolvedValue('EUR'),
       },
     }
@@ -599,6 +604,7 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
           from: '2026-11-01',
           to: '2026-11-19',
           recordedFrom: null,
+          keptFrom: '2021-11-20',
           currencyCode: 'EUR',
           days: [],
           weeks: [],
@@ -623,6 +629,31 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
       expect(result).toBeDefined()
       expect(result.from).toBe('2026-11-01')
       expect(result.to).toBe('2026-11-19')
+      // Spec 0078 (decision 46.55): admin never works out the first kept day itself.
+      expect(result.keptFrom).toBe('2021-11-20')
+    })
+
+    test("the admin totals route says the first kept day beside the rows; the rider's month does not carry it", async () => {
+      const totals = { currencyCode: 'EUR', keptFrom: '2021-11-20', rows: [] }
+      const controller = new TimeWorkedAdminRestApiController(
+        { totals: jest.fn().mockResolvedValue(totals) } as any,
+        {} as any
+      )
+      expect(await controller.totals({ from: '2026-11-01', to: '2026-11-19', by: 'day' })).toEqual(totals)
+      const month = toEarningsMonthDto({
+        from: '2026-11-01',
+        to: '2026-11-19',
+        recordedFrom: null,
+        keptFrom: '2021-11-20',
+        currencyCode: 'EUR',
+        days: [],
+        weeks: [],
+        shifts: [],
+        jobsInNoShift: [],
+        month: '2026-11',
+        reachFrom: '2026-09-19',
+      })
+      expect(month).not.toHaveProperty('keptFrom')
     })
 
     test('the admin rider route passes the signed in admin language through languageOf (spec 0072, AC-5)', async () => {

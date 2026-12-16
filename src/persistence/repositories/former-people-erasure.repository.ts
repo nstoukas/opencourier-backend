@@ -5,7 +5,6 @@ import {
   ERASED_LOGIN_VALUES,
   ERASED_PARTNER_VALUES,
   ERASED_PICKUP_VALUES,
-  ERASED_QUOTE_PICKUP_VALUES,
 } from 'src/domains/privacy/former-people'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
@@ -79,13 +78,27 @@ export class FormerPeopleErasureRepository extends EntityRepository {
         if (due === 0) return false
 
         await tx.partner.update({ where: { id: partnerId }, data: { ...ERASED_PARTNER_VALUES, personalErasedAt: now } })
-        await tx.delivery.updateMany({ where: { partnerId }, data: ERASED_PICKUP_VALUES })
-        await tx.deliveryQuote.updateMany({ where: { partnerId }, data: ERASED_QUOTE_PICKUP_VALUES })
+        await this.erasePickups(tx, partnerId)
         await this.markErased(tx, EnumErasedRecordType.PARTNER, partnerId, now)
         return true
       },
       { timeout: RESTAURANT_TRANSACTION_TIMEOUT_MS }
     )
+  }
+
+  // The restaurant's name on its deliveries and their quotes. Raw SQL on purpose: Prisma's @updatedAt would also move
+  // `updatedAt`, and erasing never changes a time.
+  private async erasePickups(tx: Prisma.TransactionClient, partnerId: string): Promise<void> {
+    const { pickupBusinessName, pickupName, pickupPhoneNumber } = ERASED_PICKUP_VALUES
+    await tx.$executeRaw`
+      UPDATE "Delivery"
+      SET "pickupBusinessName" = ${pickupBusinessName}, "pickupName" = ${pickupName}, "pickupPhoneNumber" = ${pickupPhoneNumber}
+      WHERE "partnerId" = ${partnerId}
+    `
+    await tx.$executeRaw`
+      UPDATE "DeliveryQuote" SET "pickupName" = ${pickupName}, "pickupPhoneNumber" = ${pickupPhoneNumber}
+      WHERE "partnerId" = ${partnerId}
+    `
   }
 
   // When the person asked for it, the record of their request stops waiting.

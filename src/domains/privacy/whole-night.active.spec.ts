@@ -72,6 +72,7 @@ describe('the whole night (spec 0078, AC-12)', () => {
         getCaseTextRetentionMonths: async () => 24,
         getOfferComparisonRetentionMonths: async () => 24,
         getRecordsRetentionYears: async () => 5,
+        rememberRecordsErasedBefore: async () => undefined,
         getTownName: async () => 'Βόλος',
       },
     } as unknown as ConfigDomainService
@@ -139,8 +140,8 @@ describe('the whole night (spec 0078, AC-12)', () => {
         undoReason: null,
       })
     }
-    for (const row of db.tables.location ?? []) row.createdAt = yearsAgo(6)
-    db.add('location', addressRow('door-unused', { createdAt: yearsAgo(1) }))
+    for (const row of db.tables.location ?? []) Object.assign(row, { createdAt: yearsAgo(6), updatedAt: yearsAgo(6) })
+    db.add('location', addressRow('door-unused', { createdAt: yearsAgo(1), updatedAt: yearsAgo(1) }))
     db.add('deliveryQuote', {
       id: 'unused',
       createdAt: yearsAgo(1),

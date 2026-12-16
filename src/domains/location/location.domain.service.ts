@@ -43,7 +43,7 @@ export class LocationDomainService {
       houseNumber: input.houseNumber || null,
     })
 
-    if (location) {
+    if (location && (await this.locationRepository.claimForUse(location.id))) {
       return location
     }
 

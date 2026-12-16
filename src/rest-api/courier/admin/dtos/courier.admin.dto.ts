@@ -34,6 +34,11 @@ export class CourierAdminDto implements Partial<CourierEntity> {
   @ApiProperty({ type: Date, nullable: true })
   deactivatedAt!: Date | null
 
+  // Spec 0078 (AC-11): set once a former rider's name, phone and login were erased. The fixed name that replaced theirs
+  // is not a sign of it, because anyone could type it.
+  @ApiProperty({ type: Date, nullable: true })
+  personalErasedAt!: Date | null
+
   // Spec 0069 (AC-5): only the get by id route fills these: each open offer to this rider (offered, not taken), oldest
   // first, and whether they hold a job (the Withdraw dialog's Offline tick). A list, never a count or history (value 5).
   @ApiProperty({ type: () => [CourierOpenOfferAdminDto], required: false })
@@ -53,6 +58,7 @@ export class CourierAdminDto implements Partial<CourierEntity> {
     this.userId = data.userId
     this.createdAt = data.createdAt
     this.deactivatedAt = data.deactivatedAt
+    this.personalErasedAt = data.personalErasedAt
   }
 }
 

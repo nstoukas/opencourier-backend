@@ -18,16 +18,20 @@ import { statementResponse } from '../statement-response'
 export class StatementAdminRestApiController {
   constructor(private readonly statementService: StatementService) {}
 
-  // The months offered and the past admin downloads of this rider's statements, newest first.
+  // The months offered and the past admin downloads of this rider's statements, newest first. `keptFrom` (YYYY-MM-DD) is
+  // the first day whose hours are still kept (spec 0078): months that begin before it are not offered.
   @common.Get('')
-  @swagger.ApiOkResponse({ description: '{ months, downloads }' })
+  @swagger.ApiOkResponse({ description: '{ months, downloads, keptFrom }' })
   @Roles(EnumUserRole.ADMIN)
-  async list(@common.Param('id') id: string): Promise<{ months: string[]; downloads: StatementDownloadRow[] }> {
-    const [months, downloads] = await Promise.all([
+  async list(
+    @common.Param('id') id: string
+  ): Promise<{ months: string[]; downloads: StatementDownloadRow[]; keptFrom: string }> {
+    const [months, downloads, keptFrom] = await Promise.all([
       this.statementService.offeredMonths(id),
       this.statementService.downloads(id),
+      this.statementService.keptFrom(),
     ])
-    return { months, downloads }
+    return { months, downloads, keptFrom }
   }
 
   @common.Get(':month')

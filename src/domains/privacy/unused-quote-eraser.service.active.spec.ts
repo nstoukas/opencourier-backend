@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { LocationDomainService } from 'src/domains/location/location.domain.service'
 import { LocationRepository } from 'src/persistence/repositories/location.repository'
 import { UnusedQuoteErasureRepository } from 'src/persistence/repositories/unused-quote-erasure.repository'
 import { addDelivery, addressRow, FakeDatabase, Row } from './privacy-fixtures.spec'
@@ -28,7 +29,8 @@ describe('UnusedQuoteEraserService (spec 0078, AC-6)', () => {
 
   afterEach(() => jest.restoreAllMocks())
 
-  const address = (id: string, createdAt = daysAgo(30)) => db.add('location', addressRow(id, { createdAt }))
+  const address = (id: string, createdAt = daysAgo(30)) =>
+    db.add('location', addressRow(id, { createdAt, updatedAt: createdAt }))
   const quote = (id: string, createdAt: Date, extra: Partial<Row> = {}) => {
     if (!db.has('location', `door-${id}`)) address(`door-${id}`, createdAt)
     if (!db.has('location', 'restaurant')) address('restaurant')
@@ -48,7 +50,10 @@ describe('UnusedQuoteEraserService (spec 0078, AC-6)', () => {
   const order = (id: string, options: { dropoffLocationId?: string } = {}) => {
     const delivery = addDelivery(db, id, daysAgo(30), {}, options)
     Object.assign(db.get('deliveryQuote', `quote-${id}`), { createdAt: daysAgo(30), deliveryId: null })
-    for (const row of db.tables.location ?? []) row.createdAt = row.createdAt ?? daysAgo(30)
+    for (const row of db.tables.location ?? []) {
+      row.createdAt = row.createdAt ?? daysAgo(30)
+      row.updatedAt = row.updatedAt ?? row.createdAt
+    }
     return delivery
   }
 
@@ -189,6 +194,57 @@ describe('UnusedQuoteEraserService (spec 0078, AC-6)', () => {
       await service.eraseDue(NOW)
       expect(db.has('location', 'fresh')).toBe(true)
       expect(db.has('location', 'older')).toBe(false)
+    })
+
+    // The same street and pin asked for again: `findOrCreate` hands the old row to a quote that is not saved yet.
+    describe('an old one a new quote is about to use', () => {
+      const ASKED = {
+        streetAddress: ['Iasonos'],
+        houseNumber: '12',
+        zipCode: '38221',
+        state: null,
+        city: 'Volos',
+        countryCode: 'GR',
+        latitude: 39.361234,
+        longitude: 22.944321,
+      } as never
+      let addresses: LocationDomainService
+
+      beforeEach(() => {
+        jest.useFakeTimers('modern')
+        jest.setSystemTime(NOW)
+        addresses = new LocationDomainService(new LocationRepository(db.prisma))
+      })
+      afterEach(() => jest.useRealTimers())
+
+      test('is left for the next night, when the quote is saved or the hour has passed', async () => {
+        address('asked-again')
+        expect((await addresses.findOrCreate(ASKED)).id).toBe('asked-again')
+        expect(await service.eraseDue(NOW)).toBe(0)
+        expect(db.has('location', 'asked-again')).toBe(true)
+        expect(await service.eraseDue(new Date(NOW.getTime() + 24 * HOUR_MS))).toBe(1)
+      })
+
+      test('is left also when it is handed out between the list and the lock', async () => {
+        address('asked-again')
+        db.onLock = (table) => {
+          if (table === 'Location') db.get('location', 'asked-again').updatedAt = NOW
+        }
+        expect(await service.eraseDue(NOW)).toBe(0)
+        expect(db.has('location', 'asked-again')).toBe(true)
+      })
+
+      test('is made anew when the sweep took it a moment before', async () => {
+        address('asked-again')
+        const found = jest.spyOn(LocationRepository.prototype, 'findByAddress')
+        found.mockImplementationOnce(async () => {
+          db.tables.location = []
+          return { id: 'asked-again' } as never
+        })
+        const { id } = await addresses.findOrCreate(ASKED)
+        expect(id).not.toBe('asked-again')
+        expect(db.has('location', id)).toBe(true)
+      })
     })
 
     test('more than one batch of them go in one night', async () => {

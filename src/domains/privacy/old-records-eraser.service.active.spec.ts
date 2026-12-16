@@ -21,6 +21,8 @@ describe('OldRecordsEraserService (spec 0078, AC-8, AC-9)', () => {
   let settings: ConfigDomainService
   let years: number
   let comparisonMonths: number
+  // The latest moment the job deleted up to, as the settings table keeps it.
+  let erasedBefore: Date | null
 
   beforeEach(() => {
     for (const level of ['log', 'error', 'warn'] as const) {
@@ -28,10 +30,16 @@ describe('OldRecordsEraserService (spec 0078, AC-8, AC-9)', () => {
     }
     years = 5
     comparisonMonths = 24
+    erasedBefore = null
     db = new FakeDatabase()
     settings = {
       instanceConfig: {
         getRecordsRetentionYears: async () => years,
+        getRecordsErasedBefore: async () => erasedBefore,
+        rememberRecordsErasedBefore: async (cutoff: Date) => {
+          db.log.push('remember')
+          if (erasedBefore === null || erasedBefore < cutoff) erasedBefore = cutoff
+        },
         getOfferComparisonRetentionMonths: async () => comparisonMonths,
         getShiftBreakMinutes: async () => 30,
         getCurrency: async () => 'EUR',
@@ -229,6 +237,19 @@ describe('OldRecordsEraserService (spec 0078, AC-8, AC-9)', () => {
       })
     })
 
+    test('how far it deletes is written down before anything goes; if that fails, nothing goes', async () => {
+      db.add('offerReason', { id: 'r', createdAt: before(CUTOFF) })
+      const remember = jest.spyOn(settings.instanceConfig, 'rememberRecordsErasedBefore')
+      remember.mockRejectedValueOnce(new Error('the database went away'))
+      await expect(service.eraseOldRecords(NOW)).rejects.toThrow('the database went away')
+      expect(ids('offerReason')).toEqual(['r'])
+      db.log = []
+      await service.eraseOldRecords(NOW)
+      expect(erasedBefore).toEqual(CUTOFF)
+      expect(db.log[0]).toBe('remember')
+      expect(ids('offerReason')).toEqual([])
+    })
+
     test('one kind that fails does not stop the others', async () => {
       for (const [table, date] of RECORDS) db.add(table, { id: 'r', createdAt: before(CUTOFF), [date]: before(CUTOFF) })
       db.failOn = (write) => write === 'courierAccountChange.deleteMany'
@@ -342,10 +363,13 @@ describe('OldRecordsEraserService (spec 0078, AC-8, AC-9)', () => {
       ['2021-11-01', '2021-11-30'],
       ['2021-12-15', '2021-12-15'],
       ['2016-01-01', '2016-01-31'],
+      // Only the first days are too old: the sums would look whole and leave those days out.
+      ['2021-12-16', '2021-12-19'],
+      ['2021-12-01', '2021-12-31'],
     ]
 
     test.each(OLD_RANGES)(
-      '%s to %s, all before the cutoff, is refused with a sentence, never answered with zero hours',
+      '%s to %s, which starts before the cutoff, is refused with a sentence, never answered with zero hours',
       async (from, to) => {
         ridersDays()
         await service.eraseOldRecords(NOW)
@@ -372,6 +396,42 @@ describe('OldRecordsEraserService (spec 0078, AC-8, AC-9)', () => {
       await expect(ask('2024-06-01', '2024-06-30')).rejects.toBeInstanceOf(BadRequestException)
     })
 
+    test('the first kept day is the day after the cutoff, or that day itself when the cutoff is a midnight', async () => {
+      expect(await time.keptFrom(NOW)).toBe('2021-12-17')
+      // Midnight in Athens, in winter and in summer time.
+      expect(await time.keptFrom(new Date('2026-12-15T22:00:00Z'))).toBe('2021-12-16')
+      expect(await time.keptFrom(new Date('2026-06-15T21:00:00Z'))).toBe('2021-06-16')
+      // 29 February 2028 less 5 years is 28 February 2023, so the first whole day is 1 March.
+      expect(await time.keptFrom(new Date('2028-02-29T10:00:00Z'))).toBe('2023-03-01')
+    })
+
+    test('every answer says that day, and a week it cuts starts its figures there and says so', async () => {
+      ridersDays()
+      const view = await ask('2021-12-17', '2021-12-19')
+      expect(view.keptFrom).toBe('2021-12-17')
+      expect(view.weeks).toMatchObject([{ weekStart: '2021-12-13', cutAtReach: true, workSeconds: 7 * 3600 }])
+      expect((await ask('2022-01-03', '2022-01-09')).weeks).toMatchObject([{ cutAtReach: false }])
+      const totals = await time.totals(parseDayRange('2022-01-01', '2022-01-31', 31), 'day', NOW)
+      expect(totals.keptFrom).toBe('2021-12-17')
+    })
+
+    test('a longer period set later does not bring deleted years back as zero hours', async () => {
+      ridersDays()
+      await service.eraseOldRecords(NOW)
+      years = 10
+      expect(await time.keptFrom(NOW)).toBe('2021-12-17')
+      expect(await time.recordedFrom(NOW)).toEqual(CUTOFF)
+      await expect(ask('2020-03-01', '2020-03-31')).rejects.toBeInstanceOf(BadRequestException)
+      await expect(time.totals(parseDayRange('2020-03-01', '2020-03-31', 31), 'day', NOW)).rejects.toThrow(
+        'no longer kept'
+      )
+    })
+
+    test('a longer period set before the job ever ran opens the older years, for nothing is gone', async () => {
+      years = 10
+      await expect(ask('2020-03-01', '2020-03-31')).resolves.toBeDefined()
+    })
+
     test('no statement is offered for a month before the cutoff, however early the rider joined', async () => {
       ridersDays()
       db.add('courier', { id: 'anna', createdAt: new Date('2018-03-01T09:00:00Z') })
@@ -379,8 +439,13 @@ describe('OldRecordsEraserService (spec 0078, AC-8, AC-9)', () => {
       const statements = new StatementService(time, settings, {} as never, db.prisma)
       const months = await statements.offeredMonths('anna', NOW)
       expect(months[0]).toBe('2026-11')
-      expect(months).toContain('2022-01')
-      expect(months.filter((month) => month < '2021-12')).toEqual([])
+      // December 2021 lost its first half, so its pay would look like less than was paid: the first whole month leads.
+      expect(months[months.length - 1]).toBe('2022-01')
+      await expect(statements.file('anna', '2021-12', 'csv', 'en', NOW)).rejects.toBeInstanceOf(BadRequestException)
+      // Two weeks earlier, before the night of the 1st had passed, December was still whole.
+      erasedBefore = null
+      expect(await statements.offeredMonths('anna', new Date('2026-11-30T22:00:00Z'))).toContain('2021-12')
+      expect(await statements.offeredMonths('anna', new Date('2026-12-01T02:40:00Z'))).not.toContain('2021-12')
     })
   })
 })

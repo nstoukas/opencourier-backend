@@ -21,7 +21,7 @@ import { EventMessageParams } from 'src/shared-types/event-messages'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 
-export type EventWithNote = Pick<DeliveryEvent, 'id' | 'messageCode' | 'messageParams'>
+type EventText = Pick<DeliveryEvent, 'messageCode' | 'messageParams'>
 
 // Spec 0078 (AC-7): people's own words in closed cases, in events and in short reasons. Each `erase…` blanks everything
 // that is due and answers how many rows it changed; it is one statement, so a row is blanked whole or not at all. No
@@ -87,25 +87,31 @@ export class CaseTextErasureRepository extends EntityRepository {
 
   // ---- Event notes ----
 
-  // The next events older than the cutoff that still hold someone's own words, by id after `afterId`. An event with no
+  // The next events older than the cutoff that still hold someone's own words, as ids after `afterId`. An event with no
   // code is from before spec 0054: it exists only on dev and is left as it is.
   // `->>` reads one value of a Json column as text.
-  async findEventNotesDue(cutoff: Date, afterId: string | null, take: number): Promise<EventWithNote[]> {
-    return this.prisma.$queryRaw<EventWithNote[]>`
-      SELECT "id", "messageCode", "messageParams" FROM "DeliveryEvent"
+  async findEventNotesDue(cutoff: Date, afterId: string | null, take: number): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<{ id: string }[]>`
+      SELECT "id" FROM "DeliveryEvent"
       WHERE ${this.eventNoteDue(cutoff)} ${afterId ? Prisma.sql`AND "id" > ${afterId}` : Prisma.empty}
       ORDER BY "id" LIMIT ${take}
     `
+    return rows.map((row) => row.id)
   }
 
-  // Only the two text columns change: the code, the other values, who, when and both statuses stay.
-  async eraseEventNote(event: EventWithNote): Promise<void> {
-    if (event.messageCode === null) return
-    // A Json column is typed as any JSON; `eventText` is its only writer and always stores an object.
-    const params = (event.messageParams ?? {}) as EventMessageParams
-    await this.prisma.deliveryEvent.update({
-      where: { id: event.id },
-      data: erasedNoteText(event.messageCode, params),
+  // Only the two text columns change: the code, the other values, who, when and both statuses stay. The event is locked
+  // and read again first, because the list is minutes old by now: writing that older copy back would undo what another
+  // eraser did to the same event meanwhile. Answers false when the note was gone already.
+  async eraseEventNote(id: string): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const [event] = await tx.$queryRaw<EventText[]>`
+        SELECT "messageCode", "messageParams" FROM "DeliveryEvent" WHERE "id" = ${id} FOR UPDATE
+      `
+      // A Json column is typed as any JSON; `eventText` is its only writer and always stores an object.
+      const params = (event?.messageParams ?? {}) as EventMessageParams
+      if (!event?.messageCode || !params.note) return false
+      await tx.deliveryEvent.update({ where: { id }, data: erasedNoteText(event.messageCode, params) })
+      return true
     })
   }
 
