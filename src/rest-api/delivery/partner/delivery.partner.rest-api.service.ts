@@ -213,7 +213,9 @@ export class DeliveryPartnerRestApiService {
       if (conflict) throw new ConflictException(refusalBody(HttpStatus.CONFLICT, conflict))
     }
 
-    const deliveryQuote = await this.deliveryQuoteDomainService.getByIdOrThrow(input.quoteId)
+    // Row 290: only this restaurant's own quote; another's answers the same 404 as an unknown id. It comes before the
+    // expired and already used checks, whose answers would tell that the quote exists.
+    const deliveryQuote = await this.deliveryQuoteDomainService.getByIdOrThrow(input.quoteId, { partnerId })
     // check if the quote has expired
     if (!deliveryQuote.expiresAt || deliveryQuote.expiresAt < new Date()) {
       throw new QuoteHasExpiredException('Delivery quote has expired')

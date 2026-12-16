@@ -32,8 +32,11 @@ export class DeliveryQuotePartnerRestApiController {
   @swagger.ApiOperation({ summary: 'Fetch delivery quote data by id' })
   @ApiKeyAuth()
   @Roles(EnumUserRole.PARTNER)
-  async getDeliveryQuote(@common.Param('deliveryQuoteId') deliveryQuoteId: string): Promise<DeliveryQuotePartnerDto> {
-    const deliveryQuote = await this.deliveryQuoteRestApiPartnerService.getByIdOrThrow(deliveryQuoteId)
+  async getDeliveryQuote(
+    @common.Param('deliveryQuoteId') deliveryQuoteId: string,
+    @CurrentUserPartner() partner: PartnerEntity
+  ): Promise<DeliveryQuotePartnerDto> {
+    const deliveryQuote = await this.deliveryQuoteRestApiPartnerService.getByIdOrThrow(deliveryQuoteId, partner.id)
 
     const dto = new DeliveryQuotePartnerDto(deliveryQuote)
     return dto

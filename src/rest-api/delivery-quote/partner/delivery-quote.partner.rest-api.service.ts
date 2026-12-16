@@ -43,8 +43,10 @@ export class DeliveryQuotePartnerRestApiService {
     private dispatchStopRepository: DispatchStopRepository
   ) {}
 
-  async getByIdOrThrow(deliveryQuoteId: string) {
-    const deliveryQuote = await this.deliveryQuoteDomainService.getByIdOrThrow(deliveryQuoteId)
+  // Row 290: only the restaurant's own quote. The owner is part of the search itself, so another restaurant's quote is
+  // simply not found and answers the same 404 as an id that does not exist.
+  async getByIdOrThrow(deliveryQuoteId: string, partnerId: string) {
+    const deliveryQuote = await this.deliveryQuoteDomainService.getByIdOrThrow(deliveryQuoteId, { partnerId })
 
     return deliveryQuote
   }

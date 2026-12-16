@@ -194,7 +194,7 @@ describe('DeliveryPartnerRestApiService - Availability checks (spec 0029, AC-4)'
 
     await service.create(partnerId, baseInput)
 
-    expect(mockDeliveryQuoteDomainService.getByIdOrThrow).toHaveBeenCalledWith('quote-123')
+    expect(mockDeliveryQuoteDomainService.getByIdOrThrow).toHaveBeenCalledWith('quote-123', { partnerId })
     expect(mockDeliveryDomainService.create).toHaveBeenCalled()
   })
 
