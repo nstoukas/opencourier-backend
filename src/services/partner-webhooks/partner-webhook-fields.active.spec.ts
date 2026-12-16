@@ -1,0 +1,528 @@
+import { HttpService } from '@nestjs/axios'
+import { INestApplication } from '@nestjs/common'
+import { HttpAdapterHost } from '@nestjs/core'
+import { Test } from '@nestjs/testing'
+import { EnumDeliveryEventType, EnumDeliveryStatus, Prisma } from '@prisma/types'
+import request from 'supertest'
+import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
+import { LocationDomainService } from 'src/domains/location/location.domain.service'
+import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
+import { CourierRepository } from 'src/persistence/repositories/courier.repository'
+import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
+import { LocationRepository } from 'src/persistence/repositories/location.repository'
+import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
+import { PartnerRepository } from 'src/persistence/repositories/partner.repository'
+import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
+import { DeliveryPartnerRestApiController } from 'src/rest-api/delivery/partner/delivery.partner.rest-api.controller'
+import { DeliveryPartnerRestApiService } from 'src/rest-api/delivery/partner/delivery.partner.rest-api.service'
+import { PrismaService } from 'src/services/prisma/prisma.service'
+import { DeliveryStatusUpdateEvent } from 'src/shared-types'
+import { PartnerWebhookService } from './partner-webhooks.service'
+
+// Row 288: a restaurant's own system gets only what the restaurant may see. The webhook and GET /deliveries/:id both run
+// here for real, over the same database rows; only Prisma and the POST are replaced. The rows carry every column the
+// Prisma schema has, each with its own planted value, so a column added later is planted too.
+
+const DAY_MS = 24 * 60 * 60 * 1000
+const PARTNER_ID = 'partner-own'
+const RIDER_A = 'rider-a'
+const RIDER_B = 'rider-b'
+
+type Row = Record<string, any>
+
+const models = new Map(Prisma.dmmf.datamodel.models.map((model) => [model.name, model]))
+const enums = new Map(Prisma.dmmf.datamodel.enums.map((item) => [item.name, item.values[0]!.name]))
+
+// Each planted number and date is used once, so finding it in the message names the column it came from.
+let planted = 0
+function plantedRow(model: string, owner: string, overrides: Row = {}): Row {
+  const row: Row = {}
+  for (const field of models.get(model)!.fields) {
+    if (field.kind === 'object' || field.kind === 'unsupported') continue
+    planted += 1
+    const text = `PLANT-${owner}-${field.name}`
+    const value: Record<string, unknown> = {
+      String: text,
+      Int: 70_000_000 + planted,
+      Float: 70_000_000 + planted + 0.5,
+      Boolean: true,
+      // Today, so no order is past the history period, and a different millisecond for each column.
+      DateTime: new Date(Date.now() - 60 * 60_000 + planted * 7),
+      Json: { [`key-${text}`]: text },
+      Bytes: Buffer.from(text),
+    }
+    const single = field.kind === 'enum' ? enums.get(field.type) : value[field.type]
+    if (single === undefined) throw new Error(`No planted value for ${model}.${field.name} (${field.type})`)
+    row[field.name] = field.isList ? [single] : single
+  }
+  return { ...row, ...overrides }
+}
+
+// The columns the partner API shows its restaurant, by row. Everything else on these rows is the co-op's own.
+const SHOWN_DELIVERY = [
+  'id', 'deliveryQuoteId', 'pickupName', 'pickupPhoneNumber', 'pickupBusinessName', 'pickupNotes', 'pickupTypes',
+  'pickupLocationId', 'pickupReadyAt', 'pickupDeadlineAt', 'dropoffName', 'dropoffPhoneNumber', 'dropoffBusinessName',
+  'dropoffNotes', 'dropoffSellerNotes', 'dropoffFloor', 'dropoffDoorbell', 'dropoffLocationId', 'dropoffReadyAt',
+  'dropoffEta', 'dropoffDeadlineAt', 'readyAt', 'foodReadyAt', 'boxSize', 'legNumber', 'legCount', 'cancelledBy',
+  'cancelledFromStatus', 'cancelledAt', 'deliverableAction', 'undeliverableAction', 'undeliverableReason', 'requiresId',
+  'orderReference', 'orderTotalValue', 'orderItems', 'status', 'customerNotes', 'currencyCode', 'totalCost', 'fee',
+  'tips', 'totalCompensation', 'idempotencyKey', 'externalStoreId', 'externalUserInfo', 'externalId',
+  'customerErasedAt', 'createdAt', 'partnerId', 'courierId',
+] // prettier-ignore
+const SHOWN_LOCATION = [
+  'id', 'addressLine1', 'addressLine2', 'city', 'state', 'street', 'zipCode', 'countryCode', 'stateCode', 'houseNumber',
+  'longitude', 'latitude', 'formattedAddress',
+] // prettier-ignore
+const SHOWN_COURIER = ['id', 'firstName', 'lastName', 'phoneNumber']
+const SHOWN_CHARGE = ['amount', 'currencyCode', 'reason']
+
+// Every field the message may have, at every depth. A new one anywhere fails the guard below: add it here only when the
+// restaurant may really read it, and the partner API shows it too.
+const COURIER_FIELDS = ['id', 'firstName', 'lastName', 'phoneNumber', 'vehicleType']
+const ADDRESS_FIELDS = SHOWN_LOCATION
+const DELIVERY_FIELDS = [
+  ...SHOWN_DELIVERY.filter(
+    (name) => !['partnerId', 'courierId', 'pickupLocationId', 'dropoffLocationId', 'pickupTypes'].includes(name)
+  ).filter((name) => !/^(pickup|dropoff)(Name|PhoneNumber|BusinessName|Notes|SellerNotes|Floor|Doorbell)$/.test(name)),
+  'quoteId',
+  'splitOutcome',
+  ...SHOWN_CHARGE.map((name) => `partnerCharge.${name}`),
+  ...COURIER_FIELDS.map((name) => `courier.${name}`),
+  ...ADDRESS_FIELDS.map((name) => `pickup.${name}`),
+  ...['pickupName', 'pickupPhoneNumber', 'pickupBusinessName', 'pickupNotes', 'pickupTypes'].map((n) => `pickup.${n}`),
+  ...ADDRESS_FIELDS.map((name) => `dropoff.${name}`),
+  ...['Name', 'PhoneNumber', 'BusinessName', 'Notes', 'SellerNotes', 'Floor', 'Doorbell'].map(
+    (name) => `dropoff.dropoff${name}`
+  ),
+]
+const TOP_FIELDS = ['eventType', 'event', 'partnerId', 'deliveryId', 'oldStatus', 'newStatus']
+const ALL_FIELDS = [
+  ...TOP_FIELDS,
+  ...COURIER_FIELDS.map((name) => `courier.${name}`),
+  ...DELIVERY_FIELDS.map((name) => `delivery.${name}`),
+].sort()
+
+// What the restaurant or its own system wrote as free form data: the message repeats it, and its keys are its own.
+const FREE_FORM = ['delivery.orderItems', 'delivery.externalUserInfo']
+
+// The path of every field, down to the single values. A list counts as one field, but an object inside it is opened.
+function fieldPaths(value: unknown, at = ''): string[] {
+  if (FREE_FORM.includes(at) || value === null || typeof value !== 'object') return [at]
+  if (Array.isArray(value)) {
+    return [at, ...value.filter((item) => typeof item === 'object').flatMap((item) => fieldPaths(item, `${at}[]`))]
+  }
+  return Object.entries(value).flatMap(([name, inner]) => fieldPaths(inner, at ? `${at}.${name}` : name))
+}
+
+describe('Row 288: the webhook carries exactly what the partner API shows', () => {
+  let app: INestApplication
+  let webhooks: PartnerWebhookService
+  const post = jest.fn()
+  let historyDays = 30
+
+  // The database: one list of rows per table, searched by the same `where` the repositories write.
+  let tables: Record<string, Row[]>
+
+  const meets = (row: Row, where: Row = {}) =>
+    Object.entries(where).every(([field, wanted]) => {
+      if (wanted === undefined) return true
+      if (wanted && typeof wanted === 'object' && 'in' in wanted) return wanted.in.includes(row[field])
+      return row[field] === wanted
+    })
+  const table = (name: string) => {
+    const findMany = async (args: Row = {}) =>
+      tables[name]!
+        .filter((row) => meets(row, args.where))
+        .map((row) =>
+          args.select ? Object.fromEntries(Object.keys(args.select).map((field) => [field, row[field]])) : { ...row }
+        )
+    const findUnique = async (args: Row) => (await findMany(args))[0] ?? null
+    return {
+      findMany,
+      findUnique,
+      findFirst: findUnique,
+      findUniqueOrThrow: async (args: Row) => {
+        const row = await findUnique(args)
+        if (!row) throw new Prisma.NotFoundError(`No ${name} found`, '5')
+        return row
+      },
+    }
+  }
+  const prisma = {
+    delivery: table('delivery'),
+    courier: table('courier'),
+    location: table('location'),
+    partner: table('partner'),
+    partnerCharge: table('partnerCharge'),
+    splitRequest: table('splitRequest'),
+    deliveryQuote: table('deliveryQuote'),
+  } as unknown as PrismaService
+
+  const rider = (id: string) =>
+    plantedRow('Courier', id, {
+      id,
+      // Not in Prisma's own field list (a PostGIS column), and the entity can carry it.
+      currentLocation: { longitude: 71_000_001.25, latitude: 71_000_002.25 },
+      settings: plantedRow('CourierSetting', `${id}-settings`, { courierId: id, vehicleType: 'MOTORCYCLE' }),
+    })
+
+  // An order nothing unusual happened to: not cancelled, its customer not erased.
+  const order = (overrides: Row = {}) =>
+    plantedRow('Delivery', 'delivery', {
+      id: 'del-1',
+      partnerId: PARTNER_ID,
+      courierId: RIDER_A,
+      matchedCourierId: null,
+      pickupLocationId: 'loc-pickup',
+      dropoffLocationId: 'loc-dropoff',
+      deliveryQuoteId: 'quote-1',
+      status: EnumDeliveryStatus.ACCEPTED,
+      cancelledBy: null,
+      cancelledFromStatus: null,
+      cancelledAt: null,
+      customerErasedAt: null,
+      ...overrides,
+    })
+
+  beforeAll(async () => {
+    const deliveries = new DeliveryRepository(prisma)
+    const couriers = new CourierDomainService(new CourierRepository(prisma))
+    const locations = new LocationDomainService(new LocationRepository(prisma))
+    const splits = new SplitRequestRepository(prisma)
+    const charges = new PartnerChargeRepository(prisma)
+    const config = { instanceConfig: { getRestaurantHistoryDays: async () => historyDays } } as any as ConfigDomainService
+
+    webhooks = new PartnerWebhookService(
+      new PartnerRepository(prisma),
+      deliveries,
+      { axiosRef: { post } } as any as HttpService,
+      locations,
+      couriers,
+      config,
+      splits,
+      charges
+    )
+
+    const restApiService = new DeliveryPartnerRestApiService(
+      {} as any,
+      { getById: (id: string) => deliveries.findById(id) } as any,
+      {} as any,
+      locations,
+      couriers,
+      {} as any,
+      {} as any,
+      config,
+      {} as any,
+      {} as any
+    )
+    const moduleRef = await Test.createTestingModule({
+      controllers: [DeliveryPartnerRestApiController],
+      providers: [
+        { provide: DeliveryPartnerRestApiService, useValue: restApiService },
+        { provide: SplitRequestRepository, useValue: splits },
+        { provide: PartnerChargeRepository, useValue: charges },
+      ],
+    }).compile()
+    app = moduleRef.createNestApplication()
+    // @CurrentUserPartner() reads req.currentPartner, which AuthMiddleware sets in production.
+    app.use((req: any, _res: any, next: () => void) => {
+      req.currentPartner = { id: PARTNER_ID }
+      next()
+    })
+    app.useGlobalFilters(new HttpExceptionFilter(app.get(HttpAdapterHost).httpAdapter))
+    await app.init()
+  })
+
+  afterAll(async () => {
+    await app?.close()
+  })
+
+  beforeEach(() => {
+    historyDays = 30
+    post.mockReset().mockResolvedValue({ status: 200 })
+    jest.spyOn(console, 'log').mockImplementation(() => {})
+    tables = {
+      delivery: [order()],
+      courier: [rider(RIDER_A), rider(RIDER_B)],
+      location: [
+        plantedRow('Location', 'pickup-point', { id: 'loc-pickup' }),
+        plantedRow('Location', 'dropoff-point', { id: 'loc-dropoff' }),
+      ],
+      partner: [
+        plantedRow('Partner', 'partner', { id: PARTNER_ID, webhookUrl: 'https://own.example/hook', personalErasedAt: null }),
+      ],
+      partnerCharge: [],
+      splitRequest: [],
+      deliveryQuote: [plantedRow('DeliveryQuote', 'quote', { id: 'quote-1', partnerId: PARTNER_ID, source: 'PARTNER' })],
+    }
+  })
+
+  afterEach(() => {
+    jest.restoreAllMocks()
+  })
+
+  const statusChange = (): DeliveryStatusUpdateEvent =>
+    ({
+      deliveryId: 'del-1',
+      oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+      status: tables.delivery![0]!.status,
+      courierId: 'PLANT-event-courierId',
+      event: {
+        deliveryId: 'del-1',
+        type: EnumDeliveryEventType.ACCEPTED,
+        message: 'PLANT-event-message',
+        actor: { id: 'PLANT-event-actor' },
+      },
+    } as any)
+
+  // The message as the restaurant's system reads it: what axios sends is the JSON of the body.
+  async function sentMessage(): Promise<Row> {
+    await webhooks.sendDeliveryUpdatePartnerWebhook(statusChange())
+    expect(post).toHaveBeenCalledTimes(1)
+    // The address and the body and nothing else, so no header or query carries more.
+    expect(post.mock.calls[0]).toHaveLength(2)
+    expect(post.mock.calls[0]![0]).toBe('https://own.example/hook')
+    return JSON.parse(JSON.stringify(post.mock.calls[0]![1]))
+  }
+
+  const partnerApi = () => request(app.getHttpServer()).get('/api/partner/v1/deliveries/del-1')
+
+  // Every planted value of a row but the columns the restaurant sees, as it would look inside JSON.
+  function hiddenValues(row: Row, shown: string[]): string[] {
+    return Object.entries(row)
+      .filter(([field]) => !shown.includes(field))
+      .flatMap(([, value]) => {
+        if (value instanceof Date) return [value.toISOString()]
+        if (Buffer.isBuffer(value)) return [value.toString(), value.toString('base64'), JSON.stringify(value)]
+        if (Array.isArray(value)) return value.map(String)
+        if (value && typeof value === 'object') return JSON.stringify(value).match(/PLANT-[\w-]+|7\d{7}(\.\d+)?/g) ?? []
+        return typeof value === 'number' || String(value).startsWith('PLANT-') ? [String(value)] : []
+      })
+  }
+
+  function expectNothingHidden(message: Row, ridersShown: string[]) {
+    const json = JSON.stringify(message)
+    const hidden = [
+      'PLANT-event',
+      ...tables.delivery!.flatMap((row) => hiddenValues(row, SHOWN_DELIVERY)),
+      ...tables.location!.flatMap((row) => hiddenValues(row, SHOWN_LOCATION)),
+      ...tables.courier!.flatMap((row) => hiddenValues(row, ridersShown.includes(row.id) ? SHOWN_COURIER : [])),
+      ...tables.partner!.flatMap((row) => hiddenValues(row, ['id'])),
+      ...tables.partnerCharge!.flatMap((row) => hiddenValues(row, SHOWN_CHARGE)),
+      ...tables.deliveryQuote!.flatMap((row) => hiddenValues(row, ['id', 'partnerId'])),
+    ]
+    expect(hidden.length).toBeGreaterThan(100)
+    expect(hidden.filter((value) => json.includes(value))).toEqual([])
+  }
+
+  async function expectSameAsPartnerApi(message: Row) {
+    const answer = await partnerApi()
+    expect(answer.status).toBe(200)
+    expect(message.delivery).toEqual(answer.body)
+    expect(message.courier).toEqual(answer.body.courier)
+  }
+
+  test('the planted rows hold what must never leave (so the checks below look for something)', () => {
+    const hiddenRider = hiddenValues(tables.courier![0]!, SHOWN_COURIER)
+    expect(hiddenRider).toEqual(
+      expect.arrayContaining([
+        'PLANT-rider-a-emergencyContactPhone',
+        'PLANT-rider-a-stripeAccountId',
+        'PLANT-rider-a-rejectedOffers',
+        'PLANT-rider-a-searchFold',
+        '71000001.25',
+      ])
+    )
+    const hiddenOrder = hiddenValues(tables.delivery![0]!, SHOWN_DELIVERY)
+    expect(hiddenOrder).toEqual(
+      expect.arrayContaining([
+        'PLANT-delivery-rejectedByCouriers',
+        String(tables.delivery![0]!.pay),
+        String(tables.delivery![0]!.feePercentage),
+        tables.delivery![0]!.offeredAt.toISOString(),
+      ])
+    )
+  })
+
+  // The full set of fields: a cancelled order with a rider and a charge fills every one.
+  test('a field the list does not name fails here, at any depth', async () => {
+    tables.delivery = [order({ status: EnumDeliveryStatus.CANCELED, cancelledBy: 'RESTAURANT', cancelledAt: new Date() })]
+    tables.partnerCharge = [
+      plantedRow('PartnerCharge', 'charge', { partnerId: PARTNER_ID, deliveryId: 'del-1', cancellationOf: 'del-1', reason: 'CANCELLATION' }),
+    ]
+
+    const message = await sentMessage()
+
+    expect([...new Set(fieldPaths(message))].sort()).toEqual(ALL_FIELDS)
+    expect(message.delivery.partnerCharge.amount).toBe(tables.partnerCharge[0]!.amount)
+    expectNothingHidden(message, [RIDER_A])
+    await expectSameAsPartnerApi(message)
+  })
+
+  test('the ids, the statuses and what happened stand beside the two', async () => {
+    const { delivery, courier, ...rest } = await sentMessage()
+    expect(rest).toEqual({
+      eventType: 'delivery_status_changed',
+      event: 'ACCEPTED',
+      deliveryId: 'del-1',
+      partnerId: PARTNER_ID,
+      oldStatus: 'ASSIGNING_COURIER',
+      newStatus: 'ACCEPTED',
+    })
+    expect(delivery.dropoff.dropoffName).toBe('PLANT-delivery-dropoffName')
+    expect(courier.firstName).toBe('PLANT-rider-a-firstName')
+  })
+
+  test.each([
+    EnumDeliveryStatus.ACCEPTED,
+    EnumDeliveryStatus.DISPATCHED,
+    EnumDeliveryStatus.PICKED_UP,
+    EnumDeliveryStatus.ON_THE_WAY,
+    EnumDeliveryStatus.DROPPED_OFF,
+    EnumDeliveryStatus.CANCELED,
+  ])('%s: the rider who holds the order, as the partner API shows them', async (status) => {
+    tables.delivery = [order({ status })]
+
+    const message = await sentMessage()
+
+    expect(message.courier).toEqual({
+      id: RIDER_A,
+      firstName: 'PLANT-rider-a-firstName',
+      lastName: 'PLANT-rider-a-lastName',
+      phoneNumber: 'PLANT-rider-a-phoneNumber',
+      vehicleType: 'MOTORCYCLE',
+    })
+    expectNothingHidden(message, [RIDER_A])
+    await expectSameAsPartnerApi(message)
+  })
+
+  test('before an accept no rider is named, not even the one who is being offered it', async () => {
+    tables.delivery = [
+      order({ status: EnumDeliveryStatus.ASSIGNING_COURIER, courierId: null, matchedCourierId: RIDER_B, rejectedByCouriers: [RIDER_A] }),
+    ]
+
+    const message = await sentMessage()
+
+    expect(message.courier).toBeNull()
+    expect(message.delivery.courier).toBeNull()
+    expect(JSON.stringify(message)).not.toMatch(/rider-[ab]/)
+    expectNothingHidden(message, [])
+    await expectSameAsPartnerApi(message)
+  })
+
+  test('after a reassign it names the new rider and nothing of the old one', async () => {
+    const before = await sentMessage()
+    expect(before.courier.id).toBe(RIDER_A)
+
+    post.mockClear()
+    tables.delivery = [order({ courierId: RIDER_B, rejectedByCouriers: [RIDER_A] })]
+    const after = await sentMessage()
+
+    expect(after.courier.id).toBe(RIDER_B)
+    expect(after.courier.phoneNumber).toBe('PLANT-rider-b-phoneNumber')
+    expect(JSON.stringify(after)).not.toContain(RIDER_A)
+    expectNothingHidden(after, [RIDER_B])
+    await expectSameAsPartnerApi(after)
+  })
+
+  test('an order split at pickup says so, as on the restaurant page', async () => {
+    tables.deliveryQuote![0]!.source = 'SPLIT'
+
+    const message = await sentMessage()
+
+    expect(message.delivery.splitOutcome).toBe('SPLIT')
+    await expectSameAsPartnerApi(message)
+  })
+
+  test('another restaurant charged on the same order is never shown', async () => {
+    tables.delivery = [order({ status: EnumDeliveryStatus.CANCELED, cancelledAt: new Date() })]
+    tables.partnerCharge = [
+      plantedRow('PartnerCharge', 'charge', { partnerId: 'partner-other', deliveryId: 'del-1', cancellationOf: 'del-1', reason: 'CANCELLATION' }),
+    ]
+
+    const message = await sentMessage()
+
+    expect(message.delivery.partnerCharge).toBeNull()
+    await expectSameAsPartnerApi(message)
+  })
+
+  test("an erased customer: name and phone are null, when they were erased is said, and all else is the partner API's answer", async () => {
+    const erasedAt = new Date()
+    tables.delivery = [
+      order({
+        status: EnumDeliveryStatus.CANCELED,
+        customerErasedAt: erasedAt,
+        dropoffName: '',
+        dropoffPhoneNumber: '',
+        dropoffBusinessName: null,
+        dropoffNotes: null,
+        dropoffSellerNotes: null,
+        dropoffFloor: null,
+        dropoffDoorbell: null,
+        customerNotes: [],
+      }),
+    ]
+
+    const message = await sentMessage()
+    const { body: answer } = await partnerApi()
+
+    expect(message.delivery.dropoff.dropoffName).toBeNull()
+    expect(message.delivery.dropoff.dropoffPhoneNumber).toBeNull()
+    expect(message.delivery.customerErasedAt).toBe(erasedAt.toISOString())
+    expect(message.delivery).toEqual({
+      ...answer,
+      dropoff: { ...answer.dropoff, dropoffName: null, dropoffPhoneNumber: null },
+    })
+    expectNothingHidden(message, [RIDER_A])
+  })
+
+  describe('an order past the history period', () => {
+    const daysAgo = (days: number) => new Date(Date.now() - days * DAY_MS)
+
+    test.each([EnumDeliveryStatus.DROPPED_OFF, EnumDeliveryStatus.CANCELED, EnumDeliveryStatus.FAILED])(
+      'ended as %s: the ids and statuses go out with no details, as the partner API answers 404',
+      async (status) => {
+        tables.delivery = [order({ status, createdAt: daysAgo(31) })]
+
+        const message = await sentMessage()
+
+        expect((await partnerApi()).status).toBe(404)
+        expect(message).toEqual({
+          eventType: 'delivery_status_changed',
+          event: 'ACCEPTED',
+          deliveryId: 'del-1',
+          partnerId: PARTNER_ID,
+          oldStatus: 'ASSIGNING_COURIER',
+          newStatus: status,
+          delivery: null,
+          courier: null,
+        })
+      }
+    )
+
+    test('one still open goes out whole, however old it is', async () => {
+      tables.delivery = [order({ status: EnumDeliveryStatus.ON_THE_WAY, createdAt: daysAgo(400) })]
+
+      const message = await sentMessage()
+
+      expect(message.courier.id).toBe(RIDER_A)
+      await expectSameAsPartnerApi(message)
+    })
+
+    test("the period is the co-op's setting, not a fixed 30 days", async () => {
+      historyDays = 60
+      tables.delivery = [order({ status: EnumDeliveryStatus.DROPPED_OFF, createdAt: daysAgo(31) })]
+
+      await expectSameAsPartnerApi(await sentMessage())
+    })
+  })
+
+  test.each([null, ''])('a restaurant with no webhook address (%p) is sent nothing', async (webhookUrl) => {
+    tables.partner![0]!.webhookUrl = webhookUrl
+
+    await webhooks.sendDeliveryUpdatePartnerWebhook(statusChange())
+
+    expect(post).not.toHaveBeenCalled()
+  })
+})
