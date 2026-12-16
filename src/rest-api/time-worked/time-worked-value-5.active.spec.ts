@@ -195,6 +195,7 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
     const mockConfigDomainService = {
       instanceConfig: {
         getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
+        getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
         getCurrency: jest.fn().mockResolvedValue('EUR'),
       },
     }
@@ -315,6 +316,7 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
     const mockConfigDomainService = {
       instanceConfig: {
         getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
+        getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
         getCurrency: jest.fn().mockResolvedValue('EUR'),
       },
     }
@@ -431,6 +433,7 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
     const mockConfigDomainService = {
       instanceConfig: {
         getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
+        getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
         getCurrency: jest.fn().mockResolvedValue('EUR'),
       },
     }

@@ -4,10 +4,14 @@ import { ChatRetentionService } from 'src/domains/chat/chat-retention.service'
 import { AddressNoteRetentionService } from 'src/domains/location-note/address-note-retention.service'
 import { SavedCustomerRetentionService } from 'src/domains/saved-customer/saved-customer-retention.service'
 import { SosService } from 'src/services/sos/sos.service'
+import { CaseTextEraserService } from './case-text-eraser.service'
 import { CustomerEraserService } from './customer-eraser.service'
+import { FormerPeopleEraserService } from './former-people-eraser.service'
+import { OldRecordsEraserService } from './old-records-eraser.service'
 import { PrivacyRetentionService } from './privacy-retention.service'
 import { RETENTION_JOBS, RetentionJob } from './retention-jobs'
 import { RetentionRunService } from './retention-run.service'
+import { UnusedQuoteEraserService } from './unused-quote-eraser.service'
 
 describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
   // The task bus keeps each job's handler by name; the queue calls it when the job comes due.
@@ -43,9 +47,21 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
 
   afterEach(() => jest.restoreAllMocks())
 
+  // What the steps after the customers record, in the order of the night.
+  const REST_OF_THE_NIGHT = [
+    { job: 'unused-quote-retention', outcome: 1 },
+    { job: 'case-text-retention', outcome: 2 },
+    { job: 'offer-comparison-retention', outcome: 3 },
+    { job: 'old-records-retention', outcome: 4 },
+    { job: 'former-people-retention', outcome: 5 },
+  ]
   const nightly = (eraseDue: () => Promise<number>) =>
     new PrivacyRetentionService(
       { eraseDue: jest.fn(eraseDue) } as unknown as CustomerEraserService,
+      { eraseDue: async () => 1 } as unknown as UnusedQuoteEraserService,
+      { eraseDue: async () => 2 } as unknown as CaseTextEraserService,
+      { eraseComparisons: async () => 3, eraseOldRecords: async () => 4 } as unknown as OldRecordsEraserService,
+      { eraseDue: async () => 5 } as unknown as FormerPeopleEraserService,
       retentionRuns as unknown as RetentionRunService,
       bullMQ as never,
       taskBus
@@ -88,7 +104,7 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
     test('when it comes due, erases the customers and records the run with its count', async () => {
       nightly(async () => 7)
       await due('privacy-retention')
-      expect(recorded).toEqual([{ job: 'customer-details-retention', outcome: 7 }])
+      expect(recorded).toEqual([{ job: 'customer-details-retention', outcome: 7 }, ...REST_OF_THE_NIGHT])
       expect(retentionRuns.deleteOldRuns).toHaveBeenCalledTimes(1)
     })
 
@@ -97,7 +113,7 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
         throw new Error('broken')
       })
       await expect(due('privacy-retention')).rejects.toThrow('customer-details-retention')
-      expect(recorded).toEqual([{ job: 'customer-details-retention', outcome: 'failed' }])
+      expect(recorded).toEqual([{ job: 'customer-details-retention', outcome: 'failed' }, ...REST_OF_THE_NIGHT])
       expect(retentionRuns.deleteOldRuns).toHaveBeenCalledTimes(1)
     })
 
@@ -130,7 +146,7 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
       })
       await Promise.allSettled([...handlers.values()].map((handler) => handler()))
       expect(recorded).toContainEqual({ job: 'customer-details-retention', outcome: 2 })
-      expect(recorded).toHaveLength(RETENTION_JOBS.length)
+      expect(recorded).toHaveLength(OLDER.length + 1 + REST_OF_THE_NIGHT.length)
     })
   })
 
@@ -138,6 +154,8 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
     nightly(async () => 0)
     olderJobs(async () => 0)
     for (const handler of handlers.values()) await handler()
-    expect(recorded.map((r) => r.job).sort()).toEqual([...RETENTION_JOBS].sort())
+    // The live position step runs in the minute sweep instead, and keeps its one row through `recordInPlace`.
+    const run = [...recorded.map((r) => r.job), 'live-position-retention']
+    expect(run.sort()).toEqual([...RETENTION_JOBS].sort())
   })
 })

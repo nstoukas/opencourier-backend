@@ -1,3 +1,4 @@
+import { ERASED_REVIEW_REQUEST_TEXT } from 'src/domains/privacy/closed-cases'
 import * as fs from 'fs'
 import * as path from 'path'
 import { STATE_MACHINE } from 'src/shared-types/stateMachine'
@@ -81,8 +82,17 @@ describe('Platform Work Directive Readiness Guards (spec 0038, AC-16)', () => {
         }
 
         if (!isRepo) {
-          // 2. Any Prisma write to reviewRequest outside repository
-          if (/\.reviewRequest\s*\.\s*(update|updateMany|upsert|create|createMany)\b/.test(content)) {
+          // 2. Any Prisma write to reviewRequest outside repository. One is allowed (spec 0078, AC-7): the nightly job blanks
+          //    the words of requests closed long ago, and what it writes names no status.
+          const erasesOldWords =
+            path.basename(file) === 'case-text-erasure.repository.ts' &&
+            (content.match(/\.reviewRequest\s*\.\s*(update|updateMany|upsert|create|createMany)\b/g) ?? []).length === 1 &&
+            content.includes('const data = { ...ERASED_REVIEW_REQUEST_TEXT, textErasedAt: now }') &&
+            !('status' in ERASED_REVIEW_REQUEST_TEXT)
+          if (
+            !erasesOldWords &&
+            /\.reviewRequest\s*\.\s*(update|updateMany|upsert|create|createMany)\b/.test(content)
+          ) {
             violations.push(`${path.basename(file)}: reviewRequest write outside ReviewRequestRepository`)
           }
 

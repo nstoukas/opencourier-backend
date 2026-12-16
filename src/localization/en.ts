@@ -246,6 +246,9 @@ export const en = {
       ACCOUNT_IS_ADMIN: 'This login is also an admin. Take the admin role away first.',
       ACCOUNT_ALREADY_DEACTIVATED: "This rider's account is already deactivated.",
       ACCOUNT_NOT_DEACTIVATED: "This rider's account is not deactivated.",
+      // Spec 0078 (AC-11, AC-9).
+      ACCOUNT_ERASED: "This rider's details were erased, so the account can't be reactivated. Create a new one.",
+      TIME_WORKED_NOT_KEPT: 'The hours of these days are no longer kept. Choose later days.',
       ACCOUNT_JUST_OFFERED: 'This rider was just offered a job. Try again in a moment.',
       ACCOUNT_WRONG_CURRENT_PASSWORD: 'Your current password is not right.',
       ACCOUNT_SAME_PASSWORD: 'Your new password must be different from the current one.',

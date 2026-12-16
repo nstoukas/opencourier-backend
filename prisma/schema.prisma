@@ -406,6 +406,8 @@ model DeliveryQuote {
   partnerId String?
   partners  Partner? @relation(fields: [partnerId], references: [id], onDelete: Cascade)
 
+  // Never written, so always null: the delivery made from a quote names the quote (Delivery.deliveryQuoteId), not the
+  // other way round. Spec 0078 deletes a quote no delivery names after unusedQuoteRetentionDays.
   deliveryId String?
   Delivery   Delivery?
 }
@@ -642,7 +644,8 @@ model DeliveryEvent {
 // Spec 0044 (rows 12 and 13): why an offer went to its rider, one row per OFFERED event, from any
 // matcher or an admin. Numbers, never prose, so it can be read back by number (row 14's why this offer,
 // the admin audit, a replay). `candidates` holds every scored rider's values: admin only, never sent to
-// a rider (it holds other riders' earnings).
+// a rider (it holds other riders' earnings). Spec 0078: `candidates` is emptied after offerComparisonRetentionMonths
+// and the row deleted after recordsRetentionYears.
 model OfferReason {
   id              String        @id @default(cuid())
   deliveryEventId String        @unique
@@ -1458,7 +1461,7 @@ enum EnumDispatchStopReason {
 
 // A stop of all dispatch, now or scheduled (spec 0014). The rows are the record members read and the
 // state the platform obeys: a stop is on while it has started, is not cancelled or ended, and its
-// end (if any) has not passed. Rows are never deleted.
+// end (if any) has not passed. Rows are never deleted; `reasonText` is emptied after caseTextRetentionMonths (0078).
 model DispatchStop {
   id                String                 @id @default(cuid())
   reason            EnumDispatchStopReason
@@ -1494,7 +1497,7 @@ enum EnumSosOutcome {
 // A rider's SOS (spec 0022). Active while closedAt, safeAt and falseAlarmAt are all null: only then
 // does the phone share its position (SosLocationPoint) and the rider count as busy. Awaiting close
 // once the rider said safe or false alarm; closed once an admin closed it. Rows are never deleted,
-// only their points (binding values 1 and 5).
+// only their points (binding values 1 and 5) and, caseTextRetentionMonths after closing, their note (spec 0078).
 model SosIncident {
   id              String          @id @default(cuid())
   // Restrict: deleting a rider never deletes the record of their SOS.
@@ -1606,7 +1609,7 @@ enum EnumShiftBookingEventType {
 
 // Spec 0027 (row 78): a rider's booking of one occurrence of a weekly slot. Its date, times and the cap
 // in force are a snapshot taken when booked (row 77's contract), so a later slot edit or removal never
-// changes a booked shift.
+// changes a booked shift. Deleted with its events recordsRetentionYears after the shift ended (spec 0078, AC-9).
 model ShiftBooking {
   id            String                 @id @default(cuid())
   shiftSlotId   String
@@ -1910,7 +1913,8 @@ model SettingChange {
   @@index([key, createdAt])
 }
 
-// One change of a rider's status (spec 0040). Append only: never updated or deleted. Written
+// One change of a rider's status (spec 0040). Added to, never edited, and deleted only by the nightly job once older
+// than recordsRetentionYears (spec 0078, AC-9), which always keeps each rider's newest one before that. Written
 // only by CourierRepository.changeStatus, in the same transaction as the status itself, so a
 // rider's last row always holds their current status. A rider with no row has always been
 // Offline. Time worked is worked out from these rows when read, never stored.
@@ -1945,6 +1949,8 @@ enum EnumCourierAccountChangeKind {
 // Spec 0051 (AC-5): one account action on a rider: a deactivation, a reactivation, one edited field, or a
 // password change. The rider reads their own (the actor shown as "the co-op"); admins read them with the
 // admin's name. A password is never stored, only that it changed. Never counted per rider (value 5).
+// Spec 0078: `reason` goes after caseTextRetentionMonths, the values of emergency contact changes when the rider is
+// deactivated, and the row after recordsRetentionYears.
 model CourierAccountChange {
   id           String                       @id @default(cuid())
   courierId    String
@@ -1964,7 +1970,7 @@ model CourierAccountChange {
 }
 
 // Spec 0050 (row 76, AC-9, cross check 14): an admin downloaded a rider's monthly statement. Kept with no
-// cascade: the record stays when either side is deleted.
+// cascade: the record stays when either side is deleted. The nightly job deletes it after recordsRetentionYears (0078).
 model StatementDownload {
   id          String   @id @default(cuid())
   adminUserId String
@@ -2121,7 +2127,8 @@ model ErasedRecord {
 }
 
 // One run of an erasing job (AC-12): when it started and finished, whether it worked, and how many records it
-// erased. A row with no finish is a run under way, one that died, or a job that never ran yet.
+// erased. A row with no finish is a run under way, one that died, or a job that never ran yet. The live position step
+// runs every minute and keeps one row, updated in place.
 model RetentionRun {
   id          String    @id @default(cuid())
   job         String    @postgres.VarChar(100)

@@ -64,7 +64,8 @@ export class TimeWorkedRepository extends EntityRepository {
     super(prisma)
   }
 
-  // When recording began for the instance: the oldest status change (AC-11). Null when there is none.
+  // The oldest status change still held (AC-11). Null when there is none. Since spec 0078 each rider's newest change
+  // before the kept period stays, however old, so ask TimeWorkedService.recordedFrom for "recorded from".
   async findRecordedFrom(): Promise<Date | null> {
     const result = await this.prisma.courierStatusChange.aggregate({ _min: { createdAt: true } })
     return result._min.createdAt

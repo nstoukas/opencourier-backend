@@ -180,9 +180,6 @@ function setup(
     coopName?: unknown
     townName?: string
     recordedFrom?: Date | null
-    // Review fix: hand the statement service the time record's repository, as Nest does. Off by default,
-    // so the older tests keep building the service the way they did (the floor is then skipped).
-    withRecordRepository?: boolean
   } = {}
 ) {
   const repository = {
@@ -194,6 +191,7 @@ function setup(
   const config = {
     instanceConfig: {
       getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
+      getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
       getCurrency: jest.fn().mockResolvedValue('EUR'),
       getTownName: jest.fn().mockResolvedValue(options.townName ?? ''),
       getDetails: jest
@@ -261,9 +259,7 @@ function setup(
   // The real service, so the statement is fed by the screen's own function.
   const timeWorked = new TimeWorkedService(repository as any, config as any)
   const earnings = jest.spyOn(timeWorked, 'earnings')
-  const service = options.withRecordRepository
-    ? new StatementService(timeWorked, config as any, accounts as any, prisma as any, repository as any)
-    : new StatementService(timeWorked, config as any, accounts as any, prisma as any)
+  const service = new StatementService(timeWorked, config as any, accounts as any, prisma as any)
   return { service, timeWorked, earnings, repository, config, prisma, accounts, tx, committed }
 }
 
@@ -826,7 +822,6 @@ describe('StatementService.offeredMonths (spec 0050 AC-1, cross check 2)', () =>
       const { service, repository } = setup({
         createdAt: at('2026-06-10T09:00:00Z'),
         recordedFrom: at('2026-09-10T08:00:00Z'),
-        withRecordRepository: true,
       })
 
       // September straddles the start of the record and is still offered; June to August are not.
@@ -839,7 +834,6 @@ describe('StatementService.offeredMonths (spec 0050 AC-1, cross check 2)', () =>
         createdAt: at('2026-08-15T09:00:00Z'),
         firstAccept: at('2026-05-02T09:00:00Z'),
         recordedFrom: at('2026-09-10T08:00:00Z'),
-        withRecordRepository: true,
       })
 
       expect(await service.offeredMonths(COURIER, NOW)).toEqual(['2026-10', '2026-09'])
@@ -849,7 +843,6 @@ describe('StatementService.offeredMonths (spec 0050 AC-1, cross check 2)', () =>
       const { service } = setup({
         createdAt: at('2026-08-15T09:00:00Z'),
         recordedFrom: at('2026-01-01T00:00:00Z'),
-        withRecordRepository: true,
       })
 
       expect(await service.offeredMonths(COURIER, NOW)).toEqual(['2026-10', '2026-09', '2026-08'])
@@ -859,7 +852,6 @@ describe('StatementService.offeredMonths (spec 0050 AC-1, cross check 2)', () =>
       const { service } = setup({
         createdAt: at('2026-08-15T09:00:00Z'),
         recordedFrom: at('2026-08-20T00:00:00Z'),
-        withRecordRepository: true,
       })
 
       expect(await service.offeredMonths(COURIER, NOW)).toEqual(['2026-10', '2026-09', '2026-08'])
@@ -869,13 +861,11 @@ describe('StatementService.offeredMonths (spec 0050 AC-1, cross check 2)', () =>
       const october = setup({
         createdAt: at('2026-06-10T09:00:00Z'),
         recordedFrom: at('2026-09-30T21:30:00Z'),
-        withRecordRepository: true,
       })
       // 23:30 on 30 September in Athens.
       const september = setup({
         createdAt: at('2026-06-10T09:00:00Z'),
         recordedFrom: at('2026-09-30T20:30:00Z'),
-        withRecordRepository: true,
       })
 
       expect(await october.service.offeredMonths(COURIER, NOW)).toEqual(['2026-10'])
@@ -886,7 +876,6 @@ describe('StatementService.offeredMonths (spec 0050 AC-1, cross check 2)', () =>
       const { service } = setup({
         createdAt: at('2026-06-10T09:00:00Z'),
         recordedFrom: at('2026-11-05T08:00:00Z'),
-        withRecordRepository: true,
       })
 
       expect(await service.offeredMonths(COURIER, NOW)).toEqual([])
@@ -896,7 +885,6 @@ describe('StatementService.offeredMonths (spec 0050 AC-1, cross check 2)', () =>
       const { service } = setup({
         createdAt: at('2026-08-15T09:00:00Z'),
         recordedFrom: null,
-        withRecordRepository: true,
       })
 
       expect(await service.offeredMonths(COURIER, NOW)).toEqual(['2026-10', '2026-09', '2026-08'])
@@ -906,7 +894,6 @@ describe('StatementService.offeredMonths (spec 0050 AC-1, cross check 2)', () =>
       const { service, earnings, committed } = setup({
         createdAt: at('2026-06-10T09:00:00Z'),
         recordedFrom: at('2026-09-10T08:00:00Z'),
-        withRecordRepository: true,
       })
 
       await expect(service.model(COURIER, '2026-08', 'el', NOW)).rejects.toBeInstanceOf(BadRequestException)
@@ -923,20 +910,12 @@ describe('StatementService.offeredMonths (spec 0050 AC-1, cross check 2)', () =>
         records: octoberRecords(),
         createdAt: at('2026-06-10T09:00:00Z'),
         recordedFrom: at('2026-10-03T00:00:00Z'),
-        withRecordRepository: true,
       })
 
       expect(await service.offeredMonths(COURIER, NOW)).toEqual(['2026-10'])
       const model = await service.model(COURIER, '2026-10', 'en', NOW)
       expect(model.timeRecorded).toBe(false)
       expect(model.totals.workSeconds).toBeNull()
-    })
-
-    test("built without the repository, the floor is skipped: months run back to the rider's first month", async () => {
-      // The time record began in September, but this service was not handed the repository that knows it.
-      const { service } = setup({ createdAt: at('2026-06-10T09:00:00Z'), recordedFrom: at('2026-09-10T08:00:00Z') })
-
-      expect(await service.offeredMonths(COURIER, NOW)).toEqual(['2026-10', '2026-09', '2026-08', '2026-07', '2026-06'])
     })
   })
 

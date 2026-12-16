@@ -22,6 +22,11 @@ import {
   datesInRange,
   pairJobs,
 } from 'src/domains/time-worked/worked-shifts'
+import {
+  laterOfOldestAndCutoff,
+  recordsCutoff,
+  TIME_WORKED_NOT_KEPT_MESSAGE,
+} from 'src/domains/time-worked/time-worked-kept'
 import { TimeWorkedRecords, TimeWorkedRepository } from 'src/persistence/repositories/time-worked.repository'
 
 // Spec 0040 (AC-18): the longest ranges a request may ask for.
@@ -245,6 +250,22 @@ export class TimeWorkedService {
     return { shiftBreakMinutes, currencyCode: String(currencyCode) }
   }
 
+  // AC-11: when recording began for the instance, or, since spec 0078 (AC-9), the start of the period status changes
+  // are still kept for, whichever is later. Also read by the statement, so both offer the same months.
+  async recordedFrom(now = new Date()): Promise<Date | null> {
+    return laterOfOldestAndCutoff(await this.timeWorkedRepository.findRecordedFrom(), await this.keptSince(now))
+  }
+
+  private async keptSince(now: Date): Promise<Date> {
+    return recordsCutoff(now, await this.configDomainService.instanceConfig.getRecordsRetentionYears())
+  }
+
+  // Spec 0078 (AC-9): days that all lie before the kept period have no hours to show, so they are refused rather than
+  // answered with zeros. `rangeEnd` is the first moment after the last day asked for.
+  private async refuseIfNotKept(rangeEnd: Date, now: Date): Promise<void> {
+    if (rangeEnd <= (await this.keptSince(now))) throw new BadRequestException(TIME_WORKED_NOT_KEPT_MESSAGE)
+  }
+
   // Runs the one pure function for each rider found in the records. Logs only ids (AC-19).
   private computePerRider(
     records: TimeWorkedRecords,
@@ -318,7 +339,7 @@ export class TimeWorkedService {
     now = new Date()
   ) {
     const settings = await this.settings()
-    const recordedFrom = await this.timeWorkedRepository.findRecordedFrom()
+    const recordedFrom = await this.recordedFrom(now)
     const window = this.windowFor(range, now)
     const read = await this.timeWorkedRepository.findRecords({
       courierId,
@@ -356,6 +377,7 @@ export class TimeWorkedService {
   ): Promise<EarningsView> {
     const { from, to, reachFrom } = days
     const today = todayIn(now)
+    await this.refuseIfNotKept(dayStart(nextDate(to)), now)
     const lastWeekEnd = dayjs.utc(weekStartOf(to)).add(6, 'day').format('YYYY-MM-DD')
     const readFrom = earningsReadFrom(from, reachFrom)
     const result = await this.forRider(
@@ -645,7 +667,8 @@ export class TimeWorkedService {
     now = new Date()
   ): Promise<{ currencyCode: string; rows: TotalsRow[] }> {
     const settings = await this.settings()
-    const recordedFrom = await this.timeWorkedRepository.findRecordedFrom()
+    await this.refuseIfNotKept(range.rangeEnd, now)
+    const recordedFrom = await this.recordedFrom(now)
     const window = this.windowFor(range, now)
     const records = await this.timeWorkedRepository.findRecords({ ...window, withAdminLabels: false })
     const riders = new Set<string>([

@@ -30,6 +30,7 @@ import {
   RIDER_HAS_JOB_SENTENCE,
   RIDER_OFFLINE_SENTENCE,
 } from 'src/domains/courier/account-upkeep'
+import { TIME_WORKED_NOT_KEPT_MESSAGE } from 'src/domains/time-worked/time-worked-kept'
 import { EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE } from 'src/domains/courier/emergency-contact-phone'
 import { DISPATCH_PHONE_NUMBER_REFUSAL } from 'src/domains/config/dispatch-phone-number'
 import { OFFLINE_POSITION_REFUSED_MESSAGE } from 'src/domains/courier/courier.domain.service'
@@ -131,7 +132,9 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [ACCOUNT_SENTENCES.isAdmin, 'ACCOUNT_IS_ADMIN'],
   [ACCOUNT_SENTENCES.alreadyDeactivated, 'ACCOUNT_ALREADY_DEACTIVATED'],
   [ACCOUNT_SENTENCES.notDeactivated, 'ACCOUNT_NOT_DEACTIVATED'],
+  [ACCOUNT_SENTENCES.erased, 'ACCOUNT_ERASED'],
   [ACCOUNT_SENTENCES.justOffered, 'ACCOUNT_JUST_OFFERED'],
+  [TIME_WORKED_NOT_KEPT_MESSAGE, 'TIME_WORKED_NOT_KEPT'],
   [ACCOUNT_SENTENCES.wrongCurrentPassword, 'ACCOUNT_WRONG_CURRENT_PASSWORD'],
   [ACCOUNT_SENTENCES.samePassword, 'ACCOUNT_SAME_PASSWORD'],
   [ACCOUNT_SENTENCES.tooManyTries, 'ACCOUNT_TOO_MANY_TRIES'],

@@ -25,6 +25,8 @@ export class SosIncidentAdminDto {
   @ApiProperty({ enum: EnumSosOutcome, nullable: true }) outcome: EnumSosOutcome | null
   @ApiProperty({ type: String, nullable: true }) note: string | null
   @ApiProperty({ type: Date, nullable: true }) pointsDeletedAt: Date | null
+  // Spec 0078 (AC-7): when the words of this incident were erased; null while they are held. The texts are then empty.
+  @ApiProperty({ type: Date, nullable: true }) textErasedAt: Date | null
 
   constructor(incident: SosIncidentWithPeople) {
     this.id = incident.id
@@ -40,6 +42,7 @@ export class SosIncidentAdminDto {
     this.outcome = incident.outcome
     this.note = incident.note
     this.pointsDeletedAt = incident.pointsDeletedAt
+    this.textErasedAt = incident.textErasedAt
   }
 }
 

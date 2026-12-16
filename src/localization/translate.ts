@@ -148,10 +148,16 @@ const PLACEHOLDER = /\{\{\s*(\w+)\s*(?:,\s*(\w+)\s*)?\}\}/g
 // Spec 0078: what stands in a moved pin's record where the customer's door was. Here, not in en.ts, so the apps'
 // word for word copies of the templates stay as they are.
 const ERASED_POINT: Record<Language, string> = { el: '(διαγράφηκε)', en: '(erased)' }
+// The same where an event quoted someone and the words were erased (AC-7).
+const ERASED_NOTE: Record<Language, string> = { el: '(το κείμενο διαγράφηκε)', en: '(text erased)' }
 
 // An event message in a language: `server.event.<code>`.
 export function renderEventMessage(language: Language, code: string, params: EventMessageParams | null): string {
   const values = params ?? {}
-  const shown = values.pointErased === true ? { ...values, from: ERASED_POINT[language], to: ERASED_POINT[language] } : values
+  const shown = {
+    ...values,
+    ...(values.pointErased === true ? { from: ERASED_POINT[language], to: ERASED_POINT[language] } : {}),
+    ...(values.noteErased === true ? { note: ERASED_NOTE[language] } : {}),
+  }
   return translate(language, `server.event.${code}`, shown)
 }

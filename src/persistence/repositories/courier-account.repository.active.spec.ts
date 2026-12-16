@@ -25,7 +25,10 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
     user: { update: jest.Mock; findUnique: jest.Mock }
     shiftBooking: { findMany: jest.Mock; update: jest.Mock }
     shiftBookingEvent: { create: jest.Mock }
-    courierAccountChange: { create: jest.Mock; createMany: jest.Mock }
+    courierAccountChange: { create: jest.Mock; createMany: jest.Mock; updateMany: jest.Mock }
+    $executeRaw: jest.Mock
+    courierDevice: { deleteMany: jest.Mock }
+    courierSetting: { deleteMany: jest.Mock; upsert: jest.Mock }
   }
   let prisma: {
     $transaction: jest.Mock
@@ -68,7 +71,15 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
       user: { update: noting('user.update'), findUnique: jest.fn().mockResolvedValue({ role: [EnumUserRole.COURIER] }) },
       shiftBooking: { findMany: jest.fn().mockResolvedValue([]), update: noting('shiftBooking.update') },
       shiftBookingEvent: { create: noting('shiftBookingEvent.create') },
-      courierAccountChange: { create: noting('courierAccountChange.create'), createMany: noting('createMany') },
+      courierAccountChange: {
+        create: noting('courierAccountChange.create'),
+        createMany: noting('createMany'),
+        updateMany: noting('courierAccountChange.updateMany'),
+      },
+      // Spec 0078 (AC-11): what goes at a deactivation, and the fresh preferences at a reactivation.
+      $executeRaw: noting('position'),
+      courierDevice: { deleteMany: noting('courierDevice.deleteMany') },
+      courierSetting: { deleteMany: noting('courierSetting.deleteMany'), upsert: noting('courierSetting.upsert') },
     }
     prisma = {
       $transaction: jest.fn().mockImplementation((work: (client: typeof tx) => unknown) => work(tx)),
@@ -134,6 +145,11 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
       expect(writes).toEqual([
         'locked read',
         'courier.update',
+        // Spec 0078 (AC-11): the rider's own things go in the same transaction.
+        'courierDevice.deleteMany',
+        'courierSetting.deleteMany',
+        'position',
+        'courierAccountChange.updateMany',
         'user.update',
         'shiftBooking.update',
         'shiftBookingEvent.create',
@@ -193,7 +209,12 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
       expect(tx.courier.update).toHaveBeenCalledTimes(1)
       expect(tx.courier.update).toHaveBeenCalledWith({
         where: { id: COURIER_ID },
-        data: { deactivatedAt: NOW, deactivatedByUserId: ADMIN_ID },
+        data: {
+          deactivatedAt: NOW,
+          deactivatedByUserId: ADMIN_ID,
+          emergencyContactName: null,
+          emergencyContactPhone: null,
+        },
       })
     })
 

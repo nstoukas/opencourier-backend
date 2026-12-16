@@ -70,6 +70,8 @@ export class ComplaintCourierDto {
   @ApiProperty({ type: Date, nullable: true }) decidedAt: Date | null
   @ApiProperty({ type: String, nullable: true }) withdrawnReason: string | null
   @ApiProperty({ type: Date, nullable: true }) withdrawnAt: Date | null
+  // Spec 0078 (AC-7): when the words of this complaint were erased; null while they are held. The texts are then empty.
+  @ApiProperty({ type: Date, nullable: true }) textErasedAt: Date | null
 
   constructor(complaint: ComplaintRecord, courierId: string) {
     this.id = complaint.id
@@ -91,6 +93,7 @@ export class ComplaintCourierDto {
     this.decidedAt = complaint.decidedAt
     this.withdrawnReason = complaint.withdrawnReason
     this.withdrawnAt = complaint.withdrawnAt
+    this.textErasedAt = complaint.textErasedAt
   }
 }
 
@@ -119,6 +122,8 @@ export class ComplaintPartnerDto {
   @ApiProperty({ type: Date, nullable: true }) decidedAt: Date | null
   @ApiProperty({ type: String, nullable: true }) withdrawnReason: string | null
   @ApiProperty({ type: Date, nullable: true }) withdrawnAt: Date | null
+  // Spec 0078 (AC-7): when the words of this complaint were erased; null while they are held. The texts are then empty.
+  @ApiProperty({ type: Date, nullable: true }) textErasedAt: Date | null
 
   constructor(complaint: ComplaintRecord) {
     this.id = complaint.id
@@ -137,6 +142,7 @@ export class ComplaintPartnerDto {
     this.decidedAt = complaint.decidedAt
     this.withdrawnReason = complaint.withdrawnReason
     this.withdrawnAt = complaint.withdrawnAt
+    this.textErasedAt = complaint.textErasedAt
   }
 }
 
@@ -176,6 +182,8 @@ export class ComplaintAdminDto {
   @ApiProperty({ type: String, nullable: true }) decidedBy: string | null
   @ApiProperty({ type: String, nullable: true }) withdrawnReason: string | null
   @ApiProperty({ type: Date, nullable: true }) withdrawnAt: Date | null
+  // Spec 0078 (AC-7): when the words of this complaint were erased; null while they are held. The texts are then empty.
+  @ApiProperty({ type: Date, nullable: true }) textErasedAt: Date | null
   @ApiProperty({ type: String, nullable: true }) withdrawnBy: string | null
 
   constructor(complaint: ComplaintRecord) {
@@ -209,6 +217,7 @@ export class ComplaintAdminDto {
     this.decidedBy = adminLabelOrNull(complaint.decidedBy)
     this.withdrawnReason = complaint.withdrawnReason
     this.withdrawnAt = complaint.withdrawnAt
+    this.textErasedAt = complaint.textErasedAt
     this.withdrawnBy = adminLabelOrNull(complaint.withdrawnBy)
   }
 }

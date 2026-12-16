@@ -1,3 +1,4 @@
+import { LivePositionEraserService } from 'src/domains/privacy/live-position-eraser.service'
 import * as fs from 'fs'
 import * as path from 'path'
 import { Queue } from 'bullmq'
@@ -63,7 +64,8 @@ describe('WaitingOrderSweepService (Spec 0061, AC-4, AC-5, AC-7, AC-8)', () => {
       mockDeliveryEventService as unknown as DeliveryEventService,
       mockConfigDomainService as unknown as ConfigDomainService,
       (bullMQOverride ?? mockBullMQService) as unknown as BullMQService,
-      mockTaskBusService as unknown as TaskBusService
+      mockTaskBusService as unknown as TaskBusService,
+      { eraseStale: jest.fn().mockResolvedValue(undefined) } as unknown as LivePositionEraserService
     )
     loggerLogSpy = jest.spyOn((instance as any).logger, 'log').mockImplementation(() => {})
     loggerErrorSpy = jest.spyOn((instance as any).logger, 'error').mockImplementation(() => {})

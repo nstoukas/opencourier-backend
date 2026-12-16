@@ -27,6 +27,10 @@ export class DeliveryIssueAdminDto {
   @ApiProperty({ type: Date, nullable: true })
   handledAt: Date | null
 
+  // Spec 0078 (AC-7): when the words of this report were erased; null while they are held. The texts are then empty.
+  @ApiProperty({ type: Date, nullable: true })
+  textErasedAt: Date | null
+
   // Row 268: `displayName` is the name the admin set (null when not set); the dashboard shows it first.
   @ApiProperty({ nullable: true })
   handledBy: { id: string; email: string | null; username: string | null; displayName: string | null } | null
@@ -39,6 +43,7 @@ export class DeliveryIssueAdminDto {
     this.courierId = issue.courierId
     this.courierName = `${issue.courier.firstName} ${issue.courier.lastName}`.trim()
     this.handledAt = issue.handledAt
+    this.textErasedAt = issue.textErasedAt
     this.handledBy = issue.handledBy
   }
 }

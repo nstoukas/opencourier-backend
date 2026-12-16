@@ -37,7 +37,8 @@ export class DeliveryEventAdminDto {
   message: string | null
 
   // Spec 0054 (AC-4): the code (src/shared-types/event-messages.ts) and its values, which the app renders in
-  // its reader's language. Null on rows written before spec 0054.
+  // its reader's language. Null on rows written before spec 0054. Since spec 0078 the values can hold `pointErased: true`
+  // (the customer's door is gone from `from` and `to`) and `noteErased: true` (someone's words are gone from `note`).
   @ApiProperty({ type: String, nullable: true })
   messageCode: string | null
 

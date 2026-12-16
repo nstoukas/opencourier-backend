@@ -3,7 +3,7 @@ import { ProductReportPartnerDto } from './product-report.partner.dto'
 
 // Row 247 (decisions run8.29, run8.48, run8.60): only the fields a restaurant is allowed to see
 // on its own product reports. Admin-only fields like `resolution` must never appear.
-const ALLOWED_DTO_KEYS = ['createdAt', 'id', 'itemName', 'kind', 'note', 'resolved', 'resolvedAt']
+const ALLOWED_DTO_KEYS = ['createdAt', 'id', 'itemName', 'kind', 'note', 'resolved', 'resolvedAt', 'textErasedAt']
 
 describe('ProductReportPartnerDto (Row 247)', () => {
   const createdAt = new Date('2026-12-12T10:00:00.000Z')

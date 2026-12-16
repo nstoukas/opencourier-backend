@@ -8,6 +8,7 @@ import {
   EnumUserRole,
   Prisma,
 } from '@prisma/types'
+import { EMERGENCY_CONTACT_FIELDS } from 'src/domains/privacy/former-people'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 import { activeSosCourierSubQuery, heldBoxDeliveriesWhere } from './courier.repository'
@@ -28,7 +29,9 @@ export type DeactivateOutcome =
   | { outcome: 'DONE'; userId: string; droppedBookings: number }
   | { outcome: 'MISSING' | 'ALREADY' | 'IS_ADMIN' | 'IN_SOS' | 'HOLDS_JOB' }
 
-export type ReactivateOutcome = { outcome: 'DONE'; userId: string } | { outcome: 'MISSING' | 'NOT_DEACTIVATED' }
+export type ReactivateOutcome =
+  | { outcome: 'DONE'; userId: string }
+  | { outcome: 'MISSING' | 'NOT_DEACTIVATED' | 'ERASED' }
 
 // An account change as admins read it: the admin's email when an admin acted, and their display name (row 268,
 // null when not set).
@@ -73,8 +76,14 @@ export class CourierAccountRepository extends EntityRepository {
 
       await tx.courier.update({
         where: { id: courierId },
-        data: { deactivatedAt: now, deactivatedByUserId: adminUserId },
+        data: {
+          deactivatedAt: now,
+          deactivatedByUserId: adminUserId,
+          emergencyContactName: null,
+          emergencyContactPhone: null,
+        },
       })
+      await this.eraseOnLeaving(tx, courierId)
       await tx.user.update({ where: { id: row.userId }, data: { credentialsChangedAt: now } })
       const bookings = await tx.shiftBooking.findMany({
         where: { courierId, status: EnumShiftBookingStatus.BOOKED, endsAt: { gt: now } },
@@ -96,6 +105,21 @@ export class CourierAccountRepository extends EntityRepository {
     })
   }
 
+  // Spec 0078 (AC-11): what the co-op needed only while the rider worked goes at once, in the deactivation's own
+  // transaction: the push tokens, the app preferences, the live position, and the emergency contacts their past changes
+  // still hold. The change rows stay, with who and when. The emergency contact itself goes in the write above.
+  private async eraseOnLeaving(tx: Prisma.TransactionClient, courierId: string): Promise<void> {
+    await tx.courierDevice.deleteMany({ where: { courierId } })
+    await tx.courierSetting.deleteMany({ where: { courierId } })
+    await tx.$executeRaw`
+      UPDATE "Courier" SET "currentLocation" = NULL, "currentLocationAt" = NULL WHERE "id" = ${courierId}
+    `
+    await tx.courierAccountChange.updateMany({
+      where: { courierId, field: { in: EMERGENCY_CONTACT_FIELDS } },
+      data: { oldValue: null, newValue: null },
+    })
+  }
+
   // AC-3, cross check 9: clears the fields and the password, ends sessions again, and records it. Bookings
   // and devices are not restored; the rider is Offline already.
   async reactivate(
@@ -105,14 +129,20 @@ export class CourierAccountRepository extends EntityRepository {
     now: Date
   ): Promise<ReactivateOutcome> {
     return this.prisma.$transaction(async (tx) => {
-      const locked = await tx.$queryRaw<Array<{ userId: string; deactivated: boolean }>>`
-        SELECT "userId", ("deactivatedAt" IS NOT NULL) AS "deactivated" FROM "Courier" WHERE "id" = ${courierId} FOR UPDATE
+      const locked = await tx.$queryRaw<Array<{ userId: string; deactivated: boolean; erased: boolean }>>`
+        SELECT "userId", ("deactivatedAt" IS NOT NULL) AS "deactivated", ("personalErasedAt" IS NOT NULL) AS "erased"
+        FROM "Courier" WHERE "id" = ${courierId} FOR UPDATE
       `
       const row = locked[0]
       if (!row) return { outcome: 'MISSING' }
       if (!row.deactivated) return { outcome: 'NOT_DEACTIVATED' }
+      // Spec 0078 (AC-11): the name and the login are gone, so there is nobody to bring back.
+      if (row.erased) return { outcome: 'ERASED' }
       await tx.courier.update({ where: { id: courierId }, data: { deactivatedAt: null, deactivatedByUserId: null } })
       await tx.user.update({ where: { id: row.userId }, data: { password: null, credentialsChangedAt: now } })
+      // Spec 0078 (AC-11): their old preferences went when they left, so they start again from the defaults. `upsert`
+      // because a rider who left before spec 0078 still has theirs.
+      await tx.courierSetting.upsert({ where: { courierId }, create: { courierId }, update: {} })
       await tx.courierAccountChange.create({
         data: { courierId, actorUserId: adminUserId, kind: EnumCourierAccountChangeKind.REACTIVATED, reason },
       })

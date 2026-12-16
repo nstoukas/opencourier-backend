@@ -33,6 +33,10 @@ import { ReviewRequestRepository } from './repositories/review-request.repositor
 import { PartnerBillingRepository } from './repositories/partner-billing.repository'
 import { ChatRepository } from './repositories/chat.repository'
 import { CustomerErasureRepository } from './repositories/customer-erasure.repository'
+import { UnusedQuoteErasureRepository } from './repositories/unused-quote-erasure.repository'
+import { CaseTextErasureRepository } from './repositories/case-text-erasure.repository'
+import { OldRecordsErasureRepository } from './repositories/old-records-erasure.repository'
+import { FormerPeopleErasureRepository } from './repositories/former-people-erasure.repository'
 import { RetentionRunRepository } from './repositories/retention-run.repository'
 
 @Global()
@@ -72,6 +76,10 @@ import { RetentionRunRepository } from './repositories/retention-run.repository'
     PartnerBillingRepository,
     ComplaintRepository,
     CustomerErasureRepository,
+    UnusedQuoteErasureRepository,
+    CaseTextErasureRepository,
+    OldRecordsErasureRepository,
+    FormerPeopleErasureRepository,
     RetentionRunRepository,
   ],
   exports: [
@@ -109,6 +117,10 @@ import { RetentionRunRepository } from './repositories/retention-run.repository'
     PartnerBillingRepository,
     ComplaintRepository,
     CustomerErasureRepository,
+    UnusedQuoteErasureRepository,
+    CaseTextErasureRepository,
+    OldRecordsErasureRepository,
+    FormerPeopleErasureRepository,
     RetentionRunRepository,
   ],
 })

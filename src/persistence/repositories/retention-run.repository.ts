@@ -19,6 +19,13 @@ export class RetentionRunRepository extends EntityRepository {
     await this.prisma.retentionRun.update({ where: { id }, data: { ...result, finishedAt: new Date() } })
   }
 
+  // For a job that runs every minute: its one row says when it last ran well, instead of a new row each time.
+  async saveInPlace(job: string, erasedCount: number, at: Date): Promise<void> {
+    const data = { startedAt: at, finishedAt: at, succeeded: true, erasedCount }
+    const updated = await this.prisma.retentionRun.updateMany({ where: { job }, data })
+    if (updated.count === 0) await this.prisma.retentionRun.create({ data: { job, ...data } })
+  }
+
   async findFirstRun(job: string): Promise<RetentionRun | null> {
     return this.prisma.retentionRun.findFirst({ where: { job }, orderBy: { startedAt: 'asc' } })
   }

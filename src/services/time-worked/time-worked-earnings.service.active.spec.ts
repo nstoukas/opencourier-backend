@@ -31,6 +31,7 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
     mockConfigDomainService = {
       instanceConfig: {
         getShiftBreakMinutes: jest.fn().mockResolvedValue(shiftBreakMinutes),
+        getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
         getCurrency: jest.fn().mockResolvedValue(currencyCode),
       },
     }

@@ -22,6 +22,10 @@ const NO_ORDER_OR_RESTAURANT = {
   partnerPickups: { none: {} },
 } satisfies Prisma.LocationWhereInput
 
+function unusedBefore(madeBefore: Date): Prisma.LocationWhereInput {
+  return { ...NO_ORDER_OR_RESTAURANT, locationNotes: { none: {} }, createdAt: { lt: madeBefore } }
+}
+
 // `Pick<Location, ...>`: the Location type with only these fields.
 export type AreaOnlyPlace = Pick<Location, 'area' | 'city' | 'countryCode' | 'latitude' | 'longitude'>
 
@@ -169,6 +173,27 @@ export class LocationRepository extends EntityRepository implements ILocationRep
     // Raw SQL on purpose: Prisma's @updatedAt would also move `updatedAt`, and the admin page reads that as "edited".
     await tx.$executeRaw`UPDATE "LocationNote" SET "locationId" = NULL WHERE "locationId" = ${locationId}`
     return this.deleteIfUnused(locationId, tx)
+  }
+
+  // Spec 0078 (AC-6): the addresses nothing uses any more, address notes included, by id after `afterId`. Only a list
+  // to try: `removeUnusedAddress` locks each and asks again.
+  async findUnusedIds(madeBefore: Date, afterId: string | null, take: number): Promise<string[]> {
+    const rows = await this.prisma.location.findMany({
+      where: { ...unusedBefore(madeBefore), ...(afterId ? { id: { gt: afterId } } : {}) },
+      orderBy: { id: 'asc' },
+      take,
+      select: { id: true },
+    })
+    return rows.map((row) => row.id)
+  }
+
+  async countUnused(madeBefore: Date): Promise<number> {
+    return this.prisma.location.count({ where: unusedBefore(madeBefore) })
+  }
+
+  // The locked step above, in a transaction of its own.
+  async removeUnusedAddress(locationId: string): Promise<boolean> {
+    return this.prisma.$transaction((tx) => this.removeErasedAddress(locationId, tx))
   }
 
   // Spec 0078 (AC-2): the row holding only a neighbourhood and its rounded point, shared by every erased delivery of

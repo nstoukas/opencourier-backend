@@ -1,5 +1,5 @@
 // Spec 0078 (AC-29): the one personal data register. Every database column is listed here once, under what it
-// is. The nightly erasing follows it today; the copies people ask for and the cleaned backup will follow it too.
+// is. The nightly erasing follows it; the copies people ask for and the cleaned backup will follow it too.
 //
 // Adding a column to prisma/schema.prisma? Add its name here, under the kind that fits, or the test beside this
 // file fails. Ask: could this value tell someone who a person is, where they live, or what they said? If yes, it
@@ -16,19 +16,23 @@ export type PersonalDataKind =
   | 'CUSTOMER'
   // A door, a customer's or a restaurant's. A Location row can be shared, so it is replaced, never changed.
   | 'ADDRESS'
-  // A rider's name, contacts, preferences and own figures.
+  // A rider's name, contacts, preferences and own figures. Contacts and preferences go when the rider is deactivated,
+  // the name recordsRetentionYears later, the riders compared for an offer after offerComparisonRetentionMonths.
   | 'RIDER'
-  // Where a rider is, or was during an SOS.
+  // Where a rider is, or was during an SOS. The live position goes livePositionRetentionMinutes after the phone's last
+  // report.
   | 'POSITION'
-  // A restaurant's name, contacts and webhook.
+  // A restaurant's name, contacts and webhook. Erased only when it asks.
   | 'RESTAURANT'
   // An admin's name or login, copied into a record.
   | 'ADMIN'
   // Emails, passwords, keys and push tokens.
   | 'LOGIN'
-  // People's own words, or a photo. They may name anyone.
+  // People's own words, or a photo. They may name anyone. Erased caseTextRetentionMonths after a case closed or a short
+  // reason was written (closed-cases.ts, case-text-erasure.repository.ts); chat and address notes have their own period.
   | 'FREE_TEXT'
-  // An event's sentence and its values: mostly codes and amounts, sometimes someone's words or a customer's door.
+  // An event's sentence and its values: mostly codes and amounts, sometimes someone's words (event-notes.ts) or a
+  // customer's door (customer-erasing.ts). Only those two are erased, never the event.
   | 'EVENT_TEXT'
   // A folded copy of other columns, kept in step by a database trigger, so erasing those erases it.
   | 'SEARCH_COPY'

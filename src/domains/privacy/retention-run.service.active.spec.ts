@@ -43,13 +43,19 @@ describe('RetentionRunService (spec 0078, AC-12)', () => {
   const runs = () => db.tables.retentionRun ?? []
   const stateOf = async (job: RetentionJob = JOB) => (await service.jobStates(NOW)).find((s) => s.job === job)
 
-  test('lists the four jobs that existed and the new one', () => {
+  test('lists the four jobs that existed and the new ones', () => {
     expect([...RETENTION_JOBS].sort()).toEqual([
       'address-note-retention',
+      'case-text-retention',
       'chat-retention',
       'customer-details-retention',
+      'former-people-retention',
+      'live-position-retention',
+      'offer-comparison-retention',
+      'old-records-retention',
       'saved-customer-retention',
       'sos-location-retention',
+      'unused-quote-retention',
     ])
   })
 

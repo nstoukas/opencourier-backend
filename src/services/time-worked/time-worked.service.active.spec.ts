@@ -22,6 +22,7 @@ describe('TimeWorkedService.current (spec 0040, AC-10)', () => {
   const mockConfigDomainService = {
     instanceConfig: {
       getShiftBreakMinutes: jest.fn().mockResolvedValue(shiftBreakMinutes),
+      getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
       getCurrency: jest.fn().mockResolvedValue(currencyCode),
     },
   }
@@ -270,6 +271,7 @@ describe('TimeWorkedService - row 226: hours chip and Earnings agree on an open 
     const config = {
       instanceConfig: {
         getShiftBreakMinutes: jest.fn().mockResolvedValue(shiftBreakMinutes),
+        getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
         getCurrency: jest.fn().mockResolvedValue(currencyCode),
       },
     }

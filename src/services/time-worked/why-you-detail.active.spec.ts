@@ -134,6 +134,7 @@ describe('TimeWorkedService.deliveryDetail whyYou (spec 0045: AC-1, AC-5, cross 
     mockConfigDomainService = {
       instanceConfig: {
         getShiftBreakMinutes: jest.fn().mockResolvedValue(30),
+        getRecordsRetentionYears: jest.fn().mockResolvedValue(5),
         getCurrency: jest.fn().mockResolvedValue('EUR'),
       },
     }

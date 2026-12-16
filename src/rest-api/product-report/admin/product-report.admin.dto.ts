@@ -34,6 +34,10 @@ export class ProductReportAdminDto {
   @ApiProperty({ type: String, nullable: true })
   resolution: string | null
 
+  // Spec 0078 (AC-7): when the words of this report were erased; null while they are held. The texts are then empty.
+  @ApiProperty({ type: Date, nullable: true })
+  textErasedAt: Date | null
+
   @ApiProperty({ type: Date })
   createdAt: Date
 
@@ -48,6 +52,7 @@ export class ProductReportAdminDto {
     note: string | null
     resolvedAt: Date | null
     resolution: string | null
+    textErasedAt: Date | null
     createdAt: Date
   }) {
     this.id = report.id
@@ -60,6 +65,7 @@ export class ProductReportAdminDto {
     this.note = report.note
     this.resolvedAt = report.resolvedAt
     this.resolution = report.resolution
+    this.textErasedAt = report.textErasedAt
     this.createdAt = report.createdAt
   }
 }

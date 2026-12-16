@@ -9,6 +9,8 @@ export class RemovalRequestCourierDto {
   @ApiProperty({ type: Boolean }) paid: boolean
   @ApiProperty({ type: String, nullable: true }) decisionNote: string | null
   @ApiProperty({ type: Date }) createdAt: Date
+  // Spec 0078 (AC-7): when the words of this request were erased; null while they are held. The texts are then empty.
+  @ApiProperty({ type: Date, nullable: true }) textErasedAt: Date | null
 
   constructor(request: DeliveryRemovalRequest) {
     this.id = request.id
@@ -17,5 +19,6 @@ export class RemovalRequestCourierDto {
     this.paid = request.paidToRider
     this.decisionNote = request.decisionNote
     this.createdAt = request.createdAt
+    this.textErasedAt = request.textErasedAt
   }
 }

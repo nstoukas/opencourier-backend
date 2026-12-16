@@ -11,7 +11,6 @@ import { statementCsv } from 'src/domains/statement/statement-csv'
 import { statementPdf } from 'src/domains/statement/statement-pdf'
 import { CourierAccountRepository } from 'src/persistence/repositories/courier-account.repository'
 import { PrismaService } from 'src/services/prisma/prisma.service'
-import { TimeWorkedRepository } from 'src/persistence/repositories/time-worked.repository'
 import { TimeWorkedService, parseMonth, todayIn } from 'src/services/time-worked/time-worked.service'
 
 export type StatementFormat = 'pdf' | 'csv'
@@ -65,9 +64,7 @@ export class StatementService {
     private readonly timeWorkedService: TimeWorkedService,
     private readonly configDomainService: ConfigDomainService,
     private readonly accounts: CourierAccountRepository,
-    private readonly prisma: PrismaService,
-    // Optional only so tests that build the service by hand keep compiling; Nest always injects it.
-    private readonly timeWorkedRepository?: TimeWorkedRepository
+    private readonly prisma: PrismaService
   ) {}
 
   // AC-1, cross check 2: from the month of the earlier of the rider's creation and their first accepted job,
@@ -86,7 +83,7 @@ export class StatementService {
       .subtract(1, 'month')
       .format('YYYY-MM')
     // Review fix: a month before the time record began holds no recorded jobs, so it is not offered.
-    const recordedFrom = (await this.timeWorkedRepository?.findRecordedFrom()) ?? null
+    const recordedFrom = await this.timeWorkedService.recordedFrom(now)
     const firstMonth = monthOf(firstAt)
     const first = recordedFrom && monthOf(recordedFrom) > firstMonth ? monthOf(recordedFrom) : firstMonth
     return first > last ? [] : monthsBetween(first, last)

@@ -112,6 +112,7 @@ export class CourierAccountService {
     const result = await this.accounts.reactivate(courierId, adminUserId, reason, new Date())
     if (result.outcome === 'MISSING') throw new errors.NotFoundException('Courier not found')
     if (result.outcome === 'NOT_DEACTIVATED') throw new ConflictException(ACCOUNT_SENTENCES.notDeactivated)
+    if (result.outcome === 'ERASED') throw new ConflictException(ACCOUNT_SENTENCES.erased)
     // Cross check 9 (review fix): back Offline, whatever a failed cut off or a status change in flight left.
     try {
       const changed = await this.courierDomainService.changeStatus(

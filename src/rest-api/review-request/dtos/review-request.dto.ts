@@ -26,6 +26,8 @@ export class ReviewRequestCourierDto {
   @ApiProperty({ type: String, nullable: true }) answer: string | null
   @ApiProperty({ type: Date, nullable: true }) answeredAt: Date | null
   @ApiProperty({ type: Date, nullable: true }) withdrawnAt: Date | null
+  // Spec 0078 (AC-7): when the words of this request were erased; null while they are held. The texts are then empty.
+  @ApiProperty({ type: Date, nullable: true }) textErasedAt: Date | null
   @ApiProperty({ type: Number, nullable: true }) correctionCents: number | null
   // The correction's currency (the delivery's), or null with no correction.
   @ApiProperty({ type: String, nullable: true }) correctionCurrency: string | null
@@ -43,6 +45,7 @@ export class ReviewRequestCourierDto {
     this.answer = request.answer
     this.answeredAt = request.answeredAt
     this.withdrawnAt = request.withdrawnAt
+    this.textErasedAt = request.textErasedAt
     this.correctionCents = request.correctionCents
     this.correctionCurrency = request.correctionCurrency
     this.delivery = request.delivery

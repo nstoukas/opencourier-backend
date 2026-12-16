@@ -226,7 +226,7 @@ describe('Partner Product Report (Spec 0032, AC-3, AC-8)', () => {
   })
 
   describe('GET :deliveryId/product-reports controller endpoint (Row 247)', () => {
-    const allowedDtoKeys = ['createdAt', 'id', 'itemName', 'kind', 'note', 'resolved', 'resolvedAt']
+    const allowedDtoKeys = ['createdAt', 'id', 'itemName', 'kind', 'note', 'resolved', 'resolvedAt', 'textErasedAt']
 
     test('is GET api/partner/v1/deliveries/:deliveryId/product-reports with PARTNER role and ApiKeyAuth', () => {
       // NestJS stores decorator settings as Reflect metadata on the controller class and handler method.

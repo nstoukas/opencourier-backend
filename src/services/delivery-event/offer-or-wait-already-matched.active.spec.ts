@@ -21,6 +21,7 @@ import { PartnerWebhookService } from 'src/services/partner-webhooks/partner-web
 import { OfferPushService } from 'src/services/pushNotification/offer-push.service'
 import { TaskBusScheduler } from 'src/services/taskBus/models/TaskBusScheduler'
 import { TaskBusService } from 'src/services/taskBus/taskBus.service'
+import { LivePositionEraserService } from 'src/domains/privacy/live-position-eraser.service'
 import { WaitingOrderSweepService } from 'src/services/waiting-order-sweep/waiting-order-sweep.service'
 import { WebsocketDispatcher } from 'src/services/websocket/models/WebsocketDispatcher'
 import { DeliveryEventService, noCourierRetryJobIdPrefix } from './delivery-event.service'
@@ -377,7 +378,8 @@ describe('Row 200: DeliveryEventService.offerOrWait on already-matched orders', 
         service,
         mockConfigDomainService as unknown as ConfigDomainService,
         mockBullMQService as unknown as BullMQService,
-        mockTaskBusService as unknown as TaskBusService
+        mockTaskBusService as unknown as TaskBusService,
+        { eraseStale: jest.fn().mockResolvedValue(undefined) } as unknown as LivePositionEraserService
       )
       const sweepLoggerLogSpy = jest.spyOn((sweepService as any).logger, 'log').mockImplementation(() => {})
       const sweepLoggerErrorSpy = jest.spyOn((sweepService as any).logger, 'error').mockImplementation(() => {})
@@ -456,7 +458,8 @@ describe('Row 200: DeliveryEventService.offerOrWait on already-matched orders', 
         service,
         mockConfigDomainService as unknown as ConfigDomainService,
         mockBullMQService as unknown as BullMQService,
-        mockTaskBusService as unknown as TaskBusService
+        mockTaskBusService as unknown as TaskBusService,
+        { eraseStale: jest.fn().mockResolvedValue(undefined) } as unknown as LivePositionEraserService
       )
       const sweepLoggerLogSpy = jest.spyOn((sweepService as any).logger, 'log').mockImplementation(() => {})
 

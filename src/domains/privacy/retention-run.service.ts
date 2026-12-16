@@ -64,6 +64,12 @@ export class RetentionRunService implements OnModuleInit {
     }
   }
 
+  // AC-10: the step that runs every minute keeps one row, written only when it went well. A failure leaves the last
+  // success in place, so it grows old and warns like any other job.
+  async recordInPlace(job: RetentionJob, erasedCount: number): Promise<void> {
+    await this.quietly(job, () => this.retentionRunRepository.saveInPlace(job, erasedCount, new Date()))
+  }
+
   async jobStates(now: Date = new Date()): Promise<RetentionJobState[]> {
     const states: RetentionJobState[] = []
     for (const job of RETENTION_JOBS) {

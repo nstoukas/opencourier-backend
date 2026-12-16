@@ -7,8 +7,15 @@ export const RETENTION_JOBS = [
   'saved-customer-retention',
   'sos-location-retention',
   'chat-retention',
-  // Run by `privacy-retention`, every night at 04:40.
+  // Run by `privacy-retention`, every night at 04:40, in this order.
   'customer-details-retention',
+  'unused-quote-retention',
+  'case-text-retention',
+  'offer-comparison-retention',
+  'old-records-retention',
+  'former-people-retention',
+  // Run by the waiting order sweep, every minute: one row, updated in place.
+  'live-position-retention',
 ] as const
 
 export type RetentionJob = (typeof RETENTION_JOBS)[number]

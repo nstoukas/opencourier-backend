@@ -29,6 +29,10 @@ export class ProductReportPartnerDto {
   @ApiProperty({ type: Date, nullable: true })
   resolvedAt: Date | null
 
+  // Spec 0078 (AC-7): when the words of this report were erased; null while they are held. The texts are then empty.
+  @ApiProperty({ type: Date, nullable: true })
+  textErasedAt: Date | null
+
   constructor(report: ProductReport) {
     this.id = report.id
     this.kind = report.kind
@@ -37,5 +41,6 @@ export class ProductReportPartnerDto {
     this.createdAt = report.createdAt
     this.resolved = report.resolvedAt !== null
     this.resolvedAt = report.resolvedAt
+    this.textErasedAt = report.textErasedAt
   }
 }

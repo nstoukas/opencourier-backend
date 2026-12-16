@@ -174,6 +174,13 @@ export function stalePositionCondition(maxAgeMinutes: number, column: Prisma.Sql
       AND (${column} IS NULL OR ${column} < (NOW() AT TIME ZONE 'UTC') - make_interval(mins => ${maxAgeMinutes}::int))`
 }
 
+// Spec 0078 (AC-10): a stored position older than `minutes`, or with no time. The same clock as the two above.
+function silentPositionCondition(minutes: number): Prisma.Sql {
+  return Prisma.sql`"currentLocation" IS NOT NULL
+      AND ("currentLocationAt" IS NULL
+        OR "currentLocationAt" < (NOW() AT TIME ZONE 'UTC') - make_interval(mins => ${minutes}::int))`
+}
+
 // Spec 0043 (AC-5): inside a matcher query, keeps only riders with room for `deliveryUnits` more.
 // Correlated with the outer "Courier" row. Empty when the matcher was not told the delivery's units.
 export function boxRoomCondition(deliveryUnits: number | undefined): Prisma.Sql {
@@ -296,6 +303,24 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
         AND NOT EXISTS (${busyCourierDeliverySubQuery()})
         ${courierId ? Prisma.sql`AND "id" = ${courierId}` : Prisma.empty}
     `
+  }
+
+  // Spec 0078 (AC-10): erases every stored position the phone has not refreshed for `minutes`, and answers how many. One
+  // statement, so a position that arrives at the same moment is seen and kept. A position with no time is of unknown
+  // age, so it goes too (only a hand made row has none).
+  async clearSilentPositions(minutes: number): Promise<number> {
+    return this.prisma.$executeRaw`
+      UPDATE "Courier"
+      SET "currentLocation" = NULL, "currentLocationAt" = NULL
+      WHERE ${silentPositionCondition(minutes)}
+    `
+  }
+
+  async countSilentPositions(minutes: number): Promise<number> {
+    const [row] = await this.prisma.$queryRaw<{ count: number }[]>`
+      SELECT COUNT(*)::int AS "count" FROM "Courier" WHERE ${silentPositionCondition(minutes)}
+    `
+    return row?.count ?? 0
   }
 
   async getCurrentLocation(courierId: string) {

@@ -59,6 +59,8 @@ export class SplitRequestCourierDto {
   // AC-2: when the rider may leave without an answer, on the server's clock.
   @ApiProperty({ type: Date }) leaveFrom: Date
   @ApiProperty({ type: String, nullable: true }) adminNote: string | null
+  // Spec 0078 (AC-7): when the words of this request were erased; null while they are held. The texts are then empty.
+  @ApiProperty({ type: Date, nullable: true }) textErasedAt: Date | null
 
   constructor(request: SplitRequest, leaveFrom: Date) {
     this.id = request.id
@@ -69,6 +71,7 @@ export class SplitRequestCourierDto {
     this.createdAt = request.createdAt
     this.leaveFrom = leaveFrom
     this.adminNote = request.adminNote
+    this.textErasedAt = request.textErasedAt
   }
 }
 

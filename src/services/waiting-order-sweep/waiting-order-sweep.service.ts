@@ -6,6 +6,7 @@ import { DeliveryRepository } from 'src/persistence/repositories/delivery.reposi
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { DispatchStopRepository } from 'src/persistence/repositories/dispatch-stop.repository'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { LivePositionEraserService } from 'src/domains/privacy/live-position-eraser.service'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
 
 // Spec 0061. Every minute, catches an order whose timer was lost: one that waits for a rider with no retry
@@ -33,7 +34,8 @@ export class WaitingOrderSweepService implements OnModuleInit {
     private readonly deliveryEventService: DeliveryEventService,
     private readonly configDomainService: ConfigDomainService,
     private readonly bullMQService: BullMQService,
-    private readonly taskBusService: TaskBusService
+    private readonly taskBusService: TaskBusService,
+    private readonly livePositionEraserService: LivePositionEraserService
   ) {
     this.taskBusService.registerTaskHandler(WAITING_ORDER_SWEEP_JOB, async () => {
       await this.sweep(new Date())
@@ -59,6 +61,9 @@ export class WaitingOrderSweepService implements OnModuleInit {
     const waiting = await this.offerOrdersWithoutTimer(now)
     // AC-7: the counts each run, and nothing about a customer.
     this.logger.log(`Waiting order sweep: late offers ${lateOffers}, orders with no retry timer ${waiting}`)
+    // Spec 0078 (AC-10): nothing to do with orders, only here because this already runs every minute. Last, so it never
+    // holds up an offer, and it never throws.
+    await this.livePositionEraserService.eraseStale()
   }
 
   // Part 1 (AC-5): every open offer more than a minute past its deadline is ended through the expiry job's own
