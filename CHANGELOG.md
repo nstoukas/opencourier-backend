@@ -9,6 +9,25 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope rows 285, 288, 289 and 290 (a restaurant and its own system get only what is theirs, found while building row 46) were built on the branch `fix/partner-webhook-fields` on 16 December.
+
+**Breaking for anyone reading the webhook (row 288, `80a527f`).** The message to a restaurant's own system carried the whole stored delivery and the whole stored rider, pay and matching data included. Now `delivery` is exactly the answer of `GET partner/v1/deliveries/:id` and `courier` is the rider from that answer: `id`, `firstName`, `lastName`, `phoneNumber` and `vehicleType`. `eventType`, `event`, `deliveryId`, `partnerId`, `oldStatus` and `newStatus` stay as they were. What a reader must change:
+- The customer's fields moved from `delivery` into `delivery.dropoff` and the pickup contact into `delivery.pickup`, under the same names, each with its address. `delivery.courierId` is now `courier.id`, and `delivery.partnerId` is the `partnerId` at the top.
+- Gone from `delivery`: `pay` and the fee % (`totalCompensation` is still there, as in the partner API), the offer and matching fields (`matchedCourierId`, `rejectedByCouriers` and the like), the rider's step times, the corrected drop off point, the food outcome, the verification rules, the photo and `updatedAt`. Gone from `courier`: the payout account, declined offers, status, sign in id, position and dates.
+- `courier` is null until a rider accepts. `delivery` and `courier` are both null for an ended order older than `restaurantHistoryDays`, as the partner API answers 404 for it. An erased customer's name and phone are null.
+- `delivery` is the order as it is when the message is built, so `newStatus` can be older than `delivery.status` when a second change lands in between.
+- The event still says that a rider declined, handed back or left after waiting (the co-op's decision), and names no rider.
+
+After the review (`8ae4696`) the post stops after 5 seconds: a system that never answered froze the rider's accept, drop off and decline. The failure is logged by ids, the rider's step goes on, and the message is not sent again. The webhook's details also go through the same last filter as every API answer.
+
+Row 289 (`7328ab9`): the upstream test route `POST partner/v1/deliveries/test/:deliveryId/assign-courier`, which answered a restaurant with the whole rider record, and its unused rider twin are gone. A test reads the types of every partner, courier and public route and fails if one answers a stored record or `any`, or is a test route.
+
+Row 290 (`1eb5c02`): reading a price quote, or ordering from it, now searches for this restaurant's own quote, so another restaurant's answers exactly like one that does not exist. The review asked the same of orders (`8ae4696`): edit, cancel, "later" and "food ready" answer an unknown order and another restaurant's order in the same words, with `DELIVERY_NOT_FOUND`.
+
+Row 285 (`a3e84af`): `customerName` and `customerPhoneNumber` are out of the admin, courier and partner delivery answers. They were declared and never filled; the customer is in `dropoffName` and `dropoffPhoneNumber`.
+
+Tests by a Claude agent that did not build the rows, agy being out of quota (`a3acc7f`, `8ae4696`). Reviewed by Fable (approve with changes, all accepted ones in). No migration, no new setting. 479 suites, 11953 tests pass.
+
 Scope row 46, slice 1 (privacy and legal, spec 0078, AC-1 to AC-5, AC-12 and AC-29) was built on the branch `feat/privacy-slice-1` and merged in on 16 December, the first of five slices. Every night at 04:40 the customer is erased from each delivery that ended more than `customerDetailsRetentionMonths` ago (default 6): name, phone, door, notes, items and photo go, and the address is replaced by a row holding only its neighbourhood. Pay, distance, times, the rider, the status and every `DeliveryEvent` stay. A delivery with an open case waits until it closes. The migration `20261216120000_privacy_and_legal` carries the data model of the whole spec and only adds things (`85d4f02`). One register lists every database column and what it is, and a test fails when a new column is missing from it (`4e9307d`). The six periods are co-op settings with their history (`29e12fa`), each run of the four older retention jobs and the new one is recorded, and `GET admin/v1/retention-runs` lists them with a warning after 48 hours without a success (`e0b6067`). `customerErasedAt` is on the admin, partner, courier and earnings answers (`9e9978a`). Before the first real run on any instance, read the counts of `scripts/privacyRetentionDryRun.ts`. Reviewed by Fable (approve); fixed after it: an address note no longer names an erased delivery, and is no longer marked as edited by the erasing, two erases lock addresses in one order, a job that never succeeded keeps the row its warning counts from, and `customerErasedAt` can't be left out when a delivery is built. 473 suites, 11896 tests pass.
 
 Scope row 281 (a note that is too long is refused in words, from row 266's fixer) was built on the branch `fix/note-length-in-words` and merged in on 15 December. A pickup or drop off note over its column's 255 characters came back from a partner create or edit as a bare 500. Both routes now refuse it with a 400 before anything is read, coded `PICKUP_NOTE_LENGTH` or `DROPOFF_NOTE_LENGTH` in English and Greek (`08ec4ab`, `src/domains/delivery/note-limits.ts`). The length is counted by character as Postgres counts it, so 255 emoji fit, and a note is never shortened. Tests by a Claude agent while agy was out of quota (`42ce95a`, 33 tests), put backs redone by hand. Reviewed by Sonnet (approve with nits). 463 suites, 11611 tests pass.
@@ -918,9 +937,8 @@ and adminweb halves of the row. This is a core change, listed in the table above
 - The busy check's open offer clause is tested by reading its SQL, not
   by running it: swapping its AND for OR passes every test. It needs a test against a real
   database.
-- Partner webhooks still send `REJECTED`, and every payload carries the whole delivery,
-  including `matchedCourierId` (the rider offered). Upstream behaviour partners may read, left
-  for a small row of its own.
+- Partner webhooks still send `REJECTED`, by the co-op's decision. They no longer carry the whole
+  delivery (row 288, at the top).
 - Each offer and retry reads every delayed job to find the pending backstop. Fine at co-op
   scale; storing the pending job id on the delivery is the cleaner fix if the queue grows.
 - The public `api/tasks/v1/execute` route now reaches live handlers and needs locking before
