@@ -1,0 +1,201 @@
+import { Injectable } from '@nestjs/common'
+import {
+  DataRequest,
+  DataRequestAction,
+  EnumDataRequestActionKind,
+  EnumDataRequestOutcome,
+  EnumDataRequestRefusalReason,
+  EnumDataRequestStatus,
+  EnumErasedRecordType,
+  ErasedRecord,
+  Prisma,
+} from '@prisma/types'
+import { ADMIN_LABEL_SELECT, AdminLabelSource } from 'src/domains/user/admin-label'
+import { PrismaService } from '../../services/prisma/prisma.service'
+import { EntityRepository } from '../EntityRepository'
+
+// Numbers only, by what they count. Never a name, a phone or an id (spec 0078, AC-20).
+export type ActionCounts = Record<string, number>
+
+const REQUEST_INCLUDE = {
+  courier: { select: { id: true, firstName: true, lastName: true, deactivatedAt: true, personalErasedAt: true } },
+  partner: { select: { id: true, name: true, disabledAt: true, personalErasedAt: true } },
+  closedBy: { select: ADMIN_LABEL_SELECT },
+} satisfies Prisma.DataRequestInclude
+
+// `GetPayload` is the row with the relations the include above reads.
+export type DataRequestRow = Prisma.DataRequestGetPayload<{ include: typeof REQUEST_INCLUDE }>
+export type DataRequestActionRow = DataRequestAction & { adminUser: AdminLabelSource | null }
+
+export type ErasedRecordKey = { recordType: EnumErasedRecordType; recordId: string }
+
+// Spec 0078 (AC-13 to AC-20): people's requests about their data, every act on them, and the list of records each one
+// asked to erase. No log line here: a Prisma error can repeat a customer's phone.
+@Injectable()
+export class DataRequestRepository extends EntityRepository {
+  constructor(prisma: PrismaService) {
+    super(prisma)
+  }
+
+  async inTransaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    return this.prisma.$transaction(work)
+  }
+
+  async create(data: Prisma.DataRequestUncheckedCreateInput, adminUserId: string): Promise<DataRequestRow> {
+    return this.prisma.dataRequest.create({
+      data: { ...data, actions: { create: { adminUserId, action: EnumDataRequestActionKind.OPENED } } },
+      include: REQUEST_INCLUDE,
+    })
+  }
+
+  async findById(id: string): Promise<DataRequestRow | null> {
+    return this.prisma.dataRequest.findUnique({ where: { id }, include: REQUEST_INCLUDE })
+  }
+
+  // Locks the request until the transaction ends, so two admins acting on it at once go one after the other, and the
+  // second one sees what the first one did.
+  async findLocked(id: string, tx: Prisma.TransactionClient): Promise<DataRequest | null> {
+    await tx.$queryRaw`SELECT "id" FROM "DataRequest" WHERE "id" = ${id} FOR UPDATE`
+    return tx.dataRequest.findUnique({ where: { id } })
+  }
+
+  async subjectExists(subject: { courierId?: string | null; partnerId?: string | null }): Promise<boolean> {
+    if (subject.courierId) return (await this.prisma.courier.count({ where: { id: subject.courierId } })) > 0
+    if (subject.partnerId) return (await this.prisma.partner.count({ where: { id: subject.partnerId } })) > 0
+    return false
+  }
+
+  // Open requests by due date, the most urgent first; closed ones by the day they closed, the newest first.
+  async list(
+    status: EnumDataRequestStatus,
+    page: number,
+    perPage: number
+  ): Promise<{ rows: DataRequestRow[]; total: number }> {
+    const where = { status }
+    const rows = await this.prisma.dataRequest.findMany({
+      where,
+      include: REQUEST_INCLUDE,
+      orderBy:
+        status === EnumDataRequestStatus.OPEN
+          ? [{ dueAt: 'asc' }, { id: 'asc' }]
+          : [{ closedAt: 'desc' }, { id: 'asc' }],
+      take: perPage,
+      skip: (page - 1) * perPage,
+    })
+    return { rows, total: await this.prisma.dataRequest.count({ where }) }
+  }
+
+  // AC-13: what the sidebar counts.
+  async countDue(now: Date, soon: Date): Promise<{ dueSoon: number; overdue: number }> {
+    const status = EnumDataRequestStatus.OPEN
+    return {
+      dueSoon: await this.prisma.dataRequest.count({ where: { status, dueAt: { gte: now, lte: soon } } }),
+      overdue: await this.prisma.dataRequest.count({ where: { status, dueAt: { lt: now } } }),
+    }
+  }
+
+  // ---- The acts (AC-20) ----
+
+  async record(
+    requestId: string,
+    adminUserId: string,
+    action: EnumDataRequestActionKind,
+    counts: ActionCounts | null = null,
+    tx: Prisma.TransactionClient = this.prisma
+  ): Promise<void> {
+    await tx.dataRequestAction.create({
+      data: { requestId, adminUserId, action, ...(counts ? { counts } : {}) },
+    })
+  }
+
+  async findActions(requestId: string): Promise<DataRequestActionRow[]> {
+    return this.prisma.dataRequestAction.findMany({
+      where: { requestId },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      include: { adminUser: { select: ADMIN_LABEL_SELECT } },
+    })
+  }
+
+  async hasActionSince(
+    requestId: string,
+    adminUserId: string,
+    action: EnumDataRequestActionKind,
+    since: Date
+  ): Promise<boolean> {
+    const where = { requestId, adminUserId, action, createdAt: { gte: since } }
+    return (await this.prisma.dataRequestAction.count({ where })) > 0
+  }
+
+  async confirmIdentity(id: string, now: Date, tx: Prisma.TransactionClient): Promise<void> {
+    await tx.dataRequest.update({ where: { id }, data: { identityConfirmedAt: now } })
+  }
+
+  // The customer's phone goes with the closing (a CHECK in the database refuses a closed request that holds one).
+  async close(
+    id: string,
+    end: {
+      outcome: EnumDataRequestOutcome
+      refusalReason: EnumDataRequestRefusalReason | null
+      closedAt: Date
+      closedByUserId: string
+    },
+    tx: Prisma.TransactionClient
+  ): Promise<void> {
+    await tx.dataRequest.update({
+      where: { id },
+      data: { ...end, status: EnumDataRequestStatus.CLOSED, phone: null },
+    })
+  }
+
+  // ---- The records a request asked to erase (AC-17) ----
+
+  // Puts these records on the request's list, waiting. One that an earlier request already named moves to this one and
+  // waits again: a person who came back and asks once more is erased once more.
+  async addRecords(requestId: string, records: ErasedRecordKey[], tx: Prisma.TransactionClient): Promise<void> {
+    for (const { recordType, recordId } of records) {
+      await tx.erasedRecord.upsert({
+        where: { recordType_recordId: { recordType, recordId } },
+        create: { requestId, recordType, recordId },
+        update: { requestId, erasedAt: null },
+      })
+    }
+  }
+
+  // The next records still waiting, by id after `afterId`; of one request, or of all of them (the nightly job).
+  async findWaiting(
+    types: EnumErasedRecordType[],
+    requestId: string | null,
+    afterId: string | null,
+    take: number
+  ): Promise<ErasedRecord[]> {
+    return this.prisma.erasedRecord.findMany({
+      where: {
+        erasedAt: null,
+        recordType: { in: types },
+        ...(requestId ? { requestId } : {}),
+        ...(afterId ? { id: { gt: afterId } } : {}),
+      },
+      orderBy: { id: 'asc' },
+      take,
+    })
+  }
+
+  // Answers false when another run had marked it first.
+  async markErased(id: string, now: Date): Promise<boolean> {
+    const { count } = await this.prisma.erasedRecord.updateMany({
+      where: { id, erasedAt: null },
+      data: { erasedAt: now },
+    })
+    return count > 0
+  }
+
+  async countRecords(
+    requestId: string,
+    tx: Prisma.TransactionClient = this.prisma
+  ): Promise<{ erased: number; waiting: number }> {
+    return {
+      erased: await tx.erasedRecord.count({ where: { requestId, erasedAt: { not: null } } }),
+      waiting: await tx.erasedRecord.count({ where: { requestId, erasedAt: null } }),
+    }
+  }
+}
