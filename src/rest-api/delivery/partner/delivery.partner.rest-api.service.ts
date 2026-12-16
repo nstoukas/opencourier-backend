@@ -26,7 +26,7 @@ import {
   legTakenSentence,
   siblingConflictSentence,
 } from 'src/domains/delivery/legs'
-import { isUniqueConstraintError } from 'src/prisma.util'
+import { isRecordNotFoundError, isUniqueConstraintError } from 'src/prisma.util'
 import { ProductReportDomainService, ProductReportInput } from 'src/domains/product-report/product-report.domain.service'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { partnerAvailabilitySentence } from 'src/domains/partner/partner-availability'
@@ -142,6 +142,21 @@ export class DeliveryPartnerRestApiService {
     }
     const historyDays = await this.configDomainService.instanceConfig.getRestaurantHistoryDays()
     refuseIfNotVisibleToPartner(delivery, partnerId, historyDays, new Date())
+  }
+
+  // Row 290 review: the order a changing route names. An unknown id goes to the same check as another restaurant's
+  // order, so both are refused in the same words and neither answer tells that an order exists.
+  private async getVisibleToPartner(deliveryId: string, partnerId: string): Promise<DeliveryEntity> {
+    let delivery: DeliveryEntity | null = null
+    try {
+      delivery = await this.deliveryDomainService.getByIdOrThrow(deliveryId)
+    } catch (error) {
+      if (!(error instanceof Error && isRecordNotFoundError(error))) throw error
+    }
+    await this.assertVisibleToPartner(delivery, partnerId)
+    // Never reached: the check above has refused a missing order. It tells TypeScript that `delivery` is there.
+    if (!delivery) throw new DeliveryNotFoundException('Delivery not found')
+    return delivery
   }
 
   async getByIdWithRelations(deliveryId: string, partnerId: string) {
@@ -376,8 +391,7 @@ export class DeliveryPartnerRestApiService {
     const madePoint: MadePoint = { id: null, copiedFrom: null, used: false }
     try {
       for (let attempt = 1; attempt <= PARTNER_EDIT_ATTEMPTS; attempt++) {
-        const delivery = await this.deliveryDomainService.getByIdOrThrow(deliveryId)
-        await this.assertVisibleToPartner(delivery, partnerId)
+        const delivery = await this.getVisibleToPartner(deliveryId, partnerId)
         const updated = await this.tryPartnerEdit(delivery, input, madePoint)
         if (updated) return updated
       }
@@ -656,8 +670,7 @@ export class DeliveryPartnerRestApiService {
 
   // `?? RESTAURANT`, not a default parameter: a default applies to undefined only, never to null.
   async cancel(deliveryId: string, partnerId: string, cancelledBy?: EnumCancelledBy | null) {
-    const delivery = await this.deliveryDomainService.getByIdOrThrow(deliveryId)
-    await this.assertVisibleToPartner(delivery, partnerId)
+    await this.getVisibleToPartner(deliveryId, partnerId)
 
     const updatedDelivery = await this.deliveryDomainService.cancelDelivery(
       deliveryId,
@@ -669,14 +682,12 @@ export class DeliveryPartnerRestApiService {
 
   // Spec 0023 (AC-3, AC-5): only the delivery's own restaurant, within its history period.
   async delayReady(deliveryId: string, partnerId: string, minutes: number, expectedReadyAt: Date | null) {
-    const delivery = await this.deliveryDomainService.getByIdOrThrow(deliveryId)
-    await this.assertVisibleToPartner(delivery, partnerId)
+    await this.getVisibleToPartner(deliveryId, partnerId)
     return this.deliveryDomainService.delayReady(deliveryId, minutes, expectedReadyAt)
   }
 
   async markFoodReady(deliveryId: string, partnerId: string) {
-    const delivery = await this.deliveryDomainService.getByIdOrThrow(deliveryId)
-    await this.assertVisibleToPartner(delivery, partnerId)
+    await this.getVisibleToPartner(deliveryId, partnerId)
     return this.deliveryDomainService.markFoodReady(deliveryId)
   }
 }

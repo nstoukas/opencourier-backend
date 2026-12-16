@@ -167,7 +167,9 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
           newStatus: EnumDeliveryStatus.ACCEPTED,
           delivery: partnerAnswer(sampleDelivery),
           courier: partnerAnswer(sampleDelivery).courier,
-        })
+        }),
+        // The time limit of the post.
+        { signal: expect.any(AbortSignal) }
       )
 
       // 2. What it logs names partner id, delivery id and the two statuses (and response status)
@@ -200,7 +202,8 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
         samplePartner.webhookUrl,
         expect.objectContaining({
           courier: null,
-        })
+        }),
+        { signal: expect.any(AbortSignal) }
       )
 
       const allLogs = getAllLogs()

@@ -1,8 +1,9 @@
 import { HttpService } from '@nestjs/axios'
-import { INestApplication } from '@nestjs/common'
-import { HttpAdapterHost } from '@nestjs/core'
+import { ClassSerializerInterceptor, INestApplication } from '@nestjs/common'
+import { HttpAdapterHost, Reflector } from '@nestjs/core'
 import { Test } from '@nestjs/testing'
 import { EnumDeliveryEventType, EnumDeliveryStatus, Prisma } from '@prisma/types'
+import { Exclude } from 'class-transformer'
 import request from 'supertest'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
@@ -14,6 +15,7 @@ import { LocationRepository } from 'src/persistence/repositories/location.reposi
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { PartnerRepository } from 'src/persistence/repositories/partner.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
+import { DeliveryCourierPartnerDto } from 'src/rest-api/delivery/partner/dtos/delivery-courier.partner.dto'
 import { DeliveryPartnerRestApiController } from 'src/rest-api/delivery/partner/delivery.partner.rest-api.controller'
 import { DeliveryPartnerRestApiService } from 'src/rest-api/delivery/partner/delivery.partner.rest-api.service'
 import { PrismaService } from 'src/services/prisma/prisma.service'
@@ -230,6 +232,8 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
       req.currentPartner = { id: PARTNER_ID }
       next()
     })
+    // The last step of every answer in main.ts: it drops what a DTO hides with @Exclude().
+    app.useGlobalInterceptors(new ClassSerializerInterceptor(app.get(Reflector)))
     app.useGlobalFilters(new HttpExceptionFilter(app.get(HttpAdapterHost).httpAdapter))
     await app.init()
   })
@@ -280,8 +284,9 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
   async function sentMessage(): Promise<Row> {
     await webhooks.sendDeliveryUpdatePartnerWebhook(statusChange())
     expect(post).toHaveBeenCalledTimes(1)
-    // The address and the body and nothing else, so no header or query carries more.
-    expect(post.mock.calls[0]).toHaveLength(2)
+    // Beside the address and the body only the time limit, so no header or query carries more.
+    expect(post.mock.calls[0]).toHaveLength(3)
+    expect(Object.keys(post.mock.calls[0]![2])).toEqual(['signal'])
     expect(post.mock.calls[0]![0]).toBe('https://own.example/hook')
     return JSON.parse(JSON.stringify(post.mock.calls[0]![1]))
   }
@@ -516,6 +521,26 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
 
       await expectSameAsPartnerApi(await sentMessage())
     })
+  })
+
+  // Row 288 review (L2): no partner DTO hides a field this way today, so one is hidden here for the length of the test.
+  test('a field hidden from the restaurant page with @Exclude() is hidden from the webhook too', async () => {
+    Exclude()(DeliveryCourierPartnerDto.prototype, 'phoneNumber')
+    try {
+      const { body: answer } = await partnerApi()
+      const message = await sentMessage()
+
+      expect(answer.courier).toMatchObject({ id: RIDER_A })
+      expect(answer.courier).not.toHaveProperty('phoneNumber')
+      expect(JSON.stringify(message)).not.toContain('PLANT-rider-a-phoneNumber')
+      expect(message.delivery).toEqual(answer)
+      expect(message.courier).toEqual(answer.courier)
+    } finally {
+      // class-transformer has no public way to take a rule back; this is the list it keeps them in.
+      jest.requireActual('class-transformer/cjs/storage').defaultMetadataStorage._excludeMetadatas.delete(
+        DeliveryCourierPartnerDto
+      )
+    }
   })
 
   test.each([null, ''])('a restaurant with no webhook address (%p) is sent nothing', async (webhookUrl) => {

@@ -7,6 +7,7 @@ import {
 } from './events/delivery-status-changed-event-payload'
 import { HttpService } from '@nestjs/axios'
 import { AxiosResponse } from 'axios'
+import { instanceToPlain } from 'class-transformer'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
@@ -21,6 +22,10 @@ import {
   readPartnerDeliveryRelations,
 } from 'src/rest-api/delivery/partner/partner-delivery-answer'
 import { isInPartnerHistory } from 'src/rest-api/delivery/partner/partner-history'
+
+// Row 288 review: how long a restaurant's system may keep us waiting. The rider's own step (an accept, a drop off, a
+// decline) waits for this post, so without a limit a server that never answers would freeze the rider's app.
+export const WEBHOOK_TIMEOUT_MS = 5000
 
 @Injectable()
 export class PartnerWebhookService {
@@ -63,7 +68,11 @@ export class PartnerWebhookService {
       `Sending webhook to partner ${partner.id}: delivery ${delivery.id} ${event.oldStatus} -> ${event.status}`
     )
 
-    const response: AxiosResponse = await this.httpService.axiosRef.post(partner.webhookUrl, webhookPayload)
+    const response: AxiosResponse = await this.httpService.axiosRef.post(partner.webhookUrl, webhookPayload, {
+      // An AbortSignal is a stop button handed to the request; this one presses itself after the time given. It covers
+      // the whole post; axios's own `timeout` would wait for ever on a server that keeps sending a little.
+      signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+    })
 
     console.log(`Webhook to partner ${partner.id} answered ${response.status}`)
   }
@@ -95,7 +104,15 @@ export class PartnerWebhookService {
     if (!isInPartnerHistory(delivery, historyDays, new Date())) return null
 
     const order = await readPartnerDeliveryRelations(delivery, this.locationDomainService, this.courierDomainService)
-    return partnerDeliveryAnswer(order, partnerId, this.splitRequestRepository, this.partnerChargeRepository)
+    const answer = await partnerDeliveryAnswer(
+      order,
+      partnerId,
+      this.splitRequestRepository,
+      this.partnerChargeRepository
+    )
+    // `instanceToPlain` is the last step of every API answer (ClassSerializerInterceptor in main.ts): it drops what a
+    // DTO hides with @Exclude(). The webhook takes the same step, so a field hidden there is hidden here too.
+    return instanceToPlain(answer) as DeliveryPartnerDto
   }
 }
 
