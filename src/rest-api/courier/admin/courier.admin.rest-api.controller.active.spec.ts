@@ -608,15 +608,31 @@ describe('CourierAdminRestApiController (scope row 97 & row 16 Spec 0013)', () =
 
     test('reactivate passes the rider, the acting admin and the reason; no reason is passed as null', async () => {
       const result = await controller.reactivate('courier-volos-1', { reason: 'Came back' }, adminUser)
-      expect(mockCourierAccountService.reactivate).toHaveBeenLastCalledWith('courier-volos-1', 'admin-user-1', 'Came back')
+      // Spec 0078 (AC-18): the fourth argument is the new email, null when none was sent.
+      expect(mockCourierAccountService.reactivate).toHaveBeenLastCalledWith(
+        'courier-volos-1',
+        'admin-user-1',
+        'Came back',
+        null
+      )
       expect(result).toBeInstanceOf(CourierAdminDto)
       expect(result.deactivatedAt).toBeNull()
 
       await controller.reactivate('courier-volos-1', {}, adminUser)
-      expect(mockCourierAccountService.reactivate).toHaveBeenLastCalledWith('courier-volos-1', 'admin-user-1', null)
+      expect(mockCourierAccountService.reactivate).toHaveBeenLastCalledWith('courier-volos-1', 'admin-user-1', null, null)
 
       await controller.reactivate('courier-volos-1', { reason: '' }, adminUser)
-      expect(mockCourierAccountService.reactivate).toHaveBeenLastCalledWith('courier-volos-1', 'admin-user-1', null)
+      expect(mockCourierAccountService.reactivate).toHaveBeenLastCalledWith('courier-volos-1', 'admin-user-1', null, null)
+    })
+
+    test('reactivate passes a new email for a rider whose login was erased (spec 0078, AC-18)', async () => {
+      await controller.reactivate('courier-volos-1', { email: 'Nikos.Back@coop.gr' }, adminUser)
+      expect(mockCourierAccountService.reactivate).toHaveBeenLastCalledWith(
+        'courier-volos-1',
+        'admin-user-1',
+        null,
+        'Nikos.Back@coop.gr'
+      )
     })
 
     test('account answers the login email, the deactivation and the emergency contact of this rider (AC-6, cross check 12)', async () => {

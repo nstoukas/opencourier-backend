@@ -292,6 +292,8 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
   describe('reactivate (AC-3, cross check 9)', () => {
     beforeEach(() => {
       tx.$queryRaw.mockResolvedValue([{ userId: USER_ID, deactivated: true }])
+      // Spec 0078 (AC-18): the login is read too; this rider still has theirs.
+      tx.user.findUnique.mockResolvedValue({ email: 'nikos@coop.gr', role: [EnumUserRole.COURIER] })
     })
 
     test("locks the rider's row FOR UPDATE before deciding", async () => {
@@ -363,6 +365,45 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
     test('with no reason, the row is recorded with a null reason', async () => {
       await repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW)
       expect(tx.courierAccountChange.create.mock.calls[0][0].data.reason).toBeNull()
+    })
+
+    // Spec 0078 (AC-18): a rider whose login was erased at their request comes back only with a new email.
+    describe('a rider whose login was erased (spec 0078, AC-18)', () => {
+      beforeEach(() => {
+        tx.user.findUnique.mockResolvedValue({ email: null, role: [EnumUserRole.COURIER] })
+      })
+
+      test('with no new email: NEEDS_EMAIL, and nothing is written', async () => {
+        await expect(repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW)).resolves.toEqual({ outcome: 'NEEDS_EMAIL' })
+        await expect(repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW, null)).resolves.toEqual({
+          outcome: 'NEEDS_EMAIL',
+        })
+        expectNothingWritten()
+      })
+
+      test('with a new email: the login gets it, in the same step that reactivates', async () => {
+        const done = await repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW, 'nikos.back@coop.gr')
+        expect(done).toEqual({ outcome: 'DONE', userId: USER_ID })
+        expect(tx.user.update).toHaveBeenCalledWith({
+          where: { id: USER_ID },
+          data: { password: null, credentialsChangedAt: NOW, email: 'nikos.back@coop.gr' },
+        })
+        expect(tx.courier.update).toHaveBeenCalledTimes(1)
+      })
+
+      test('the login is read inside the locked transaction, after the lock', async () => {
+        await repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW, 'nikos.back@coop.gr')
+        expect(tx.user.findUnique).toHaveBeenCalledWith({ where: { id: USER_ID }, select: { email: true } })
+        expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.user.findUnique.mock.invocationCallOrder[0] ?? 0)
+      })
+    })
+
+    test('a rider who still has a login keeps it: a new email given is ignored', async () => {
+      await repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW, 'other@coop.gr')
+      expect(tx.user.update).toHaveBeenCalledWith({
+        where: { id: USER_ID },
+        data: { password: null, credentialsChangedAt: NOW },
+      })
     })
   })
 

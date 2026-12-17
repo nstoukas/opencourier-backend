@@ -9,6 +9,7 @@ import { CustomerEraserService } from './customer-eraser.service'
 import { FormerPeopleEraserService } from './former-people-eraser.service'
 import { OldRecordsEraserService } from './old-records-eraser.service'
 import { PrivacyRetentionService } from './privacy-retention.service'
+import { RequestedErasureService } from './requested-erasure.service'
 import { RETENTION_JOBS, RetentionJob } from './retention-jobs'
 import { RetentionRunService } from './retention-run.service'
 import { UnusedQuoteEraserService } from './unused-quote-eraser.service'
@@ -20,6 +21,8 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
   let bullMQ: { addRepeatableJob: jest.Mock }
   let recorded: { job: RetentionJob; outcome: number | string }[]
   let retentionRuns: { record: jest.Mock; deleteOldRuns: jest.Mock }
+  // Slice 3 (AC-17): the night's first step, the erasures people asked for that could not go at once.
+  let requested: { eraseWaiting: jest.Mock }
 
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
@@ -43,10 +46,14 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
       }),
       deleteOldRuns: jest.fn().mockResolvedValue(0),
     }
+    requested = { eraseWaiting: jest.fn().mockResolvedValue(9) }
   })
 
   afterEach(() => jest.restoreAllMocks())
 
+  // What the night's first step records (slice 3, AC-17): before the customers, so a delivery that ended since is erased
+  // on the person's request first.
+  const FIRST = { job: 'requested-erasure', outcome: 9 }
   // What the steps after the customers record, in the order of the night.
   const REST_OF_THE_NIGHT = [
     { job: 'unused-quote-retention', outcome: 1 },
@@ -62,6 +69,7 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
       { eraseDue: async () => 2 } as unknown as CaseTextEraserService,
       { eraseComparisons: async () => 3, eraseOldRecords: async () => 4 } as unknown as OldRecordsEraserService,
       { eraseDue: async () => 5 } as unknown as FormerPeopleEraserService,
+      requested as unknown as RequestedErasureService,
       retentionRuns as unknown as RetentionRunService,
       bullMQ as never,
       taskBus
@@ -104,8 +112,10 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
     test('when it comes due, erases the customers and records the run with its count', async () => {
       nightly(async () => 7)
       await due('privacy-retention')
-      expect(recorded).toEqual([{ job: 'customer-details-retention', outcome: 7 }, ...REST_OF_THE_NIGHT])
+      expect(recorded).toEqual([FIRST, { job: 'customer-details-retention', outcome: 7 }, ...REST_OF_THE_NIGHT])
       expect(retentionRuns.deleteOldRuns).toHaveBeenCalledTimes(1)
+      // Every request's waiting records, not one request's.
+      expect(requested.eraseWaiting).toHaveBeenCalledWith(null)
     })
 
     test('a failed step is recorded, the rest of the night still runs, and the queue is told', async () => {
@@ -113,8 +123,19 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
         throw new Error('broken')
       })
       await expect(due('privacy-retention')).rejects.toThrow('customer-details-retention')
-      expect(recorded).toEqual([{ job: 'customer-details-retention', outcome: 'failed' }, ...REST_OF_THE_NIGHT])
+      expect(recorded).toEqual([FIRST, { job: 'customer-details-retention', outcome: 'failed' }, ...REST_OF_THE_NIGHT])
       expect(retentionRuns.deleteOldRuns).toHaveBeenCalledTimes(1)
+    })
+
+    test('a failed first step is recorded, and the rest of the night still runs', async () => {
+      requested.eraseWaiting.mockRejectedValue(new Error('broken'))
+      nightly(async () => 7)
+      await expect(due('privacy-retention')).rejects.toThrow('requested-erasure')
+      expect(recorded).toEqual([
+        { job: 'requested-erasure', outcome: 'failed' },
+        { job: 'customer-details-retention', outcome: 7 },
+        ...REST_OF_THE_NIGHT,
+      ])
     })
 
     test("old records that can't be deleted do not make a good night fail", async () => {
@@ -146,7 +167,7 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
       })
       await Promise.allSettled([...handlers.values()].map((handler) => handler()))
       expect(recorded).toContainEqual({ job: 'customer-details-retention', outcome: 2 })
-      expect(recorded).toHaveLength(OLDER.length + 1 + REST_OF_THE_NIGHT.length)
+      expect(recorded).toHaveLength(OLDER.length + 2 + REST_OF_THE_NIGHT.length)
     })
   })
 

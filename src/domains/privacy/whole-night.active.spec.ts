@@ -1,8 +1,11 @@
 import { Logger } from '@nestjs/common'
+import { ChatDomainService } from 'src/domains/chat/chat.domain.service'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { eventText } from 'src/domains/delivery-event/event-text'
 import { CaseTextErasureRepository } from 'src/persistence/repositories/case-text-erasure.repository'
 import { CustomerErasureRepository } from 'src/persistence/repositories/customer-erasure.repository'
+import { DataRequestRepository } from 'src/persistence/repositories/data-request.repository'
+import { DataSubjectRepository } from 'src/persistence/repositories/data-subject.repository'
 import { FormerPeopleErasureRepository } from 'src/persistence/repositories/former-people-erasure.repository'
 import { LocationRepository } from 'src/persistence/repositories/location.repository'
 import { OldRecordsErasureRepository } from 'src/persistence/repositories/old-records-erasure.repository'
@@ -14,6 +17,7 @@ import { FormerPeopleEraserService } from './former-people-eraser.service'
 import { OldRecordsEraserService } from './old-records-eraser.service'
 import { addDelivery, addEvent, addressRow, CUSTOMER_SECRETS, FakeDatabase, Row } from './privacy-fixtures.spec'
 import { PrivacyRetentionService } from './privacy-retention.service'
+import { RequestedErasureService } from './requested-erasure.service'
 import { RetentionRunService } from './retention-run.service'
 import { UnusedQuoteEraserService } from './unused-quote-eraser.service'
 
@@ -24,6 +28,8 @@ const WORDS = 'he shouted at Maria on the stairs'
 
 // Each job, what makes it fail, and how to see that it has erased its own thing.
 const JOBS: [string, (write: string) => boolean, (db: FakeDatabase) => boolean][] = [
+  // Slice 3 (AC-17): first, what a person asked to erase and could not go at once.
+  ['requested-erasure', (write) => write === 'savedCustomer.deleteMany', (db) => !db.has('savedCustomer', 'sc-asked')],
   [
     'customer-details-retention',
     (write) => write === 'delivery.update',
@@ -86,6 +92,15 @@ describe('the whole night (spec 0078, AC-12)', () => {
       } as never),
       new OldRecordsEraserService(new OldRecordsErasureRepository(prisma), settings),
       new FormerPeopleEraserService(new FormerPeopleErasureRepository(prisma), settings),
+      new RequestedErasureService(
+        new DataRequestRepository(prisma),
+        new DataSubjectRepository(prisma),
+        new CustomerErasureRepository(prisma, locations),
+        new CaseTextErasureRepository(prisma),
+        settings,
+        { addRestaurantSystemLine: async () => undefined } as unknown as ChatDomainService,
+        { delete: async () => undefined } as never
+      ),
       runs,
       {} as never,
       { registerTaskHandler: () => undefined } as never
@@ -185,6 +200,17 @@ describe('the whole night (spec 0078, AC-12)', () => {
         toStatus: 'OFFLINE',
       })
     }
+    // Slice 3: a customer's request, closed, still waiting on one restaurant's saved entry.
+    db.add('partner', { id: 'partner-2', name: 'Grill House', userId: null, disabledAt: null, personalErasedAt: null })
+    db.add('savedCustomer', { id: 'sc-asked', partnerId: 'partner-2', name: 'Eleni Papadaki', phone: '+306912345678' })
+    db.add('dataRequest', { id: 'req-1', subjectKind: 'CUSTOMER', status: 'CLOSED', phone: null, closedAt: NOW })
+    db.add('erasedRecord', {
+      id: 'er-1',
+      requestId: 'req-1',
+      recordType: 'SAVED_CUSTOMER',
+      recordId: 'sc-asked',
+      erasedAt: null,
+    })
     db.add('user', { id: 'user-1', role: ['COURIER'], email: 'nikos@example.gr', username: null, password: 'hash' })
     db.add('courier', {
       id: 'rider-1',

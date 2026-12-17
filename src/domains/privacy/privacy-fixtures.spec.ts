@@ -46,13 +46,21 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
   },
   deliveryEvent: { delivery: { table: 'delivery', one: 'deliveryId' } },
   courier: { user: { table: 'user', one: 'userId' } },
-  partner: { deliveries: { table: 'delivery', many: 'partnerId' } },
+  partner: {
+    deliveries: { table: 'delivery', many: 'partnerId' },
+    // Slice 3 (AC-17, AC-19): the restaurant's login, for its language and its roles.
+    user: { table: 'user', one: 'userId' },
+  },
   shiftBooking: { events: { table: 'shiftBookingEvent', many: 'shiftBookingId' } },
   dataRequest: {
     partner: { table: 'partner', one: 'partnerId' },
+    courier: { table: 'courier', one: 'courierId' },
+    closedBy: { table: 'user', one: 'closedByUserId' },
     actions: { table: 'dataRequestAction', many: 'requestId' },
     erasedRecords: { table: 'erasedRecord', many: 'requestId' },
   },
+  dataRequestAction: { adminUser: { table: 'user', one: 'adminUserId' } },
+  savedCustomer: { partner: { table: 'partner', one: 'partnerId' } },
 }
 
 const TABLES = [
@@ -72,12 +80,28 @@ const TABLES = [
   'retentionRun',
   'shiftBooking',
   'statementDownload',
+  // Slice 3 (AC-17 to AC-19): what a request erases at once.
+  'savedCustomer',
+  'chatThread',
+  'chatMessage',
+  'comment',
 ]
 
 // What the database itself fills in when a row is made without it.
 const DEFAULTS: Record<string, () => Record<string, unknown>> = {
   retentionRun: () => ({ startedAt: new Date(), finishedAt: null, succeeded: null, erasedCount: null }),
   courierSetting: () => ({ preferredAreas: [], foodPreferences: [], deliverySpeed: 'REGULAR' }),
+  dataRequest: () => ({
+    status: 'OPEN',
+    identityConfirmedAt: null,
+    outcome: null,
+    refusalReason: null,
+    closedAt: null,
+    closedByUserId: null,
+    createdAt: new Date(),
+  }),
+  dataRequestAction: () => ({ counts: null, createdAt: new Date() }),
+  erasedRecord: () => ({ erasedAt: null, createdAt: new Date() }),
 }
 
 // The database's own rule (a CHECK): an upheld complaint has a note that is not blank, unless its text was erased.
@@ -206,6 +230,9 @@ export class FakeDatabase {
       if (key === 'OR') return list.some((part) => this.matches(table, row, part))
       if (key === 'NOT') return list.every((part) => !this.matches(table, row, part))
       const relation = RELATIONS[table]?.[key]
+      // A compound unique key (`recordType_recordId: { recordType, recordId }`) names its own columns inside.
+      if (!relation && !(key in row) && isCompoundKey(key, condition))
+        return this.matches(table, row, condition as Where)
       if (!relation) {
         if (!(key in row)) throw new Error(`The test row ${table} ${row.id} has no ${key}`)
         return columnMatches(row[key], condition)
@@ -236,19 +263,38 @@ export class FakeDatabase {
     return found.slice(0, (args.take as number | undefined) ?? found.length)
   }
 
-  private read(table: string, row: Row, select?: Where): Where {
-    if (!select) return { ...row }
+  private read(table: string, row: Row, select?: Where, include?: Where): Where {
+    if (!select) {
+      // `include`: every column, and the relations it names that this fake knows (one it does not know is left out,
+      // as before slice 3, when no include was read at all).
+      const full: Where = { ...row }
+      for (const [key, wanted] of Object.entries(include ?? {})) {
+        const relation = RELATIONS[table]?.[key]
+        if (relation && wanted) full[key] = this.readRelation(table, row, relation, wanted)
+      }
+      return full
+    }
     return Object.fromEntries(
       Object.entries(select).map(([key, wanted]) => {
         const relation = RELATIONS[table]?.[key]
         if (!relation) return [key, row[key] ?? null]
-        const args = wanted === true ? {} : (wanted as Where)
-        const ids = this.related(table, row, relation).map((other) => other.id)
-        const rows = this.find(relation.table, args).filter((other) => ids.includes(other.id))
-        const read = rows.map((other) => this.read(relation.table, other, args.select as Where | undefined))
-        return [key, relation.many ? read : read[0] ?? null]
+        return [key, this.readRelation(table, row, relation, wanted)]
       })
     )
+  }
+
+  private readRelation(table: string, row: Row, relation: Relation, wanted: unknown): unknown {
+    const args = wanted === true ? {} : (wanted as Where)
+    const ids = this.related(table, row, relation).map((other) => other.id)
+    const rows = this.find(relation.table, args).filter((other) => ids.includes(other.id))
+    const read = rows.map((other) =>
+      this.read(relation.table, other, args.select as Where | undefined, args.include as Where | undefined)
+    )
+    return relation.many ? read : read[0] ?? null
+  }
+
+  private readAs(table: string, row: Row, args: Where): Where {
+    return this.read(table, row, args.select as Where | undefined, args.include as Where | undefined)
   }
 
   private remove(table: string, row: Row): void {
@@ -296,15 +342,14 @@ export class FakeDatabase {
 
   private delegate(table: string) {
     return {
-      findMany: async (args: Where) =>
-        this.find(table, args).map((row) => this.read(table, row, args.select as Where | undefined)),
+      findMany: async (args: Where) => this.find(table, args).map((row) => this.readAs(table, row, args)),
       findFirst: async (args: Where) => {
         const row = this.find(table, args)[0]
-        return row ? this.read(table, row, args.select as Where | undefined) : null
+        return row ? this.readAs(table, row, args) : null
       },
       findUnique: async (args: Where) => {
         const row = this.find(table, args)[0]
-        return row ? this.read(table, row, args.select as Where | undefined) : null
+        return row ? this.readAs(table, row, args) : null
       },
       // Only what the code asks of it: the smallest value of one column.
       aggregate: async (args: { _min: Where }) => {
@@ -315,12 +360,28 @@ export class FakeDatabase {
       count: async (args: Where) => this.find(table, args).length,
       create: async (args: Where) => {
         this.write(`${table}.create`, {})
-        const row = this.add(table, {
-          id: `${table}-new-${this.nextId++}`,
-          ...DEFAULTS[table]?.(),
-          ...(args.data as Where),
-        })
-        return this.read(table, row, args.select as Where | undefined)
+        // `{ actions: { create: … } }`: rows of a list relation made with this one, pointing at it.
+        const data: Where = { ...(args.data as Where) }
+        const nested: [Relation, Where[]][] = []
+        for (const [key, value] of Object.entries(data)) {
+          const relation = RELATIONS[table]?.[key]
+          if (relation?.many && value && typeof value === 'object' && 'create' in value) {
+            nested.push([relation, [(value as { create: Where | Where[] }).create].flat()])
+            delete data[key]
+          }
+        }
+        const row = this.add(table, { id: `${table}-new-${this.nextId++}`, ...DEFAULTS[table]?.(), ...data })
+        for (const [relation, children] of nested) {
+          for (const child of children) {
+            this.add(relation.table, {
+              id: `${relation.table}-new-${this.nextId++}`,
+              ...DEFAULTS[relation.table]?.(),
+              ...child,
+              [relation.many ?? '']: row.id,
+            })
+          }
+        }
+        return this.readAs(table, row, args)
       },
       update: async (args: Where) => {
         this.write(`${table}.update`, args.where as Where)
@@ -349,6 +410,14 @@ export class FakeDatabase {
       },
     }
   }
+}
+
+// `recordType_recordId`, given as `{ recordType, recordId }`: each part of the name is a column inside.
+function isCompoundKey(key: string, condition: unknown): boolean {
+  if (!key.includes('_') || condition === null || typeof condition !== 'object') return false
+  const parts = key.split('_')
+  const columns = Object.keys(condition)
+  return columns.length === parts.length && columns.every((column) => parts.includes(column))
 }
 
 // Texts that name the customer or their door. After erasing, no stored row may hold any of them.

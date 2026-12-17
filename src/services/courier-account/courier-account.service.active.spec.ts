@@ -278,12 +278,58 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       courierDomainService.getByIdOrThrow.mockResolvedValue(rider)
 
       await expect(service.reactivate(COURIER_ID, ADMIN_ID, 'Came back')).resolves.toBe(rider)
-      expect(accounts.reactivate).toHaveBeenCalledWith(COURIER_ID, ADMIN_ID, 'Came back', expect.any(Date))
+      // Spec 0078 (AC-18): the fifth argument is the new email, null when none was given.
+      expect(accounts.reactivate).toHaveBeenCalledWith(COURIER_ID, ADMIN_ID, 'Came back', expect.any(Date), null)
     })
 
     test('a reason is optional', async () => {
       await service.reactivate(COURIER_ID, ADMIN_ID, null)
-      expect(accounts.reactivate).toHaveBeenCalledWith(COURIER_ID, ADMIN_ID, null, expect.any(Date))
+      expect(accounts.reactivate).toHaveBeenCalledWith(COURIER_ID, ADMIN_ID, null, expect.any(Date), null)
+    })
+
+    // Spec 0078 (AC-18): a rider whose login was erased at their request comes back only with a new email.
+    describe('a new email (spec 0078, AC-18)', () => {
+      test('a rider whose login was erased and no email given answers 400 with the sentence', async () => {
+        accounts.reactivate.mockResolvedValue({ outcome: 'NEEDS_EMAIL' })
+        const call = service.reactivate(COURIER_ID, ADMIN_ID, null)
+        await expect(call).rejects.toBeInstanceOf(BadRequestException)
+        await expect(call).rejects.toMatchObject({
+          status: 400,
+          message: "This rider's login was erased. Give a new email to reactivate the account.",
+        })
+        expect(courierDomainService.changeStatus).not.toHaveBeenCalled()
+      })
+
+      test('a free email is passed trimmed and in lower case', async () => {
+        await service.reactivate(COURIER_ID, ADMIN_ID, null, '  Nikos.Back@Coop.GR ')
+        expect(userDomainService.findUserWithEmailIgnoringCase).toHaveBeenCalledWith('nikos.back@coop.gr')
+        expect(accounts.reactivate).toHaveBeenCalledWith(COURIER_ID, ADMIN_ID, null, expect.any(Date), 'nikos.back@coop.gr')
+      })
+
+      test('an email another login has answers with the email-taken error, and nothing is reactivated', async () => {
+        userDomainService.findUserWithEmailIgnoringCase.mockResolvedValue({ id: 'user-other', email: 'taken@coop.gr' })
+        const call = service.reactivate(COURIER_ID, ADMIN_ID, null, 'Taken@coop.gr')
+        await expect(call).rejects.toBeInstanceOf(errors.CourierEmailTakenException)
+        expect(accounts.reactivate).not.toHaveBeenCalled()
+      })
+
+      test('two admins giving the same email at once: the unique index stops the second, answered as taken', async () => {
+        const raced = Object.assign(new Error('Unique constraint failed'), {
+          name: 'PrismaClientKnownRequestError',
+          code: 'P2002',
+          meta: { target: ['email'] },
+        })
+        accounts.reactivate.mockRejectedValue(raced)
+        await expect(service.reactivate(COURIER_ID, ADMIN_ID, null, 'new@coop.gr')).rejects.toBeInstanceOf(
+          errors.CourierEmailTakenException
+        )
+      })
+
+      test('an empty email is no email', async () => {
+        await service.reactivate(COURIER_ID, ADMIN_ID, null, '   ')
+        expect(userDomainService.findUserWithEmailIgnoringCase).not.toHaveBeenCalled()
+        expect(accounts.reactivate).toHaveBeenCalledWith(COURIER_ID, ADMIN_ID, null, expect.any(Date), null)
+      })
     })
 
     test('a rider who is not deactivated answers 409 with the sentence', async () => {

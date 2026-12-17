@@ -104,6 +104,12 @@ class Statement {
       const unit = match[2] === 'mins' ? 60 * 1000 : 60 * 60 * 1000
       return (this.value(match[1] ?? '', scope) as number) - unit * (this.value(match[3] ?? '', scope) as number)
     }
+    // Slice 3 (AC-14): the last digits of a phone, as the database function `oc_search_digits` keeps only its digits.
+    if ((match = /^right\(oc_search_digits\((.+)\), (\$\d+)\)$/.exec(text))) {
+      const digits = String(this.value(match[1] ?? '', scope) ?? '').replace(/[^0-9]/g, '')
+      const count = this.value(match[2] ?? '', scope) as number
+      return count > 0 ? digits.slice(-count) : ''
+    }
     // Only what it stands for matters here: the text of the point.
     if ((match = /^ST_GeomFromText\((\$\d+), 4326\)$/.exec(text))) return this.value(match[1] ?? '', scope)
     throw new Error(`The fake database can't read the value: ${text}`)

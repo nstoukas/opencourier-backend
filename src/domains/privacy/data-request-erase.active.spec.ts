@@ -1,0 +1,540 @@
+import { Logger } from '@nestjs/common'
+import { codeForSentence } from 'src/localization/error-sentences'
+import { el } from 'src/localization/el'
+import { en } from 'src/localization/en'
+import {
+  actionsOf,
+  addCustomer,
+  ADMIN,
+  daysAgo,
+  NOW,
+  openRequest,
+  PHONE,
+  recordsOf,
+  requestWorld,
+  RequestWorld,
+} from './data-request-fixtures.spec'
+import { addEvent, CUSTOMER_SECRETS, Row } from './privacy-fixtures.spec'
+
+// Spec 0078 (row 46, slice 3), AC-17 to AC-19: erasing on a person's request, and the nightly step that finishes it.
+// The real service, repositories and RequestedErasureService on the fake database; the chat is the real
+// ChatDomainService over a store that keeps one line per client id, as the real one does. Written from the AC, the
+// "Erasing on request, so a cut off run can finish" design note, the Key invariants and the critical scenario
+// "Erase now", plus the walkthrough's choice 2 (a quote someone ordered from is blanked, never deleted).
+
+async function refusal(call: Promise<unknown>): Promise<{ status: number; code: string | null }> {
+  try {
+    await call
+  } catch (error) {
+    const status = (error as { getStatus?: () => number }).getStatus?.() ?? 0
+    return { status, code: codeForSentence((error as Error).message) }
+  }
+  throw new Error('It was not refused')
+}
+
+// Everything pay is made of, the status and the times of each delivery, and every event (Key invariants).
+function ledger(world: RequestWorld) {
+  const rows = (table: string): Row[] => world.db.tables[table] ?? []
+  return {
+    deliveries: rows('delivery').map((d) => [
+      d.id,
+      d.status,
+      d.courierId,
+      d.partnerId,
+      d.pay,
+      d.fee,
+      d.feePercentage,
+      d.totalCost,
+      d.totalCompensation,
+      d.tips,
+      d.createdAt,
+      d.orderReference,
+    ]),
+    quotesOrdered: rows('delivery').map((d) => {
+      const quote = world.db.get('deliveryQuote', String(d.deliveryQuoteId))
+      return [quote.id, quote.baseFee, quote.distanceFee]
+    }),
+    events: rows('deliveryEvent').map((e) => [e.id, e.deliveryId, e.type, e.newStatus, e.occurredAt]),
+  }
+}
+
+const CHAT_LINE = {
+  el: el.server.chat.SAVED_CUSTOMER_ERASED,
+  en: en.server.chat.SAVED_CUSTOMER_ERASED,
+}
+
+describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
+  let world: RequestWorld
+  let logged: string[]
+
+  beforeEach(() => {
+    logged = []
+    for (const level of ['log', 'warn', 'error'] as const) {
+      jest.spyOn(Logger.prototype, level).mockImplementation((...words: unknown[]) => {
+        logged.push(words.map(String).join(' '))
+      })
+    }
+    jest.useFakeTimers('modern')
+    jest.setSystemTime(NOW)
+    world = requestWorld()
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+    jest.restoreAllMocks()
+  })
+
+  describe('the checks before anything is erased', () => {
+    test('needs confirm === true: anything else is 400 DATA_REQUEST_CONFIRM, and nothing is listed or erased', async () => {
+      addCustomer(world)
+      const id = await openRequest(world, { confirmed: true })
+      const before = JSON.stringify({ ...world.db.tables, dataRequestAction: [] })
+      for (const confirm of [undefined, false, 'true', 1, 'yes', {}]) {
+        expect(await refusal(world.service.erase(id, confirm, ADMIN, NOW))).toEqual({
+          status: 400,
+          code: 'DATA_REQUEST_CONFIRM',
+        })
+      }
+      expect(JSON.stringify({ ...world.db.tables, dataRequestAction: [] })).toBe(before)
+      expect(actionsOf(world, id).map((a) => a.action)).toEqual(['OPENED', 'IDENTITY_CONFIRMED'])
+    })
+
+    test.each(['ACCESS', 'CORRECTION', 'OBJECTION'])(
+      'a %s request is not an erasure: 409 DATA_REQUEST_NOT_ERASURE, and nothing is listed',
+      async (kind) => {
+        addCustomer(world)
+        const id = await openRequest(world, { kind, confirmed: true })
+        expect(await refusal(world.service.erase(id, true, ADMIN, NOW))).toEqual({
+          status: 409,
+          code: 'DATA_REQUEST_NOT_ERASURE',
+        })
+        expect(recordsOf(world, id)).toEqual([])
+        expect(world.db.get('delivery', 'd-ended').dropoffName).toBe('Eleni Papadaki')
+        expect(world.db.has('savedCustomer', 'sc-1')).toBe(true)
+      }
+    )
+  })
+
+  describe('a customer (AC-17)', () => {
+    beforeEach(() => addCustomer(world))
+
+    const erase = async () => {
+      const id = await openRequest(world, { confirmed: true })
+      return { id, answer: await world.service.erase(id, true, ADMIN, NOW) }
+    }
+
+    test('writes every record that holds them on the list first, by type and id only', async () => {
+      // Cut off at the very first erase: the list is already whole.
+      world.db.failOn = (write) => write === 'erasedRecord.updateMany'
+      const { id, answer } = await erase()
+      const listed = recordsOf(world, id).map((r) => `${r.recordType} ${r.recordId}`)
+      expect(listed.sort()).toEqual(
+        [
+          'DELIVERY d-case',
+          'DELIVERY d-ended',
+          'DELIVERY d-ended-2',
+          'DELIVERY d-way',
+          'QUOTE q-unused',
+          'QUOTE quote-d-case',
+          'QUOTE quote-d-ended',
+          'QUOTE quote-d-ended-2',
+          'QUOTE quote-d-way',
+          'SAVED_CUSTOMER sc-1',
+          'SAVED_CUSTOMER sc-2',
+        ].sort()
+      )
+      expect(answer).toEqual({ erased: 0, waiting: 11 })
+      // The other person with the same last digits is not on it.
+      expect(listed.join(' ')).not.toMatch(/d-other|sc-us/)
+    })
+
+    test('an ended delivery with no open case loses its customer; pay, status, rider, times and events stay', async () => {
+      const before = ledger(world)
+      const { answer } = await erase()
+
+      for (const id of ['d-ended', 'd-ended-2']) {
+        const delivery = world.db.get('delivery', id)
+        expect(delivery.customerErasedAt).toEqual(NOW)
+        const quote = world.db.get('deliveryQuote', `quote-${id}`)
+        for (const secret of CUSTOMER_SECRETS) {
+          if (secret === '6912345678' || secret === 'Iasonos' || secret.startsWith('39.') || secret.startsWith('22.'))
+            continue
+          expect(JSON.stringify([delivery, quote])).not.toContain(secret)
+        }
+        expect(JSON.stringify([delivery, quote])).not.toMatch(/691\s?234\s?5678|6912345678/)
+      }
+      expect(ledger(world)).toEqual(before)
+      // 2 deliveries, 5 quotes (one deleted, four blanked) and 2 saved customers; 2 deliveries wait.
+      expect(answer).toEqual({ erased: 9, waiting: 2 })
+    })
+
+    test('the words and photos of its closed cases, and the notes on its events, go too; another delivery keeps its own', async () => {
+      await erase()
+
+      const closed = world.db.get('complaint', 'c-closed')
+      expect(closed).toMatchObject({ text: '', riderReply: null, outcome: null, photoKey: null, textErasedAt: NOW })
+      // A closed case about the rider on the same delivery is erased as well: its words name the customer.
+      expect(world.db.get('complaint', 'c-rider')).toMatchObject({ text: '', textErasedAt: NOW })
+      // The finding stays.
+      expect(closed.finding).toBe('NOT_UPHELD')
+      // The photo was deleted from storage while the complaint still named it, so no photo is left that no row names.
+      expect(world.photosDeleted).toEqual([{ key: 'complaints/c-closed.jpg', stillNamed: true }])
+
+      const note = world.db.get('deliveryEvent', 'n-ended')
+      expect(JSON.stringify(note)).not.toContain('side door')
+      expect(note.messageCode).toBeTruthy()
+
+      // The other person's case and note are untouched.
+      expect(world.db.get('complaint', 'c-other')).toMatchObject({ text: 'John was kind', textErasedAt: null })
+      expect(JSON.stringify(world.db.get('deliveryEvent', 'n-other'))).toContain('John asked for the back door')
+      expect(world.db.get('delivery', 'd-other')).toMatchObject({ dropoffName: 'John Smith', customerErasedAt: null })
+    })
+
+    test('an unused quote is deleted; a quote an order was made from is blanked and never deleted', async () => {
+      await erase()
+      expect(world.db.has('deliveryQuote', 'q-unused')).toBe(false)
+      for (const id of ['d-ended', 'd-ended-2', 'd-way', 'd-case']) {
+        expect(world.db.has('delivery', id)).toBe(true)
+        expect(world.db.get('deliveryQuote', `quote-${id}`)).toMatchObject({
+          dropoffName: null,
+          dropoffPhoneNumber: null,
+        })
+      }
+      // The other person's quote keeps its details.
+      expect(world.db.get('deliveryQuote', 'quote-d-other').dropoffName).toBe('John Smith')
+    })
+
+    test('a quote already gone is marked erased, not failed', async () => {
+      world.db.failOn = (write) => write === 'erasedRecord.updateMany'
+      const { id } = await erase()
+      world.db.failOn = null
+      world.db.tables.deliveryQuote = (world.db.tables.deliveryQuote ?? []).filter((q) => q.id !== 'q-unused')
+      await world.erasure.eraseWaiting(null, NOW)
+      expect(recordsOf(world, id).find((r) => r.recordId === 'q-unused')?.erasedAt).toEqual(NOW)
+    })
+
+    test('each restaurant that saved them loses the entry and gets one chat line, in its language, with no name or number', async () => {
+      await erase()
+      expect(world.db.has('savedCustomer', 'sc-1')).toBe(false)
+      expect(world.db.has('savedCustomer', 'sc-2')).toBe(false)
+      // The other person saved at partner-1 stays.
+      expect(world.db.has('savedCustomer', 'sc-us')).toBe(true)
+
+      expect(world.chat.linesOf('partner-1').map((m) => [m.body, m.senderKind, m.senderUserId])).toEqual([
+        [CHAT_LINE.el, 'SYSTEM', null],
+      ])
+      expect(world.chat.linesOf('partner-2').map((m) => [m.body, m.senderKind])).toEqual([[CHAT_LINE.en, 'SYSTEM']])
+      expect(world.chat.messages).toHaveLength(2)
+      for (const line of world.chat.messages) {
+        expect(line.body).not.toMatch(/Eleni|Papadaki|\d/)
+        expect(line.deliveryId).toBeNull()
+      }
+      // Each line went out live once.
+      expect(world.sent).toHaveBeenCalledTimes(2)
+    })
+
+    test('a run cut off after the line and before the delete sends nothing twice when it is finished', async () => {
+      world.db.failOn = (write, where) => write === 'savedCustomer.deleteMany' && where.id === 'sc-1'
+      const { id, answer } = await erase()
+      // One record failed; the others went (one failing record never stops the rest).
+      expect(world.db.has('savedCustomer', 'sc-1')).toBe(true)
+      expect(world.db.has('savedCustomer', 'sc-2')).toBe(false)
+      expect(world.db.get('delivery', 'd-ended').customerErasedAt).toEqual(NOW)
+      expect(answer).toEqual({ erased: 8, waiting: 3 })
+      expect(world.chat.linesOf('partner-1')).toHaveLength(1)
+
+      world.db.failOn = null
+      await world.erasure.eraseWaiting(null, NOW)
+
+      expect(world.db.has('savedCustomer', 'sc-1')).toBe(false)
+      expect(world.chat.linesOf('partner-1')).toHaveLength(1)
+      expect(world.chat.linesOf('partner-2')).toHaveLength(1)
+      expect(world.sent).toHaveBeenCalledTimes(2)
+      expect(recordsOf(world, id).find((r) => r.recordId === 'sc-1')?.erasedAt).toEqual(NOW)
+    })
+
+    test('the restaurant hears first: when its line cannot be written, the entry stays until it can', async () => {
+      world.chat.failFor = 'partner-1'
+      const { id } = await erase()
+      expect(world.db.has('savedCustomer', 'sc-1')).toBe(true)
+      expect(recordsOf(world, id).find((r) => r.recordId === 'sc-1')?.erasedAt).toBeNull()
+
+      world.chat.failFor = null
+      await world.erasure.eraseWaiting(null, NOW)
+      expect(world.chat.linesOf('partner-1')).toHaveLength(1)
+      expect(world.db.has('savedCustomer', 'sc-1')).toBe(false)
+    })
+
+    test('a delivery under way, and one with an open case, wait; the nightly step erases each once it has ended', async () => {
+      const { id } = await erase()
+      expect(world.db.get('delivery', 'd-way')).toMatchObject({ dropoffName: 'Eleni Papadaki', customerErasedAt: null })
+      expect(world.db.get('delivery', 'd-case')).toMatchObject({
+        dropoffName: 'Eleni Papadaki',
+        customerErasedAt: null,
+      })
+      // The open case keeps its words while it is open.
+      expect(world.db.get('complaint', 'c-open').text).toBe('Eleni shouted at the rider')
+
+      // A night with nothing ended yet: they still wait.
+      expect(await world.erasure.eraseWaiting(null, NOW)).toBe(0)
+      expect(world.db.get('delivery', 'd-way').customerErasedAt).toBeNull()
+
+      // The ride ends, and the case is decided.
+      const later = new Date(NOW.getTime() + 2 * 3600 * 1000)
+      jest.setSystemTime(later)
+      Object.assign(world.db.get('delivery', 'd-way'), { status: 'DROPPED_OFF' })
+      addEvent(world.db, 'd-way-ended', 'd-way', later, { newStatus: 'DROPPED_OFF' })
+      Object.assign(world.db.get('complaint', 'c-open'), {
+        status: 'DECIDED',
+        finding: 'NOT_UPHELD',
+        outcome: 'Fine',
+        decidedAt: later,
+      })
+
+      const night = new Date(later.getTime() + 3600 * 1000)
+      expect(await world.erasure.eraseWaiting(null, night)).toBe(2)
+      expect(world.db.get('delivery', 'd-way')).toMatchObject({ dropoffName: '', customerErasedAt: night })
+      expect(world.db.get('delivery', 'd-case')).toMatchObject({ dropoffName: '', customerErasedAt: night })
+      expect(world.db.get('complaint', 'c-open')).toMatchObject({ text: '', textErasedAt: night })
+      expect(recordsOf(world, id).filter((r) => r.erasedAt === null)).toEqual([])
+      expect(await world.service.details(id, ADMIN, night)).toMatchObject({ records: { erased: 11, waiting: 0 } })
+
+      // A second night finds nothing more.
+      expect(await world.erasure.eraseWaiting(null, night)).toBe(0)
+    })
+
+    test('the nightly step throws at the end when a record failed, after trying every other one, and logs ids only', async () => {
+      const failSc1 = (write: string, where: Record<string, unknown>) =>
+        write === 'savedCustomer.deleteMany' && where.id === 'sc-1'
+      world.db.failOn = failSc1
+      await erase()
+      // The ride ends meanwhile; sc-1 still can't be deleted.
+      Object.assign(world.db.get('delivery', 'd-way'), { status: 'DROPPED_OFF' })
+      addEvent(world.db, 'd-way-ended', 'd-way', NOW, { newStatus: 'DROPPED_OFF' })
+      logged = []
+
+      await expect(world.erasure.eraseWaiting(null, NOW)).rejects.toThrow(
+        '1 requested records could not be erased; 1 were'
+      )
+
+      expect(world.db.get('delivery', 'd-way').customerErasedAt).toEqual(NOW)
+      expect(world.db.has('savedCustomer', 'sc-1')).toBe(true)
+      expect(logged.join('\n')).toMatch(/SAVED_CUSTOMER sc-1/)
+      expect(logged.join('\n')).not.toMatch(/691|Eleni|Papadaki/)
+    })
+
+    test('the ERASED act is recorded with the admin and counts only', async () => {
+      const { id } = await erase()
+      expect(actionsOf(world, id).find((a) => a.action === 'ERASED')).toMatchObject({
+        adminUserId: ADMIN,
+        counts: { erased: 9, waiting: 2 },
+      })
+    })
+
+    test('the phone is the one on the request: nothing of another person is touched', async () => {
+      const other = world.db.get('delivery', 'd-other')
+      const before = JSON.stringify(other)
+      const { id } = await erase()
+      expect(JSON.stringify(world.db.get('delivery', 'd-other'))).toBe(before)
+      // The request keeps the phone until it closes (AC-20).
+      expect(world.db.get('dataRequest', id).phone).toBe(PHONE)
+    })
+  })
+
+  describe('a rider (AC-18)', () => {
+    const addRider = (id: string, extra: Partial<Row> = {}, role: string[] = ['COURIER']) => {
+      world.db.add('user', {
+        id: `user-${id}`,
+        role,
+        email: `${id}@example.gr`,
+        username: `${id}-name`,
+        password: 'hash',
+        credentialsChangedAt: null,
+        language: 'el',
+      })
+      world.db.add('courier', {
+        id,
+        userId: `user-${id}`,
+        firstName: 'Nikos',
+        lastName: 'Pappas',
+        phoneNumber: '+306900000001',
+        deactivatedAt: daysAgo(3),
+        personalErasedAt: null,
+        ...extra,
+      })
+      world.db.add('chatThread', { id: `thread-${id}`, courierId: id, partnerId: null })
+      world.db.add('locationNote', { id: `note-${id}`, courierId: id, locationId: null, note: 'Dog in the yard' })
+      world.db.add('comment', { id: `comment-${id}`, courierId: id, text: 'Nice street' })
+      world.db.add('courierAccountChange', {
+        id: `change-${id}`,
+        courierId: id,
+        kind: 'FIELD_EDITED',
+        field: 'phoneNumber',
+        oldValue: '+306900000009',
+        newValue: '+306900000001',
+        reason: 'New phone, said his wife Maria',
+      })
+      world.db.add('delivery', {
+        id: `job-${id}`,
+        courierId: id,
+        pay: 350,
+        totalCompensation: 450,
+        status: 'DROPPED_OFF',
+      })
+    }
+
+    test('refused while they are a member: 409 DATA_REQUEST_RIDER_ACTIVE, and nothing is erased', async () => {
+      addRider('rider-1', { deactivatedAt: null })
+      const id = await openRequest(world, { courierId: 'rider-1', confirmed: true })
+      const before = JSON.stringify({ ...world.db.tables, dataRequestAction: [] })
+      expect(await refusal(world.service.erase(id, true, ADMIN, NOW))).toEqual({
+        status: 409,
+        code: 'DATA_REQUEST_RIDER_ACTIVE',
+      })
+      expect(JSON.stringify({ ...world.db.tables, dataRequestAction: [] })).toBe(before)
+      // The page says why: the membership must end first.
+      expect((await world.service.details(id, ADMIN, NOW)).blocked).toEqual([{ reason: 'MEMBERSHIP_ACTIVE', count: 1 }])
+    })
+
+    test('for a deactivated rider: their thread, notes, comments, login and account change values go at once', async () => {
+      addRider('rider-1')
+      addRider('rider-2')
+      const id = await openRequest(world, { courierId: 'rider-1', confirmed: true })
+      const answer = await world.service.erase(id, true, ADMIN, NOW)
+
+      expect(world.db.has('chatThread', 'thread-rider-1')).toBe(false)
+      expect(world.db.has('locationNote', 'note-rider-1')).toBe(false)
+      expect(world.db.has('comment', 'comment-rider-1')).toBe(false)
+      expect(world.db.get('user', 'user-rider-1')).toMatchObject({
+        email: null,
+        username: null,
+        password: null,
+        credentialsChangedAt: NOW,
+      })
+      expect(world.db.get('courierAccountChange', 'change-rider-1')).toMatchObject({
+        kind: 'FIELD_EDITED',
+        field: 'phoneNumber',
+        oldValue: null,
+        newValue: null,
+        reason: null,
+      })
+      // Name, phone and pay wait for the record period (AC-11).
+      expect(world.db.get('courier', 'rider-1')).toMatchObject({ firstName: 'Nikos', phoneNumber: '+306900000001' })
+      expect(world.db.get('delivery', 'job-rider-1')).toMatchObject({ pay: 350, totalCompensation: 450 })
+
+      // Another rider keeps everything.
+      expect(world.db.has('chatThread', 'thread-rider-2')).toBe(true)
+      expect(world.db.has('locationNote', 'note-rider-2')).toBe(true)
+      expect(world.db.has('comment', 'comment-rider-2')).toBe(true)
+      expect(world.db.get('user', 'user-rider-2').email).toBe('rider-2@example.gr')
+      expect(world.db.get('courierAccountChange', 'change-rider-2').reason).toBe('New phone, said his wife Maria')
+
+      expect(answer).toEqual({ erased: 0, waiting: 1 })
+      expect(recordsOf(world, id).map((r) => [r.recordType, r.recordId, r.erasedAt])).toEqual([
+        ['COURIER', 'rider-1', null],
+      ])
+      expect(actionsOf(world, id).find((a) => a.action === 'ERASED')?.counts).toEqual({
+        chatThreads: 1,
+        addressNotes: 1,
+        comments: 1,
+        accountChanges: 1,
+        login: 1,
+        erased: 0,
+        waiting: 1,
+      })
+    })
+
+    test('a rider who is also an admin keeps the login they sign in with', async () => {
+      addRider('rider-1', {}, ['COURIER', 'ADMIN'])
+      const id = await openRequest(world, { courierId: 'rider-1', confirmed: true })
+      await world.service.erase(id, true, ADMIN, NOW)
+      expect(world.db.get('user', 'user-rider-1')).toMatchObject({ email: 'rider-1@example.gr', password: 'hash' })
+      expect(world.db.has('chatThread', 'thread-rider-1')).toBe(false)
+      expect(actionsOf(world, id).find((a) => a.action === 'ERASED')?.counts).toMatchObject({ login: 0 })
+    })
+  })
+
+  describe('a restaurant (AC-19)', () => {
+    const addRestaurant = (id: string, disabledAt: Date | null) => {
+      world.db.add('user', {
+        id: `user-${id}`,
+        role: ['PARTNER'],
+        email: `${id}@example.gr`,
+        username: null,
+        password: 'hash',
+        apiKeyHash: 'sha256-of-key',
+        apiKeyCreatedAt: daysAgo(100),
+        credentialsChangedAt: null,
+        language: 'el',
+      })
+      world.db.add('partner', {
+        id,
+        name: 'Souvlaki Bar',
+        userId: `user-${id}`,
+        phoneNumber: '+302421012345',
+        webhookUrl: 'https://souvlaki.example/hook',
+        pickupLocationId: 'restaurant-2',
+        disabledAt,
+        personalErasedAt: null,
+      })
+      world.db.add('chatThread', { id: `thread-${id}`, courierId: null, partnerId: id })
+      world.db.add('savedCustomer', { id: `saved-${id}`, partnerId: id, phone: '+306911111111', name: 'A customer' })
+      world.db.add('delivery', { id: `order-${id}`, partnerId: id, pickupBusinessName: 'Souvlaki Bar', pay: 350 })
+    }
+
+    test('refused until an admin has disabled it: 409 DATA_REQUEST_RESTAURANT_OPEN, and nothing is erased', async () => {
+      addRestaurant('partner-9', null)
+      const id = await openRequest(world, { partnerId: 'partner-9', confirmed: true })
+      const before = JSON.stringify({ ...world.db.tables, dataRequestAction: [] })
+      expect(await refusal(world.service.erase(id, true, ADMIN, NOW))).toEqual({
+        status: 409,
+        code: 'DATA_REQUEST_RESTAURANT_OPEN',
+      })
+      expect(JSON.stringify({ ...world.db.tables, dataRequestAction: [] })).toBe(before)
+      expect((await world.service.details(id, ADMIN, NOW)).blocked).toEqual([
+        { reason: 'RESTAURANT_ENABLED', count: 1 },
+      ])
+    })
+
+    test('once disabled: saved customers, thread, login, API key, webhook and phone go; name, address and orders stay', async () => {
+      addRestaurant('partner-9', daysAgo(2))
+      addRestaurant('partner-8', daysAgo(2))
+      const id = await openRequest(world, { partnerId: 'partner-9', confirmed: true })
+      await world.service.erase(id, true, ADMIN, NOW)
+
+      expect(world.db.has('savedCustomer', 'saved-partner-9')).toBe(false)
+      expect(world.db.has('chatThread', 'thread-partner-9')).toBe(false)
+      expect(world.db.get('user', 'user-partner-9')).toMatchObject({
+        email: null,
+        username: null,
+        password: null,
+        apiKeyHash: null,
+        apiKeyCreatedAt: null,
+        credentialsChangedAt: NOW,
+      })
+      expect(world.db.get('partner', 'partner-9')).toMatchObject({
+        name: 'Souvlaki Bar',
+        pickupLocationId: 'restaurant-2',
+        phoneNumber: null,
+        webhookUrl: null,
+      })
+      expect(world.db.get('delivery', 'order-partner-9')).toMatchObject({
+        pickupBusinessName: 'Souvlaki Bar',
+        pay: 350,
+      })
+
+      // The name and the rest wait for the record period: the restaurant stays on the list, waiting.
+      expect(recordsOf(world, id).map((r) => [r.recordType, r.recordId, r.erasedAt])).toEqual([
+        ['PARTNER', 'partner-9', null],
+      ])
+      // And the requested erasure step never marks it: that is the former people step's work.
+      await world.erasure.eraseWaiting(null, NOW)
+      expect(recordsOf(world, id)[0]?.erasedAt).toBeNull()
+
+      // Another restaurant is untouched.
+      expect(world.db.has('savedCustomer', 'saved-partner-8')).toBe(true)
+      expect(world.db.get('user', 'user-partner-8').apiKeyHash).toBe('sha256-of-key')
+      expect(world.db.get('partner', 'partner-8').webhookUrl).toBe('https://souvlaki.example/hook')
+    })
+  })
+})
