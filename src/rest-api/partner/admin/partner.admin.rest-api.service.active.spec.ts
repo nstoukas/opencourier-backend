@@ -1,3 +1,4 @@
+import { Logger, UnprocessableEntityException } from '@nestjs/common'
 import { EnumCountryCode, EnumUserRole } from '@prisma/types'
 import { PartnerAdminRestApiService } from './partner.admin.rest-api.service'
 import { PartnerDomainService } from 'src/domains/partner/partner.domain.service'
@@ -11,6 +12,7 @@ import { UserEntity } from 'src/domains/user/entities/user.entity'
 import { PickupAddressAdminInput } from './queries/pickup-address.admin.input'
 import * as errors from 'src/errors'
 import { PartnerWebhookAdminService } from './partner-webhook.admin.service'
+import { makeKey, secretService } from 'src/services/partner-webhooks/partner-webhook-fixtures.spec'
 
 describe('PartnerAdminRestApiService', () => {
   let service: PartnerAdminRestApiService
@@ -1063,6 +1065,120 @@ describe('PartnerAdminRestApiService', () => {
 
       await expect(service.removeApiKey('partner-100', 'admin-user-77')).rejects.toThrow(errors.NotFoundException)
       expect(mockUserDomainService.removeApiKey).not.toHaveBeenCalled()
+    })
+  })
+
+  // Row 291 review fixes (spec 0079): the webhook address is checked before any pickup Location is made, its log lines are
+  // written only after the restaurant's row is saved, and the pickup rule of row 150 lives in pickupLocationIdAfterEdit.
+  describe('updateRestaurant after the row 291 review', () => {
+    const changedPickup = {
+      street: 'Ermou',
+      houseNumber: '5',
+      city: 'Volos',
+      countryCode: EnumCountryCode.GR,
+      latitude: 39.363,
+      longitude: 22.945,
+    }
+    const samePickup = {
+      street: 'Iasonos',
+      houseNumber: '12',
+      city: 'Volos',
+      state: 'Magnesia',
+      zipCode: '38221',
+      countryCode: EnumCountryCode.GR,
+      latitude: 39.362,
+      longitude: 22.944,
+      formattedAddress: 'Iasonos 12, Volos',
+    }
+    let logged: string[]
+
+    // The same service, with a usable key, so a first address also makes a secret (and its log line).
+    const signingService = () =>
+      new PartnerAdminRestApiService(
+        mockPartnerDomainService,
+        mockLocationDomainService,
+        mockUserDomainService,
+        mockPasswordService,
+        new PartnerWebhookAdminService({} as any, {} as any, secretService(makeKey()), {} as any)
+      )
+
+    beforeEach(() => {
+      logged = []
+      for (const level of ['log', 'warn', 'error'] as const) {
+        jest.spyOn(Logger.prototype, level).mockImplementation(((line: unknown) => void logged.push(String(line))) as never)
+      }
+      mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
+      mockLocationDomainService.getById.mockResolvedValue(mockCurrentLocation)
+      mockLocationDomainService.create.mockResolvedValue(mockCreatedLocation)
+    })
+
+    test('a changed pickup address with a refused webhook address: 422, no Location made, the restaurant not updated', async () => {
+      const refusal = service.updateRestaurant(
+        'partner-100',
+        { pickupAddress: changedPickup, webhookUrl: 'https://user:pass@own.example/hook' },
+        'admin-1'
+      )
+
+      await expect(refusal).rejects.toBeInstanceOf(UnprocessableEntityException)
+      await expect(refusal).rejects.toMatchObject({ status: 422 })
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
+      expect(mockPartnerDomainService.update).not.toHaveBeenCalled()
+    })
+
+    test('a save that throws leaves no line saying the address was set or a secret made', async () => {
+      mockPartnerDomainService.update.mockRejectedValue(new Error('database away'))
+
+      await expect(
+        signingService().updateRestaurant('partner-100', { webhookUrl: 'https://own.example/hook?token=T0KEN' }, 'admin-1')
+      ).rejects.toThrow('database away')
+
+      expect(mockPartnerDomainService.update).toHaveBeenCalledTimes(1)
+      expect(logged.join('\n')).not.toMatch(/webhook address|webhook secret/)
+    })
+
+    test('a save that succeeds logs both lines, by ids only', async () => {
+      mockPartnerDomainService.update.mockResolvedValue(mockPartnerEntity)
+
+      const { newWebhookSecret } = await signingService().updateRestaurant(
+        'partner-100',
+        { webhookUrl: 'https://own.example/hook?token=T0KEN' },
+        'admin-1'
+      )
+
+      expect(newWebhookSecret).toMatch(/^whsec_/)
+      const all = logged.join('\n')
+      expect(all).toContain('Admin admin-1 set a new webhook address for partner partner-100')
+      expect(all).toContain('Admin admin-1 made a webhook secret for partner partner-100')
+      for (const never of ['T0KEN', 'own.example', newWebhookSecret!]) expect(all).not.toContain(never)
+    })
+
+    describe('pickupLocationIdAfterEdit (row 150, moved by the row 291 review)', () => {
+      const pickupAfter = (partner: PartnerEntity, pickupAddress: PickupAddressAdminInput | undefined) =>
+        (service as any).pickupLocationIdAfterEdit(partner, pickupAddress) as Promise<string | null>
+
+      test('an unchanged address keeps the id and makes no Location', async () => {
+        await expect(pickupAfter(mockPartnerEntity, samePickup as PickupAddressAdminInput)).resolves.toBe('loc-300')
+        expect(mockLocationDomainService.create).not.toHaveBeenCalled()
+      })
+
+      test('a changed address makes a new Location and answers its id', async () => {
+        await expect(pickupAfter(mockPartnerEntity, changedPickup as PickupAddressAdminInput)).resolves.toBe('loc-new')
+        expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
+      })
+
+      test('no current Location (none set, or its row is gone) makes a new one', async () => {
+        const without = new PartnerEntity({ ...mockPartnerEntity, pickupLocationId: null, pickupLocation: null })
+        await expect(pickupAfter(without, samePickup as PickupAddressAdminInput)).resolves.toBe('loc-new')
+        mockLocationDomainService.getById.mockResolvedValue(null)
+        await expect(pickupAfter(mockPartnerEntity, samePickup as PickupAddressAdminInput)).resolves.toBe('loc-new')
+        expect(mockLocationDomainService.create).toHaveBeenCalledTimes(2)
+      })
+
+      test('no pickupAddress keeps the id and reads nothing', async () => {
+        await expect(pickupAfter(mockPartnerEntity, undefined)).resolves.toBe('loc-300')
+        expect(mockLocationDomainService.getById).not.toHaveBeenCalled()
+        expect(mockLocationDomainService.create).not.toHaveBeenCalled()
+      })
     })
   })
 })

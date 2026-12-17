@@ -215,10 +215,16 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
       )
     })
 
+    // Row 291 review: addressUpdate only prepares the lines; logSaved writes them once the caller has saved the row.
     test('AC-17: logged with the admin and the restaurant, never the address or the secret', () => {
-      const { newWebhookSecret, data } = service().addressUpdate(partner(), 'https://own.example/hook?token=T0KEN', 'admin-7', NOW)
-      service().addressUpdate(partner({ webhookUrl: 'https://own.example/hook?token=T0KEN' }), null, 'admin-7', NOW)
+      const set = service().addressUpdate(partner(), 'https://own.example/hook?token=T0KEN', 'admin-7', NOW)
+      const removed = service().addressUpdate(partner({ webhookUrl: 'https://own.example/hook?token=T0KEN' }), null, 'admin-7', NOW)
+      const { newWebhookSecret, data } = set
+      // Nothing is logged before the save.
+      expect(logged).toEqual([])
 
+      service().logSaved(set)
+      service().logSaved(removed)
       const all = logged.join('\n')
       expect(all).toContain('Admin admin-7 set a new webhook address for partner partner-1')
       expect(all).toContain('Admin admin-7 made a webhook secret for partner partner-1')

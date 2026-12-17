@@ -359,6 +359,8 @@ describe('PartnerWebhookSenderService (spec 0079)', () => {
       expect(config.maxRedirects).toBe(0)
       expect((config.validateStatus as (s: number) => boolean)(500)).toBe(true)
       expect(config.signal).toBeInstanceOf(AbortSignal)
+      // Row 291 review: the answer comes as a stream, so its body is never read.
+      expect(config.responseType).toBe('stream')
       expect(timeouts).toEqual([5000])
       expect(WEBHOOK_TIMEOUT_MS).toBe(5000)
     })
@@ -430,6 +432,43 @@ describe('PartnerWebhookSenderService (spec 0079)', () => {
       expect(outbox.get(row.id)).toMatchObject({ status: 'GIVEN_UP', tries: 5, lastAnswer: 'internal error' })
       expect(post).not.toHaveBeenCalled()
       expect(logged.join('\n')).not.toContain(CUSTOMER)
+    })
+
+    // Row 291 review: this is the one place that handles the customer's name and phone, so the error is named by its
+    // class and code (describeError), never its message, whatever kind of error it is.
+    test.each([
+      ['a plain Error', new Error(`could not read ${CUSTOMER} +306912345678`), 'could not be built: Error'],
+      [
+        'an Error with a code',
+        Object.assign(new TypeError(`bad field for ${CUSTOMER} +306912345678`), { code: 'E_BUILD' }),
+        'could not be built: TypeError E_BUILD',
+      ],
+    ])('building the body throws %s: logged by its name and code, never its message', async (_kind, error, line) => {
+      const row = outbox.add()
+      buildPayload.mockRejectedValue(error)
+
+      await sender().run()
+
+      const all = logged.join('\n')
+      expect(all).toContain(`Webhook message ${row.id} ${line}`)
+      expect(all).not.toContain(CUSTOMER)
+      expect(all).not.toContain('6912345678')
+      expect(outbox.get(row.id)).toMatchObject({ status: 'WAITING', tries: 1, lastAnswer: 'internal error' })
+    })
+
+    // Row 291 review: only the status is used; the answer's stream is closed at once, whatever the status.
+    test.each([200, 500])('an answer %s: its body stream is destroyed, never read', async (status) => {
+      const row = outbox.add()
+      const data = { destroy: jest.fn(), on: jest.fn(), pipe: jest.fn(), read: jest.fn() }
+      post.mockResolvedValue({ status, data })
+
+      await sender().run()
+
+      expect(data.destroy).toHaveBeenCalledTimes(1)
+      expect(data.on).not.toHaveBeenCalled()
+      expect(data.pipe).not.toHaveBeenCalled()
+      expect(data.read).not.toHaveBeenCalled()
+      expect(outbox.get(row.id).status).toBe(status === 200 ? 'DELIVERED' : 'WAITING')
     })
 
     test('a server that keeps failing is tried at 0 s, 30 s, 2.5 min, 7.5 min and 17.5 min, then GIVEN_UP with its last answer', async () => {

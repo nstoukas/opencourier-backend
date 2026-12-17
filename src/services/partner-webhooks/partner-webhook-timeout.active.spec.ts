@@ -257,39 +257,101 @@ describe("a restaurant's system that never answers never holds up a rider, an ad
       expect(WEBHOOK_TIMEOUT_MS).toBe(5000)
     })
 
-    test.each([
-      ['takes the call and never answers', () => undefined],
-      [
-        'starts an answer and never ends it',
-        (_req: IncomingMessage, res: ServerResponse) => {
-          res.writeHead(200, { 'Content-Type': 'application/json' })
-          res.write('{"ok":')
-        },
-      ],
-      [
-        'keeps sending a little and never ends',
-        (_req: IncomingMessage, res: ServerResponse) => {
-          res.writeHead(200, { 'Content-Type': 'text/plain' })
-          const drip = setInterval(() => res.write('.'), 20)
-          res.on('close', () => clearInterval(drip))
-        },
-      ],
-    ])(
-      'one that %s: the try ends with "no answer in 5 s", logged by ids only',
-      async (_how, behaviour) => {
-        answer = behaviour
-        const asked = shortenTheWait()
+    // A server that sends nothing at all, not even its status line, within 5 s.
+    test('one that takes the call and never answers: the try ends with "no answer in 5 s", logged by ids only', async () => {
+      receiverNeverAnswers()
+      const asked = shortenTheWait()
 
-        await tryNow()
+      await tryNow()
 
-        expect(received).toHaveLength(1)
-        expect(asked).toEqual([5000])
-        expect(outbox.rows[0]).toMatchObject({ status: 'WAITING', tries: 1, lastAnswer: 'no answer in 5 s' })
-        expect(logged.join('\n')).toContain('(delivery del-288, partner partner-288, #1) failed (no answer in 5 s), try 1')
-        expect(logged.join('\n')).not.toMatch(/Eleni|6912345678|secret-hook-path/)
-      },
-      5000
-    )
+      expect(received).toHaveLength(1)
+      expect(asked).toEqual([5000])
+      expect(outbox.rows[0]).toMatchObject({ status: 'WAITING', tries: 1, lastAnswer: 'no answer in 5 s' })
+      expect(logged.join('\n')).toContain('(delivery del-288, partner partner-288, #1) failed (no answer in 5 s), try 1')
+      expect(logged.join('\n')).not.toMatch(/Eleni|6912345678|secret-hook-path/)
+    }, 5000)
+
+    // Row 291 review: the answer's body is never read, only its status. So a server that sends its status line in time
+    // is judged by it even if its body never ends, and the backend closes the answer at once instead of waiting 5 s.
+    // The real 5 s stop is kept here (not shortened), so "at once" is measured against it.
+    describe('one that sends its status in time and a body that never ends: judged by the status, closed at once', () => {
+      const bodies: [string, (res: ServerResponse) => void][] = [
+        ['starts its body and never ends it', (res) => res.write('{"ok":')],
+        [
+          'keeps sending a little and never ends',
+          (res) => {
+            const drip = setInterval(() => res.write('.'), 20)
+            res.on('close', () => clearInterval(drip))
+          },
+        ],
+      ]
+      const statuses: [number, Record<string, unknown>, string][] = [
+        [200, { status: 'DELIVERED', tries: 1, lastAnswer: null }, '(delivery del-288, partner partner-288, #1) delivered'],
+        [500, { status: 'WAITING', tries: 1, lastAnswer: 'HTTP 500' }, '(delivery del-288, partner partner-288, #1) failed (HTTP 500), try 1'],
+      ]
+      const cases = bodies.flatMap(([how, body]) => statuses.map(([status, row, line]) => [status, how, body, row, line] as const))
+
+      test.each(cases)(
+        'an answer %s that %s',
+        async (status, _how, body, row, line) => {
+          let headSentAt = 0
+          let closedAt = 0
+          answer = (_req, res) => {
+            res.on('close', () => (closedAt = Date.now()))
+            res.writeHead(status, { 'Content-Type': 'application/json' })
+            headSentAt = Date.now()
+            body(res)
+          }
+          const started = Date.now()
+
+          await tryNow()
+
+          expect(received).toHaveLength(1)
+          expect(outbox.rows[0]).toMatchObject(row)
+          expect(Date.now() - started).toBeLessThan(1500)
+          // The backend closed the connection itself, right after the status, while the body was still coming.
+          await until(() => closedAt > 0, 1500)
+          expect(closedAt).toBeGreaterThan(0)
+          expect(closedAt - headSentAt).toBeLessThan(1000)
+          expect(logged.join('\n')).toContain(line)
+          expect(logged.join('\n')).not.toMatch(/Eleni|6912345678|secret-hook-path|no answer/)
+        },
+        10_000
+      )
+    })
+
+    // Row 291 review: a large answer costs the backend nothing, because its body is never read. The server writes up
+    // to 32 MB as fast as the connection takes it; the backend closes the answer long before the end.
+    test('one that answers 200 with a 32 MB body: DELIVERED at once, and the body is never read to its end', async () => {
+      const TOTAL = 32 * 1024 * 1024
+      const chunk = Buffer.alloc(64 * 1024, 'x')
+      let written = 0
+      let finished = false
+      let closedAt = 0
+      answer = (_req, res) => {
+        res.on('finish', () => (finished = true))
+        res.on('close', () => (closedAt = Date.now()))
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(TOTAL) })
+        const pump = () => {
+          while (written < TOTAL && !res.destroyed) {
+            written += chunk.length
+            if (!res.write(chunk)) return void res.once('drain', pump)
+          }
+          if (written >= TOTAL) res.end()
+        }
+        pump()
+      }
+      const started = Date.now()
+
+      await tryNow()
+
+      expect(outbox.rows[0]).toMatchObject({ status: 'DELIVERED', tries: 1 })
+      expect(Date.now() - started).toBeLessThan(1500)
+      await until(() => closedAt > 0, 1500)
+      expect(closedAt).toBeGreaterThan(0)
+      expect(finished).toBe(false)
+      expect(written).toBeLessThan(TOTAL)
+    }, 10_000)
 
     test('one that answers 200 in time: DELIVERED, the exact body and the message id received', async () => {
       answer = (_req, res) => res.writeHead(200).end('ok')

@@ -310,7 +310,9 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
     const [url, body, config] = post.mock.calls[0] as PostCall
     expect(url).toBe('https://own.example/hook')
     // Beside the address and the body only the headers and how to post: no query or other header carries more.
-    expect(Object.keys(config).sort()).toEqual(['headers', 'maxRedirects', 'signal', 'validateStatus'])
+    // responseType 'stream' (row 291 review): the answer's body is never read, only its status.
+    expect(Object.keys(config).sort()).toEqual(['headers', 'maxRedirects', 'responseType', 'signal', 'validateStatus'])
+    expect(config.responseType).toBe('stream')
     expect(config.headers).toEqual({
       'Content-Type': 'application/json',
       'User-Agent': 'OpenCourier-Webhooks/1',
