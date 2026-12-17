@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException } from '@nestjs/common'
+import { BadRequestException, ConflictException, Logger } from '@nestjs/common'
 import { EnumPrivacyNoticeAudience } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { PrivacyNoticeRepository } from 'src/persistence/repositories/privacy-notice.repository'
@@ -200,7 +200,10 @@ describe('PrivacyNoticeService (spec 0078)', () => {
     })
 
     test('approving takes the same lock a settings save takes', async () => {
-      await approveText(RIDER, 'x')
+      // Starting the draft takes the lock too, so count only what the approval itself takes.
+      const draft = await draftWith(RIDER, 'x el', 'x en')
+      database.lockTaken = 0
+      await service.approve(RIDER, { draftId: draft.id, readUpdatedAt: draft.updatedAt, showAgain: false }, 'admin-1')
       expect(database.lockTaken).toBe(1)
     })
 
@@ -378,6 +381,127 @@ describe('PrivacyNoticeService (spec 0078)', () => {
       }
       expect(database.writes).toBe(writesBefore)
       expect(JSON.stringify(database.rows)).toBe(rowsBefore)
+    })
+  })
+
+  // The review fix: a page left open can't start a draft from text a colleague has since replaced.
+  describe('starting a draft from an approved version (basedOnVersionId, AC-22)', () => {
+    const start = (basedOn?: string | null) =>
+      service.saveDraft(RIDER, { contentEl: 'new el', contentEn: 'new en' }, null, 'admin-1', basedOn)
+
+    test('naming the newest approved version starts the draft', async () => {
+      await approveText(RIDER, 'old')
+      const newest = await approveText(RIDER, 'new')
+      const saved = await start(newest.id)
+      expect(saved.approvedAt).toBeNull()
+      expect(saved.contentEn).toBe('new en')
+    })
+
+    test('naming an older approved version is a conflict, and nothing is created', async () => {
+      const older = await approveText(RIDER, 'old')
+      await approveText(RIDER, 'new')
+      const rowsBefore = database.rows.length
+      await expect(start(older.id)).rejects.toBeInstanceOf(ConflictException)
+      expect(database.rows).toHaveLength(rowsBefore)
+      expect(database.rows.every((row) => row.approvedAt !== null)).toBe(true)
+    })
+
+    test('null when a version is approved is a conflict, and nothing is created', async () => {
+      await approveText(RIDER, 'old')
+      const rowsBefore = database.rows.length
+      await expect(start(null)).rejects.toBeInstanceOf(ConflictException)
+      expect(database.rows).toHaveLength(rowsBefore)
+    })
+
+    test('null when nothing was ever approved starts the draft', async () => {
+      const saved = await start(null)
+      expect(saved.approvedAt).toBeNull()
+      expect(database.rows).toHaveLength(1)
+    })
+
+    test('naming a version when nothing was ever approved is a conflict', async () => {
+      await expect(start('version-99')).rejects.toBeInstanceOf(ConflictException)
+      expect(database.rows).toHaveLength(0)
+    })
+
+    test('a version of another audience is not the newest of this one', async () => {
+      const restaurants = await approveText(RESTAURANT, 'other')
+      await approveText(RIDER, 'mine')
+      await expect(start(restaurants.id)).rejects.toBeInstanceOf(ConflictException)
+    })
+
+    test('left out, nothing is checked: the draft starts although versions are approved', async () => {
+      await approveText(RIDER, 'old')
+      await approveText(RIDER, 'new')
+      const saved = await start(undefined)
+      expect(saved.contentEn).toBe('new en')
+    })
+
+    test('the check and the new draft hold the settings lock', async () => {
+      const newest = await approveText(RIDER, 'x')
+      database.lockTaken = 0
+      await start(newest.id)
+      expect(database.lockTaken).toBe(1)
+    })
+
+    test('a refused start still took the lock before it looked', async () => {
+      await approveText(RIDER, 'x')
+      database.lockTaken = 0
+      await expect(start(null)).rejects.toBeInstanceOf(ConflictException)
+      expect(database.lockTaken).toBe(1)
+    })
+
+    test('an approval landing while the save waits for the lock refuses the save', async () => {
+      const first = await approveText(RIDER, 'old')
+      // The save waits at the lock; meanwhile a colleague approves a newer version.
+      const original = database.prisma.$executeRaw
+      database.prisma.$executeRaw = async () => {
+        database.prisma.$executeRaw = original
+        await approveText(RIDER, 'colleague')
+        return original()
+      }
+      await expect(start(first.id)).rejects.toBeInstanceOf(ConflictException)
+      expect(database.rows.filter((row) => row.approvedAt === null)).toHaveLength(0)
+    })
+
+    test('with a draft already there, the updatedAt decides: the right one saves, a wrong one conflicts', async () => {
+      const first = await approveText(RIDER, 'old')
+      const read = await draftWith(RIDER, 'a', 'b')
+      // basedOnVersionId is not looked at once a draft exists, even a wrong one.
+      const saved = await service.saveDraft(
+        RIDER,
+        { contentEl: 'c', contentEn: 'd' },
+        read.updatedAt,
+        'admin-1',
+        'nope'
+      )
+      expect(saved.contentEn).toBe('d')
+      await expect(
+        service.saveDraft(RIDER, { contentEl: 'e', contentEn: 'f' }, read.updatedAt, 'admin-1', first.id)
+      ).rejects.toBeInstanceOf(ConflictException)
+    })
+  })
+
+  describe('a draft save is logged with the admin (the spec: each act recorded with the admin id)', () => {
+    afterEach(() => jest.restoreAllMocks())
+
+    test('the log line names the audience, the draft and the admin', async () => {
+      // Logger is Nest's; its prototype is what `this.logger.log` reaches.
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+      const saved = await service.saveDraft(RIDER, { contentEl: 'a', contentEn: 'b' }, null, 'admin-42')
+      const lines = log.mock.calls.map((call) => String(call[0]))
+      expect(lines.some((line) => line.includes('admin-42') && line.includes(saved.id) && line.includes('RIDER'))).toBe(
+        true
+      )
+    })
+
+    test('a refused save is not logged as saved', async () => {
+      await draftWith(RIDER, 'a', 'b')
+      const log = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+      await expect(
+        service.saveDraft(RIDER, { contentEl: 'c', contentEn: 'd' }, null, 'admin-42')
+      ).rejects.toBeInstanceOf(ConflictException)
+      expect(log.mock.calls.some((call) => String(call[0]).includes('admin-42'))).toBe(false)
     })
   })
 })

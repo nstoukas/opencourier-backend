@@ -163,6 +163,19 @@ describe('the public privacy pages (spec 0078, AC-21, AC-22)', () => {
       expect(res.text).not.toMatch(/onerror|onclick|javascript:/i)
     })
 
+    test('pictures are dropped: a markdown picture and a raw <img> make no img tag, in either language', async () => {
+      const picture =
+        'Hi ![x](https://tracker.example/p.png) there <img src="https://tracker.example/q.png" alt="q"> end'
+      await writeNotice(EnumPrivacyNoticeAudience.RIDER, picture, picture)
+      for (const query of ['', '?lang=en']) {
+        const res = await request(app.getHttpServer()).get(`/privacy/riders${query}`).set(HTML)
+        expect(res.text).not.toMatch(/<img/i)
+        expect(res.text).not.toContain('tracker.example')
+        expect(res.text).toContain('Hi')
+        expect(res.text).toContain('end')
+      }
+    })
+
     test('markers are filled before the page is made: a live setting shows in the page', async () => {
       await writeNotice(
         EnumPrivacyNoticeAudience.RIDER,

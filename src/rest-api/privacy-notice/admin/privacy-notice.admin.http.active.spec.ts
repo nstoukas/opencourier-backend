@@ -91,11 +91,46 @@ describe('admin/v1/privacy-notices over HTTP (spec 0078)', () => {
         updatedAt: '2026-12-17T10:00:00.000Z',
       })
       expect(res.status).toBe(200)
+      // The signed in admin's id follows; basedOnVersionId was not sent, so it reaches the service as undefined.
       expect(save).toHaveBeenCalledWith(
         'RIDER',
         { contentEl: 'Ελ', contentEn: 'En' },
-        new Date('2026-12-17T10:00:00.000Z')
+        new Date('2026-12-17T10:00:00.000Z'),
+        'admin-7',
+        undefined
       )
+    })
+
+    describe('basedOnVersionId on the draft save', () => {
+      const put = (body: object) => call('put', '/api/admin/v1/privacy-notices/RIDER/draft', EnumUserRole.ADMIN, body)
+      const texts = { contentEl: 'a', contentEn: 'b' }
+
+      test('the id the page started from is passed on, with the admin', async () => {
+        const save = jest.spyOn(service, 'saveDraft').mockResolvedValue({ id: 'v1', audience: 'RIDER' } as never)
+        expect((await put({ ...texts, basedOnVersionId: 'version-3' })).status).toBe(200)
+        expect(save).toHaveBeenCalledWith('RIDER', texts, null, 'admin-7', 'version-3')
+      })
+
+      test('null ("nothing was approved") is passed on as null, not dropped', async () => {
+        const save = jest.spyOn(service, 'saveDraft').mockResolvedValue({ id: 'v1', audience: 'RIDER' } as never)
+        expect((await put({ ...texts, basedOnVersionId: null })).status).toBe(200)
+        expect(save).toHaveBeenCalledWith('RIDER', texts, null, 'admin-7', null)
+      })
+
+      test.each([5, true, ['version-3'], { id: 'version-3' }])(
+        '%j is not text: 400, and nothing is saved',
+        async (bad) => {
+          const save = jest.spyOn(service, 'saveDraft')
+          expect((await put({ ...texts, basedOnVersionId: bad })).status).toBe(400)
+          expect(save).not.toHaveBeenCalled()
+        }
+      )
+
+      test('a refused start (the service says conflict) answers 409', async () => {
+        const { ConflictException } = await import('@nestjs/common')
+        jest.spyOn(service, 'saveDraft').mockRejectedValue(new ConflictException('A newer version was approved'))
+        expect((await put({ ...texts, basedOnVersionId: 'old' })).status).toBe(409)
+      })
     })
 
     test('a first draft has no updatedAt, and is saved with null', async () => {
@@ -104,7 +139,7 @@ describe('admin/v1/privacy-notices over HTTP (spec 0078)', () => {
         contentEl: 'a',
         contentEn: 'b',
       })
-      expect(save).toHaveBeenCalledWith('RIDER', { contentEl: 'a', contentEn: 'b' }, null)
+      expect(save).toHaveBeenCalledWith('RIDER', { contentEl: 'a', contentEn: 'b' }, null, 'admin-7', undefined)
     })
 
     test('a stale save answers 409', async () => {

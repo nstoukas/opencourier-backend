@@ -171,4 +171,101 @@ describe('the first notice drafts (spec 0078, AC-21, AC-26)', () => {
       expect(RESTAURANT.contentEn).toMatch(/Messages to your own system/)
     })
   })
+
+  // Review of slice 4 (operator, 17 Dec): each notice states the legal ground, in both languages, as assumed in
+  // questions-for-the-lawyer.md, questions 4 to 6. The lawyer checks them before approval.
+  describe('the legal ground (GDPR Article 6) is stated in every draft', () => {
+    test.each(ALL)('%s names Article 6 of the GDPR', (name, text) => {
+      if (name.endsWith('Greek')) expect(text).toMatch(/άρθρο 6 του ΓΚΠΔ/)
+      else expect(text).toMatch(/Article 6 of the GDPR/)
+    })
+
+    test.each(ALL)('%s names legitimate interest as one of the grounds', (name, text) => {
+      // Contract, legal duty, legitimate interest: each draft names the ones its question assumed.
+      const greek = name.endsWith('Greek')
+      expect(text).toMatch(greek ? /έννομο συμφέρον/ : /legitimate interest/)
+    })
+
+    describe('riders (question 5): the agreement with the co-op, tax and labour law, legitimate interest, no consent', () => {
+      test('Greek', () => {
+        expect(RIDER.contentEl).toMatch(/συμφωνία σας με τον συνεταιρισμό/)
+        expect(RIDER.contentEl).toMatch(/φορολογική και την εργατική νομοθεσία/)
+        expect(RIDER.contentEl).toMatch(/έννομο συμφέρον/)
+        expect(RIDER.contentEl).toMatch(/Δεν σας ζητάμε συγκατάθεση/)
+      })
+      test('English', () => {
+        expect(RIDER.contentEn).toMatch(/your agreement with the cooperative/)
+        expect(RIDER.contentEn).toMatch(/tax and labour law/)
+        expect(RIDER.contentEn).toMatch(/legitimate interest/)
+        expect(RIDER.contentEn).toMatch(/do not ask for your consent/)
+      })
+    })
+
+    describe('riders (question 6): the SOS position is sent to protect life and safety', () => {
+      test('Greek', () => expect(RIDER.contentEl).toMatch(/SOS.*η ζωή και η ασφάλει/))
+      test('English', () => expect(RIDER.contentEn).toMatch(/SOS.*protect your life and safety/))
+    })
+
+    describe('customers (question 4): carrying out the delivery asked for, then legitimate interest', () => {
+      test('Greek', () => {
+        expect(CUSTOMER.contentEl).toMatch(/να εκτελέσουμε τη διανομή που ζητήσατε/)
+        expect(CUSTOMER.contentEl).toMatch(/έννομο συμφέρον/)
+        expect(CUSTOMER.contentEl).toMatch(/αμοιβές των διανομέων/)
+      })
+      test('English', () => {
+        expect(CUSTOMER.contentEn).toMatch(/carry out the delivery you asked for/)
+        expect(CUSTOMER.contentEn).toMatch(/legitimate interest/)
+        expect(CUSTOMER.contentEn).toMatch(/riders' pay/)
+      })
+    })
+
+    describe('restaurants: the agreement, tax law, legitimate interest', () => {
+      test('Greek', () => {
+        expect(RESTAURANT.contentEl).toMatch(/η συμφωνία μας μαζί σας/)
+        expect(RESTAURANT.contentEl).toMatch(/φορολογική νομοθεσία/)
+        expect(RESTAURANT.contentEl).toMatch(/έννομο συμφέρον/)
+      })
+      test('English', () => {
+        expect(RESTAURANT.contentEn).toMatch(/our agreement with you/)
+        expect(RESTAURANT.contentEn).toMatch(/tax law/)
+        expect(RESTAURANT.contentEn).toMatch(/legitimate interest/)
+      })
+    })
+  })
+
+  describe("the customers' notice, after the review", () => {
+    test("names the restaurant's own order system among those who see the details, in both languages", () => {
+      expect(CUSTOMER.contentEn).toMatch(/The restaurant's own order system/)
+      expect(CUSTOMER.contentEl).toMatch(/Το σύστημα παραγγελιών του καταστήματος/)
+    })
+
+    test("no longer says the co-op delivers in Volos: the town is the instance's fact, not the notice's", () => {
+      expect(CUSTOMER.contentEn).not.toMatch(/Volos/)
+      expect(CUSTOMER.contentEl).not.toMatch(/Βόλο|Βόλου|Βόλος/)
+    })
+  })
+
+  describe('the restaurants notice no longer says how long the portal session lasts in hours', () => {
+    test.each([
+      ['Greek', RESTAURANT.contentEl],
+      ['English', RESTAURANT.contentEn],
+    ])('%s: no "1 hour" / "1 ώρα" for oc_partner_session', (_name, text) => {
+      const line = text.split('\n').find((l) => l.includes('oc_partner_session')) ?? ''
+      expect(line).not.toMatch(/\b\d+\s*(hours?|ώρ)/i)
+      expect(line).not.toMatch(/ώρα|hour/i)
+    })
+
+    test('it says until sign out or until the sign in expires, in both languages', () => {
+      const el = RESTAURANT.contentEl.split('\n').find((l) => l.includes('oc_partner_session')) ?? ''
+      const en = RESTAURANT.contentEn.split('\n').find((l) => l.includes('oc_partner_session')) ?? ''
+      expect(el).toMatch(/αποσυνδεθείτε ή να λήξει η σύνδεσή σας/)
+      expect(en).toMatch(/until you sign out, or until your sign in expires/)
+    })
+
+    test('the riders notice makes no claim of that kind either', () => {
+      for (const text of [RIDER.contentEl, RIDER.contentEn, CUSTOMER.contentEl, CUSTOMER.contentEn]) {
+        expect(text).not.toMatch(/oc_partner_session[^\n]*\b1 (hour|ώρα)/)
+      }
+    })
+  })
 })
