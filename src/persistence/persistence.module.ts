@@ -37,6 +37,9 @@ import { UnusedQuoteErasureRepository } from './repositories/unused-quote-erasur
 import { CaseTextErasureRepository } from './repositories/case-text-erasure.repository'
 import { OldRecordsErasureRepository } from './repositories/old-records-erasure.repository'
 import { FormerPeopleErasureRepository } from './repositories/former-people-erasure.repository'
+import { DataRequestRepository } from './repositories/data-request.repository'
+import { DataSubjectRepository } from './repositories/data-subject.repository'
+import { DataCopyRepository } from './repositories/data-copy.repository'
 import { RetentionRunRepository } from './repositories/retention-run.repository'
 
 @Global()
@@ -80,6 +83,9 @@ import { RetentionRunRepository } from './repositories/retention-run.repository'
     CaseTextErasureRepository,
     OldRecordsErasureRepository,
     FormerPeopleErasureRepository,
+    DataRequestRepository,
+    DataSubjectRepository,
+    DataCopyRepository,
     RetentionRunRepository,
   ],
   exports: [
@@ -121,6 +127,9 @@ import { RetentionRunRepository } from './repositories/retention-run.repository'
     CaseTextErasureRepository,
     OldRecordsErasureRepository,
     FormerPeopleErasureRepository,
+    DataRequestRepository,
+    DataSubjectRepository,
+    DataCopyRepository,
     RetentionRunRepository,
   ],
 })

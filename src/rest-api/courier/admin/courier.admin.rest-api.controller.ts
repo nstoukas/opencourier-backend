@@ -77,7 +77,7 @@ export class CourierAdminRestApiController {
     @common.Body() body: CourierReactivateAdminInput,
     @CurrentUser() admin: UserEntity
   ): Promise<CourierAdminDto> {
-    return new CourierAdminDto(await this.accounts.reactivate(id, admin.id, body.reason || null))
+    return new CourierAdminDto(await this.accounts.reactivate(id, admin.id, body.reason || null, body.email ?? null))
   }
 
   // Spec 0051 (AC-6, cross check 12): the login email, the deactivation and the emergency contact, for this

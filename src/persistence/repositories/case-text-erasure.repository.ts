@@ -23,6 +23,12 @@ import { EntityRepository } from '../EntityRepository'
 
 type EventText = Pick<DeliveryEvent, 'messageCode' | 'messageParams'>
 
+// Spec 0078 (AC-17): a request erases now what AC-7 would erase later, on one delivery only: every method that takes a
+// `deliveryId` keeps to that delivery when it is given.
+function ofDelivery(deliveryId: string | undefined): { deliveryId?: string } {
+  return deliveryId ? { deliveryId } : {}
+}
+
 // Spec 0078 (AC-7): people's own words in closed cases, in events and in short reasons. Each `erase…` blanks everything
 // that is due and answers how many rows it changed; it is one statement, so a row is blanked whole or not at all. No
 // log line here: the texts are personal.
@@ -38,10 +44,11 @@ export class CaseTextErasureRepository extends EntityRepository {
   async findComplaintsDue(
     cutoff: Date,
     afterId: string | null,
-    take: number
+    take: number,
+    deliveryId?: string
   ): Promise<{ id: string; photoKey: string | null }[]> {
     return this.prisma.complaint.findMany({
-      where: { ...complaintTextDue(cutoff), ...(afterId ? { id: { gt: afterId } } : {}) },
+      where: { ...complaintTextDue(cutoff), ...ofDelivery(deliveryId), ...(afterId ? { id: { gt: afterId } } : {}) },
       orderBy: { id: 'asc' },
       take,
       select: { id: true, photoKey: true },
@@ -55,34 +62,34 @@ export class CaseTextErasureRepository extends EntityRepository {
     })
   }
 
-  async eraseReviewRequests(cutoff: Date, now: Date): Promise<number> {
+  async eraseReviewRequests(cutoff: Date, now: Date, deliveryId?: string): Promise<number> {
     const data = { ...ERASED_REVIEW_REQUEST_TEXT, textErasedAt: now }
-    return (await this.prisma.reviewRequest.updateMany({ where: reviewRequestTextDue(cutoff), data })).count
+    return (await this.prisma.reviewRequest.updateMany({ where: { ...reviewRequestTextDue(cutoff), ...ofDelivery(deliveryId) }, data })).count
   }
 
-  async eraseRemovalRequests(cutoff: Date, now: Date): Promise<number> {
+  async eraseRemovalRequests(cutoff: Date, now: Date, deliveryId?: string): Promise<number> {
     const data = { ...ERASED_REMOVAL_REQUEST_TEXT, textErasedAt: now }
-    return (await this.prisma.deliveryRemovalRequest.updateMany({ where: removalRequestTextDue(cutoff), data })).count
+    return (await this.prisma.deliveryRemovalRequest.updateMany({ where: { ...removalRequestTextDue(cutoff), ...ofDelivery(deliveryId) }, data })).count
   }
 
-  async eraseSplitRequests(cutoff: Date, now: Date): Promise<number> {
+  async eraseSplitRequests(cutoff: Date, now: Date, deliveryId?: string): Promise<number> {
     const data = { ...ERASED_SPLIT_REQUEST_TEXT, textErasedAt: now }
-    return (await this.prisma.splitRequest.updateMany({ where: splitRequestTextDue(cutoff), data })).count
+    return (await this.prisma.splitRequest.updateMany({ where: { ...splitRequestTextDue(cutoff), ...ofDelivery(deliveryId) }, data })).count
   }
 
-  async eraseDeliveryIssues(cutoff: Date, now: Date): Promise<number> {
+  async eraseDeliveryIssues(cutoff: Date, now: Date, deliveryId?: string): Promise<number> {
     const data = { ...ERASED_DELIVERY_ISSUE_TEXT, textErasedAt: now }
-    return (await this.prisma.deliveryIssue.updateMany({ where: deliveryIssueTextDue(cutoff), data })).count
+    return (await this.prisma.deliveryIssue.updateMany({ where: { ...deliveryIssueTextDue(cutoff), ...ofDelivery(deliveryId) }, data })).count
   }
 
-  async eraseProductReports(cutoff: Date, now: Date): Promise<number> {
+  async eraseProductReports(cutoff: Date, now: Date, deliveryId?: string): Promise<number> {
     const data = { ...ERASED_PRODUCT_REPORT_TEXT, textErasedAt: now }
-    return (await this.prisma.productReport.updateMany({ where: productReportTextDue(cutoff), data })).count
+    return (await this.prisma.productReport.updateMany({ where: { ...productReportTextDue(cutoff), ...ofDelivery(deliveryId) }, data })).count
   }
 
-  async eraseSosIncidents(cutoff: Date, now: Date): Promise<number> {
+  async eraseSosIncidents(cutoff: Date, now: Date, deliveryId?: string): Promise<number> {
     const data = { ...ERASED_SOS_INCIDENT_TEXT, textErasedAt: now }
-    return (await this.prisma.sosIncident.updateMany({ where: sosIncidentTextDue(cutoff), data })).count
+    return (await this.prisma.sosIncident.updateMany({ where: { ...sosIncidentTextDue(cutoff), ...ofDelivery(deliveryId) }, data })).count
   }
 
   // ---- Event notes ----
@@ -90,10 +97,16 @@ export class CaseTextErasureRepository extends EntityRepository {
   // The next events older than the cutoff that still hold someone's own words, as ids after `afterId`. An event with no
   // code is from before spec 0054: it exists only on dev and is left as it is.
   // `->>` reads one value of a Json column as text.
-  async findEventNotesDue(cutoff: Date, afterId: string | null, take: number): Promise<string[]> {
+  async findEventNotesDue(
+    cutoff: Date,
+    afterId: string | null,
+    take: number,
+    deliveryId?: string
+  ): Promise<string[]> {
     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT "id" FROM "DeliveryEvent"
       WHERE ${this.eventNoteDue(cutoff)} ${afterId ? Prisma.sql`AND "id" > ${afterId}` : Prisma.empty}
+      ${deliveryId ? Prisma.sql`AND "deliveryId" = ${deliveryId}` : Prisma.empty}
       ORDER BY "id" LIMIT ${take}
     `
     return rows.map((row) => row.id)

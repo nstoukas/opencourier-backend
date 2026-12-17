@@ -31,7 +31,7 @@ export type DeactivateOutcome =
 
 export type ReactivateOutcome =
   | { outcome: 'DONE'; userId: string }
-  | { outcome: 'MISSING' | 'NOT_DEACTIVATED' | 'ERASED' }
+  | { outcome: 'MISSING' | 'NOT_DEACTIVATED' | 'ERASED' | 'NEEDS_EMAIL' }
 
 // An account change as admins read it: the admin's email when an admin acted, and their display name (row 268,
 // null when not set).
@@ -126,7 +126,9 @@ export class CourierAccountRepository extends EntityRepository {
     courierId: string,
     adminUserId: string,
     reason: string | null,
-    now: Date
+    now: Date,
+    // Already trimmed, lower cased and checked as free; used only when the login was erased (spec 0078, AC-18).
+    newEmail: string | null = null
   ): Promise<ReactivateOutcome> {
     return this.prisma.$transaction(async (tx) => {
       const locked = await tx.$queryRaw<Array<{ userId: string; deactivated: boolean; erased: boolean }>>`
@@ -138,8 +140,15 @@ export class CourierAccountRepository extends EntityRepository {
       if (!row.deactivated) return { outcome: 'NOT_DEACTIVATED' }
       // Spec 0078 (AC-11): the name and the login are gone, so there is nobody to bring back.
       if (row.erased) return { outcome: 'ERASED' }
+      // Spec 0078 (AC-18): their login was erased at their request, so they need a new one to sign in again.
+      const login = await tx.user.findUnique({ where: { id: row.userId }, select: { email: true } })
+      const email = login?.email ? undefined : newEmail
+      if (email === null) return { outcome: 'NEEDS_EMAIL' }
       await tx.courier.update({ where: { id: courierId }, data: { deactivatedAt: null, deactivatedByUserId: null } })
-      await tx.user.update({ where: { id: row.userId }, data: { password: null, credentialsChangedAt: now } })
+      await tx.user.update({
+        where: { id: row.userId },
+        data: { password: null, credentialsChangedAt: now, ...(email ? { email } : {}) },
+      })
       // Spec 0078 (AC-11): their old preferences went when they left, so they start again from the defaults. `upsert`
       // because a rider who left before spec 0078 still has theirs.
       await tx.courierSetting.upsert({ where: { courierId }, create: { courierId }, update: {} })

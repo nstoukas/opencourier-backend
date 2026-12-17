@@ -8,6 +8,8 @@ export const ACCOUNT_SENTENCES = {
   notDeactivated: "This rider's account is not deactivated.",
   // Spec 0078 (AC-11): recordsRetentionYears after they left, their name and login were erased.
   erased: "This rider's details were erased, so the account can't be reactivated. Create a new one.",
+  // Spec 0078 (AC-18): their login was erased at their request, so they come back only with a new email.
+  needsEmail: "This rider's login was erased. Give a new email to reactivate the account.",
   justOffered: 'This rider was just offered a job. Try again in a moment.',
   wrongCurrentPassword: 'Your current password is not right.',
   samePassword: 'Your new password must be different from the current one.',

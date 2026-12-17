@@ -1,0 +1,194 @@
+import { Injectable } from '@nestjs/common'
+import { EnumComplaintAbout, EnumUserRole } from '@prisma/types'
+import { PARTNER_ENDED_STATUSES } from 'src/domains/delivery/ready-signals'
+import { ERASED_QUOTE_VALUES } from 'src/domains/privacy/customer-erasing'
+import { ERASABLE_NOW, WAITING_ON_A_CASE } from 'src/domains/privacy/erasable-deliveries'
+import {
+  REQUESTED_ACCOUNT_CHANGE_VALUES,
+  REQUESTED_RESTAURANT_LOGIN_VALUES,
+  REQUESTED_RESTAURANT_VALUES,
+  REQUESTED_RIDER_LOGIN_VALUES,
+  RestaurantErasedNow,
+  RiderErasedNow,
+} from 'src/domains/privacy/requested-erasure'
+import { normalisePhone } from 'src/utils/phone'
+import { PrismaService } from '../../services/prisma/prisma.service'
+import { EntityRepository } from '../EntityRepository'
+
+// AC-14: everything that holds one customer's phone, by id. "Under way" and "open case" are the deliveries that can't
+// be erased yet, and why.
+export interface CustomerMatch {
+  deliveryIds: string[]
+  quoteIds: string[]
+  savedCustomers: { id: string; partnerId: string }[]
+  complaintsAboutThem: number
+  underWay: number
+  onOpenCase: number
+}
+
+export type DeliveryState = 'GONE' | 'ERASED' | 'ERASABLE' | 'WAITING'
+
+type PhoneRow = { id: string; phone: string | null }
+
+// The last 10 digits: a Greek number with or without +30 or 0030, and most foreign ones, end the same way.
+const MATCHED_DIGITS = 10
+
+// Spec 0078 (AC-14, AC-17 to AC-19): one person's rows, found for a request, and what a request erases at once. No log
+// line here: a Prisma error can repeat a customer's phone.
+@Injectable()
+export class DataSubjectRepository extends EntityRepository {
+  constructor(prisma: PrismaService) {
+    super(prisma)
+  }
+
+  // ---- Finding a customer (AC-14) ----
+
+  // `phone` is already in its one stored form (+30…). The database narrows by the last digits, in any spelling a
+  // restaurant typed; then both sides must be the same number, so "+44 …5678" never finds "+30 …5678".
+  async findCustomer(phone: string): Promise<CustomerMatch> {
+    const digits = phone.replace(/\D/g, '').slice(-MATCHED_DIGITS)
+    const deliveryRows = await this.prisma.$queryRaw<PhoneRow[]>`
+      SELECT "id", "dropoffPhoneNumber" AS "phone" FROM "Delivery"
+      WHERE "customerErasedAt" IS NULL AND right(oc_search_digits("dropoffPhoneNumber"), ${MATCHED_DIGITS}) = ${digits}
+    `
+    // A quote is matched by its own phone: it can hold an older one than the delivery made from it.
+    const quoteRows = await this.prisma.$queryRaw<PhoneRow[]>`
+      SELECT "id", "dropoffPhoneNumber" AS "phone" FROM "DeliveryQuote"
+      WHERE right(oc_search_digits("dropoffPhoneNumber"), ${MATCHED_DIGITS}) = ${digits}
+    `
+    const deliveryIds = samePhone(deliveryRows, phone)
+    const savedCustomers = await this.prisma.savedCustomer.findMany({
+      where: { phone },
+      select: { id: true, partnerId: true },
+      orderBy: { id: 'asc' },
+    })
+    const ofThem = { id: { in: deliveryIds } }
+    return {
+      deliveryIds,
+      quoteIds: samePhone(quoteRows, phone),
+      savedCustomers,
+      complaintsAboutThem: await this.prisma.complaint.count({
+        where: { deliveryId: { in: deliveryIds }, about: { in: [EnumComplaintAbout.CUSTOMER] } },
+      }),
+      underWay: await this.prisma.delivery.count({ where: { ...ofThem, NOT: { status: { in: PARTNER_ENDED_STATUSES } } } }),
+      onOpenCase: await this.prisma.delivery.count({ where: { AND: [ofThem, WAITING_ON_A_CASE] } }),
+    }
+  }
+
+  // ---- A customer's records, one by one (AC-17) ----
+
+  async deliveryState(deliveryId: string): Promise<DeliveryState> {
+    const delivery = await this.prisma.delivery.findUnique({
+      where: { id: deliveryId },
+      select: { customerErasedAt: true },
+    })
+    if (!delivery) return 'GONE'
+    if (delivery.customerErasedAt) return 'ERASED'
+    const erasable = await this.prisma.delivery.count({ where: { AND: [{ id: deliveryId }, ERASABLE_NOW] } })
+    return erasable > 0 ? 'ERASABLE' : 'WAITING'
+  }
+
+  // Answers 'DELETED' for a quote nobody ordered from, 'BLANKED' for one an order was made from (its name and phone
+  // go, the price and the address stay with the order), and 'GONE' when it no longer exists.
+  //
+  // Deleting a quote deletes the delivery made from it, so the order is a safety rule, the same as the nightly job's:
+  // lock the quote first (saving an order needs its row too), then delete only if, in that same statement, no delivery
+  // uses it.
+  async eraseQuote(quoteId: string): Promise<'DELETED' | 'BLANKED' | 'GONE'> {
+    return this.prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "DeliveryQuote" WHERE "id" = ${quoteId} FOR UPDATE
+      `
+      if (locked.length === 0) return 'GONE'
+      const deleted = await tx.$executeRaw`
+        DELETE FROM "DeliveryQuote" WHERE "id" = ${quoteId}
+        AND NOT EXISTS (SELECT 1 FROM "Delivery" WHERE "Delivery"."deliveryQuoteId" = "DeliveryQuote"."id")
+      `
+      if (deleted > 0) return 'DELETED'
+      await tx.deliveryQuote.update({ where: { id: quoteId }, data: ERASED_QUOTE_VALUES })
+      return 'BLANKED'
+    })
+  }
+
+  // The restaurant that saved this customer, and its language, for the line it gets in its chat.
+  async findSavedCustomer(id: string): Promise<{ partnerId: string; language: string | null } | null> {
+    const row = await this.prisma.savedCustomer.findUnique({
+      where: { id },
+      select: { partnerId: true, partner: { select: { user: { select: { language: true } } } } },
+    })
+    return row ? { partnerId: row.partnerId, language: row.partner.user?.language ?? null } : null
+  }
+
+  async deleteSavedCustomer(id: string): Promise<void> {
+    await this.prisma.savedCustomer.deleteMany({ where: { id } })
+  }
+
+  // ---- A rider who left (AC-18) ----
+
+  // 'ACTIVE' while the rider is still a member: the membership ends first. Takes the lock a reactivation takes, so the
+  // two can't cross. Name, phone, pay and hours stay for AC-11; case text for AC-7.
+  async eraseRiderNow(courierId: string, now: Date): Promise<'MISSING' | 'ACTIVE' | RiderErasedNow> {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Courier" WHERE "id" = ${courierId} FOR UPDATE`
+      const rider = await tx.courier.findUnique({
+        where: { id: courierId },
+        select: { deactivatedAt: true, userId: true, user: { select: { role: true } } },
+      })
+      if (!rider) return 'MISSING'
+      if (!rider.deactivatedAt) return 'ACTIVE'
+
+      // Their messages go with the thread. A thread is made again if the rider comes back.
+      const chatThreads = (await tx.chatThread.deleteMany({ where: { courierId } })).count
+      // Their flags and likes on other notes go with them (the rows cascade from the rider's notes and from the rider).
+      const addressNotes = (await tx.locationNote.deleteMany({ where: { courierId } })).count
+      const comments = (await tx.comment.deleteMany({ where: { courierId } })).count
+      const accountChanges = (
+        await tx.courierAccountChange.updateMany({ where: { courierId }, data: REQUESTED_ACCOUNT_CHANGE_VALUES })
+      ).count
+      // Their login, unless it is also an admin's: that person still signs in with it.
+      let login = 0
+      if (!rider.user.role.includes(EnumUserRole.ADMIN)) {
+        await tx.user.update({
+          where: { id: rider.userId },
+          data: { ...REQUESTED_RIDER_LOGIN_VALUES, credentialsChangedAt: now },
+        })
+        login = 1
+      }
+      return { chatThreads, addressNotes, comments, accountChanges, login }
+    })
+  }
+
+  // ---- A restaurant that left (AC-19) ----
+
+  // 'OPEN' until an admin has disabled it. Name, address, deliveries and bills stay for the record period.
+  async eraseRestaurantNow(partnerId: string, now: Date): Promise<'MISSING' | 'OPEN' | RestaurantErasedNow> {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Partner" WHERE "id" = ${partnerId} FOR UPDATE`
+      const restaurant = await tx.partner.findUnique({
+        where: { id: partnerId },
+        select: { disabledAt: true, userId: true, user: { select: { role: true } } },
+      })
+      if (!restaurant) return 'MISSING'
+      if (!restaurant.disabledAt) return 'OPEN'
+
+      const savedCustomers = (await tx.savedCustomer.deleteMany({ where: { partnerId } })).count
+      const chatThreads = (await tx.chatThread.deleteMany({ where: { partnerId } })).count
+      await tx.partner.update({ where: { id: partnerId }, data: REQUESTED_RESTAURANT_VALUES })
+      let login = 0
+      if (restaurant.userId && restaurant.user && !restaurant.user.role.includes(EnumUserRole.ADMIN)) {
+        await tx.user.update({
+          where: { id: restaurant.userId },
+          data: { ...REQUESTED_RESTAURANT_LOGIN_VALUES, credentialsChangedAt: now },
+        })
+        login = 1
+      }
+      return { savedCustomers, chatThreads, login }
+    })
+  }
+}
+
+// The rows whose phone is really this one, once both are in the stored form.
+function samePhone(rows: PhoneRow[], phone: string): string[] {
+  return rows.filter((row) => row.phone && normalisePhone(row.phone) === phone).map((row) => row.id)
+}
+

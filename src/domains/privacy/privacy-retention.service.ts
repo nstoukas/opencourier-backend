@@ -7,6 +7,7 @@ import { CaseTextEraserService } from './case-text-eraser.service'
 import { CustomerEraserService } from './customer-eraser.service'
 import { FormerPeopleEraserService } from './former-people-eraser.service'
 import { OldRecordsEraserService } from './old-records-eraser.service'
+import { RequestedErasureService } from './requested-erasure.service'
 import { RetentionJob } from './retention-jobs'
 import { RetentionRunService } from './retention-run.service'
 import { UnusedQuoteEraserService } from './unused-quote-eraser.service'
@@ -26,6 +27,7 @@ export class PrivacyRetentionService implements OnModuleInit {
     private readonly caseTextEraserService: CaseTextEraserService,
     private readonly oldRecordsEraserService: OldRecordsEraserService,
     private readonly formerPeopleEraserService: FormerPeopleEraserService,
+    private readonly requestedErasureService: RequestedErasureService,
     private readonly retentionRunService: RetentionRunService,
     private readonly bullMQService: BullMQService,
     private readonly taskBusService: TaskBusService
@@ -59,6 +61,8 @@ export class PrivacyRetentionService implements OnModuleInit {
   // again; a step that already worked then finds nothing left to erase.
   async runAll(): Promise<void> {
     const steps: { job: RetentionJob; work: () => Promise<number> }[] = [
+      // AC-17 first: what a request asked for and could not go at once, now that its delivery or case has ended.
+      { job: 'requested-erasure', work: () => this.requestedErasureService.eraseWaiting(null) },
       { job: 'customer-details-retention', work: () => this.customerEraserService.eraseDue() },
       // After the customers, because erasing them frees addresses, which this step also sweeps.
       { job: 'unused-quote-retention', work: () => this.unusedQuoteEraserService.eraseDue() },

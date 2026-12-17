@@ -8,6 +8,7 @@ export const RETENTION_JOBS = [
   'sos-location-retention',
   'chat-retention',
   // Run by `privacy-retention`, every night at 04:40, in this order.
+  'requested-erasure',
   'customer-details-retention',
   'unused-quote-retention',
   'case-text-retention',

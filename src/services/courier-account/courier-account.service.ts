@@ -26,6 +26,7 @@ import {
   AccountChangeInput,
   AccountChangeWithActor,
   CourierAccountRepository,
+  ReactivateOutcome,
 } from 'src/persistence/repositories/courier-account.repository'
 import { CourierDeviceRepository } from 'src/persistence/repositories/courier-device.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
@@ -108,11 +109,17 @@ export class CourierAccountService {
 
   // AC-3, cross check 9: the same login and history; the rider sets a new password through Forgot
   // password (or an admin sets one with the existing route when mail is off).
-  async reactivate(courierId: string, adminUserId: string, reason: string | null): Promise<CourierEntity> {
-    const result = await this.accounts.reactivate(courierId, adminUserId, reason, new Date())
+  async reactivate(
+    courierId: string,
+    adminUserId: string,
+    reason: string | null,
+    email: string | null = null
+  ): Promise<CourierEntity> {
+    const result = await this.reactivateWithEmail(courierId, adminUserId, reason, await this.freeEmail(email))
     if (result.outcome === 'MISSING') throw new errors.NotFoundException('Courier not found')
     if (result.outcome === 'NOT_DEACTIVATED') throw new ConflictException(ACCOUNT_SENTENCES.notDeactivated)
     if (result.outcome === 'ERASED') throw new ConflictException(ACCOUNT_SENTENCES.erased)
+    if (result.outcome === 'NEEDS_EMAIL') throw new BadRequestException(ACCOUNT_SENTENCES.needsEmail)
     // Cross check 9 (review fix): back Offline, whatever a failed cut off or a status change in flight left.
     try {
       const changed = await this.courierDomainService.changeStatus(
@@ -132,6 +139,33 @@ export class CourierAccountService {
     }
     this.logger.log(`Admin ${adminUserId} reactivated courier ${courierId}`)
     return this.courierDomainService.getByIdOrThrow(courierId)
+  }
+
+  // Spec 0078 (AC-18): the same rules as an email changed in Edit details: trimmed, lower cased, free ignoring case.
+  private async freeEmail(email: string | null): Promise<string | null> {
+    const newEmail = typeof email === 'string' && email.trim() !== '' ? email.trim().toLowerCase() : null
+    if (newEmail && (await this.userDomainService.findUserWithEmailIgnoringCase(newEmail))) {
+      throw new errors.CourierEmailTakenException()
+    }
+    return newEmail
+  }
+
+  private async reactivateWithEmail(
+    courierId: string,
+    adminUserId: string,
+    reason: string | null,
+    newEmail: string | null
+  ): Promise<ReactivateOutcome> {
+    try {
+      return await this.accounts.reactivate(courierId, adminUserId, reason, new Date(), newEmail)
+    } catch (error) {
+      // Two admins giving the same email at once: the unique index stops the second.
+      if (error instanceof Error && error.name === 'PrismaClientKnownRequestError') {
+        const target = String((error as { meta?: { target?: unknown } }).meta?.target ?? '')
+        if (target.includes('email')) throw new errors.CourierEmailTakenException()
+      }
+      throw error
+    }
   }
 
   // AC-4, AC-5, cross checks 7 and 11. Only the named fields are read from the input (the pipe keeps

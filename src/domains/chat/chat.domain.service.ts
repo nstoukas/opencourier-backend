@@ -143,6 +143,21 @@ export class ChatDomainService {
     this.publish(thread, message)
   }
 
+  // Spec 0078 (AC-17): a line the server writes in a restaurant's thread. The caller fixes `clientMessageId`, so a second
+  // try after a run that was cut off finds the stored line and sends nothing new.
+  async addRestaurantSystemLine(partnerId: string, body: string, clientMessageId: string): Promise<void> {
+    const thread = await this.chatRepository.findOrCreateThread({ partnerId })
+    const { message, created } = await this.chatRepository.createMessage({
+      threadId: thread.id,
+      senderKind: EnumChatSenderKind.SYSTEM,
+      senderUserId: null,
+      body: body.slice(0, CHAT_MESSAGE_MAX_LENGTH),
+      deliveryId: null,
+      clientMessageId,
+    })
+    if (created) this.publish(thread, message)
+  }
+
   // AC-2: one page of the thread list, newest first. Search matches every word against a rider's name
   // or phone, a restaurant's name, or any order tagged in the thread.
   async listThreads(input: {

@@ -249,6 +249,20 @@ export const en = {
       // Spec 0078 (AC-11, AC-9).
       ACCOUNT_ERASED: "This rider's details were erased, so the account can't be reactivated. Create a new one.",
       TIME_WORKED_NOT_KEPT: 'The hours of these days are no longer kept. Choose later days.',
+      ACCOUNT_NEEDS_EMAIL: "This rider's login was erased. Give a new email to reactivate the account.",
+      DATA_REQUEST_NOT_FOUND: 'This request does not exist.',
+      DATA_REQUEST_PHONE: 'Write the whole phone number. A number from another country needs its country code.',
+      DATA_REQUEST_SUBJECT: 'Say who the request is about: a phone number for a customer, or the rider, or the restaurant.',
+      DATA_REQUEST_RECEIVED_DAY: 'The day the request arrived must be a real day, today or earlier.',
+      DATA_REQUEST_CLOSED: 'This request is closed.',
+      DATA_REQUEST_IDENTITY: 'First confirm that you checked who is asking.',
+      DATA_REQUEST_FORMAT: 'Choose a PDF or a data file, in Greek or English.',
+      DATA_REQUEST_CONFIRM: "Confirm that you want to erase. It can't be undone.",
+      DATA_REQUEST_NOT_ERASURE: 'This request does not ask to erase anything.',
+      DATA_REQUEST_RIDER_ACTIVE: "This rider is still a member. End the membership first: deactivate the rider's account.",
+      DATA_REQUEST_RESTAURANT_OPEN: 'This restaurant is still active. Disable it first.',
+      DATA_REQUEST_OUTCOME: 'Choose how the request ended, and a reason only when it was refused.',
+      DATA_REQUEST_STILL_WAITING: 'Something still waits to be erased. Close the request as partly done.',
       ACCOUNT_JUST_OFFERED: 'This rider was just offered a job. Try again in a moment.',
       ACCOUNT_WRONG_CURRENT_PASSWORD: 'Your current password is not right.',
       ACCOUNT_SAME_PASSWORD: 'Your new password must be different from the current one.',
@@ -458,6 +472,8 @@ export const en = {
     // Row 251: lines the server writes into a chat thread, in the thread owner's language.
     chat: {
       REPORT_LINE: 'Reported: $t(server.enum.deliveryIssueReason.{{reason}})',
+      // Spec 0078 (AC-17): no name and no number, only that it happened and why.
+      SAVED_CUSTOMER_ERASED: 'The co-op deleted one of your saved customers, because they asked us to erase their data.',
     },
     // Mails (cross check 8), in the reader's User.language.
     mail: {

@@ -24,6 +24,7 @@ import { PartnerChargeAdminRestApiModule } from './partner-charge/admin/partner-
 import { TimeWorkedAdminRestApiModule } from './time-worked/admin/time-worked.admin.rest-api.module'
 import { ComplaintAdminRestApiModule } from './complaint/admin/complaint.admin.rest-api.module'
 import { RetentionRunAdminRestApiModule } from './retention-run/admin/retention-run.admin.rest-api.module'
+import { DataRequestAdminRestApiModule } from './data-request/admin/data-request.admin.rest-api.module'
 
 @Module({
   imports: [
@@ -59,6 +60,7 @@ import { RetentionRunAdminRestApiModule } from './retention-run/admin/retention-
     PartnerChargeAdminRestApiModule,
     // Whether the erasing jobs still run (spec 0078).
     RetentionRunAdminRestApiModule,
+    DataRequestAdminRestApiModule,
   ],
 })
 export class AdminRestApiModule {}

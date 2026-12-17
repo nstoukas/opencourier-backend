@@ -26,6 +26,14 @@ export class CourierReactivateAdminInput {
   @IsString()
   @MaxLength(DEACTIVATION_REASON_MAX)
   reason?: string
+
+  // Spec 0078 (AC-18): a rider whose login was erased at their request comes back only with a new email, in this step.
+  // Ignored for a rider who still has their login; Edit details changes that one.
+  @ApiProperty({ type: String, required: false, maxLength: 255 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(255)
+  email?: string
 }
 
 // AC-6: what the admin courier page shows of the account, beyond the courier DTO.
