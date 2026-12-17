@@ -82,7 +82,6 @@ export async function seedInitialInstanceConfig(prisma: PrismaClient) {
     termsOfServiceUrl: '',
     termsOfServiceContent: '',
     privacyPolicyUrl: '',
-    privacyPolicyContent: '',
   }
 
   const initialConfigsData = {
@@ -177,6 +176,11 @@ export async function seedInitialInstanceConfig(prisma: PrismaClient) {
     offerComparisonRetentionMonths: DEFAULT_OFFER_COMPARISON_RETENTION_MONTHS,
     recordsRetentionYears: DEFAULT_RECORDS_RETENTION_YEARS,
     livePositionRetentionMinutes: DEFAULT_LIVE_POSITION_RETENTION_MINUTES,
+    // Spec 0078 (AC-23): the co-op's details for the privacy notices start empty; a representative types them.
+    privacyControllerName: '',
+    privacyControllerAddress: '',
+    privacyEmail: '',
+    privacyPhone: '',
   }
 
   for (const [key, value] of Object.entries(initialConfigsData)) {

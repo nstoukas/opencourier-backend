@@ -38,6 +38,7 @@ import { CaseTextErasureRepository } from './repositories/case-text-erasure.repo
 import { OldRecordsErasureRepository } from './repositories/old-records-erasure.repository'
 import { FormerPeopleErasureRepository } from './repositories/former-people-erasure.repository'
 import { DataRequestRepository } from './repositories/data-request.repository'
+import { PrivacyNoticeRepository } from './repositories/privacy-notice.repository'
 import { DataSubjectRepository } from './repositories/data-subject.repository'
 import { DataCopyRepository } from './repositories/data-copy.repository'
 import { RetentionRunRepository } from './repositories/retention-run.repository'
@@ -84,6 +85,7 @@ import { RetentionRunRepository } from './repositories/retention-run.repository'
     OldRecordsErasureRepository,
     FormerPeopleErasureRepository,
     DataRequestRepository,
+    PrivacyNoticeRepository,
     DataSubjectRepository,
     DataCopyRepository,
     RetentionRunRepository,
@@ -128,6 +130,7 @@ import { RetentionRunRepository } from './repositories/retention-run.repository'
     OldRecordsErasureRepository,
     FormerPeopleErasureRepository,
     DataRequestRepository,
+    PrivacyNoticeRepository,
     DataSubjectRepository,
     DataCopyRepository,
     RetentionRunRepository,

@@ -1,14 +1,13 @@
 import * as swagger from '@nestjs/swagger'
 import * as common from '@nestjs/common'
 import { Request, Response } from 'express'
-import { marked } from 'marked'
-import sanitizeHtml from 'sanitize-html'
 import { PUBLIC_API_V1_PREFIX } from '../../../constants'
 import { ConfigDomainService } from '../../../domains/config/config.domain.service'
 import { UserDomainService } from '../../../domains/user/user.domain.service'
 import { MetadataPublicDto } from './dtos/metadata.public.dto'
 import { Public } from '../../../decorators/public.decorator'
 import { normalizeRegionForPostGIS } from '../../../utils/geoJsonUtils'
+import { markdownToSafeHtml, renderPublicPage } from './public-page'
 
 @swagger.ApiTags('public')
 @common.Controller('')
@@ -24,24 +23,6 @@ export class InstanceDetailsPublicRestApiController {
       throw new common.NotFoundException('Instance details not found')
     }
     return details
-  }
-
-  private async processMarkdown(markdown: string | null | undefined): Promise<string> {
-    if (!markdown) return ''
-
-    // Convert markdown to HTML
-    const html = await marked(markdown)
-
-    // Sanitize the HTML to prevent XSS attacks
-    return sanitizeHtml(html, {
-      allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img', 'h1', 'h2', 'h3']),
-      allowedAttributes: {
-        ...sanitizeHtml.defaults.allowedAttributes,
-        img: ['src', 'alt', 'title'],
-        a: ['href', 'name', 'target', 'rel'],
-      },
-      allowedSchemes: ['http', 'https', 'mailto'],
-    })
   }
 
   @Public()
@@ -62,138 +43,6 @@ export class InstanceDetailsPublicRestApiController {
     }
 
     return new MetadataPublicDto(instanceConfig, userCount)
-  }
-
-  private renderHtml(title: string, content: string, details: any): string {
-    return `
-      <!DOCTYPE html>
-      <html>
-        <head>
-          <meta charset="UTF-8">
-          <meta name="viewport" content="width=device-width, initial-scale=1.0">
-          <title>${details.name} - ${title}</title>
-          <style>
-            body {
-              font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif;
-              max-width: 900px;
-              margin: 0 auto;
-              padding: 40px 20px;
-              line-height: 1.6;
-              color: #333;
-              background-color: #f9f9f9;
-            }
-            .container {
-              background-color: white;
-              padding: 40px;
-              border-radius: 8px;
-              box-shadow: 0 2px 8px rgba(0,0,0,0.1);
-            }
-            .header {
-              display: flex;
-              align-items: center;
-              margin-bottom: 30px;
-              border-bottom: 2px solid #eee;
-              padding-bottom: 20px;
-            }
-            .logo {
-              width: 60px;
-              height: 60px;
-              margin-right: 20px;
-              border-radius: 8px;
-              background-color: #f0f0f0;
-              overflow: hidden;
-              flex: 0 0 60px;
-            }
-            .logo img {
-              width: 60px;
-              height: 60px;
-              object-fit: cover;
-              border-radius: 8px;
-            }
-            .header-text h1 {
-              margin: 0;
-              font-size: 28px;
-            }
-            .header-text p {
-              margin: 0px 0 0 0;
-              color: #666;
-              font-size: 16px;
-            }
-            .content {
-              font-size: 16px;
-              line-height: 1.8;
-              color: #444;
-            }
-            .content h2, .content h3 { color: #222; }
-            .content a { color: #0066cc; text-decoration: none; }
-            .content a:hover { text-decoration: underline; }
-            .content ul, .content ol { margin: 15px 0; }
-            .content li { margin: 8px 0; }
-          </style>
-        </head>
-        <body>
-          <div class="container">
-            <div class="header">
-              ${details.imageUrl ? `<div class="logo"><img src="${details.imageUrl}" alt="${details.name}"></div>` : ''}
-              <div class="header-text">
-                <h1>${details.name}</h1>
-                <p>${title}</p>
-              </div>
-            </div>
-            <div class="content">
-              ${content}
-            </div>
-          </div>
-        </body>
-      </html>
-    `
-  }
-
-  private respondWithContentNegotiation<T extends Record<string, any>>(
-    req: Request,
-    res: Response,
-    title: string,
-    jsonData: any,
-    details: any
-  ): void {
-    const acceptHeader = (req.get('accept') || '').toLowerCase()
-
-    // Default to JSON unless client explicitly prefers HTML
-    if (!acceptHeader.includes('text/html')) {
-      res.json(jsonData)
-      return
-    }
-
-    const contentValue = Object.values(jsonData)[0]
-    const html = this.renderHtml(title, String(contentValue ?? ''), details)
-    res.type('text/html').send(html)
-  }
-
-  @Public()
-  @common.Get('privacy-policy')
-  @swagger.ApiOkResponse({
-    description: 'Instance privacy policy content',
-    schema: {
-      type: 'object',
-      properties: {
-        privacyPolicyContent: { type: 'string' },
-      },
-    },
-  })
-  @swagger.ApiNotFoundResponse({ description: 'Instance details not found' })
-  async getPrivacyPolicy(@common.Req() req: Request, @common.Res() res: Response) {
-    const details = await this.getDetails()
-    const acceptHeader = (req.get('accept') || '').toLowerCase()
-
-    // Default to JSON unless client explicitly prefers HTML
-    if (!acceptHeader.includes('text/html')) {
-      res.json({ privacyPolicyContent: details.privacyPolicyContent })
-      return
-    }
-
-    const processedContent = await this.processMarkdown(details.privacyPolicyContent)
-    const html = this.renderHtml('Privacy Policy', processedContent, details)
-    res.type('text/html').send(html)
   }
 
   @Public()
@@ -218,8 +67,8 @@ export class InstanceDetailsPublicRestApiController {
       return
     }
 
-    const processedContent = await this.processMarkdown(details.termsOfServiceContent)
-    const html = this.renderHtml('Terms of Service', processedContent, details)
+    const processedContent = await markdownToSafeHtml(details.termsOfServiceContent)
+    const html = renderPublicPage('Terms of Service', processedContent, details)
     res.type('text/html').send(html)
   }
 
@@ -245,8 +94,8 @@ export class InstanceDetailsPublicRestApiController {
       return
     }
 
-    const processedContent = await this.processMarkdown(details.rulesContent)
-    const html = this.renderHtml('Rules', processedContent, details)
+    const processedContent = await markdownToSafeHtml(details.rulesContent)
+    const html = renderPublicPage('Rules', processedContent, details)
     res.type('text/html').send(html)
   }
 
@@ -272,8 +121,8 @@ export class InstanceDetailsPublicRestApiController {
       return
     }
 
-    const processedContent = await this.processMarkdown(details.descriptionContent)
-    const html = this.renderHtml('Description', processedContent, details)
+    const processedContent = await markdownToSafeHtml(details.descriptionContent)
+    const html = renderPublicPage('Description', processedContent, details)
     res.type('text/html').send(html)
   }
 
@@ -316,8 +165,8 @@ export class InstanceDetailsPublicRestApiController {
       return
     }
 
-    const rulesHtml = details.rulesContent ? await this.processMarkdown(details.rulesContent) : ''
-    const descriptionHtml = details.descriptionContent ? await this.processMarkdown(details.descriptionContent) : ''
+    const rulesHtml = details.rulesContent ? await markdownToSafeHtml(details.rulesContent) : ''
+    const descriptionHtml = details.descriptionContent ? await markdownToSafeHtml(details.descriptionContent) : ''
 
     const aboutContent = `
       <h2>About ${details.name}</h2>
@@ -336,7 +185,7 @@ export class InstanceDetailsPublicRestApiController {
       ${descriptionHtml ? `<h3>Description</h3><div>${descriptionHtml}</div>` : ''}
     `
 
-    const html = this.renderHtml('About', aboutContent, details)
+    const html = renderPublicPage('About', aboutContent, details)
     res.type('text/html').send(html)
   }
 }
