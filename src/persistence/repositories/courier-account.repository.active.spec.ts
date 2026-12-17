@@ -34,6 +34,7 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
     $transaction: jest.Mock
     courierAccountChange: { createMany: jest.Mock; findMany: jest.Mock }
     user: { findMany: jest.Mock }
+    courier: { findUnique: jest.Mock }
   }
   let repository: CourierAccountRepository
   // Every write, in the order it happened, so a test can say what came before what.
@@ -85,6 +86,7 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
       $transaction: jest.fn().mockImplementation((work: (client: typeof tx) => unknown) => work(tx)),
       courierAccountChange: { createMany: jest.fn().mockResolvedValue({ count: 0 }), findMany: jest.fn() },
       user: { findMany: jest.fn().mockResolvedValue([]) },
+      courier: { findUnique: jest.fn() },
     }
     repository = new CourierAccountRepository(prisma as unknown as PrismaService)
   })
@@ -404,6 +406,28 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
         where: { id: USER_ID },
         data: { password: null, credentialsChangedAt: NOW },
       })
+    })
+  })
+
+  // Spec 0078 (AC-18): whether the rider still has a login, so a new email is only checked when it would be used.
+  describe('hasLogin (spec 0078, AC-18)', () => {
+    test("true while the rider's login holds an email", async () => {
+      prisma.courier.findUnique.mockResolvedValue({ user: { email: 'nikos@coop.gr' } })
+      await expect(repository.hasLogin(COURIER_ID)).resolves.toBe(true)
+      expect(prisma.courier.findUnique).toHaveBeenCalledWith({
+        where: { id: COURIER_ID },
+        select: { user: { select: { email: true } } },
+      })
+    })
+
+    test('false once the email was erased', async () => {
+      prisma.courier.findUnique.mockResolvedValue({ user: { email: null } })
+      await expect(repository.hasLogin(COURIER_ID)).resolves.toBe(false)
+    })
+
+    test('false for a rider that does not exist', async () => {
+      prisma.courier.findUnique.mockResolvedValue(null)
+      await expect(repository.hasLogin('no-such-rider')).resolves.toBe(false)
     })
   })
 

@@ -463,7 +463,9 @@ describe('DataRequestService (spec 0078, AC-13 to AC-16, AC-20)', () => {
       const file = await world.service.copy(id, 'json', 'en', ADMIN, NOW)
 
       expect(world.copies.riderCopy).toHaveBeenCalledWith('rider-1')
-      expect(file.contentType).toBe('application/json')
+      // A file to save, not an answer: the admin site reads an application/json answer itself and the file would
+      // arrive empty. The name still says what it is.
+      expect(file.contentType).toBe('application/octet-stream')
       expect(file.filename).toBe('data-copy-rider-2026-12-17.json')
       expect(file.filename).not.toMatch(/Nikos|Pappas|rider-1/)
       const body = JSON.parse(file.body.toString('utf8'))
@@ -530,7 +532,8 @@ describe('DataRequestService (spec 0078, AC-13 to AC-16, AC-20)', () => {
     test('a copy does not need an ERASURE request: any open, confirmed request gives one', async () => {
       const id = await openRequest(world, { courierId: 'rider-1', kind: 'CORRECTION', confirmed: true })
       await expect(world.service.copy(id, 'json', 'en', ADMIN, NOW)).resolves.toMatchObject({
-        contentType: 'application/json',
+        contentType: 'application/octet-stream',
+        filename: 'data-copy-rider-2026-12-17.json',
       })
     })
 

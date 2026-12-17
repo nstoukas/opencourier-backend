@@ -118,15 +118,16 @@ describe('admin/v1/data-requests over HTTP (spec 0078)', () => {
       expect(copy).toHaveBeenCalledWith('req-1', 'pdf', 'el', 'admin-1')
     })
 
-    test('the data file too is sent with no-store', async () => {
+    test('the data file too is sent as a file to save, named .json, with no-store', async () => {
+      // What the service answers for a data file (its own test pins it): a file, not a JSON answer.
       jest.spyOn(service, 'copy').mockResolvedValue({
         body: Buffer.from('{"subject":"RIDER"}'),
-        contentType: 'application/json',
+        contentType: 'application/octet-stream',
         filename: 'data-copy-rider-2026-12-17.json',
       })
       const res = await call('get', '/api/admin/v1/data-requests/req-1/export?format=json', EnumUserRole.ADMIN)
       expect(res.status).toBe(200)
-      expect(res.headers['content-type']).toMatch(/^application\/json/)
+      expect(res.headers['content-type']).toMatch(/^application\/octet-stream/)
       expect(res.headers['content-disposition']).toBe('attachment; filename="data-copy-rider-2026-12-17.json"')
       expect(res.headers['cache-control']).toBe('no-store')
     })

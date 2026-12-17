@@ -499,6 +499,8 @@ describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spe
       const accountService = new CourierAccountService(
         {
           reactivate: jest.fn().mockResolvedValue({ outcome: 'DONE', userId: 'user-1' }),
+          // Spec 0078 (AC-18): the rider still has a login.
+          hasLogin: jest.fn().mockResolvedValue(true),
           record: jest.fn().mockResolvedValue(undefined),
         } as any,
         { findByPhoneNumber: jest.fn().mockResolvedValue(null) } as any,

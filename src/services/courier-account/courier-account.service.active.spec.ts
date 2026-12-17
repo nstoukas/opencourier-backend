@@ -76,7 +76,13 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     ...overrides,
   })
 
-  let accounts: { deactivate: jest.Mock; reactivate: jest.Mock; record: jest.Mock; listFor: jest.Mock }
+  let accounts: {
+    deactivate: jest.Mock
+    reactivate: jest.Mock
+    hasLogin: jest.Mock
+    record: jest.Mock
+    listFor: jest.Mock
+  }
   let courierRepository: { findByPhoneNumber: jest.Mock }
   let courierDomainService: { getByIdOrThrow: jest.Mock; changeStatus: jest.Mock; update: jest.Mock }
   let userDomainService: { findById: jest.Mock; findUserWithEmailIgnoringCase: jest.Mock; update: jest.Mock }
@@ -114,6 +120,8 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     accounts = {
       deactivate: noting('accounts.deactivate', { outcome: 'DONE', userId: USER_ID, droppedBookings: 2 }),
       reactivate: noting('accounts.reactivate', { outcome: 'DONE', userId: USER_ID }),
+      // Spec 0078 (AC-18): true while the rider's login is kept.
+      hasLogin: jest.fn().mockResolvedValue(true),
       record: noting('accounts.record'),
       listFor: jest.fn().mockResolvedValue([]),
     }
@@ -289,6 +297,11 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
 
     // Spec 0078 (AC-18): a rider whose login was erased at their request comes back only with a new email.
     describe('a new email (spec 0078, AC-18)', () => {
+      // These are riders whose login was erased: only then is a new email looked at.
+      beforeEach(() => {
+        accounts.hasLogin.mockResolvedValue(false)
+      })
+
       test('a rider whose login was erased and no email given answers 400 with the sentence', async () => {
         accounts.reactivate.mockResolvedValue({ outcome: 'NEEDS_EMAIL' })
         const call = service.reactivate(COURIER_ID, ADMIN_ID, null)
@@ -327,6 +340,34 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
 
       test('an empty email is no email', async () => {
         await service.reactivate(COURIER_ID, ADMIN_ID, null, '   ')
+        expect(userDomainService.findUserWithEmailIgnoringCase).not.toHaveBeenCalled()
+        expect(accounts.reactivate).toHaveBeenCalledWith(COURIER_ID, ADMIN_ID, null, expect.any(Date), null)
+      })
+
+      test('whose login was erased is asked about by the rider id', async () => {
+        await service.reactivate(COURIER_ID, ADMIN_ID, null, 'new@coop.gr')
+        expect(accounts.hasLogin).toHaveBeenCalledWith(COURIER_ID)
+      })
+    })
+
+    // Spec 0078 (AC-18), walkthrough choice 3: a rider who still has a login keeps it; a new email is not used, so it
+    // is not checked either, and a taken one can't refuse the reactivation.
+    describe('a rider who still has a login (spec 0078, AC-18)', () => {
+      test('a taken email is never checked, and the rider is reactivated with no new email', async () => {
+        accounts.hasLogin.mockResolvedValue(true)
+        userDomainService.findUserWithEmailIgnoringCase.mockResolvedValue({ id: 'user-other', email: 'taken@coop.gr' })
+        const rider = courierEntity()
+        courierDomainService.getByIdOrThrow.mockResolvedValue(rider)
+
+        await expect(service.reactivate(COURIER_ID, ADMIN_ID, 'Came back', 'taken@coop.gr')).resolves.toBe(rider)
+
+        expect(userDomainService.findUserWithEmailIgnoringCase).not.toHaveBeenCalled()
+        expect(accounts.reactivate).toHaveBeenCalledWith(COURIER_ID, ADMIN_ID, 'Came back', expect.any(Date), null)
+      })
+
+      test('a free email given is not passed on either', async () => {
+        accounts.hasLogin.mockResolvedValue(true)
+        await service.reactivate(COURIER_ID, ADMIN_ID, null, 'free@coop.gr')
         expect(userDomainService.findUserWithEmailIgnoringCase).not.toHaveBeenCalled()
         expect(accounts.reactivate).toHaveBeenCalledWith(COURIER_ID, ADMIN_ID, null, expect.any(Date), null)
       })
