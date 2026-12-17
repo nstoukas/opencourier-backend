@@ -60,7 +60,8 @@ describe('PrivacyNoticeService (spec 0078)', () => {
     return service.saveDraft(
       audience,
       { contentEl: el, contentEn: en },
-      current && 'updatedAt' in current ? current.updatedAt : null
+      current && 'updatedAt' in current ? current.updatedAt : null,
+      'admin-1'
     )
   }
 
@@ -186,7 +187,7 @@ describe('PrivacyNoticeService (spec 0078)', () => {
     test('an approved row can not be saved over, even with its own updatedAt', async () => {
       const first = await approveText(RIDER, 'one')
       await expect(
-        service.saveDraft(RIDER, { contentEl: 'hack el', contentEn: 'hack en' }, first.updatedAt)
+        service.saveDraft(RIDER, { contentEl: 'hack el', contentEn: 'hack en' }, first.updatedAt, 'admin-1')
       ).rejects.toBeInstanceOf(ConflictException)
       expect(database.stored(first.id)?.contentEn).toBe('one en')
     })
@@ -221,31 +222,31 @@ describe('PrivacyNoticeService (spec 0078)', () => {
     test('saving with an old updatedAt is refused with a conflict, and the other admin text stays', async () => {
       const read = await draftWith(RIDER, 'start el', 'start en')
       // The other admin saves first.
-      await service.saveDraft(RIDER, { contentEl: 'other el', contentEn: 'other en' }, read.updatedAt)
+      await service.saveDraft(RIDER, { contentEl: 'other el', contentEn: 'other en' }, read.updatedAt, 'admin-1')
       await expect(
-        service.saveDraft(RIDER, { contentEl: 'late el', contentEn: 'late en' }, read.updatedAt)
+        service.saveDraft(RIDER, { contentEl: 'late el', contentEn: 'late en' }, read.updatedAt, 'admin-1')
       ).rejects.toBeInstanceOf(ConflictException)
       expect(database.rows[0]!.contentEn).toBe('other en')
     })
 
     test('saving with the current updatedAt works, and moves updatedAt', async () => {
       const read = await draftWith(RIDER, 'a', 'b')
-      const saved = await service.saveDraft(RIDER, { contentEl: 'c', contentEn: 'd' }, read.updatedAt)
+      const saved = await service.saveDraft(RIDER, { contentEl: 'c', contentEn: 'd' }, read.updatedAt, 'admin-1')
       expect(saved.contentEn).toBe('d')
       expect(saved.updatedAt.getTime()).toBeGreaterThan(read.updatedAt.getTime())
     })
 
     test('starting a draft when someone else already started one is a conflict', async () => {
       await draftWith(RIDER, 'a', 'b')
-      await expect(service.saveDraft(RIDER, { contentEl: 'c', contentEn: 'd' }, null)).rejects.toBeInstanceOf(
-        ConflictException
-      )
+      await expect(
+        service.saveDraft(RIDER, { contentEl: 'c', contentEn: 'd' }, null, 'admin-1')
+      ).rejects.toBeInstanceOf(ConflictException)
       expect(database.rows).toHaveLength(1)
     })
 
     test('approving a draft that changed since the admin read it is a conflict, and nothing is approved', async () => {
       const read = await draftWith(RIDER, 'a', 'b')
-      await service.saveDraft(RIDER, { contentEl: 'changed', contentEn: 'changed' }, read.updatedAt)
+      await service.saveDraft(RIDER, { contentEl: 'changed', contentEn: 'changed' }, read.updatedAt, 'admin-1')
       await expect(
         service.approve(RIDER, { draftId: read.id, readUpdatedAt: read.updatedAt, showAgain: false }, 'admin-1')
       ).rejects.toBeInstanceOf(ConflictException)
@@ -257,7 +258,7 @@ describe('PrivacyNoticeService (spec 0078)', () => {
       // The settings lock is where the race would happen: change the draft while the approval waits for it.
       const original = database.prisma.$executeRaw
       database.prisma.$executeRaw = async () => {
-        await service.saveDraft(RIDER, { contentEl: 'sneaky', contentEn: 'sneaky' }, read.updatedAt)
+        await service.saveDraft(RIDER, { contentEl: 'sneaky', contentEn: 'sneaky' }, read.updatedAt, 'admin-1')
         return original()
       }
       await expect(

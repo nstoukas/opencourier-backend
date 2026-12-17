@@ -27,6 +27,8 @@ const RIDER_EL = `# Ενημέρωση για τα προσωπικά δεδομ
 
 Χρειαζόμαστε τον λογαριασμό, τη δουλειά και τη θέση σας για να σας δίνουμε διανομές και να σας πληρώνουμε. Αρχεία ζητά να κρατάμε και η φορολογική και εργατική νομοθεσία. Τους λόγους των προτάσεων, τις ώρες και τα παράπονα τα κρατάμε για να μπορούν να ελεγχθούν η δουλειά και οι αμοιβές.
 
+Με νομικούς όρους (άρθρο 6 του ΓΚΠΔ): η συμφωνία σας με τον συνεταιρισμό, οι υποχρεώσεις μας από τη φορολογική και την εργατική νομοθεσία, και το έννομο συμφέρον να μπορούν να ελεγχθούν η δουλειά και οι αμοιβές. Τη θέση σας σε ένα SOS τη στέλνουμε για να προστατευτεί η ζωή και η ασφάλειά σας. Δεν σας ζητάμε συγκατάθεση.
+
 ## Η θέση σας
 
 Η εφαρμογή στέλνει τη θέση σας μόνο όσο είστε Σε σύνδεση, στην Τελευταία παραγγελία ή έχετε διανομή. Τη χρησιμοποιούμε για να σας προτείνουμε δουλειά και να φτάνουν οι παραγγελίες, ποτέ για να σας παρακολουθούμε.
@@ -108,6 +110,8 @@ We are {{privacyControllerName}}, the cooperative you ride for. This page says w
 ## Why
 
 We need your account, your work and your position to give you deliveries and pay you. Tax and labour law also ask us to keep records. We keep reasons, hours and complaints so that work and pay can be checked.
+
+In legal terms (Article 6 of the GDPR): your agreement with the cooperative, our duties under tax and labour law, and our legitimate interest in work and pay being open to checks. Your position during an SOS is sent to protect your life and safety. We do not ask for your consent.
 
 ## Your position
 
@@ -193,6 +197,8 @@ const RESTAURANT_EL = `# Ενημέρωση για τα προσωπικά δε�
 
 Τα κρατάμε για να κάνουμε τη δουλειά που συμφωνήσαμε, για να σας χρεώνουμε σωστά και επειδή η φορολογική νομοθεσία ζητά να κρατάμε αρχεία. Τα παράπονα και τις αναμονές τα κρατάμε για να λύνονται δίκαια τα προβλήματα.
 
+Με νομικούς όρους (άρθρο 6 του ΓΚΠΔ): η συμφωνία μας μαζί σας, οι υποχρεώσεις μας από τη φορολογική νομοθεσία, και το έννομο συμφέρον να λύνονται δίκαια τα προβλήματα. Τους αποθηκευμένους πελάτες σας τους φυλάμε για λογαριασμό σας.
+
 ## Ποιος τα βλέπει
 
 - **Οι διανομείς** βλέπουν το όνομα, το τηλέφωνο, τη διεύθυνση και τις σημειώσεις παραλαβής. Μπορούν να αφήνουν μεταξύ τους σημειώσεις για το σημείο παραλαβής. Μια σημείωση διαγράφεται αν περάσουν {{addressNoteRetentionDays}} χωρίς να τη σημειώσει κάποιος διανομέας ως χρήσιμη.
@@ -225,7 +231,7 @@ const RESTAURANT_EL = `# Ενημέρωση για τα προσωπικά δε�
 
 Μόνο όσα χρειάζονται για να λειτουργεί η σελίδα. Δεν υπάρχει διαφήμιση ούτε παρακολούθηση επισκεπτών.
 
-- **oc_partner_session** (cookie): σας κρατά συνδεδεμένους. Διαρκεί έως 1 ώρα ή μέχρι να αποσυνδεθείτε.
+- **oc_partner_session** (cookie): σας κρατά συνδεδεμένους. Διαρκεί μέχρι να αποσυνδεθείτε ή να λήξει η σύνδεσή σας.
 - **oc_lang** (cookie): θυμάται τη γλώσσα σας. Διαρκεί 1 χρόνο από την τελευταία επιλογή σας.
 - **oc_chat_last_seen** (αποθήκευση του browser): θυμάται το τελευταίο μήνυμα του συντονισμού που είδατε, μαζί με το email σύνδεσής σας, για να σας δείχνει πότε υπάρχει νέο. Μένει μέχρι να καθαρίσετε τα δεδομένα του browser.
 - **oc_privacy_seen** (αποθήκευση του browser): θυμάται ότι σας δείξαμε αυτή την ενημέρωση. Μένει μέχρι να καθαρίσετε τα δεδομένα του browser.
@@ -257,6 +263,8 @@ We are {{privacyControllerName}}, the workers' cooperative that delivers your or
 ## Why
 
 We keep these to do the work we agreed with you, to bill you, and because tax law asks us to keep records. We keep complaints and waiting times so that problems get solved fairly.
+
+In legal terms (Article 6 of the GDPR): our agreement with you, our duties under tax law, and our legitimate interest in solving problems fairly. We keep your saved customers on your behalf.
 
 ## Who sees it
 
@@ -290,7 +298,7 @@ The saved customers are your list, and we keep it for you. No other restaurant s
 
 Only what it needs to work. There is no advertising or visitor tracking.
 
-- **oc_partner_session** (cookie): keeps you signed in. Lasts up to 1 hour, or until you sign out.
+- **oc_partner_session** (cookie): keeps you signed in. Lasts until you sign out, or until your sign in expires.
 - **oc_lang** (cookie): remembers your language. Lasts 1 year from your last choice.
 - **oc_chat_last_seen** (browser storage): remembers the last dispatch message you saw, with your sign in email, to show you when there is a new one. Stays until you clear your browser's data.
 - **oc_privacy_seen** (browser storage): remembers that you were shown this notice. Stays until you clear your browser's data.
@@ -308,7 +316,7 @@ You can also complain to the Hellenic Data Protection Authority at [www.dpa.gr](
 
 const CUSTOMER_EL = `# Ενημέρωση για τα προσωπικά δεδομένα των πελατών
 
-Είμαστε ο συνεταιρισμός εργαζομένων {{privacyControllerName}} και μεταφέρουμε παραγγελίες με μηχανάκι στον Βόλο. Τα στοιχεία σας μας τα έδωσε το κατάστημα από το οποίο παραγγείλατε, για να σας φέρουμε την παραγγελία. Εδώ θα δείτε τι κρατάμε και για πόσο.
+Είμαστε ο συνεταιρισμός εργαζομένων {{privacyControllerName}} και μεταφέρουμε παραγγελίες με μηχανάκι. Τα στοιχεία σας μας τα έδωσε το κατάστημα από το οποίο παραγγείλατε, για να σας φέρουμε την παραγγελία. Εδώ θα δείτε τι κρατάμε και για πόσο.
 
 ## Τι κρατάμε
 
@@ -320,9 +328,12 @@ const CUSTOMER_EL = `# Ενημέρωση για τα προσωπικά δεδ�
 
 Χρειαζόμαστε τα στοιχεία σας για να σας φέρουμε την παραγγελία που ζητήσατε. Τα κρατάμε λίγο περισσότερο, για την περίπτωση που υπάρξει πρόβλημα ή παράπονο. Το ιστορικό της διανομής μένει επειδή από αυτό πληρώνονται οι διανομείς.
 
+Με νομικούς όρους (άρθρο 6 του ΓΚΠΔ): τα χρειαζόμαστε για να εκτελέσουμε τη διανομή που ζητήσατε, και μετά έχουμε έννομο συμφέρον να λύνουμε προβλήματα και να ελέγχουμε τις αμοιβές των διανομέων.
+
 ## Ποιος τα βλέπει
 
 - **Το κατάστημα.** Μπορεί και να τα αποθηκεύσει για την επόμενη παραγγελία σας.
+- **Το σύστημα παραγγελιών του καταστήματος**, αν το έχει συνδέσει μαζί μας. Παίρνει ενημερώσεις για την παραγγελία σας, με όσα ήδη ξέρει το κατάστημα.
 - **Οι διανομείς.** Όποιος λάβει πρόταση για την παραγγελία σας παίρνει τη διεύθυνση πριν αποδεχτεί. Όνομα, τηλέφωνο, κουδούνι και σημειώσεις παίρνει μόνο αυτός που θα την αποδεχτεί, και μόνο μέχρι να τελειώσει η παράδοση.
 - **Οι διαχειριστές του συνεταιρισμού**, για να βοηθήσουν με την παραγγελία και να σας απαντήσουν.
 - **Εταιρείες που δουλεύουν για εμάς.** Η Hetzner φιλοξενεί τους διακομιστές μας και η OVHcloud τα αντίγραφα ασφαλείας, μέσα στην Ευρωπαϊκή Ένωση. Η Google μεταφέρει την πρόταση στο κινητό του διανομέα, μόνο με τη γειτονιά της παράδοσης, και δίνει εκεί τον χάρτη. Μπορεί να επεξεργάζεται δεδομένα και εκτός Ευρωπαϊκής Ένωσης. Αν ο διανομέας ανοίξει εφαρμογή πλοήγησης, αυτή παίρνει το σημείο της πόρτας σας, όχι το όνομα ή το τηλέφωνό σας.
@@ -355,7 +366,7 @@ const CUSTOMER_EL = `# Ενημέρωση για τα προσωπικά δεδ�
 
 const CUSTOMER_EN = `# Privacy notice for customers
 
-We are {{privacyControllerName}}, a workers' cooperative that delivers orders by moped in Volos. The restaurant you ordered from gave us your details so that we can bring you your order. This page says what we keep and for how long.
+We are {{privacyControllerName}}, a workers' cooperative that delivers orders by moped. The restaurant you ordered from gave us your details so that we can bring you your order. This page says what we keep and for how long.
 
 ## What we keep
 
@@ -367,9 +378,12 @@ We are {{privacyControllerName}}, a workers' cooperative that delivers orders by
 
 We need your details to bring you the order you asked for. We keep them a little longer in case there is a problem or a complaint. The record of the delivery stays because riders are paid from it.
 
+In legal terms (Article 6 of the GDPR): we need them to carry out the delivery you asked for, and afterwards we have a legitimate interest in solving problems and checking riders' pay.
+
 ## Who sees them
 
 - **The restaurant.** It may also save your details for your next order.
+- **The restaurant's own order system**, if it has connected one to us. It receives updates about your order, with what the restaurant already knows.
 - **Riders.** A rider who is offered your order receives the address before accepting. Only the rider who accepts gets your name, phone, doorbell and notes, and only until the delivery ends.
 - **The cooperative's admins**, to help with the order and to answer you.
 - **Companies that work for us.** Hetzner hosts our servers and OVHcloud our backups, in the European Union. Google carries the offer to the rider's phone, with only the neighbourhood of the delivery, and provides the map there. It may process data outside the European Union. If the rider opens a navigation app, that app gets the point of your door, not your name or phone.

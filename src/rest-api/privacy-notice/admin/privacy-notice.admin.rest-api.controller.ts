@@ -45,11 +45,19 @@ export class PrivacyNoticeAdminRestApiController {
   @Roles(EnumUserRole.ADMIN)
   async saveDraft(
     @common.Param('audience', new common.ParseEnumPipe(EnumPrivacyNoticeAudience)) audience: EnumPrivacyNoticeAudience,
-    @common.Body() body: PrivacyNoticeDraftAdminInput
+    @common.Body() body: PrivacyNoticeDraftAdminInput,
+    @CurrentUser() admin: UserEntity
   ): Promise<PrivacyNoticeVersionAdminDto> {
     const text = { contentEl: body.contentEl, contentEn: body.contentEn }
     const editedUpdatedAt = body.updatedAt ? new Date(body.updatedAt) : null
-    return new PrivacyNoticeVersionAdminDto(await this.privacyNoticeService.saveDraft(audience, text, editedUpdatedAt))
+    const saved = await this.privacyNoticeService.saveDraft(
+      audience,
+      text,
+      editedUpdatedAt,
+      admin.id,
+      body.basedOnVersionId
+    )
+    return new PrivacyNoticeVersionAdminDto(saved)
   }
 
   @common.Post(':audience/approve')

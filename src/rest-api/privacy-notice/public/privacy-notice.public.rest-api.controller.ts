@@ -145,7 +145,7 @@ export class PrivacyNoticePublicRestApiController {
     const content = `
       <p class="notice-links"><a href="?lang=${other}" lang="${other}">${escapeHtml(words.otherLanguage)}</a></p>
       ${status}
-      ${await markdownToSafeHtml(notice.content)}
+      ${await markdownToSafeHtml(notice.content, { images: false })}
     `
     const details = await this.configDomainService.instanceConfig.getDetails()
     res.type('text/html').send(renderPublicPage(words.title, content, details, language))

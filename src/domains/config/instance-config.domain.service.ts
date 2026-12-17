@@ -1,4 +1,5 @@
 import { Injectable, Logger, BadRequestException, HttpStatus } from '@nestjs/common'
+import { takeSettingsLock } from 'src/persistence/settings-lock'
 import { refusalBody } from 'src/localization/coded-sentence'
 import { ChatPreset } from 'src/shared-types/config'
 import { ConfigRepository } from '../../persistence/repositories/config.repository'
@@ -1358,7 +1359,7 @@ export class InstanceConfigDomainService {
     await this.configRepository.inTransaction(async (tx) => {
       // One save at a time: a second admin's save waits here until this one commits, then reads the
       // values this one wrote, so its "before" is never stale and no change is recorded twice.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('instance-config-save'))`
+      await takeSettingsLock(tx)
       const before: Record<string, unknown> = { ...(await this.getInstanceConfigSettings()) }
       // Spec 0074 (AC-3b): the reader answers BY_DISTANCE for a stored SURGE, which would make the
       // startup replacement look like no change and leave no history row. Record what is really stored.
@@ -1423,7 +1424,8 @@ export class InstanceConfigDomainService {
         )
       }
       // Spec 0078 (AC-23): an approved notice prints the co-op's details, so none may be emptied while one exists. Only
-      // a detail this save empties is checked, so a full form that resends an empty one unchanged still saves.
+      // a detail this save empties is checked, so a full form that resends an empty one unchanged still saves. Any
+      // approved version counts, of any notice, ever (AC-23 as written): once a notice is approved, the details stay.
       const emptied = emptiedPrivacyDetail(privacyDetails, before)
       if (emptied && (await tx.privacyNoticeVersion.count({ where: { approvedAt: { not: null } } })) > 0) {
         throw new BadRequestException(refusalBody(HttpStatus.BAD_REQUEST, privacyDetailInUseRefusal(emptied)))

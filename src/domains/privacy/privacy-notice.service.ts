@@ -142,14 +142,20 @@ export class PrivacyNoticeService implements OnModuleInit {
   }
 
   // AC-22: saves the draft. `editedUpdatedAt` is the draft's `updatedAt` as the admin's page read it, or null when it
-  // had none (the next edit after an approval starts a new draft).
+  // had none (the next edit after an approval starts a new draft). `basedOnVersionId` is the approved version the page
+  // started from (null: none), so a page left open can't start a draft from text a colleague has since replaced.
   async saveDraft(
     audience: EnumPrivacyNoticeAudience,
     text: { contentEl: string; contentEn: string },
-    editedUpdatedAt: Date | null
+    editedUpdatedAt: Date | null,
+    adminUserId: string,
+    basedOnVersionId?: string | null
   ): Promise<PrivacyNoticeVersion> {
-    const saved = await this.privacyNoticeRepository.saveDraft(audience, text, editedUpdatedAt)
+    const saved = await this.privacyNoticeRepository.saveDraft(audience, text, editedUpdatedAt, basedOnVersionId)
     if (saved === NOTICE_CHANGED) throw new ConflictException(NOTICE_CHANGED_MESSAGE)
+    // The spec's Security model: each act is recorded with the admin's id. The approval keeps its admin in the table;
+    // a draft save, which readers never see once a notice is approved, is recorded here, in the server log.
+    this.logger.log(`Privacy notice ${audience} draft ${saved.id} saved by admin ${adminUserId}`)
     return saved
   }
 

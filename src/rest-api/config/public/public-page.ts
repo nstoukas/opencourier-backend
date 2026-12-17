@@ -6,14 +6,20 @@ import sanitizeHtml from 'sanitize-html'
 import { InstanceDetails } from 'src/shared-types/config'
 
 // Markdown to HTML, then through the sanitizer, which strips anything that could run in the reader's browser.
-export async function markdownToSafeHtml(markdown: string | null | undefined): Promise<string> {
+// `images: false` drops pictures too (the privacy notices): a picture from another site would hand every reader's IP
+// address to that site, on a page that tells them there is no tracking.
+export async function markdownToSafeHtml(
+  markdown: string | null | undefined,
+  options: { images?: boolean } = {}
+): Promise<string> {
   if (!markdown) return ''
   const html = await marked(markdown)
+  const images = options.images !== false
   return sanitizeHtml(html, {
-    allowedTags: sanitizeHtml.defaults.allowedTags.concat(['img', 'h1', 'h2', 'h3']),
+    allowedTags: sanitizeHtml.defaults.allowedTags.concat([...(images ? ['img'] : []), 'h1', 'h2', 'h3']),
     allowedAttributes: {
       ...sanitizeHtml.defaults.allowedAttributes,
-      img: ['src', 'alt', 'title'],
+      ...(images ? { img: ['src', 'alt', 'title'] } : {}),
       a: ['href', 'name', 'target', 'rel'],
     },
     allowedSchemes: ['http', 'https', 'mailto'],

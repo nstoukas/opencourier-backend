@@ -7,7 +7,7 @@ import { UserDomainService } from '../../../domains/user/user.domain.service'
 import { MetadataPublicDto } from './dtos/metadata.public.dto'
 import { Public } from '../../../decorators/public.decorator'
 import { normalizeRegionForPostGIS } from '../../../utils/geoJsonUtils'
-import { markdownToSafeHtml, renderPublicPage } from './public-page'
+import { escapeHtml, markdownToSafeHtml, renderPublicPage } from './public-page'
 
 @swagger.ApiTags('public')
 @common.Controller('')
@@ -168,17 +168,24 @@ export class InstanceDetailsPublicRestApiController {
     const rulesHtml = details.rulesContent ? await markdownToSafeHtml(details.rulesContent) : ''
     const descriptionHtml = details.descriptionContent ? await markdownToSafeHtml(details.descriptionContent) : ''
 
+    // Every value an admin typed goes in as text, never as markup (renderPublicPage's `content` must be safe HTML).
     const aboutContent = `
-      <h2>About ${details.name}</h2>
-      <p><strong>Link:</strong> <a href="${details.link}" target="_blank">${details.link}</a></p>
+      <h2>About ${escapeHtml(details.name)}</h2>
+      <p><strong>Link:</strong> <a href="${escapeHtml(details.link)}" target="_blank">${escapeHtml(
+      details.link
+    )}</a></p>
       ${
         details.privacyPolicyUrl
-          ? `<p><strong>Privacy Policy:</strong> <a href="${details.privacyPolicyUrl}" target="_blank">View</a></p>`
+          ? `<p><strong>Privacy Policy:</strong> <a href="${escapeHtml(
+              details.privacyPolicyUrl
+            )}" target="_blank">View</a></p>`
           : ''
       }
       ${
         details.termsOfServiceUrl
-          ? `<p><strong>Terms of Service:</strong> <a href="${details.termsOfServiceUrl}" target="_blank">View</a></p>`
+          ? `<p><strong>Terms of Service:</strong> <a href="${escapeHtml(
+              details.termsOfServiceUrl
+            )}" target="_blank">View</a></p>`
           : ''
       }
       ${rulesHtml ? `<h3>Rules</h3><div>${rulesHtml}</div>` : ''}

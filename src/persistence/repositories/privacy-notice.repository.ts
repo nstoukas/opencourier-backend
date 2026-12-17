@@ -3,6 +3,7 @@ import { EnumPrivacyNoticeAudience, Prisma, PrivacyNoticeVersion } from '@prisma
 import { ADMIN_LABEL_SELECT } from 'src/domains/user/admin-label'
 import { isUniqueConstraintError } from 'src/prisma.util'
 import { PrismaService } from '../../services/prisma/prisma.service'
+import { takeSettingsLock } from '../settings-lock'
 import { EntityRepository } from '../EntityRepository'
 
 // An approved version with the admin who approved it, for the list of versions admins read (AC-22).
@@ -74,15 +75,31 @@ export class PrivacyNoticeRepository extends EntityRepository {
   // AC-22: saves the draft. `editedUpdatedAt` is the draft's `updatedAt` as the admin's page last read it, null when
   // the page had no draft. Answers NOTICE_CHANGED when the draft is no longer what the admin read: someone saved it,
   // approved it, or started one, meanwhile. The check and the write are one statement, so two saves can't both pass.
+  // `basedOnVersionId` (review of slice 4): the approved version the page started from, null when there was none, left
+  // out by a caller that does not say. A new draft is refused when a newer version was approved since, so a page left
+  // open can't put old text back over a colleague's approved changes.
   async saveDraft(
     audience: EnumPrivacyNoticeAudience,
     text: { contentEl: string; contentEn: string },
-    editedUpdatedAt: Date | null
+    editedUpdatedAt: Date | null,
+    basedOnVersionId?: string | null
   ): Promise<PrivacyNoticeVersion | typeof NOTICE_CHANGED> {
     if (editedUpdatedAt === null) {
       try {
-        // Refused by the one draft index when a draft already exists.
-        return await this.prisma.privacyNoticeVersion.create({ data: { audience, ...text } })
+        // Under the approvals' lock, so no approval lands between the check and the new draft.
+        return await this.withSettingsLock(async (tx) => {
+          if (basedOnVersionId !== undefined) {
+            const newest = await tx.privacyNoticeVersion.findFirst({
+              where: { audience, approvedAt: { not: null } },
+              orderBy: { approvedAt: 'desc' },
+              select: { id: true },
+            })
+            if ((newest?.id ?? null) !== basedOnVersionId) return NOTICE_CHANGED
+          }
+          // Refused by the one draft index when a draft already exists. The error ends the transaction, and is
+          // caught below, outside it.
+          return tx.privacyNoticeVersion.create({ data: { audience, ...text } })
+        })
       } catch (error) {
         if (error instanceof Error && isUniqueConstraintError(error)) return NOTICE_CHANGED
         throw error
@@ -101,7 +118,7 @@ export class PrivacyNoticeRepository extends EntityRepository {
   // refused, or the approval sees the empty detail and is refused.
   async withSettingsLock<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
     return this.prisma.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('instance-config-save'))`
+      await takeSettingsLock(tx)
       return work(tx)
     })
   }

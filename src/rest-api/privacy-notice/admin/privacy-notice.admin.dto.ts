@@ -32,6 +32,19 @@ export class PrivacyNoticeDraftAdminInput {
   @IsOptional()
   @IsDateString()
   updatedAt?: string
+
+  @ApiProperty({
+    type: String,
+    required: false,
+    nullable: true,
+    description:
+      'The id of the approved version the page started from, null when none was approved. A new draft is refused ' +
+      '(409) when a newer version was approved since. Left out, nothing is checked.',
+  })
+  // @IsOptional lets both null and a missing field through; null is a real answer here ("none was approved").
+  @IsOptional()
+  @IsString()
+  basedOnVersionId?: string | null
 }
 
 export class PrivacyNoticeApproveAdminInput {

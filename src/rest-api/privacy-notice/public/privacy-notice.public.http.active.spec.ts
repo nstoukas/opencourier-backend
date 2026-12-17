@@ -28,7 +28,12 @@ describe('the public privacy pages (spec 0078, AC-21, AC-22)', () => {
   // Puts text into a notice's draft, then optionally approves it.
   async function writeNotice(audience: EnumPrivacyNoticeAudience, el: string, en: string, approve = false) {
     const service = app.get(PrivacyNoticeService)
-    const draft = await service.saveDraft(audience, { contentEl: el, contentEn: en }, await draftUpdatedAt(audience))
+    const draft = await service.saveDraft(
+      audience,
+      { contentEl: el, contentEn: en },
+      await draftUpdatedAt(audience),
+      'admin-1'
+    )
     if (approve)
       await service.approve(
         audience,
@@ -116,7 +121,12 @@ describe('the public privacy pages (spec 0078, AC-21, AC-22)', () => {
       await writeNotice(audience, 'Εγκεκριμένο', 'Approved', true)
       await app
         .get(PrivacyNoticeService)
-        .saveDraft(audience, { contentEl: 'Νεότερο', contentEn: 'Newer secret' }, await draftUpdatedAt(audience))
+        .saveDraft(
+          audience,
+          { contentEl: 'Νεότερο', contentEn: 'Newer secret' },
+          await draftUpdatedAt(audience),
+          'admin-1'
+        )
       const el = await request(app.getHttpServer()).get(`/privacy/${path}`).set(HTML)
       expect(el.text).toContain('Εγκεκριμένο')
       expect(el.text).toContain('Εγκρίθηκε')
