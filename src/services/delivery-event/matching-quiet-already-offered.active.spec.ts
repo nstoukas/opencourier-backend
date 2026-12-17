@@ -64,7 +64,7 @@ describe('Row 203: matchWaitingDeliveries and handleNoCourierRetryJob stay quiet
   let mockTaskBusService: { registerTaskHandler: jest.Mock; scheduleTask: jest.Mock }
   let mockPartnerWebhookService: {
     sendWebhookForEvent: jest.Mock
-    sendDeliveryUpdatePartnerWebhook: jest.Mock
+    recordStatusChange: jest.Mock
   }
   let mockDeliveryMatchingService: { findCourierForDelivery: jest.Mock }
   let mockDeliveryCalculationService: { calculateDeliveryAmountsForMatchedCourier: jest.Mock }
@@ -149,7 +149,7 @@ describe('Row 203: matchWaitingDeliveries and handleNoCourierRetryJob stay quiet
     }
     mockPartnerWebhookService = {
       sendWebhookForEvent: jest.fn().mockResolvedValue(undefined),
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     }
     mockDeliveryMatchingService = {
       findCourierForDelivery: jest.fn(),

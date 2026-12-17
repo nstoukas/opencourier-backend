@@ -135,7 +135,7 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
     }
     mockPartnerWebhookService = {
       sendWebhookForEvent: jest.fn().mockResolvedValue(undefined),
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     }
     mockDeliveryMatchingService = {
       findCourierForDelivery: jest.fn(),
@@ -469,14 +469,13 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
       )
 
       // Partner notified
-      expect(mockPartnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith({
+      expect(mockPartnerWebhookService.recordStatusChange).toHaveBeenCalledWith({
         deliveryId: 'del-held-1',
-        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        partnerId: 'partner-1',
+        eventType: EnumDeliveryEventType.RETURNED_TO_WAITING,
         oldStatus: EnumDeliveryStatus.ACCEPTED,
-        event: expect.objectContaining({
-          type: EnumDeliveryEventType.RETURNED_TO_WAITING,
-          courierId: 'courier-dropped',
-        }),
+        newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        occurredAt: expect.any(Date),
       })
 
       // Dropped courier is notified of DELIVERY_STATUS_UPDATED
@@ -532,7 +531,7 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
 
       // Tells nobody
       expect(mockWebsocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
-      expect(mockPartnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(mockPartnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
     })
 
     test('returnToWaitingForDispatchStop returns { returned: false } without writing when delivery is not held by rider or status is not returnable (AC-5)', async () => {

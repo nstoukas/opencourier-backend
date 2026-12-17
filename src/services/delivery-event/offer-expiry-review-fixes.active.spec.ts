@@ -108,7 +108,7 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
     } as unknown as jest.Mocked<TaskBusScheduler>
     mockTaskBusService = { registerTaskHandler: jest.fn() } as unknown as jest.Mocked<TaskBusService>
     mockPartnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<PartnerWebhookService>
     mockDeliveryMatchingService = {
       findCourierForDelivery: jest.fn(),
@@ -1114,7 +1114,7 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         courierId: 'courier-1',
       })
 
-      expect(mockPartnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(mockPartnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
     })
 
     it('STILL sends partner webhook for REJECTED and CANCELED', async () => {
@@ -1145,14 +1145,15 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         courierId: 'courier-1',
       })
 
-      expect(mockPartnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+      expect(mockPartnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-reject-webhook',
-          event: expect.objectContaining({ type: EnumDeliveryEventType.REJECTED }),
+          partnerId: 'partner-1',
+          eventType: EnumDeliveryEventType.REJECTED,
         })
       )
 
-      mockPartnerWebhookService.sendDeliveryUpdatePartnerWebhook.mockClear()
+      mockPartnerWebhookService.recordStatusChange.mockClear()
 
       mockDeliveryRepository.update.mockResolvedValueOnce({
         id: 'del-reject-webhook',
@@ -1168,10 +1169,11 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         source: EnumDeliveryEventSource.PARTNER_APP,
       })
 
-      expect(mockPartnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+      expect(mockPartnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId: 'del-reject-webhook',
-          event: expect.objectContaining({ type: EnumDeliveryEventType.CANCELED }),
+          partnerId: 'partner-1',
+          eventType: EnumDeliveryEventType.CANCELED,
         })
       )
     })

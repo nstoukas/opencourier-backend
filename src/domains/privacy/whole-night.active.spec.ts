@@ -10,6 +10,7 @@ import { FormerPeopleErasureRepository } from 'src/persistence/repositories/form
 import { LocationRepository } from 'src/persistence/repositories/location.repository'
 import { OldRecordsErasureRepository } from 'src/persistence/repositories/old-records-erasure.repository'
 import { RetentionRunRepository } from 'src/persistence/repositories/retention-run.repository'
+import { PartnerWebhookMessageRepository } from 'src/persistence/repositories/partner-webhook-message.repository'
 import { UnusedQuoteErasureRepository } from 'src/persistence/repositories/unused-quote-erasure.repository'
 import { CaseTextEraserService } from './case-text-eraser.service'
 import { CustomerEraserService } from './customer-eraser.service'
@@ -56,7 +57,32 @@ const JOBS: [string, (write: string) => boolean, (db: FakeDatabase) => boolean][
     (write) => write === 'courier.update',
     (db) => db.get('courier', 'rider-1').firstName === 'Πρώην διανομέας',
   ],
+  // Spec 0079 (AC-14): last, messages to restaurants' own systems, an order's rows together once all are old.
+  [
+    'partner-webhook-message-retention',
+    (write) => write === 'partnerWebhookMessage.sql delete',
+    () => !webhookMessages.some((row) => row.id === 'msg-old'),
+  ],
 ]
+
+// Spec 0079: the message rows. The fake database reads only the SQL of spec 0078, so the step's own statement is
+// played here by a fake repository (the statement itself is checked in the repository's own test).
+let webhookMessages: Row[] = []
+function webhookMessageRepository(db: FakeDatabase) {
+  return {
+    deleteOld: async (deliveredBefore: Date, givenUpBefore: Date) => {
+      if (db.failOn?.('partnerWebhookMessage.sql delete', {})) throw new Error('the database went away')
+      const old = (row: Row) =>
+        (row.status === 'DELIVERED' && (row.deliveredAt as Date) < deliveredBefore) ||
+        (row.status === 'GIVEN_UP' && (row.givenUpAt as Date) < givenUpBefore)
+      const orders = new Set(webhookMessages.map((row) => row.deliveryId))
+      const gone = [...orders].filter((id) => webhookMessages.filter((row) => row.deliveryId === id).every(old))
+      const before = webhookMessages.length
+      webhookMessages = webhookMessages.filter((row) => !gone.includes(row.deliveryId))
+      return before - webhookMessages.length
+    },
+  } as unknown as PartnerWebhookMessageRepository
+}
 
 describe('the whole night (spec 0078, AC-12)', () => {
   let db: FakeDatabase
@@ -102,6 +128,7 @@ describe('the whole night (spec 0078, AC-12)', () => {
         { delete: async () => undefined } as never
       ),
       runs,
+      webhookMessageRepository(db),
       {} as never,
       { registerTaskHandler: () => undefined } as never
     )
@@ -115,6 +142,11 @@ describe('the whole night (spec 0078, AC-12)', () => {
 
   // Orders of every age, of a rider and a restaurant who both left 6 years ago, with one thing due for each job.
   function fill(): void {
+    // One order whose message was delivered 8 days ago (past its 7), one delivered yesterday (kept).
+    webhookMessages = [
+      { id: 'msg-old', deliveryId: 'd1', status: 'DELIVERED', deliveredAt: new Date(NOW.getTime() - 8 * 86_400_000) },
+      { id: 'msg-new', deliveryId: 'd4', status: 'DELIVERED', deliveredAt: new Date(NOW.getTime() - 86_400_000) },
+    ]
     for (const [i, years] of [6, 3, 1, 0].entries()) {
       const id = `d${i + 1}`
       addDelivery(db, id, yearsAgo(years), { createdAt: yearsAgo(years), tips: 100 + i })

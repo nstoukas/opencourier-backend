@@ -67,7 +67,7 @@ describe('Row 200: DeliveryEventService.offerOrWait on already-matched orders', 
   let mockTaskBusService: { registerTaskHandler: jest.Mock; scheduleTask: jest.Mock }
   let mockPartnerWebhookService: {
     sendWebhookForEvent: jest.Mock
-    sendDeliveryUpdatePartnerWebhook: jest.Mock
+    recordStatusChange: jest.Mock
   }
   let mockDeliveryMatchingService: { findCourierForDelivery: jest.Mock }
   let mockDeliveryCalculationService: { calculateDeliveryAmountsForMatchedCourier: jest.Mock }
@@ -151,7 +151,7 @@ describe('Row 200: DeliveryEventService.offerOrWait on already-matched orders', 
     }
     mockPartnerWebhookService = {
       sendWebhookForEvent: jest.fn().mockResolvedValue(undefined),
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     }
     mockDeliveryMatchingService = {
       findCourierForDelivery: jest.fn(),

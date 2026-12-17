@@ -176,7 +176,7 @@ describe('DeliveryEventService logs no contact details (row 95)', () => {
       deliveryEventRepository as unknown as DeliveryEventRepository,
       { scheduleTask: jest.fn().mockResolvedValue(undefined) } as unknown as TaskBusScheduler,
       { registerTaskHandler: jest.fn() } as unknown as TaskBusService,
-      { sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined) } as unknown as PartnerWebhookService,
+      { recordStatusChange: jest.fn().mockResolvedValue(undefined) } as unknown as PartnerWebhookService,
       {
         findCourierForDelivery: jest.fn().mockResolvedValue({
           courier,

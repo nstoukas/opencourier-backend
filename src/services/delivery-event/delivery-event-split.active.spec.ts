@@ -163,7 +163,7 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       deliveryEventRepository,
       { scheduleTask: jest.fn().mockResolvedValue(undefined) } as any,
       { registerTaskHandler: jest.fn() } as any,
-      { sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined) } as any,
+      { recordStatusChange: jest.fn().mockResolvedValue(undefined) } as any,
       { matchDeliveryToCourier: jest.fn() } as any,
       { calculateDeliveryAmountsForMatchedCourier: jest.fn() } as any,
       { addJob: jest.fn().mockResolvedValue(undefined), removeDelayedJobsWithIdPrefix: jest.fn().mockResolvedValue([]) } as any,

@@ -231,7 +231,7 @@ describe('DeliveryEventService taken-away notice & push triggers (Spec 0070 AC-1
     }
 
     partnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     }
 
     offerPushService = {
@@ -433,7 +433,7 @@ describe('DeliveryEventService taken-away notice & push triggers (Spec 0070 AC-1
 
     test('STILL calls jobTakenAway(DISPATCH_STOP) when notifyPartner or notifyCourier throws inside the follow-up try', async () => {
       jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined)
-      partnerWebhookService.sendDeliveryUpdatePartnerWebhook.mockRejectedValueOnce(new Error('Webhook timeout'))
+      partnerWebhookService.recordStatusChange.mockRejectedValueOnce(new Error('Could not write the webhook message'))
 
       const result = await service.returnToWaitingForDispatchStop(
         deliveryId,

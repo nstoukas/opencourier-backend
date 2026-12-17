@@ -43,7 +43,8 @@ describe('PartnerAdminRestApiController getWaitRecord (spec 0030)', () => {
       mockPartnerDomainService,
       {} as jest.Mocked<PartnerAdminRestApiService>,
       {} as jest.Mocked<PartnerAvailabilityDomainService>,
-      mockPartnerWaitRecordDomainService
+      mockPartnerWaitRecordDomainService,
+      {} as any
     )
   })
 

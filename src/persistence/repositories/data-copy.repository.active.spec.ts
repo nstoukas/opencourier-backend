@@ -348,6 +348,11 @@ function world(): Record<string, Row[]> {
         name: 'Nosh',
         phoneNumber: '+302421000000',
         webhookUrl: 'https://nosh.example/hook',
+        // Spec 0079: the encrypted signing secrets, which never leave in a data copy.
+        webhookSecretEncrypted: 'v1:iv-current:tag-current:ciphertext-current',
+        webhookSecretCreatedAt: at('2026-11-20'),
+        webhookPreviousSecretEncrypted: 'v1:iv-previous:tag-previous:ciphertext-previous',
+        webhookPreviousSecretUntil: at('2026-11-21'),
         usualPrepMinutes: 15,
         createdAt: at('2025-01-01'),
         disabledAt: null,
@@ -537,6 +542,13 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
     let copy: DataCopy
     beforeAll(async () => {
       copy = await repository.restaurantCopy('partner-1')
+    })
+
+    test('spec 0079 (AC-8): its webhook is the address only, never a signing secret, current or previous', () => {
+      expect(text(copy)).toContain('https://nosh.example/hook')
+      for (const secret of ['ciphertext-current', 'ciphertext-previous', 'iv-current', 'tag-previous', 'webhookSecret']) {
+        expect(text(copy)).not.toContain(secret)
+      }
     })
 
     test('holds its profile with a count of saved customers, never the customers themselves', () => {

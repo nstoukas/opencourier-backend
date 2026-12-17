@@ -128,7 +128,7 @@ describe('The job records when its add on leaves (scope row 149, ADD_ON_LEFT)', 
       mockDeliveryEventRepo,
       {} as any, // taskScheduler
       mockTaskBusService as any,
-      { sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined) } as any, // partnerWebhookService
+      { recordStatusChange: jest.fn().mockResolvedValue(undefined) } as any, // partnerWebhookService
       {} as any, // deliveryMatchingService
       {} as any, // deliveryCalculationService
       {} as any, // bullMQService

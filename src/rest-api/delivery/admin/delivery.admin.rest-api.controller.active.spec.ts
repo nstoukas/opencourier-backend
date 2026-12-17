@@ -28,6 +28,8 @@ describe('DeliveryAdminRestApiController', () => {
   let mockDeliveryDomainService: jest.Mocked<DeliveryDomainService>
   let mockDeliveryEventDomainService: jest.Mocked<DeliveryEventDomainService>
   let mockDeliveryIssueDomainService: jest.Mocked<DeliveryIssueDomainService>
+  // Spec 0079 (AC-12): the order's messages to its restaurant's own system.
+  let mockPartnerWebhookAdminService: { messagesOfDelivery: jest.Mock }
 
   // Shared test fixture modelled on real delivery cms57718o0007np9uq4ayigd4 rows
   const mockDeliveryId = 'cms57718o0007np9uq4ayigd4'
@@ -122,12 +124,15 @@ describe('DeliveryAdminRestApiController', () => {
       markHandled: jest.fn(),
     } as unknown as jest.Mocked<DeliveryIssueDomainService>
 
+    mockPartnerWebhookAdminService = { messagesOfDelivery: jest.fn() }
+
     // Construct controller directly using dependency injection pattern
     controller = new DeliveryAdminRestApiController(
       mockDeliveryDomainService,
       mockDeliveryEventDomainService,
       mockDeliveryIssueDomainService,
-      {} as any
+      {} as any,
+      mockPartnerWebhookAdminService as any
     )
   })
 
@@ -922,7 +927,8 @@ describe('DeliveryAdminRestApiController', () => {
         mockDeliveryDomainService,
         mockDeliveryEventDomainService,
         mockDeliveryIssueDomainService,
-        productReportDomainService as any
+        productReportDomainService as any,
+        {} as any
       )
     }
 
@@ -957,6 +963,68 @@ describe('DeliveryAdminRestApiController', () => {
       const dto = await controller.markDeliveryIssueHandled(mockDeliveryId, 'issue-2', { id: 'admin-maria' } as any)
 
       expect(dto.handledBy).toEqual({ id: 'admin-maria', email: 'maria@coop.gr', username: 'maria', displayName: 'Maria' })
+    })
+  })
+
+  // Spec 0079 (AC-12): an order's messages to its restaurant's own system, in sequence, admins only.
+  describe('getDeliveryWebhookMessages (spec 0079, AC-12)', () => {
+    const message = (sequence: number, status: string) => ({
+      id: `msg-${sequence}`,
+      deliveryId: mockDeliveryId,
+      partnerId: 'partner-1',
+      sequence,
+      eventType: EnumDeliveryEventType.ACCEPTED,
+      oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+      newStatus: EnumDeliveryStatus.ACCEPTED,
+      occurredAt: new Date('2026-12-17T10:00:00Z'),
+      status,
+      tries: sequence,
+      nextTryAt: new Date('2026-12-17T10:00:00Z'),
+      lastTryAt: null,
+      lastAnswer: status === 'GIVEN_UP' ? 'HTTP 500' : null,
+      deliveredAt: status === 'DELIVERED' ? new Date('2026-12-17T10:00:02Z') : null,
+      givenUpAt: status === 'GIVEN_UP' ? new Date('2026-12-17T10:17:30Z') : null,
+      resentAt: null,
+      resentByUserId: null,
+      createdAt: new Date('2026-12-17T10:00:00Z'),
+    })
+
+    test('lists the rows the service read, in its order, with event, status, tries, last answer and times', async () => {
+      mockDeliveryDomainService.getById.mockResolvedValue({ id: mockDeliveryId } as any)
+      mockPartnerWebhookAdminService.messagesOfDelivery.mockResolvedValue([message(1, 'DELIVERED'), message(2, 'GIVEN_UP')])
+
+      const result = await controller.getDeliveryWebhookMessages(mockDeliveryId)
+
+      expect(mockPartnerWebhookAdminService.messagesOfDelivery).toHaveBeenCalledWith(mockDeliveryId)
+      expect(result.map((row) => row.sequence)).toEqual([1, 2])
+      expect({ ...result[1] }).toEqual({
+        id: 'msg-2',
+        deliveryId: mockDeliveryId,
+        sequence: 2,
+        eventType: EnumDeliveryEventType.ACCEPTED,
+        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        newStatus: EnumDeliveryStatus.ACCEPTED,
+        status: 'GIVEN_UP',
+        tries: 2,
+        lastAnswer: 'HTTP 500',
+        occurredAt: new Date('2026-12-17T10:00:00Z'),
+        deliveredAt: null,
+        givenUpAt: new Date('2026-12-17T10:17:30Z'),
+        resentAt: null,
+      })
+    })
+
+    test('an unknown order answers 404 and reads no message', async () => {
+      mockDeliveryDomainService.getById.mockResolvedValue(null)
+
+      await expect(controller.getDeliveryWebhookMessages('nope')).rejects.toBeInstanceOf(DeliveryNotFoundException)
+      expect(mockPartnerWebhookAdminService.messagesOfDelivery).not.toHaveBeenCalled()
+    })
+
+    test('is for admins only, a GET at :deliveryId/webhook-messages', () => {
+      expect(Reflect.getMetadata(ROLES_KEY, controller.getDeliveryWebhookMessages)).toEqual([EnumUserRole.ADMIN])
+      expect(Reflect.getMetadata(PATH_METADATA, controller.getDeliveryWebhookMessages)).toBe(':deliveryId/webhook-messages')
+      expect(Reflect.getMetadata(METHOD_METADATA, controller.getDeliveryWebhookMessages)).toBe(RequestMethod.GET)
     })
   })
 })

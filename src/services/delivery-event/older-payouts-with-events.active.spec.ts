@@ -281,7 +281,7 @@ describe('Row 265: Older payouts saved with their events in one transaction', ()
       deliveryEventRepository,
       { scheduleTask: jest.fn() } as any,
       { registerTaskHandler: jest.fn() } as any,
-      { sendDeliveryUpdatePartnerWebhook: jest.fn() } as any,
+      { recordStatusChange: jest.fn() } as any,
       { findCourierForDelivery: jest.fn() } as any,
       { calculateDeliveryAmountsForMatchedCourier: jest.fn() } as any,
       { addJob: jest.fn(), removeDelayedJobsWithIdPrefix: jest.fn() } as any,

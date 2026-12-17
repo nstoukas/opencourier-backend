@@ -53,6 +53,8 @@ describe('RetentionRunService (spec 0078, AC-12)', () => {
       'live-position-retention',
       'offer-comparison-retention',
       'old-records-retention',
+      // Spec 0079 (AC-14).
+      'partner-webhook-message-retention',
       'requested-erasure',
       'saved-customer-retention',
       'sos-location-retention',

@@ -54,7 +54,8 @@ describe('Admin Delivery Product Reports (Spec 0032, AC-4, AC-6, AC-8)', () => {
       mockDeliveryDomainService as any,
       {} as any,
       {} as any,
-      mockProductReportDomainService as any
+      mockProductReportDomainService as any,
+      {} as any
     )
   })
 

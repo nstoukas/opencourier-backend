@@ -888,7 +888,7 @@ describe('Multi leg orders (spec 0046)', () => {
         deliveryEventRepository,
         { scheduleTask: jest.fn().mockResolvedValue(undefined) } as any,
         { registerTaskHandler: jest.fn() } as any,
-        { sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined) } as any,
+        { recordStatusChange: jest.fn().mockResolvedValue(undefined) } as any,
         matching,
         {
           calculateDeliveryAmountsForMatchedCourier: jest
@@ -1227,7 +1227,7 @@ describe('Multi leg orders (spec 0046)', () => {
           getOrderLegs: jest.fn().mockResolvedValue(order),
           offeredRiderHasJob: jest.fn().mockResolvedValue(null),
         }
-        return { domain, controller: new DeliveryAdminRestApiController(domain, {} as any, {} as any, {} as any), delivery }
+        return { domain, controller: new DeliveryAdminRestApiController(domain, {} as any, {} as any, {} as any, {} as any), delivery }
       }
 
       test('lists each leg with its status and rider, and the leg numbers never sent', async () => {

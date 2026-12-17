@@ -101,7 +101,7 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
     } as unknown as jest.Mocked<TaskBusService>
 
     mockPartnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<PartnerWebhookService>
 
     mockDeliveryMatchingService = {

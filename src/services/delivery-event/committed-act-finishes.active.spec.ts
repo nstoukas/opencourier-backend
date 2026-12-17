@@ -218,7 +218,7 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
     }
 
     partnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     }
 
     deliveryMatchingService = {
@@ -701,8 +701,8 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
         expect.stringContaining(`The REJECTED write on delivery ${deliveryId} committed though its answer was lost`)
       )
       expect(removalRequestRepository.closeOpenForDelivery).toHaveBeenCalledWith(deliveryId)
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
-        expect.objectContaining({ deliveryId, event: expect.objectContaining({ type: EnumDeliveryEventType.REJECTED }) })
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
+        expect.objectContaining({ deliveryId, eventType: EnumDeliveryEventType.REJECTED })
       )
       expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
 
@@ -722,7 +722,7 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
       expect(deliveryRepository.isRiderOnDelivery).toHaveBeenCalledWith(deliveryId, courierId)
       expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId))?.size ?? 0).toBe(0)
       expect(removalRequestRepository.closeOpenForDelivery).not.toHaveBeenCalled()
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
     })
   })
@@ -765,7 +765,7 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
         expect.anything(),
         expect.anything()
       )
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(2)
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledTimes(2)
       expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
       expect(offerOrWaitSpy).toHaveBeenCalledWith(secondDeliveryId)
 
@@ -937,10 +937,10 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
         expect.stringContaining(`The HANDED_BACK write on delivery ${deliveryId} committed though its answer was lost`)
       )
       expect(removalRequestRepository.closeOpenForDelivery).toHaveBeenCalledWith(deliveryId)
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
-          event: expect.objectContaining({ type: EnumDeliveryEventType.HANDED_BACK }),
+          eventType: EnumDeliveryEventType.HANDED_BACK,
         })
       )
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).toHaveBeenCalledTimes(1)
@@ -961,7 +961,7 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
       expect(deliveryRepository.isRiderOnDelivery).toHaveBeenCalledWith(deliveryId, courierId)
       expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId))?.size ?? 0).toBe(0)
       expect(removalRequestRepository.closeOpenForDelivery).not.toHaveBeenCalled()
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
     })
@@ -997,10 +997,10 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
       )
       expect(removalRequestRepository.closeOpenForDelivery).toHaveBeenCalledWith(deliveryId)
       expect(settleSpy).toHaveBeenCalledWith(deliveryId)
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
-          event: expect.objectContaining({ type: EnumDeliveryEventType.WAIT_UNDISPATCHED }),
+          eventType: EnumDeliveryEventType.WAIT_UNDISPATCHED,
         })
       )
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).toHaveBeenCalledTimes(1)
@@ -1022,7 +1022,7 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
       expect(deliveryRepository.isRiderOnDelivery).toHaveBeenCalledWith(deliveryId, courierId)
       expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId))?.size ?? 0).toBe(0)
       expect(settleSpy).not.toHaveBeenCalled()
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
     })
   })
@@ -1095,7 +1095,7 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
         courierId,
         expect.objectContaining({ outcome: 'APPROVED', paid: true, payAmount: 500 })
       )
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledTimes(1)
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).toHaveBeenCalledTimes(1)
       expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
 
@@ -1190,10 +1190,10 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
       // afterEventSaved, wait pay, partner/rider notices, AND the dispatch stop's return pay row + pay record were all written.
       expect(removalRequestRepository.closeOpenForDelivery).toHaveBeenCalledWith(deliveryId)
       expect(settleWaitSpy).toHaveBeenCalledWith(deliveryId)
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
-          event: expect.objectContaining({ type: EnumDeliveryEventType.RETURNED_TO_WAITING }),
+          eventType: EnumDeliveryEventType.RETURNED_TO_WAITING,
         })
       )
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).toHaveBeenCalledTimes(1)
@@ -1257,7 +1257,7 @@ describe('Spec 0063: Committed act finishes its work after a lost reply (AC-1 to
       expect(courierCompensationRepository.create.mock.calls[0]![1]).toEqual({ txTag: 'rolled-back' })
       expect(settleWaitSpy).not.toHaveBeenCalled()
       expect(removalRequestRepository.closeOpenForDelivery).not.toHaveBeenCalled()
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
     })
   })

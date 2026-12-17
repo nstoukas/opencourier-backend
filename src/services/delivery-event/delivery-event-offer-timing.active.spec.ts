@@ -81,7 +81,7 @@ describe('DeliveryEventService - Offers Timed to Food Readiness (Spec 0031: AC-1
     }
 
     mockPartnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     }
 
     mockDeliveryMatchingService = {

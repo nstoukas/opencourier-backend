@@ -71,7 +71,7 @@ describe('DeliveryEventService - BullMQ Retries & Idempotence (Row 141)', () => 
     mockTaskScheduler = { scheduleTask: jest.fn().mockResolvedValue(undefined) } as unknown as jest.Mocked<TaskBusScheduler>
     mockTaskBusService = { registerTaskHandler: jest.fn() } as unknown as jest.Mocked<TaskBusService>
     mockPartnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<PartnerWebhookService>
     mockDeliveryMatchingService = {
       findCourierForDelivery: jest.fn().mockResolvedValue(undefined),

@@ -199,8 +199,8 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
     }
 
     partnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn(async (payload: { deliveryId: string; event: { type: string } }) => {
-        order.push(`notifyPartner:${payload.deliveryId}:${payload.event.type}`)
+      recordStatusChange: jest.fn(async (payload: { deliveryId: string; eventType: string }) => {
+        order.push(`notifyPartner:${payload.deliveryId}:${payload.eventType}`)
       }),
     }
 
@@ -474,7 +474,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       await expect(domainService.rejectDelivery(deliveryId, courierId)).rejects.toBe(insertErr)
 
       expect(removalRequestRepository.closeOpenForDelivery).not.toHaveBeenCalled()
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
       expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId))?.size ?? 0).toBe(0)
     })
@@ -499,16 +499,16 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
 
     test('AC-2/AC-3: when partnerWebhookService rejects, offerOrWait still runs and decline resolves with no failed row', async () => {
       const errorSpy = jest.spyOn((eventService as any).logger, 'error').mockImplementation(() => {})
-      partnerWebhookService.sendDeliveryUpdatePartnerWebhook.mockRejectedValueOnce(new Error('Webhook timeout'))
+      partnerWebhookService.recordStatusChange.mockRejectedValueOnce(new Error('Could not write the webhook message'))
       const offerOrWaitSpy = jest.spyOn(eventService, 'offerOrWait').mockResolvedValueOnce(undefined)
 
       await expect(domainService.rejectDelivery(deliveryId, courierId)).resolves.toMatchObject({ id: deliveryId })
 
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledTimes(1)
       expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
       expect(deliveryEventRepository.create).toHaveBeenCalledTimes(1)
       expect(errorSpy).toHaveBeenCalledWith(
-        expect.stringContaining(`Error sending event notification for delivery ${deliveryId} to partner ${partnerId}`)
+        expect.stringContaining(`Error recording the webhook message for delivery ${deliveryId} to partner ${partnerId}`)
       )
     })
 
@@ -525,7 +525,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
         type: EnumDeliveryEventType.REJECTED,
         transitionSuccessful: true,
       })
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
       expect(deliveryMatchingService.findCourierForDelivery).not.toHaveBeenCalled()
       expect(bullMQService.addJob).not.toHaveBeenCalled()
@@ -539,7 +539,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
 
       await expect(domainService.rejectDelivery(deliveryId, courierId)).resolves.toMatchObject({ id: deliveryId })
 
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledTimes(1)
       expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
       expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
       expect(bullMQService.addJob).toHaveBeenCalledWith(
@@ -559,7 +559,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       expect(errorSpy).toHaveBeenCalledWith(
         expect.stringContaining(`Could not read delivery ${deliveryId} before matching it again`)
       )
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledTimes(1)
       expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
       expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
     })
@@ -571,7 +571,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       await expect(domainService.rejectDelivery(deliveryId, courierId)).rejects.toThrow(OfferHasEndedException)
 
       expect(deliveryEventRepository.create).not.toHaveBeenCalled()
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
     })
   })
@@ -668,7 +668,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       await expect(eventService.declineStack(del1, courierId)).rejects.toBe(insertErr)
 
       expect(removalRequestRepository.closeOpenForDelivery).not.toHaveBeenCalled()
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
       expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId))?.size ?? 0).toBe(0)
     })
@@ -685,8 +685,8 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       await expect(eventService.declineStack(del1, courierId)).resolves.toBeUndefined()
 
       // First order got its full follow-up; second did not.
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledTimes(1)
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({ deliveryId })
       )
       expect(offerOrWaitSpy).toHaveBeenCalledTimes(1)
@@ -711,8 +711,8 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       await expect(eventService.declineStack(del2, courierId)).rejects.toBe(secondErr)
 
       // First order still ended and got its follow-up before the tapped order's error was rethrown.
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledTimes(1)
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({ deliveryId })
       )
       expect(offerOrWaitSpy).toHaveBeenCalledTimes(1)
@@ -738,7 +738,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       expect(errorSpy).toHaveBeenCalledWith(
         expect.stringContaining(`The stack decline could not end delivery ${secondDeliveryId}; its own expiry ends it`)
       )
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
       expect(cacheService.save).not.toHaveBeenCalled()
       expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId))?.size ?? 0).toBe(0)
@@ -764,7 +764,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       expect(errorSpy).not.toHaveBeenCalledWith(
         expect.stringContaining(`The stack decline could not end delivery ${deliveryId}; its own expiry ends it`)
       )
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
       expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId))?.size ?? 0).toBe(0)
       expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(secondDeliveryId))?.size ?? 0).toBe(0)
@@ -782,8 +782,8 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       await eventService.declineStack(del1, courierId)
 
       // CANCELED first member: no webhook, no offerOrWait, no NO_COURIER_AVAILABLE row, no retry job.
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledTimes(1)
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({ deliveryId: secondDeliveryId })
       )
       expect(offerOrWaitSpy).toHaveBeenCalledTimes(1)
@@ -819,7 +819,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       expect(errorSpy).toHaveBeenCalledWith(
         expect.stringContaining(`Could not read delivery ${secondDeliveryId} before matching it again`)
       )
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(2)
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledTimes(2)
       expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
       expect(offerOrWaitSpy).toHaveBeenCalledWith(secondDeliveryId)
     })
@@ -842,8 +842,8 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
         deliveryId: secondDeliveryId,
         type: EnumDeliveryEventType.REJECTED,
       })
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledTimes(1)
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({ deliveryId: secondDeliveryId })
       )
       expect(offerOrWaitSpy).toHaveBeenCalledTimes(1)
@@ -905,7 +905,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       })
 
       // OFFER_EXPIRED is never sent to restaurants.
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
 
       // AC-3 order: tx commit -> afterEventSaved -> rider notice -> offerOrWait -> ensureBackstopIfStillWaiting.
       const commitIdx = order.indexOf('tx:1:commit')
@@ -1000,7 +1000,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
         type: EnumDeliveryEventType.OFFER_EXPIRED,
         transitionSuccessful: true,
       })
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
       expect(deliveryMatchingService.findCourierForDelivery).not.toHaveBeenCalled()
       expect(bullMQService.addJob).not.toHaveBeenCalled()
@@ -1025,7 +1025,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       })
 
       expect(websocketDispatcher.sendOfferEnded).toHaveBeenCalledTimes(1)
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).toHaveBeenCalledWith(deliveryId)
       expect(deliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith(deliveryId)
       expect(bullMQService.addJob).toHaveBeenCalledWith(
@@ -1145,7 +1145,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
         transitionSuccessful: true,
       })
 
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
 
       // AC-3 order: tx commit -> afterEventSaved -> stack partner release -> rider notice -> offerOrWait -> backstop.
       const commitIdx = order.indexOf('tx:1:commit')
@@ -1251,7 +1251,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
       await expect(eventService.handBack(deliveryId, courierId, EnumDeliveryStatus.ACCEPTED)).rejects.toBe(insertErr)
 
       expect(removalRequestRepository.closeOpenForDelivery).not.toHaveBeenCalled()
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
       expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId))?.size ?? 0).toBe(0)
@@ -1360,7 +1360,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
 
       expect(removalRequestRepository.closeOpenForDelivery).not.toHaveBeenCalled()
       expect(settleSpy).not.toHaveBeenCalled()
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
       expect(offerOrWaitSpy).not.toHaveBeenCalled()
       expect(skipSet.get(CacheHelpers.getDeliveryRejectedCouriersKey(deliveryId))?.size ?? 0).toBe(0)
@@ -1561,7 +1561,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
 
       expect(removalRequestRepository.closeOpenForDelivery).not.toHaveBeenCalled()
       expect(settleSpy).not.toHaveBeenCalled()
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
     })
 

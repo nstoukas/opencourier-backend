@@ -1,5 +1,5 @@
 import { HttpService } from '@nestjs/axios'
-import { ClassSerializerInterceptor, INestApplication } from '@nestjs/common'
+import { ClassSerializerInterceptor, INestApplication, Logger } from '@nestjs/common'
 import { HttpAdapterHost, Reflector } from '@nestjs/core'
 import { Test } from '@nestjs/testing'
 import { EnumDeliveryEventType, EnumDeliveryStatus, Prisma } from '@prisma/types'
@@ -19,11 +19,13 @@ import { DeliveryCourierPartnerDto } from 'src/rest-api/delivery/partner/dtos/de
 import { DeliveryPartnerRestApiController } from 'src/rest-api/delivery/partner/delivery.partner.rest-api.controller'
 import { DeliveryPartnerRestApiService } from 'src/rest-api/delivery/partner/delivery.partner.rest-api.service'
 import { PrismaService } from 'src/services/prisma/prisma.service'
-import { DeliveryStatusUpdateEvent } from 'src/shared-types'
-import { PartnerWebhookService } from './partner-webhooks.service'
+import { FakeOutbox, PostCall, secretService } from './partner-webhook-fixtures.spec'
+import { PartnerWebhookPayloadService } from './partner-webhook-payload.service'
+import { PartnerWebhookSenderService } from './partner-webhook-sender.service'
 
 // Row 288: a restaurant's own system gets only what the restaurant may see. The webhook and GET /deliveries/:id both run
-// here for real, over the same database rows; only Prisma and the POST are replaced. The rows carry every column the
+// here for real, over the same database rows; only Prisma and the POST are replaced. Since spec 0079 the message is
+// posted by the sender, from a waiting row (also planted), and carries messageId, sequence and occurredAt besides. The rows carry every column the
 // Prisma schema has, each with its own planted value, so a column added later is planted too.
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -98,7 +100,13 @@ const DELIVERY_FIELDS = [
     (name) => `dropoff.dropoff${name}`
   ),
 ]
-const TOP_FIELDS = ['eventType', 'event', 'partnerId', 'deliveryId', 'oldStatus', 'newStatus']
+const TOP_FIELDS = [
+  'eventType', 'event', 'partnerId', 'deliveryId', 'oldStatus', 'newStatus',
+  // Spec 0079 (AC-4): so a restaurant's system can sort the messages and drop a duplicate.
+  'messageId', 'sequence', 'occurredAt',
+] // prettier-ignore
+// The waiting row's columns a message shows: the rest are the co-op's own (tries, answers, who sent it again).
+const SHOWN_MESSAGE = ['id', 'deliveryId', 'partnerId', 'sequence', 'eventType', 'oldStatus', 'newStatus', 'occurredAt']
 const ALL_FIELDS = [
   ...TOP_FIELDS,
   ...COURIER_FIELDS.map((name) => `courier.${name}`),
@@ -119,7 +127,10 @@ function fieldPaths(value: unknown, at = ''): string[] {
 
 describe('Row 288: the webhook carries exactly what the partner API shows', () => {
   let app: INestApplication
-  let webhooks: PartnerWebhookService
+  let sender: PartnerWebhookSenderService
+  let outbox: FakeOutbox
+  // The waiting row the latest message was sent from.
+  let waitingRow: Row
   const post = jest.fn()
   let historyDays = 30
 
@@ -195,15 +206,16 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
     const charges = new PartnerChargeRepository(prisma)
     const config = { instanceConfig: { getRestaurantHistoryDays: async () => historyDays } } as any as ConfigDomainService
 
-    webhooks = new PartnerWebhookService(
+    // The outbox is read through this getter: each test has its own.
+    const messages = new Proxy({}, { get: (_t, name) => (outbox.repository() as any)[name] }) as any
+    sender = new PartnerWebhookSenderService(
+      messages,
       new PartnerRepository(prisma),
       deliveries,
-      { axiosRef: { post } } as any as HttpService,
-      locations,
-      couriers,
-      config,
-      splits,
-      charges
+      new PartnerWebhookPayloadService(locations, couriers, config, splits, charges),
+      // No key: the restaurant below has no secret, so its messages go unsigned.
+      secretService(undefined),
+      { axiosRef: { post } } as any as HttpService
     )
 
     const restApiService = new DeliveryPartnerRestApiService(
@@ -246,6 +258,8 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
     historyDays = 30
     post.mockReset().mockResolvedValue({ status: 200 })
     jest.spyOn(console, 'log').mockImplementation(() => {})
+    for (const level of ['log', 'warn', 'error'] as const) jest.spyOn(Logger.prototype, level).mockImplementation(() => {})
+    outbox = new FakeOutbox()
     tables = {
       delivery: [order()],
       courier: [rider(RIDER_A), rider(RIDER_B)],
@@ -254,7 +268,14 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
         plantedRow('Location', 'dropoff-point', { id: 'loc-dropoff' }),
       ],
       partner: [
-        plantedRow('Partner', 'partner', { id: PARTNER_ID, webhookUrl: 'https://own.example/hook', personalErasedAt: null }),
+        plantedRow('Partner', 'partner', {
+          id: PARTNER_ID,
+          webhookUrl: 'https://own.example/hook',
+          personalErasedAt: null,
+          // Spec 0079: no signing secret (its two dates stay planted, and must not leave either).
+          webhookSecretEncrypted: null,
+          webhookPreviousSecretEncrypted: null,
+        }),
       ],
       partnerCharge: [],
       splitRequest: [],
@@ -266,29 +287,36 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
     jest.restoreAllMocks()
   })
 
-  const statusChange = (): DeliveryStatusUpdateEvent =>
-    ({
-      deliveryId: 'del-1',
-      oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
-      status: tables.delivery![0]!.status,
-      courierId: 'PLANT-event-courierId',
-      event: {
-        deliveryId: 'del-1',
-        type: EnumDeliveryEventType.ACCEPTED,
-        message: 'PLANT-event-message',
-        actor: { id: 'PLANT-event-actor' },
-      },
-    } as any)
-
-  // The message as the restaurant's system reads it: what axios sends is the JSON of the body.
+  // The message as the restaurant's system reads it: the exact JSON text posted, from a waiting row written when the
+  // rider accepted.
   async function sentMessage(): Promise<Row> {
-    await webhooks.sendDeliveryUpdatePartnerWebhook(statusChange())
+    post.mockClear()
+    waitingRow = plantedRow('PartnerWebhookMessage', 'message', {
+      id: `PLANT-message-id-${outbox.rows.length + 1}`,
+      deliveryId: 'del-1',
+      partnerId: PARTNER_ID,
+      sequence: outbox.rows.length + 1,
+      eventType: EnumDeliveryEventType.ACCEPTED,
+      oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+      newStatus: tables.delivery![0]!.status,
+      status: 'WAITING',
+      nextTryAt: new Date(Date.now() - 1000),
+      deliveredAt: null,
+      givenUpAt: null,
+    })
+    outbox.add(waitingRow as any)
+    await sender.run()
     expect(post).toHaveBeenCalledTimes(1)
-    // Beside the address and the body only the time limit, so no header or query carries more.
-    expect(post.mock.calls[0]).toHaveLength(3)
-    expect(Object.keys(post.mock.calls[0]![2])).toEqual(['signal'])
-    expect(post.mock.calls[0]![0]).toBe('https://own.example/hook')
-    return JSON.parse(JSON.stringify(post.mock.calls[0]![1]))
+    const [url, body, config] = post.mock.calls[0] as PostCall
+    expect(url).toBe('https://own.example/hook')
+    // Beside the address and the body only the headers and how to post: no query or other header carries more.
+    expect(Object.keys(config).sort()).toEqual(['headers', 'maxRedirects', 'signal', 'validateStatus'])
+    expect(config.headers).toEqual({
+      'Content-Type': 'application/json',
+      'User-Agent': 'OpenCourier-Webhooks/1',
+      'X-OpenCourier-Message-Id': waitingRow.id,
+    })
+    return JSON.parse(body)
   }
 
   const partnerApi = () => request(app.getHttpServer()).get('/api/partner/v1/deliveries/del-1')
@@ -309,7 +337,7 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
   function expectNothingHidden(message: Row, ridersShown: string[]) {
     const json = JSON.stringify(message)
     const hidden = [
-      'PLANT-event',
+      ...hiddenValues(waitingRow, SHOWN_MESSAGE),
       ...tables.delivery!.flatMap((row) => hiddenValues(row, SHOWN_DELIVERY)),
       ...tables.location!.flatMap((row) => hiddenValues(row, SHOWN_LOCATION)),
       ...tables.courier!.flatMap((row) => hiddenValues(row, ridersShown.includes(row.id) ? SHOWN_COURIER : [])),
@@ -374,6 +402,9 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
       partnerId: PARTNER_ID,
       oldStatus: 'ASSIGNING_COURIER',
       newStatus: 'ACCEPTED',
+      messageId: waitingRow.id,
+      sequence: 1,
+      occurredAt: waitingRow.occurredAt.toISOString(),
     })
     expect(delivery.dropoff.dropoffName).toBe('PLANT-delivery-dropoffName')
     expect(courier.firstName).toBe('PLANT-rider-a-firstName')
@@ -420,7 +451,6 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
     const before = await sentMessage()
     expect(before.courier.id).toBe(RIDER_A)
 
-    post.mockClear()
     tables.delivery = [order({ courierId: RIDER_B, rejectedByCouriers: [RIDER_A] })]
     const after = await sentMessage()
 
@@ -502,6 +532,9 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
           newStatus: status,
           delivery: null,
           courier: null,
+          messageId: waitingRow.id,
+          sequence: 1,
+          occurredAt: waitingRow.occurredAt.toISOString(),
         })
       }
     )
@@ -543,11 +576,13 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
     }
   })
 
-  test.each([null, ''])('a restaurant with no webhook address (%p) is sent nothing', async (webhookUrl) => {
+  test.each([null, ''])('a restaurant with no webhook address (%p) is sent nothing, and the message is given up', async (webhookUrl) => {
     tables.partner![0]!.webhookUrl = webhookUrl
+    const row = outbox.add({ deliveryId: 'del-1', partnerId: PARTNER_ID })
 
-    await webhooks.sendDeliveryUpdatePartnerWebhook(statusChange())
+    await sender.run()
 
     expect(post).not.toHaveBeenCalled()
+    expect(outbox.get(row.id)).toMatchObject({ status: 'GIVEN_UP', lastAnswer: 'no address' })
   })
 })

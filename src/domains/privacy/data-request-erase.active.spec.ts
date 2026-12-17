@@ -625,6 +625,11 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
         userId: `user-${id}`,
         phoneNumber: '+302421012345',
         webhookUrl: 'https://souvlaki.example/hook',
+        // Spec 0079: the signing secrets, which go with the address.
+        webhookSecretEncrypted: 'v1:iv:tag:current-ciphertext',
+        webhookSecretCreatedAt: daysAgo(30),
+        webhookPreviousSecretEncrypted: 'v1:iv:tag:previous-ciphertext',
+        webhookPreviousSecretUntil: daysAgo(29),
         pickupLocationId: 'restaurant-2',
         disabledAt,
         personalErasedAt: null,
@@ -682,6 +687,11 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
         pickupLocationId: 'restaurant-2',
         phoneNumber: null,
         webhookUrl: null,
+        // Spec 0079 (AC-8): all four secret columns go with the address.
+        webhookSecretEncrypted: null,
+        webhookSecretCreatedAt: null,
+        webhookPreviousSecretEncrypted: null,
+        webhookPreviousSecretUntil: null,
       })
       expect(world.db.get('delivery', 'order-partner-9')).toMatchObject({
         pickupBusinessName: 'Souvlaki Bar',
@@ -706,6 +716,7 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
       expect(world.db.has('savedCustomer', 'saved-partner-8')).toBe(true)
       expect(world.db.get('user', 'user-partner-8').apiKeyHash).toBe('sha256-of-key')
       expect(world.db.get('partner', 'partner-8').webhookUrl).toBe('https://souvlaki.example/hook')
+      expect(world.db.get('partner', 'partner-8').webhookSecretEncrypted).toBe('v1:iv:tag:current-ciphertext')
     })
   })
 })

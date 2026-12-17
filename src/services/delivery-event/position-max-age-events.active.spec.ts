@@ -290,7 +290,7 @@ describe('Stale position counts on OfferReason and NO_COURIER_AVAILABLE (Spec 00
         mockDeliveryEventRepository,
         { scheduleOfferExpiry: jest.fn(), removeOfferExpiry: jest.fn() } as any,
         { registerTaskHandler: jest.fn() } as any,
-        { sendWebhookToPartner: jest.fn(), sendDeliveryUpdatePartnerWebhook: jest.fn() } as any,
+        { sendWebhookToPartner: jest.fn(), recordStatusChange: jest.fn() } as any,
         mockDeliveryMatchingService,
         {
           calculateDeliveryAmountsForMatchedCourier: jest.fn().mockResolvedValue({

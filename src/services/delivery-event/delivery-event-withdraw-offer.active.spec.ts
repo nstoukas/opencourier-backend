@@ -302,7 +302,7 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
     }
 
     partnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     }
 
     deliveryMatchingService = {
@@ -1214,7 +1214,7 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
         note: null,
       })
 
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
     })
 
     test('notifyPartner skips OFFER_WITHDRAWN because it is in EVENTS_NOT_SENT_TO_PARTNERS (while still sending REJECTED)', async () => {
@@ -1231,7 +1231,7 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
           courierId: courierA,
         }
       )
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
 
       // Sanity check: a non-excluded event still fires the webhook through the same method
       await (eventService as any).notifyPartner(
@@ -1246,7 +1246,7 @@ describe('Admin withdraw offer (Spec 0058, AC-1 to AC-8)', () => {
           courierId: courierA,
         }
       )
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledTimes(1)
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledTimes(1)
     })
   })
 

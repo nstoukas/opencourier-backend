@@ -1,0 +1,262 @@
+import 'reflect-metadata'
+import { INestApplication, ValidationPipe } from '@nestjs/common'
+import { HttpAdapterHost } from '@nestjs/core'
+import { Test } from '@nestjs/testing'
+import { NextFunction, Request, Response } from 'express'
+import request from 'supertest'
+import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
+import { IPartnerUpdate, PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
+import { PartnerAvailabilityDomainService } from 'src/domains/partner/partner-availability.domain.service'
+import { PartnerWaitRecordDomainService } from 'src/domains/partner/partner-wait-record.domain.service'
+import { PartnerDomainService } from 'src/domains/partner/partner.domain.service'
+import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
+import { makeKey, messageRow, secretService } from 'src/services/partner-webhooks/partner-webhook-fixtures.spec'
+import { WebhookSecretService } from 'src/services/partner-webhooks/webhook-secret'
+import { PartnerAdminRestApiController } from './partner.admin.rest-api.controller'
+import { PartnerAdminRestApiService } from './partner.admin.rest-api.service'
+import { PartnerWebhookAdminService } from './partner-webhook.admin.service'
+
+// Spec 0079 over HTTP: the restaurant edit and the three webhook routes, through the same ValidationPipe as main.ts,
+// the real services and the real HttpExceptionFilter, so each refusal is seen with the status and code the admin's
+// page reads. Only the repositories are faked.
+describe('admin webhook routes over HTTP (spec 0079)', () => {
+  let app: INestApplication
+  let secrets: WebhookSecretService
+  let stored: PartnerEntity
+  let target: PartnerWebhookTarget
+  let updates: IPartnerUpdate[]
+  let messages: { findById: jest.Mock; resend: jest.Mock; summaryForPartner: jest.Mock }
+  const wake = jest.fn()
+  const url = '/api/admin/v1/partner/partner-1'
+
+  const entity = (data: Partial<PartnerEntity> = {}) =>
+    new PartnerEntity({
+      id: 'partner-1',
+      name: 'Nosh',
+      logo: null,
+      phoneNumber: null,
+      webhookUrl: null,
+      usualPrepMinutes: 15,
+      busyExtraMinutes: null,
+      pausedUntil: null,
+      disabledAt: null,
+      disabledReason: null,
+      userId: 'user-1',
+      pickupLocationId: null,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+      ...data,
+    } as never)
+
+  beforeAll(async () => {
+    const partnerDomainService = {
+      getByIdOrThrow: jest.fn(async () => stored),
+      update: jest.fn(async (_id: string, data: IPartnerUpdate) => {
+        updates.push(data)
+        stored = entity({ ...stored, ...data } as never)
+        return stored
+      }),
+    }
+    const partnerRepository = {
+      findWebhookTarget: jest.fn(async () => target),
+      update: jest.fn(async (_id: string, data: IPartnerUpdate) => void updates.push(data)),
+      findByIdOrThrow: jest.fn(async () => stored),
+    }
+    messages = { findById: jest.fn(), resend: jest.fn(), summaryForPartner: jest.fn() }
+    // The secret service is read through this getter, so each test can give the server a key or not.
+    const webhookAdmin = new PartnerWebhookAdminService(
+      partnerRepository as never,
+      messages as never,
+      new Proxy({} as WebhookSecretService, {
+        get: (_t, name: keyof WebhookSecretService) => (secrets[name] as (...a: unknown[]) => unknown).bind(secrets),
+      }),
+      { wake } as never
+    )
+    const restApiService = new PartnerAdminRestApiService(
+      partnerDomainService as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      webhookAdmin
+    )
+
+    const moduleRef = await Test.createTestingModule({
+      controllers: [PartnerAdminRestApiController],
+      providers: [
+        { provide: PartnerDomainService, useValue: partnerDomainService },
+        { provide: PartnerAdminRestApiService, useValue: restApiService },
+        { provide: PartnerAvailabilityDomainService, useValue: {} },
+        { provide: PartnerWaitRecordDomainService, useValue: {} },
+        { provide: PartnerWebhookAdminService, useValue: webhookAdmin },
+      ],
+    }).compile()
+    app = moduleRef.createNestApplication()
+    // @CurrentUser() reads req.currentUser, which AuthMiddleware attaches in production.
+    app.use((req: Request & { currentUser?: unknown }, _res: Response, next: NextFunction) => {
+      req.currentUser = { id: 'admin-7' }
+      next()
+    })
+    app.useGlobalPipes(new ValidationPipe({ transform: true, transformOptions: { enableImplicitConversion: true } }))
+    app.useGlobalFilters(new HttpExceptionFilter(app.get(HttpAdapterHost).httpAdapter))
+    await app.init()
+  })
+
+  afterAll(async () => {
+    await app?.close()
+  })
+
+  const nodeEnv = process.env.NODE_ENV
+  const keyBefore = process.env.WEBHOOK_SECRET_KEY
+  beforeEach(() => {
+    const key = makeKey()
+    secrets = secretService(key)
+    process.env.WEBHOOK_SECRET_KEY = key
+    stored = entity()
+    target = {
+      webhookUrl: 'https://own.example/hook',
+      webhookSecretEncrypted: null,
+      webhookSecretCreatedAt: null,
+      webhookPreviousSecretEncrypted: null,
+      webhookPreviousSecretUntil: null,
+    }
+    updates = []
+    wake.mockReset()
+    jest.spyOn(console, 'warn').mockImplementation(() => undefined)
+  })
+
+  afterEach(() => {
+    process.env.NODE_ENV = nodeEnv
+    if (keyBefore === undefined) delete process.env.WEBHOOK_SECRET_KEY
+    else process.env.WEBHOOK_SECRET_KEY = keyBefore
+    jest.restoreAllMocks()
+  })
+
+  describe('PATCH partner/:id with a webhook address (AC-8, AC-10)', () => {
+    test('a good address with spaces: saved trimmed, SIGNED, the new secret in this answer only, never its stored form', async () => {
+      const res = await request(app.getHttpServer()).patch(url).send({ webhookUrl: '  https://own.example/hook  ' })
+
+      expect(res.status).toBe(200)
+      expect(res.body.webhookUrl).toBe('https://own.example/hook')
+      expect(res.body.newWebhookSecret).toMatch(/^whsec_[A-Za-z0-9_-]{43}$/)
+      expect(res.body.webhookSigning).toBe('SIGNED')
+      expect(secrets.decrypt(updates[0]!.webhookSecretEncrypted!)).toBe(res.body.newWebhookSecret)
+      expect(JSON.stringify(res.body)).not.toContain(updates[0]!.webhookSecretEncrypted!)
+
+      // A later edit of the same restaurant answers no secret.
+      const again = await request(app.getHttpServer()).patch(url).send({ name: 'Nosh Grill' })
+      expect(again.status).toBe(200)
+      expect(again.body).not.toHaveProperty('newWebhookSecret')
+      expect(again.body.webhookSigning).toBe('SIGNED')
+    })
+
+    test.each([
+      ['not a web address', 'own.example/hook', 'WEBHOOK_ADDRESS_INVALID'],
+      ['a user and password', 'https://user:pw@own.example/hook', 'WEBHOOK_ADDRESS_INVALID'],
+      ['too long', `https://own.example/${'a'.repeat(240)}`, 'WEBHOOK_ADDRESS_INVALID'],
+      ['another scheme', 'ftp://own.example/hook', 'WEBHOOK_ADDRESS_INVALID'],
+    ])('%s: 422 with its code, nothing saved (%#)', async (_how, webhookUrl, code) => {
+      const res = await request(app.getHttpServer()).patch(url).send({ webhookUrl })
+      expect([res.status, res.body.code]).toEqual([422, code])
+      expect(updates).toEqual([])
+    })
+
+    test('in production a plain http address is 422 WEBHOOK_ADDRESS_NOT_HTTPS; elsewhere it is saved', async () => {
+      process.env.NODE_ENV = 'production'
+      const refused = await request(app.getHttpServer()).patch(url).send({ webhookUrl: 'http://own.example/hook' })
+      expect([refused.status, refused.body.code]).toEqual([422, 'WEBHOOK_ADDRESS_NOT_HTTPS'])
+
+      process.env.NODE_ENV = 'test'
+      const saved = await request(app.getHttpServer()).patch(url).send({ webhookUrl: 'http://own.example/hook' })
+      expect(saved.status).toBe(200)
+      expect(saved.body.webhookUrl).toBe('http://own.example/hook')
+    })
+
+    test("'' saves no address and clears the secrets", async () => {
+      stored = entity({ webhookUrl: 'https://own.example/hook', webhookSecretCreatedAt: new Date() })
+      const res = await request(app.getHttpServer()).patch(url).send({ webhookUrl: '' })
+      expect(res.status).toBe(200)
+      expect(res.body.webhookUrl).toBeNull()
+      expect(res.body.webhookSigning).toBeNull()
+      expect(updates[0]).toMatchObject({
+        webhookUrl: null,
+        webhookSecretEncrypted: null,
+        webhookSecretCreatedAt: null,
+        webhookPreviousSecretEncrypted: null,
+        webhookPreviousSecretUntil: null,
+      })
+    })
+
+    test('AC-9: with no usable key the address is kept with no secret, and the answer says signing is unavailable', async () => {
+      secrets = secretService(undefined)
+      delete process.env.WEBHOOK_SECRET_KEY
+      const res = await request(app.getHttpServer()).patch(url).send({ webhookUrl: 'https://own.example/hook' })
+      expect(res.status).toBe(200)
+      expect(res.body.webhookUrl).toBe('https://own.example/hook')
+      expect(res.body).not.toHaveProperty('newWebhookSecret')
+      expect(res.body.webhookSigning).toBe('UNAVAILABLE')
+      expect(updates[0]).toEqual({ webhookUrl: 'https://own.example/hook' })
+    })
+  })
+
+  describe('POST partner/:id/webhook-secret (AC-8, AC-9)', () => {
+    test('201 with the secret, once', async () => {
+      const res = await request(app.getHttpServer()).post(`${url}/webhook-secret`)
+      expect(res.status).toBe(201)
+      expect(res.body).toEqual({
+        secret: expect.stringMatching(/^whsec_/),
+        createdAt: expect.any(String),
+        previousValidUntil: null,
+      })
+    })
+
+    test.each([
+      ['missing', undefined],
+      ['16 bytes', Buffer.alloc(16).toString('base64')],
+    ])('AC-9: a key that is %s: 503 WEBHOOK_SIGNING_UNAVAILABLE', async (_how, key) => {
+      secrets = secretService(key)
+      const res = await request(app.getHttpServer()).post(`${url}/webhook-secret`)
+      expect([res.status, res.body.code]).toEqual([503, 'WEBHOOK_SIGNING_UNAVAILABLE'])
+      expect(updates).toEqual([])
+    })
+
+    test('no address: 422 WEBHOOK_ADDRESS_MISSING', async () => {
+      target = { ...target, webhookUrl: null }
+      const res = await request(app.getHttpServer()).post(`${url}/webhook-secret`)
+      expect([res.status, res.body.code]).toEqual([422, 'WEBHOOK_ADDRESS_MISSING'])
+    })
+  })
+
+  describe('POST partner/:id/webhook-messages/:messageId/resend (AC-13)', () => {
+    test('200 with the row waiting again; the sender woken; who pressed it passed on', async () => {
+      const now = new Date()
+      messages.findById
+        .mockResolvedValueOnce(messageRow({ id: 'msg-9', partnerId: 'partner-1', status: 'GIVEN_UP', tries: 5 }))
+        .mockResolvedValueOnce(
+          messageRow({ id: 'msg-9', partnerId: 'partner-1', status: 'WAITING', tries: 0, resentAt: now, resentByUserId: 'admin-7' })
+        )
+      messages.resend.mockResolvedValue(true)
+
+      const res = await request(app.getHttpServer()).post(`${url}/webhook-messages/msg-9/resend`)
+
+      expect(res.status).toBe(200)
+      expect(res.body).toMatchObject({ id: 'msg-9', status: 'WAITING', tries: 0, resentAt: now.toISOString() })
+      expect(res.body).not.toHaveProperty('resentByUserId')
+      expect(messages.resend).toHaveBeenCalledWith('msg-9', 'partner-1', 'admin-7', expect.any(Date))
+      expect(wake).toHaveBeenCalledTimes(1)
+    })
+
+    test("another restaurant's message: 404 WEBHOOK_MESSAGE_NOT_FOUND", async () => {
+      messages.findById.mockResolvedValue(messageRow({ id: 'msg-9', partnerId: 'partner-2', status: 'GIVEN_UP' }))
+      const res = await request(app.getHttpServer()).post(`${url}/webhook-messages/msg-9/resend`)
+      expect([res.status, res.body.code]).toEqual([404, 'WEBHOOK_MESSAGE_NOT_FOUND'])
+    })
+
+    test('a delivered message: 409 WEBHOOK_MESSAGE_NOT_GIVEN_UP', async () => {
+      messages.findById.mockResolvedValue(messageRow({ id: 'msg-9', partnerId: 'partner-1', status: 'DELIVERED' }))
+      messages.resend.mockResolvedValue(false)
+      const res = await request(app.getHttpServer()).post(`${url}/webhook-messages/msg-9/resend`)
+      expect([res.status, res.body.code]).toEqual([409, 'WEBHOOK_MESSAGE_NOT_GIVEN_UP'])
+      expect(wake).not.toHaveBeenCalled()
+    })
+  })
+})

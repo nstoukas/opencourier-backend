@@ -1,0 +1,443 @@
+import { ConflictException, Logger, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common'
+import { PartnerWebhookMessage } from '@prisma/types'
+import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
+import { PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
+import { checkWebhookAddress, WEBHOOK_SENTENCES } from 'src/domains/partner/webhook-address'
+import * as errors from 'src/errors'
+import { codeForSentence } from 'src/localization/error-sentences'
+import { PartnerWebhookMessageRepository } from 'src/persistence/repositories/partner-webhook-message.repository'
+import { PartnerRepository } from 'src/persistence/repositories/partner.repository'
+import { PrismaService } from 'src/services/prisma/prisma.service'
+import { makeKey, messageRow, secretService } from 'src/services/partner-webhooks/partner-webhook-fixtures.spec'
+import { PartnerWebhookSenderService } from 'src/services/partner-webhooks/partner-webhook-sender.service'
+import { WebhookSecretService } from 'src/services/partner-webhooks/webhook-secret'
+import { PartnerAdminDto } from './dtos/partner.admin.dto'
+import { PartnerWebhookAdminService } from './partner-webhook.admin.service'
+
+// Spec 0079: an admin's side of a restaurant's webhook. The real service and the real secret service, its
+// repositories faked.
+
+const NOW = new Date('2026-12-17T10:00:00Z')
+const DAY = 24 * 60 * 60 * 1000
+
+function partner(overrides: Partial<PartnerEntity> = {}): PartnerEntity {
+  return new PartnerEntity({
+    id: 'partner-1',
+    name: 'Nosh',
+    logo: null,
+    phoneNumber: null,
+    webhookUrl: null,
+    webhookSecretCreatedAt: null,
+    webhookPreviousSecretUntil: null,
+    usualPrepMinutes: 15,
+    busyExtraMinutes: null,
+    pausedUntil: null,
+    disabledAt: null,
+    disabledReason: null,
+    userId: 'user-1',
+    pickupLocationId: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+    ...overrides,
+  } as never)
+}
+
+describe('AC-10: checkWebhookAddress', () => {
+  test.each([
+    ['  https://own.example/hook  ', false, 'https://own.example/hook'],
+    ['https://own.example/hook?token=abc', true, 'https://own.example/hook?token=abc'],
+    ['http://own.example/hook', false, 'http://own.example/hook'],
+    ['http://localhost:4000/hook', false, 'http://localhost:4000/hook'],
+    [`https://own.example/${'a'.repeat(255 - 'https://own.example/'.length)}`, true, null],
+  ])('%p (https only: %p) is kept, trimmed', (input, httpsOnly, kept) => {
+    const result = checkWebhookAddress(input, httpsOnly)
+    expect(result).toEqual({ ok: true, address: kept ?? input })
+  })
+
+  test.each([null, '', '   '])('%p means no address', (input) => {
+    expect(checkWebhookAddress(input, true)).toEqual({ ok: true, address: null })
+  })
+
+  test.each([
+    ['not a url', false],
+    ['own.example/hook', false],
+    ['ftp://own.example/hook', false],
+    ['javascript:alert(1)', false],
+    ['https://user:pass@own.example/hook', false],
+    ['https://user@own.example/hook', false],
+    ['https://:pass@own.example/hook', false],
+    [`https://own.example/${'a'.repeat(256 - 'https://own.example/'.length)}`, false],
+  ])('%p is refused as invalid', (input, httpsOnly) => {
+    expect(checkWebhookAddress(input, httpsOnly)).toEqual({ ok: false, sentence: WEBHOOK_SENTENCES.addressInvalid })
+  })
+
+  test('a long address is measured after trimming', () => {
+    const exact = `https://own.example/${'a'.repeat(255 - 'https://own.example/'.length)}`
+    expect(checkWebhookAddress(`   ${exact}   `, true)).toEqual({ ok: true, address: exact })
+  })
+
+  test('http is refused when https only (production)', () => {
+    expect(checkWebhookAddress('http://own.example/hook', true)).toEqual({
+      ok: false,
+      sentence: WEBHOOK_SENTENCES.addressNotHttps,
+    })
+  })
+
+  test('each refusal has its code', () => {
+    expect(codeForSentence(WEBHOOK_SENTENCES.addressInvalid)).toBe('WEBHOOK_ADDRESS_INVALID')
+    expect(codeForSentence(WEBHOOK_SENTENCES.addressNotHttps)).toBe('WEBHOOK_ADDRESS_NOT_HTTPS')
+    expect(codeForSentence(WEBHOOK_SENTENCES.addressMissing)).toBe('WEBHOOK_ADDRESS_MISSING')
+    expect(codeForSentence(WEBHOOK_SENTENCES.signingUnavailable)).toBe('WEBHOOK_SIGNING_UNAVAILABLE')
+    expect(codeForSentence(WEBHOOK_SENTENCES.messageNotFound)).toBe('WEBHOOK_MESSAGE_NOT_FOUND')
+    expect(codeForSentence(WEBHOOK_SENTENCES.messageNotGivenUp)).toBe('WEBHOOK_MESSAGE_NOT_GIVEN_UP')
+  })
+})
+
+describe('PartnerWebhookAdminService (spec 0079)', () => {
+  const KEY = makeKey()
+  let secrets: WebhookSecretService
+  let target: PartnerWebhookTarget | null
+  let partners: { findWebhookTarget: jest.Mock; update: jest.Mock; findByIdOrThrow: jest.Mock }
+  let messages: { findById: jest.Mock; resend: jest.Mock; summaryForPartner: jest.Mock; findForDelivery: jest.Mock }
+  let sender: { wake: jest.Mock }
+  let logged: string[]
+  let nodeEnv: string | undefined
+
+  const service = () =>
+    new PartnerWebhookAdminService(
+      partners as unknown as PartnerRepository,
+      messages as unknown as PartnerWebhookMessageRepository,
+      secrets,
+      sender as unknown as PartnerWebhookSenderService
+    )
+
+  beforeEach(() => {
+    nodeEnv = process.env.NODE_ENV
+    logged = []
+    for (const level of ['log', 'warn', 'error'] as const) {
+      jest.spyOn(Logger.prototype, level).mockImplementation(((line: unknown) => void logged.push(String(line))) as never)
+    }
+    secrets = secretService(KEY)
+    target = {
+      webhookUrl: 'https://own.example/hook',
+      webhookSecretEncrypted: null,
+      webhookSecretCreatedAt: null,
+      webhookPreviousSecretEncrypted: null,
+      webhookPreviousSecretUntil: null,
+    }
+    partners = {
+      findWebhookTarget: jest.fn(async () => target),
+      update: jest.fn(async () => partner()),
+      findByIdOrThrow: jest.fn(async () => partner()),
+    }
+    messages = {
+      findById: jest.fn(),
+      resend: jest.fn().mockResolvedValue(true),
+      summaryForPartner: jest.fn().mockResolvedValue({}),
+      findForDelivery: jest.fn().mockResolvedValue([]),
+    }
+    sender = { wake: jest.fn() }
+  })
+
+  afterEach(() => {
+    process.env.NODE_ENV = nodeEnv
+    jest.restoreAllMocks()
+  })
+
+  describe('AC-8, AC-10: an address saved through the restaurant edit', () => {
+    test('on a restaurant with no secret: the trimmed address, a new secret stored encrypted, and that secret once', () => {
+      const { data, newWebhookSecret } = service().addressUpdate(partner(), '  https://own.example/hook ', 'admin-7', NOW)
+
+      expect(newWebhookSecret).toMatch(/^whsec_[A-Za-z0-9_-]{43}$/)
+      expect(data).toEqual({
+        webhookUrl: 'https://own.example/hook',
+        webhookSecretEncrypted: expect.stringMatching(/^v1:/),
+        webhookSecretCreatedAt: NOW,
+        webhookPreviousSecretEncrypted: null,
+        webhookPreviousSecretUntil: null,
+      })
+      expect(data.webhookSecretEncrypted).not.toContain(newWebhookSecret!.slice(6))
+      expect(secrets.decrypt(data.webhookSecretEncrypted!)).toBe(newWebhookSecret)
+    })
+
+    test('changing the address of a restaurant that has a secret keeps the secret', () => {
+      const signed = partner({ webhookUrl: 'https://old.example/hook', webhookSecretCreatedAt: new Date(NOW.getTime() - DAY) })
+      const { data, newWebhookSecret } = service().addressUpdate(signed, 'https://new.example/hook', 'admin-7', NOW)
+      expect(data).toEqual({ webhookUrl: 'https://new.example/hook' })
+      expect(newWebhookSecret).toBeNull()
+    })
+
+    test.each([null, '', '   '])('%p removes the address and clears all four secret columns', (input) => {
+      const signed = partner({ webhookUrl: 'https://old.example/hook', webhookSecretCreatedAt: NOW })
+      const { data, newWebhookSecret } = service().addressUpdate(signed, input, 'admin-7', NOW)
+      expect(data).toEqual({
+        webhookUrl: null,
+        webhookSecretEncrypted: null,
+        webhookSecretCreatedAt: null,
+        webhookPreviousSecretEncrypted: null,
+        webhookPreviousSecretUntil: null,
+      })
+      expect(newWebhookSecret).toBeNull()
+    })
+
+    test('AC-9: without a usable key the address is kept with no secret and no newWebhookSecret', () => {
+      secrets = secretService(Buffer.alloc(16).toString('base64'))
+      const { data, newWebhookSecret } = service().addressUpdate(partner(), 'https://own.example/hook', 'admin-7', NOW)
+      expect(data).toEqual({ webhookUrl: 'https://own.example/hook' })
+      expect(newWebhookSecret).toBeNull()
+    })
+
+    test('a refused address is 422 with the sentence that carries its code', () => {
+      const refusal = (() => {
+        try {
+          service().addressUpdate(partner(), 'https://user:pass@own.example/hook', 'admin-7', NOW)
+        } catch (error) {
+          return error
+        }
+      })() as UnprocessableEntityException
+      expect(refusal).toBeInstanceOf(UnprocessableEntityException)
+      expect(refusal.getStatus()).toBe(422)
+      expect(codeForSentence(refusal.message)).toBe('WEBHOOK_ADDRESS_INVALID')
+      expect(partners.update).not.toHaveBeenCalled()
+    })
+
+    test('only production insists on https', () => {
+      process.env.NODE_ENV = 'production'
+      expect(() => service().addressUpdate(partner(), 'http://own.example/hook', 'admin-7', NOW)).toThrow(
+        UnprocessableEntityException
+      )
+      expect(service().addressUpdate(partner(), 'https://own.example/hook', 'admin-7', NOW).data.webhookUrl).toBe(
+        'https://own.example/hook'
+      )
+      process.env.NODE_ENV = 'development'
+      expect(service().addressUpdate(partner(), 'http://own.example/hook', 'admin-7', NOW).data.webhookUrl).toBe(
+        'http://own.example/hook'
+      )
+    })
+
+    test('AC-17: logged with the admin and the restaurant, never the address or the secret', () => {
+      const { newWebhookSecret, data } = service().addressUpdate(partner(), 'https://own.example/hook?token=T0KEN', 'admin-7', NOW)
+      service().addressUpdate(partner({ webhookUrl: 'https://own.example/hook?token=T0KEN' }), null, 'admin-7', NOW)
+
+      const all = logged.join('\n')
+      expect(all).toContain('Admin admin-7 set a new webhook address for partner partner-1')
+      expect(all).toContain('Admin admin-7 made a webhook secret for partner partner-1')
+      expect(all).toContain('Admin admin-7 removed the webhook address of partner partner-1')
+      for (const never of ['T0KEN', 'own.example', newWebhookSecret!, data.webhookSecretEncrypted!]) {
+        expect(all).not.toContain(never)
+      }
+    })
+  })
+
+  describe('AC-8, AC-9: a new secret', () => {
+    test('the first secret: stored encrypted, shown once, no previous one', async () => {
+      const made = await service().makeSecret('partner-1', 'admin-7', NOW)
+
+      expect(made).toEqual({ secret: expect.stringMatching(/^whsec_/), createdAt: NOW, previousValidUntil: null })
+      const written = partners.update.mock.calls[0]![1]
+      expect(partners.update.mock.calls[0]![0]).toBe('partner-1')
+      expect(written).toEqual({
+        webhookSecretEncrypted: expect.stringMatching(/^v1:/),
+        webhookSecretCreatedAt: NOW,
+        webhookPreviousSecretEncrypted: null,
+        webhookPreviousSecretUntil: null,
+      })
+      expect(secrets.decrypt(written.webhookSecretEncrypted)).toBe(made.secret)
+      expect(JSON.stringify(written)).not.toContain(made.secret)
+    })
+
+    test('a new secret moves the current one to previous, which still signs for 24 hours', async () => {
+      const current = secrets.encrypt('whsec_current')
+      target = { ...target!, webhookSecretEncrypted: current, webhookSecretCreatedAt: new Date(NOW.getTime() - 3 * DAY) }
+
+      const made = await service().makeSecret('partner-1', 'admin-7', NOW)
+
+      expect(made.previousValidUntil).toEqual(new Date(NOW.getTime() + DAY))
+      expect(partners.update.mock.calls[0]![1]).toMatchObject({
+        webhookSecretCreatedAt: NOW,
+        webhookPreviousSecretEncrypted: current,
+        webhookPreviousSecretUntil: new Date(NOW.getTime() + DAY),
+      })
+      expect(logged.join('\n')).toContain('Admin admin-7 replaced the webhook secret of partner partner-1')
+    })
+
+    test('a second new secret within those 24 hours replaces the previous one at once (the oldest stops)', async () => {
+      const first = secrets.encrypt('whsec_first')
+      const second = secrets.encrypt('whsec_second')
+      target = {
+        ...target!,
+        webhookSecretEncrypted: second,
+        webhookSecretCreatedAt: new Date(NOW.getTime() - 60_000),
+        webhookPreviousSecretEncrypted: first,
+        webhookPreviousSecretUntil: new Date(NOW.getTime() + DAY - 60_000),
+      }
+
+      await service().makeSecret('partner-1', 'admin-7', NOW)
+
+      const written = partners.update.mock.calls[0]![1]
+      expect(written.webhookPreviousSecretEncrypted).toBe(second)
+      expect(written.webhookPreviousSecretUntil).toEqual(new Date(NOW.getTime() + DAY))
+      expect(JSON.stringify(written)).not.toContain(first)
+    })
+
+    test('an unknown restaurant is 404; one without an address is 422 WEBHOOK_ADDRESS_MISSING', async () => {
+      target = null
+      await expect(service().makeSecret('nope', 'admin-7', NOW)).rejects.toBeInstanceOf(errors.NotFoundException)
+
+      target = { ...partnerTargetWithout() }
+      const refusal = await service()
+        .makeSecret('partner-1', 'admin-7', NOW)
+        .catch((error) => error)
+      expect(refusal).toBeInstanceOf(UnprocessableEntityException)
+      expect(codeForSentence(refusal.message)).toBe('WEBHOOK_ADDRESS_MISSING')
+      expect(partners.update).not.toHaveBeenCalled()
+    })
+
+    test.each([
+      ['missing', undefined],
+      ['16 bytes', Buffer.alloc(16).toString('base64')],
+    ])('AC-9: a key that is %s answers 503 WEBHOOK_SIGNING_UNAVAILABLE and writes nothing', async (_how, key) => {
+      secrets = secretService(key)
+      const refusal = await service()
+        .makeSecret('partner-1', 'admin-7', NOW)
+        .catch((error) => error)
+      expect(refusal).toBeInstanceOf(ServiceUnavailableException)
+      expect(refusal.getStatus()).toBe(503)
+      expect(codeForSentence(refusal.message)).toBe('WEBHOOK_SIGNING_UNAVAILABLE')
+      expect(partners.update).not.toHaveBeenCalled()
+    })
+
+    test('AC-17: the log names the admin and the restaurant, never the secret or its stored form', async () => {
+      const made = await service().makeSecret('partner-1', 'admin-7', NOW)
+      const all = logged.join('\n')
+      expect(all).toContain('Admin admin-7 made a webhook secret for partner partner-1')
+      expect(all).not.toContain(made.secret)
+      expect(all).not.toContain(partners.update.mock.calls[0]![1].webhookSecretEncrypted)
+    })
+  })
+
+  function partnerTargetWithout(): PartnerWebhookTarget {
+    return {
+      webhookUrl: null,
+      webhookSecretEncrypted: null,
+      webhookSecretCreatedAt: null,
+      webhookPreviousSecretEncrypted: null,
+      webhookPreviousSecretUntil: null,
+    }
+  }
+
+  describe('AC-11: the restaurant page figures', () => {
+    test('given up in the last 7 days, the newest 100; an unknown restaurant is 404', async () => {
+      await service().messagesOf('partner-1', NOW)
+      expect(messages.summaryForPartner).toHaveBeenCalledWith('partner-1', new Date(NOW.getTime() - 7 * DAY), 100)
+
+      partners.findByIdOrThrow.mockRejectedValue(new errors.NotFoundException('Partner not found'))
+      await expect(service().messagesOf('nope', NOW)).rejects.toBeInstanceOf(errors.NotFoundException)
+    })
+  })
+
+  describe('AC-13: Send again', () => {
+    const givenUp = (overrides: Partial<PartnerWebhookMessage> = {}) =>
+      messageRow({ id: 'msg-9', partnerId: 'partner-1', status: 'GIVEN_UP', tries: 5, givenUpAt: NOW, ...overrides })
+
+    test('a given up message of this restaurant waits again, the admin and the time kept, and the sender woken', async () => {
+      const after = givenUp({ status: 'WAITING', tries: 0, nextTryAt: NOW, resentAt: NOW, resentByUserId: 'admin-7' })
+      messages.findById.mockResolvedValueOnce(givenUp()).mockResolvedValueOnce(after)
+
+      await expect(service().resend('partner-1', 'msg-9', 'admin-7', NOW)).resolves.toBe(after)
+
+      expect(messages.resend).toHaveBeenCalledWith('msg-9', 'partner-1', 'admin-7', NOW)
+      expect(sender.wake).toHaveBeenCalledTimes(1)
+      expect(logged.join('\n')).toContain('Admin admin-7 sent webhook message msg-9 of partner partner-1 again')
+    })
+
+    test.each([
+      ['another restaurant\'s message', () => givenUp({ partnerId: 'partner-2' })],
+      ['an unknown message', () => null],
+    ])('%s is 404 WEBHOOK_MESSAGE_NOT_FOUND, and nothing changes', async (_how, row) => {
+      messages.findById.mockResolvedValue(row())
+      const refusal = await service()
+        .resend('partner-1', 'msg-9', 'admin-7', NOW)
+        .catch((error) => error)
+      expect(refusal).toBeInstanceOf(errors.NotFoundException)
+      expect(refusal.getStatus()).toBe(404)
+      expect(codeForSentence(refusal.message)).toBe('WEBHOOK_MESSAGE_NOT_FOUND')
+      expect(messages.resend).not.toHaveBeenCalled()
+      expect(sender.wake).not.toHaveBeenCalled()
+    })
+
+    test('a message that is not given up (delivered, or still waiting) is 409 WEBHOOK_MESSAGE_NOT_GIVEN_UP', async () => {
+      messages.findById.mockResolvedValue(givenUp({ status: 'DELIVERED' }))
+      messages.resend.mockResolvedValue(false)
+      const refusal = await service()
+        .resend('partner-1', 'msg-9', 'admin-7', NOW)
+        .catch((error) => error)
+      expect(refusal).toBeInstanceOf(ConflictException)
+      expect(refusal.getStatus()).toBe(409)
+      expect(codeForSentence(refusal.message)).toBe('WEBHOOK_MESSAGE_NOT_GIVEN_UP')
+      expect(sender.wake).not.toHaveBeenCalled()
+    })
+  })
+})
+
+// AC-8: the restaurant's admin answer carries whether it is signed and the two dates, never a secret, current or
+// previous, in clear or encrypted. Built from a whole database row, as every repository read gives one.
+describe("the admin restaurant answer (spec 0079, AC-8, AC-11)", () => {
+  const before = process.env.WEBHOOK_SECRET_KEY
+  afterEach(() => {
+    if (before === undefined) delete process.env.WEBHOOK_SECRET_KEY
+    else process.env.WEBHOOK_SECRET_KEY = before
+  })
+
+  async function answerFor(row: Record<string, unknown>) {
+    const prisma = { partner: { findUnique: jest.fn().mockResolvedValue(row) } }
+    const entity = await new PartnerRepository(prisma as unknown as PrismaService).findById('partner-1')
+    return JSON.parse(JSON.stringify(new PartnerAdminDto(entity!)))
+  }
+
+  const row = {
+    id: 'partner-1',
+    name: 'Nosh',
+    logo: null,
+    phoneNumber: null,
+    webhookUrl: 'https://own.example/hook',
+    webhookSecretEncrypted: 'v1:IVcurrent:TAGcurrent:CIPHERcurrent',
+    webhookSecretCreatedAt: new Date(Date.now() - 60_000),
+    webhookPreviousSecretEncrypted: 'v1:IVprevious:TAGprevious:CIPHERprevious',
+    webhookPreviousSecretUntil: new Date(Date.now() + DAY - 60_000),
+    usualPrepMinutes: 15,
+    busyExtraMinutes: null,
+    pausedUntil: null,
+    disabledAt: null,
+    disabledReason: null,
+    personalErasedAt: null,
+    userId: 'user-1',
+    pickupLocationId: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+  }
+
+  test('signed: the dates, no secret', async () => {
+    process.env.WEBHOOK_SECRET_KEY = makeKey()
+    const answer = await answerFor(row)
+    expect(answer.webhookSigning).toBe('SIGNED')
+    expect(answer.webhookSecretCreatedAt).toBe(row.webhookSecretCreatedAt.toISOString())
+    expect(answer.webhookPreviousSecretUntil).toBe(row.webhookPreviousSecretUntil.toISOString())
+    const text = JSON.stringify(answer)
+    for (const never of ['CIPHER', 'IVcurrent', 'TAGprevious', 'webhookSecretEncrypted', 'webhookPreviousSecretEncrypted']) {
+      expect(text).not.toContain(never)
+    }
+  })
+
+  test('unavailable without a usable key; unsigned with no secret; null with no address; no previous date once it stopped', async () => {
+    delete process.env.WEBHOOK_SECRET_KEY
+    expect((await answerFor(row)).webhookSigning).toBe('UNAVAILABLE')
+
+    process.env.WEBHOOK_SECRET_KEY = makeKey()
+    const unsigned = await answerFor({ ...row, webhookSecretEncrypted: null, webhookSecretCreatedAt: null })
+    expect(unsigned.webhookSigning).toBe('UNSIGNED')
+    expect((await answerFor({ ...row, webhookUrl: null })).webhookSigning).toBeNull()
+    const stopped = await answerFor({ ...row, webhookPreviousSecretUntil: new Date(Date.now() - 1000) })
+    expect(stopped.webhookPreviousSecretUntil).toBeNull()
+  })
+})

@@ -147,7 +147,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
     } as unknown as jest.Mocked<TaskBusScheduler>
     mockTaskBusService = { registerTaskHandler: jest.fn() } as unknown as jest.Mocked<TaskBusService>
     mockPartnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<PartnerWebhookService>
     mockDeliveryMatchingService = {
       matchDeliveryToCourier: jest.fn(),

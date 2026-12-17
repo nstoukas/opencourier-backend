@@ -13,6 +13,12 @@ describe('PartnerAdminRestApiController', () => {
   let mockPartnerDomainService: jest.Mocked<PartnerDomainService>
   let mockPartnerAdminRestApiService: jest.Mocked<PartnerAdminRestApiService>
   let mockPartnerAvailabilityDomainService: jest.Mocked<PartnerAvailabilityDomainService>
+  // Spec 0079: the webhook routes' service.
+  let mockPartnerWebhookAdminService: {
+    makeSecret: jest.Mock
+    messagesOf: jest.Mock
+    resend: jest.Mock
+  }
 
   const mockPartnerEntity = new PartnerEntity({
     id: 'partner-100',
@@ -70,11 +76,18 @@ describe('PartnerAdminRestApiController', () => {
       getChanges: jest.fn(),
     } as unknown as jest.Mocked<PartnerAvailabilityDomainService>
 
+    mockPartnerWebhookAdminService = {
+      makeSecret: jest.fn(),
+      messagesOf: jest.fn(),
+      resend: jest.fn(),
+    }
+
     controller = new PartnerAdminRestApiController(
       mockPartnerDomainService,
       mockPartnerAdminRestApiService,
       mockPartnerAvailabilityDomainService,
       { getWaitRecord: jest.fn() } as any,
+      mockPartnerWebhookAdminService as any,
     )
   })
 
@@ -160,14 +173,114 @@ describe('PartnerAdminRestApiController', () => {
   })
 
   describe('updatePartner', () => {
-    test('delegates update to admin REST API service and returns updated DTO', async () => {
-      mockPartnerAdminRestApiService.updateRestaurant.mockResolvedValue(mockPartnerEntity)
+    const editor = new UserEntity({ id: 'admin-user-7', role: [EnumUserRole.ADMIN] } as any)
+
+    test('delegates update to admin REST API service, with the admin, and returns updated DTO', async () => {
+      mockPartnerAdminRestApiService.updateRestaurant.mockResolvedValue({
+        partner: mockPartnerEntity,
+        newWebhookSecret: null,
+      })
 
       const input = { name: 'Taverna Volos Updated' }
-      const result = await controller.updatePartner('partner-100', input)
+      const result = await controller.updatePartner('partner-100', input, editor)
 
-      expect(mockPartnerAdminRestApiService.updateRestaurant).toHaveBeenCalledWith('partner-100', input)
+      expect(mockPartnerAdminRestApiService.updateRestaurant).toHaveBeenCalledWith('partner-100', input, 'admin-user-7')
       expect(result.id).toBe('partner-100')
+      // Spec 0079 (AC-8): no secret was made, so the answer has no such field at all.
+      expect(result).not.toHaveProperty('newWebhookSecret')
+    })
+
+    test('spec 0079 (AC-8): a secret the edit made is in this answer, once', async () => {
+      mockPartnerAdminRestApiService.updateRestaurant.mockResolvedValue({
+        partner: new PartnerEntity({ ...mockPartnerEntity, webhookUrl: 'https://own.example/hook' } as any),
+        newWebhookSecret: 'whsec_made-now',
+      })
+
+      const result = await controller.updatePartner('partner-100', { webhookUrl: 'https://own.example/hook' }, editor)
+
+      expect(result.newWebhookSecret).toBe('whsec_made-now')
+      expect(result.webhookUrl).toBe('https://own.example/hook')
+    })
+  })
+
+  // Spec 0079: the restaurant's webhook routes, admins only, with the admin's id passed on.
+  describe('webhook routes (spec 0079)', () => {
+    const admin = new UserEntity({ id: 'admin-user-7', role: [EnumUserRole.ADMIN] } as any)
+    const row = {
+      id: 'msg-1',
+      deliveryId: 'del-1',
+      partnerId: 'partner-100',
+      sequence: 2,
+      eventType: 'PICKED_UP',
+      oldStatus: 'DISPATCHED',
+      newStatus: 'PICKED_UP',
+      occurredAt: new Date('2026-12-17T10:00:00Z'),
+      status: 'WAITING',
+      tries: 0,
+      nextTryAt: new Date('2026-12-17T10:05:00Z'),
+      lastTryAt: new Date('2026-12-17T10:04:00Z'),
+      lastAnswer: 'HTTP 500',
+      deliveredAt: null,
+      givenUpAt: null,
+      resentAt: new Date('2026-12-17T10:05:00Z'),
+      resentByUserId: 'admin-user-7',
+      createdAt: new Date('2026-12-17T10:00:00Z'),
+    }
+
+    test('POST webhook-secret answers the secret, its date and until when the old one signs (AC-8)', async () => {
+      const createdAt = new Date('2026-12-17T10:00:00Z')
+      const previousValidUntil = new Date('2026-12-18T10:00:00Z')
+      mockPartnerWebhookAdminService.makeSecret.mockResolvedValue({ secret: 'whsec_x', createdAt, previousValidUntil })
+
+      const result = await controller.createWebhookSecret('partner-100', admin)
+
+      expect(mockPartnerWebhookAdminService.makeSecret).toHaveBeenCalledWith('partner-100', 'admin-user-7', expect.any(Date))
+      expect({ ...result }).toEqual({ secret: 'whsec_x', createdAt, previousValidUntil })
+    })
+
+    test('GET webhook-messages answers the figures and the given up rows, by ids and statuses only (AC-11)', async () => {
+      mockPartnerWebhookAdminService.messagesOf.mockResolvedValue({
+        lastDeliveredAt: null,
+        waitingCount: 3,
+        givenUpCount: 1,
+        givenUp: [{ ...row, status: 'GIVEN_UP', givenUpAt: new Date('2026-12-17T10:20:00Z') }],
+      })
+
+      const result = await controller.getWebhookMessages('partner-100')
+
+      expect(mockPartnerWebhookAdminService.messagesOf).toHaveBeenCalledWith('partner-100', expect.any(Date))
+      expect(result.waitingCount).toBe(3)
+      expect(result.givenUpCount).toBe(1)
+      expect(result.givenUp[0]!.id).toBe('msg-1')
+      // The admin's id who pressed Send again is kept on the row, never put in an answer.
+      expect(result.givenUp[0]).not.toHaveProperty('resentByUserId')
+      expect(result.givenUp[0]).not.toHaveProperty('nextTryAt')
+    })
+
+    test('POST resend passes the restaurant, the message and the admin, and answers the row waiting again (AC-13)', async () => {
+      mockPartnerWebhookAdminService.resend.mockResolvedValue(row)
+
+      const result = await controller.resendWebhookMessage('partner-100', 'msg-1', admin)
+
+      expect(mockPartnerWebhookAdminService.resend).toHaveBeenCalledWith(
+        'partner-100',
+        'msg-1',
+        'admin-user-7',
+        expect.any(Date)
+      )
+      expect(result.status).toBe('WAITING')
+      expect(result.resentAt).toEqual(row.resentAt)
+    })
+
+    test.each(['createWebhookSecret', 'getWebhookMessages', 'resendWebhookMessage'] as const)(
+      '%s is for admins only',
+      (handler) => {
+        expect(Reflect.getMetadata(ROLES_KEY, controller[handler])).toEqual([EnumUserRole.ADMIN])
+      }
+    )
+
+    test('Send again answers 200, not 201', () => {
+      expect(Reflect.getMetadata(HTTP_CODE_METADATA, controller.resendWebhookMessage)).toBe(200)
     })
   })
 

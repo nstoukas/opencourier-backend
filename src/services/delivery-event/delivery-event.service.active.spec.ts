@@ -86,7 +86,7 @@ describe('DeliveryEventService', () => {
     } as unknown as jest.Mocked<TaskBusService>
 
     mockPartnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<PartnerWebhookService>
 
     mockDeliveryMatchingService = {
@@ -734,7 +734,7 @@ describe('DeliveryEventService', () => {
       // Nothing else happens: no status update, no webhook, no websocket dispatch
       expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
       expect(mockWebsocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
-      expect(mockPartnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(mockPartnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
     })
 
     test('same event WITHOUT occurredAt with no legal transition is dropped with no row saved', async () => {
@@ -759,7 +759,7 @@ describe('DeliveryEventService', () => {
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
       expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
       expect(mockWebsocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
-      expect(mockPartnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(mockPartnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
     })
   })
 

@@ -1,26 +1,171 @@
 import { Logger } from '@nestjs/common'
 import { HttpService } from '@nestjs/axios'
 import { AxiosResponse } from 'axios'
-import { EnumDeliveryEventType, EnumDeliveryStatus } from '@prisma/types'
+import { EnumDeliveryEventType, EnumDeliveryStatus, PartnerWebhookMessage } from '@prisma/types'
 import { PartnerWebhookService } from './partner-webhooks.service'
 import { PartnerWebhookEventType } from './enums/partner-webhook-event-type.enum'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { PartnerRepository } from 'src/persistence/repositories/partner.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
+import { PartnerWebhookMessageRepository } from 'src/persistence/repositories/partner-webhook-message.repository'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { LocationDomainService } from 'src/domains/location/location.domain.service'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { DeliveryPartnerDto } from 'src/rest-api/delivery/partner/dtos/delivery.partner.dto'
-import { DeliveryStatusUpdateEvent } from 'src/shared-types/index'
 import { PrismaService } from 'src/services/prisma/prisma.service'
+import { FakeOutbox, PostCall, secretService } from './partner-webhook-fixtures.spec'
+import { PartnerWebhookPayloadService } from './partner-webhook-payload.service'
+import { PartnerWebhookSenderService } from './partner-webhook-sender.service'
 
-describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs ids only)', () => {
+// Spec 0079: a status change no longer posts in the rider's step. PartnerWebhookService only writes the waiting row
+// (and wakes the sender without waiting); PartnerWebhookSenderService posts it later. The checks of row 288 and spec
+// 0016 on what is posted and what is logged now run through the sender, which is where the post happens.
+
+const target = (webhookUrl: string | null): PartnerWebhookTarget => ({
+  webhookUrl,
+  webhookSecretEncrypted: null,
+  webhookSecretCreatedAt: null,
+  webhookPreviousSecretEncrypted: null,
+  webhookPreviousSecretUntil: null,
+})
+
+describe('PartnerWebhookService.recordStatusChange (spec 0079, AC-1, AC-2)', () => {
+  // The outbox's table in memory, behind the real repository, so the numbering is the repository's own.
+  let rows: PartnerWebhookMessage[]
+  let messageRepository: PartnerWebhookMessageRepository
+  let findWebhookTarget: jest.Mock
+  let wake: jest.Mock
   let service: PartnerWebhookService
-  let partnerRepository: jest.Mocked<PartnerRepository>
-  let deliveryRepository: jest.Mocked<DeliveryRepository>
-  let courierDomainService: jest.Mocked<CourierDomainService>
+
+  beforeEach(() => {
+    rows = []
+    const prisma = {
+      partnerWebhookMessage: {
+        aggregate: jest.fn(async ({ where }: { where: { deliveryId: string } }) => {
+          const mine = rows.filter((row) => row.deliveryId === where.deliveryId).map((row) => row.sequence)
+          return { _max: { sequence: mine.length > 0 ? Math.max(...mine) : null } }
+        }),
+        create: jest.fn(async ({ data }: { data: PartnerWebhookMessage }) => {
+          const row = { ...data, id: `msg-${rows.length + 1}` }
+          rows.push(row)
+          return row
+        }),
+      },
+    }
+    messageRepository = new PartnerWebhookMessageRepository(prisma as unknown as PrismaService)
+    findWebhookTarget = jest.fn().mockResolvedValue(target('https://own.example/hook'))
+    wake = jest.fn()
+    service = new PartnerWebhookService(
+      { findWebhookTarget } as unknown as PartnerRepository,
+      messageRepository,
+      { wake } as unknown as PartnerWebhookSenderService
+    )
+  })
+
+  const change = (overrides: Partial<Parameters<PartnerWebhookService['recordStatusChange']>[0]> = {}) => ({
+    deliveryId: 'del-1',
+    partnerId: 'partner-1',
+    eventType: EnumDeliveryEventType.ACCEPTED,
+    oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+    newStatus: EnumDeliveryStatus.ACCEPTED,
+    ...overrides,
+  })
+
+  test('writes one waiting row with the event, the two statuses and when it happened, then wakes the sender', async () => {
+    const tappedAt = new Date('2026-12-17T09:58:00Z')
+    const before = Date.now()
+
+    await service.recordStatusChange(change({ occurredAt: tappedAt }))
+
+    expect(findWebhookTarget).toHaveBeenCalledWith('partner-1')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({
+      deliveryId: 'del-1',
+      partnerId: 'partner-1',
+      sequence: 1,
+      eventType: 'ACCEPTED',
+      oldStatus: 'ASSIGNING_COURIER',
+      newStatus: 'ACCEPTED',
+      occurredAt: tappedAt,
+    })
+    expect(rows[0]!.nextTryAt.getTime()).toBeGreaterThanOrEqual(before)
+    expect(rows[0]!.createdAt).toEqual(rows[0]!.nextTryAt)
+    // No body is stored: it is built when sent.
+    expect(Object.keys(rows[0]!).sort()).toEqual(
+      ['createdAt', 'deliveryId', 'eventType', 'id', 'newStatus', 'nextTryAt', 'occurredAt', 'oldStatus', 'partnerId', 'sequence'].sort()
+    )
+    expect(wake).toHaveBeenCalledTimes(1)
+  })
+
+  test('an event with no time of its own is stamped now', async () => {
+    const before = Date.now()
+    await service.recordStatusChange(change())
+    expect(rows[0]!.occurredAt.getTime()).toBeGreaterThanOrEqual(before)
+    expect(rows[0]!.occurredAt).toEqual(rows[0]!.createdAt)
+  })
+
+  test.each([
+    ['no webhook address', () => target(null)],
+    ['an unknown restaurant', () => null],
+  ])('%s: no row and no wake', async (_how, found) => {
+    findWebhookTarget.mockResolvedValue(found())
+    await service.recordStatusChange(change())
+    expect(rows).toEqual([])
+    expect(wake).not.toHaveBeenCalled()
+  })
+
+  test('rows of one order are numbered 1, 2, 3 as written; another order starts at 1', async () => {
+    await service.recordStatusChange(change())
+    await service.recordStatusChange(change({ eventType: EnumDeliveryEventType.PICKED_UP }))
+    await service.recordStatusChange(change({ deliveryId: 'del-2' }))
+    await service.recordStatusChange(change({ eventType: EnumDeliveryEventType.DROPPED_OFF }))
+
+    expect(rows.map((row) => [row.deliveryId, row.sequence, row.eventType])).toEqual([
+      ['del-1', 1, 'ACCEPTED'],
+      ['del-1', 2, 'PICKED_UP'],
+      ['del-2', 1, 'ACCEPTED'],
+      ['del-1', 3, 'DROPPED_OFF'],
+    ])
+  })
+
+  test('the address is read at each change: events before an address was added are never sent later', async () => {
+    findWebhookTarget.mockResolvedValue(target(null))
+    await service.recordStatusChange(change())
+    await service.recordStatusChange(change({ eventType: EnumDeliveryEventType.PICKED_UP }))
+    expect(rows).toEqual([])
+
+    findWebhookTarget.mockResolvedValue(target('https://own.example/hook'))
+    await service.recordStatusChange(change({ eventType: EnumDeliveryEventType.DROPPED_OFF }))
+
+    expect(rows.map((row) => [row.sequence, row.eventType])).toEqual([[1, 'DROPPED_OFF']])
+    expect(findWebhookTarget).toHaveBeenCalledTimes(3)
+  })
+
+  test('AC-1: returns once the row is written, without waiting for the sender, which may still be busy', async () => {
+    // A sender whose run never ends: the step must not care.
+    wake.mockImplementation(() => void new Promise(() => undefined))
+    const started = Date.now()
+    await service.recordStatusChange(change())
+    expect(Date.now() - started).toBeLessThan(200)
+    expect(wake).toHaveBeenCalledTimes(1)
+  })
+
+  test('AC-1: the service holds no way to post: it is built from the restaurant read, the outbox and the sender only', () => {
+    const dependencies = (Reflect.getMetadata('design:paramtypes', PartnerWebhookService) as { name: string }[]).map(
+      (type) => type.name
+    )
+    expect(dependencies).toEqual(['PartnerRepository', 'PartnerWebhookMessageRepository', 'PartnerWebhookSenderService'])
+  })
+})
+
+describe('what is posted and what is logged (Spec 0016 AC-12, Decision 31.18, row 288; posted by the sender since spec 0079)', () => {
+  let outbox: FakeOutbox
+  let partnerRepository: { findWebhookTarget: jest.Mock }
+  let deliveryRepository: { findByIdOrThrow: jest.Mock }
+  let courierDomainService: { getByIdWithSettings: jest.Mock }
   let httpService: { axiosRef: { post: jest.Mock } }
 
   let consoleLogSpy: jest.SpyInstance
@@ -43,11 +188,7 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
     dropoffSellerNotes: 'Ring twice',
   }
 
-  const samplePartner = {
-    id: 'partner-200',
-    name: 'Nosh Grill House',
-    webhookUrl: 'https://nosh.example.com/api/webhooks/delivery',
-  }
+  const webhookUrl = 'https://nosh.example.com/api/webhooks/delivery'
 
   const sampleCourier = {
     id: 'courier-300',
@@ -59,26 +200,19 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
   const pickupPoint = { id: 'loc-pickup', street: 'Kartali 77', city: 'Volos' }
   const dropoffPoint = { id: 'loc-dropoff', street: 'Iasonos 123', city: 'Volos' }
 
-  const sampleEvent: DeliveryStatusUpdateEvent = {
-    deliveryId: 'del-100',
-    oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
-    status: EnumDeliveryStatus.ACCEPTED,
-    event: {
-      id: 'event-1',
+  // The message as written when the rider accepted.
+  const addMessage = () =>
+    outbox.add({
       deliveryId: 'del-100',
-      type: EnumDeliveryEventType.ACCEPTED,
-      actor: 'COURIER',
-      occurredAt: new Date('2026-11-02T03:00:00.000Z'),
-      createdAt: new Date('2026-11-02T03:00:00.000Z'),
-    } as any,
-  }
+      partnerId: 'partner-200',
+      eventType: EnumDeliveryEventType.ACCEPTED,
+      oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+      newStatus: EnumDeliveryStatus.ACCEPTED,
+    })
 
   // Row 288: the reads the partner API's own answer is built from. No split and no charge on these orders.
-  function newService(deliveries: DeliveryRepository, couriers: CourierDomainService) {
-    return new PartnerWebhookService(
-      partnerRepository,
-      deliveries,
-      httpService as unknown as HttpService,
+  function newSender(deliveries: DeliveryRepository, couriers: CourierDomainService) {
+    const payloads = new PartnerWebhookPayloadService(
       { getByIds: jest.fn().mockResolvedValue([pickupPoint, dropoffPoint]) } as unknown as LocationDomainService,
       couriers,
       { instanceConfig: { getRestaurantHistoryDays: async () => 30 } } as unknown as ConfigDomainService,
@@ -86,6 +220,14 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
       {
         findCancellationChargesForPartner: jest.fn().mockResolvedValue(new Map()),
       } as unknown as PartnerChargeRepository
+    )
+    return new PartnerWebhookSenderService(
+      outbox.repository(),
+      partnerRepository as unknown as PartnerRepository,
+      deliveries,
+      payloads,
+      secretService(undefined),
+      httpService as unknown as HttpService
     )
   }
 
@@ -98,35 +240,26 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
     })
   }
 
+  // The body the restaurant's system receives: the exact JSON text posted.
+  const postedBody = () => JSON.parse((httpService.axiosRef.post.mock.calls[0] as PostCall)[1])
+
   beforeEach(() => {
-    // Spy on console.log and Nest Logger methods to verify personal data is never printed
     consoleLogSpy = jest.spyOn(console, 'log').mockImplementation(() => {})
     loggerLogSpy = jest.spyOn(Logger.prototype, 'log').mockImplementation(() => {})
     loggerErrorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {})
     loggerWarnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {})
 
-    partnerRepository = {
-      findById: jest.fn().mockResolvedValue(samplePartner),
-    } as any
-
-    deliveryRepository = {
-      findByIdOrThrow: jest.fn().mockResolvedValue(sampleDelivery),
-    } as any
-
+    outbox = new FakeOutbox()
+    partnerRepository = { findWebhookTarget: jest.fn().mockResolvedValue(target(webhookUrl)) }
+    deliveryRepository = { findByIdOrThrow: jest.fn().mockResolvedValue(sampleDelivery) }
     courierDomainService = {
       getByIdWithSettings: jest.fn().mockResolvedValue({ courier: sampleCourier, courierSettings: null }),
-    } as any
-
+    }
     httpService = {
       axiosRef: {
-        post: jest.fn().mockResolvedValue({
-          status: 200,
-          data: { received: true },
-        } as AxiosResponse),
+        post: jest.fn().mockResolvedValue({ status: 200, data: { received: true } } as AxiosResponse),
       },
     }
-
-    service = newService(deliveryRepository, courierDomainService)
   })
 
   afterEach(() => {
@@ -135,6 +268,9 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
     loggerErrorSpy.mockRestore()
     loggerWarnSpy.mockRestore()
   })
+
+  const sender = () =>
+    newSender(deliveryRepository as unknown as DeliveryRepository, courierDomainService as unknown as CourierDomainService)
 
   // Helper to stringify all logged items across console and Nest logger for personal data audit
   function getAllLogs(): string {
@@ -151,34 +287,34 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
   }
 
   describe('Happy path: delivery status change webhook', () => {
-    test('sends the answer of the partner API to partner webhookUrl and logs partner id, delivery id and statuses only', async () => {
-      await service.sendDeliveryUpdatePartnerWebhook(sampleEvent)
+    test('posts the answer of the partner API to the webhookUrl and logs partner id, delivery id and the outcome only', async () => {
+      const message = addMessage()
+
+      await sender().run()
 
       // 1. POST sends the ids, the statuses and the partner API's own answer to partner's webhookUrl
       expect(httpService.axiosRef.post).toHaveBeenCalledTimes(1)
-      expect(httpService.axiosRef.post).toHaveBeenCalledWith(
-        samplePartner.webhookUrl,
-        expect.objectContaining({
-          eventType: PartnerWebhookEventType.DELIVERY_STATUS_CHANGED,
-          event: EnumDeliveryEventType.ACCEPTED,
-          deliveryId: 'del-100',
-          partnerId: 'partner-200',
-          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
-          newStatus: EnumDeliveryStatus.ACCEPTED,
-          delivery: partnerAnswer(sampleDelivery),
-          courier: partnerAnswer(sampleDelivery).courier,
-        }),
-        // The time limit of the post.
-        { signal: expect.any(AbortSignal) }
-      )
+      expect(httpService.axiosRef.post.mock.calls[0]![0]).toBe(webhookUrl)
+      const body = postedBody()
+      expect(body).toEqual({
+        eventType: PartnerWebhookEventType.DELIVERY_STATUS_CHANGED,
+        event: EnumDeliveryEventType.ACCEPTED,
+        deliveryId: 'del-100',
+        partnerId: 'partner-200',
+        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        newStatus: EnumDeliveryStatus.ACCEPTED,
+        delivery: JSON.parse(JSON.stringify(partnerAnswer(sampleDelivery))),
+        courier: JSON.parse(JSON.stringify(partnerAnswer(sampleDelivery).courier)),
+        messageId: message.id,
+        sequence: 1,
+        occurredAt: message.occurredAt.toISOString(),
+      })
 
-      // 2. What it logs names partner id, delivery id and the two statuses (and response status)
+      // 2. What it logs names the message, partner id and delivery id, and how it ended
       const allLogs = getAllLogs()
       expect(allLogs).toContain('partner-200')
       expect(allLogs).toContain('del-100')
-      expect(allLogs).toContain(EnumDeliveryStatus.ASSIGNING_COURIER)
-      expect(allLogs).toContain(EnumDeliveryStatus.ACCEPTED)
-      expect(allLogs).toContain('200')
+      expect(allLogs).toContain('delivered')
 
       // 3. AC-12: Nothing it logs contains customer's name, phone, floor, doorbell or notes
       expect(allLogs).not.toContain(sampleDelivery.dropoffName)
@@ -190,21 +326,13 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
     })
 
     test('omits courier lookup when delivery has no courierId and sends courier null in payload', async () => {
-      deliveryRepository.findByIdOrThrow.mockResolvedValue({
-        ...sampleDelivery,
-        courierId: null,
-      } as any)
+      deliveryRepository.findByIdOrThrow.mockResolvedValue({ ...sampleDelivery, courierId: null })
+      addMessage()
 
-      await service.sendDeliveryUpdatePartnerWebhook(sampleEvent)
+      await sender().run()
 
       expect(courierDomainService.getByIdWithSettings).not.toHaveBeenCalled()
-      expect(httpService.axiosRef.post).toHaveBeenCalledWith(
-        samplePartner.webhookUrl,
-        expect.objectContaining({
-          courier: null,
-        }),
-        { signal: expect.any(AbortSignal) }
-      )
+      expect(postedBody().courier).toBeNull()
 
       const allLogs = getAllLogs()
       expect(allLogs).not.toContain(sampleDelivery.dropoffName)
@@ -214,53 +342,23 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
     })
   })
 
+  // Before spec 0079 these were checked when the step posted. A message row always names its restaurant now
+  // (notifyPartner is only called with one), so "the delivery has no partner" has no row to send; what is left is a
+  // restaurant that is gone or has no address when the message is tried.
   describe('Edge and failure cases', () => {
-    test('logs error and skips webhook POST when delivery has no partnerId', async () => {
-      deliveryRepository.findByIdOrThrow.mockResolvedValue({
-        ...sampleDelivery,
-        partnerId: null,
-      } as any)
+    test.each([
+      ['the partner is not found in the database', null],
+      ['the partner has no webhookUrl', target(null)],
+      ['the partner has an empty webhookUrl', target('')],
+    ])('%s: nothing is posted, the message is given up with "no address", and the log holds ids only', async (_how, found) => {
+      partnerRepository.findWebhookTarget.mockResolvedValue(found)
+      const message = addMessage()
 
-      await service.sendDeliveryUpdatePartnerWebhook(sampleEvent)
+      await sender().run()
 
-      expect(loggerErrorSpy).toHaveBeenCalledWith(expect.stringContaining('Delivery del-100 has no partner'))
       expect(httpService.axiosRef.post).not.toHaveBeenCalled()
-
-      const allLogs = getAllLogs()
-      expect(allLogs).not.toContain(sampleDelivery.dropoffName)
-      expect(allLogs).not.toContain(sampleDelivery.dropoffPhoneNumber)
-      expect(allLogs).not.toContain(sampleDelivery.dropoffFloor)
-      expect(allLogs).not.toContain(sampleDelivery.dropoffDoorbell)
-    })
-
-    test('logs error and skips webhook POST when partner is not found in database', async () => {
-      partnerRepository.findById.mockResolvedValue(null)
-
-      await service.sendDeliveryUpdatePartnerWebhook(sampleEvent)
-
-      expect(loggerErrorSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Partner partner-200 not found for delivery del-100')
-      )
-      expect(httpService.axiosRef.post).not.toHaveBeenCalled()
-
-      const allLogs = getAllLogs()
-      expect(allLogs).not.toContain(sampleDelivery.dropoffName)
-      expect(allLogs).not.toContain(sampleDelivery.dropoffPhoneNumber)
-    })
-
-    test('logs error and skips webhook POST when partner has no webhookUrl', async () => {
-      partnerRepository.findById.mockResolvedValue({
-        ...samplePartner,
-        webhookUrl: '',
-      } as any)
-
-      await service.sendDeliveryUpdatePartnerWebhook(sampleEvent)
-
-      expect(loggerErrorSpy).toHaveBeenCalledWith(
-        expect.stringContaining('Partner partner-200 has no webhook URL')
-      )
-      expect(httpService.axiosRef.post).not.toHaveBeenCalled()
-
+      expect(outbox.get(message.id)).toMatchObject({ status: 'GIVEN_UP', lastAnswer: 'no address' })
+      expect(loggerWarnSpy).toHaveBeenCalledWith(expect.stringContaining('partner partner-200'))
       const allLogs = getAllLogs()
       expect(allLogs).not.toContain(sampleDelivery.dropoffName)
       expect(allLogs).not.toContain(sampleDelivery.dropoffPhoneNumber)
@@ -275,18 +373,23 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
         pickupPhoneNumber: '+302421000952',
         pickupNotes: 'Ask for Stamatis at the till',
       }
-      deliveryRepository.findByIdOrThrow.mockResolvedValue(fullDelivery as any)
-      // console.warn and console.error too, in case a line moves there.
+      deliveryRepository.findByIdOrThrow.mockResolvedValue(fullDelivery)
+      // An answer that repeats the body, and a second message that fails: neither may reach a log.
+      httpService.axiosRef.post
+        .mockResolvedValueOnce({ status: 200, data: fullDelivery })
+        .mockResolvedValueOnce({ status: 500, data: fullDelivery })
       const consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {})
       const consoleErrorSpy = jest.spyOn(console, 'error').mockImplementation(() => {})
+      addMessage()
+      outbox.add({ deliveryId: 'del-101', partnerId: 'partner-200' })
 
       try {
-        await service.sendDeliveryUpdatePartnerWebhook(sampleEvent)
+        await sender().run()
 
         // The restaurant still receives what its own page shows.
-        expect(httpService.axiosRef.post).toHaveBeenCalledTimes(1)
-        const body = httpService.axiosRef.post.mock.calls[0]![1]
-        expect(body.delivery).toEqual(partnerAnswer(fullDelivery))
+        expect(httpService.axiosRef.post).toHaveBeenCalledTimes(2)
+        const body = postedBody()
+        expect(body.delivery).toEqual(JSON.parse(JSON.stringify(partnerAnswer(fullDelivery))))
         expect(body.delivery.dropoff.dropoffName).toBe('Eleni Papadopoulou')
         expect(body.delivery.dropoff.street).toBe('Iasonos 123')
 
@@ -306,8 +409,10 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
           fullDelivery.pickupNotes,
           'Kartali 77',
           'Iasonos 123',
+          webhookUrl,
         ]) {
           expect(allLogs).not.toContain(detail)
+          expect(JSON.stringify(outbox.rows)).not.toContain(detail)
         }
       } finally {
         consoleWarnSpy.mockRestore()
@@ -338,21 +443,16 @@ describe('PartnerWebhookService (Spec 0016 AC-12, Decision 31.18: webhook logs i
         delivery: { findUniqueOrThrow: jest.fn().mockResolvedValue(deliveryRow) },
         courier: { findUniqueOrThrow: jest.fn().mockResolvedValue(courierRow) },
       } as unknown as PrismaService
+      addMessage()
 
-      const realService = newService(
-        new DeliveryRepository(prisma),
-        new CourierDomainService(new CourierRepository(prisma))
-      )
-
-      await realService.sendDeliveryUpdatePartnerWebhook(sampleEvent)
+      await newSender(new DeliveryRepository(prisma), new CourierDomainService(new CourierRepository(prisma))).run()
 
       expect(httpService.axiosRef.post).toHaveBeenCalledTimes(1)
-      const body = httpService.axiosRef.post.mock.calls[0]![1]
+      const json = (httpService.axiosRef.post.mock.calls[0] as PostCall)[1]
+      const body = JSON.parse(json)
       // The delivery and courier really went through (so the check below is not vacuous).
       expect(body.delivery.dropoff.dropoffName).toBe('Eleni Papadopoulou')
       expect(body.courier.firstName).toBe('Γιώργος')
-      // What axios sends is the JSON of the body.
-      const json = JSON.stringify(body)
       expect(json).not.toContain('searchFold')
       expect('searchFold' in body.delivery).toBe(false)
       expect('searchFold' in body.courier).toBe(false)

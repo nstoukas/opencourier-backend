@@ -153,7 +153,7 @@ describe('DeliveryEventService - Spec 0003 AC-2, AC-6 Socket Before Push & Send 
       mockDeliveryEventRepository,
       { scheduleTask: jest.fn() } as unknown as TaskBusScheduler,
       { registerTaskHandler: jest.fn() } as unknown as TaskBusService,
-      { sendDeliveryUpdatePartnerWebhook: jest.fn() } as unknown as PartnerWebhookService,
+      { recordStatusChange: jest.fn() } as unknown as PartnerWebhookService,
       mockDeliveryMatchingService,
       mockDeliveryCalculationService,
       mockBullMQService,

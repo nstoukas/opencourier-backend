@@ -718,7 +718,7 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
       }
 
       partnerWebhookService = {
-        sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+        recordStatusChange: jest.fn().mockResolvedValue(undefined),
       }
 
       eventService = new DeliveryEventService(
@@ -824,11 +824,12 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
       expect(offerPushService.jobFinishedByDispatch).toHaveBeenCalledWith(courierId, expectedNotice)
 
       // AC-12: partner webhook sees an ordinary DROPPED_OFF
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
           oldStatus: startStatus,
-          status: EnumDeliveryStatus.DROPPED_OFF,
+          newStatus: EnumDeliveryStatus.DROPPED_OFF,
+          eventType: EnumDeliveryEventType.DROPPED_OFF,
         })
       )
 

@@ -279,7 +279,7 @@ describe('Spec 0060: Skip list entry survives races, thrown writes clean up, and
       deliveryEventRepository as DeliveryEventRepository,
       { scheduleTask: jest.fn() } as unknown as TaskBusScheduler,
       { registerTaskHandler: jest.fn() } as unknown as TaskBusService,
-      { sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined) } as unknown as PartnerWebhookService,
+      { recordStatusChange: jest.fn().mockResolvedValue(undefined) } as unknown as PartnerWebhookService,
       {
         findCourierForDelivery: jest.fn().mockResolvedValue(undefined),
         matchDeliveryToCourier: jest.fn().mockResolvedValue(undefined),

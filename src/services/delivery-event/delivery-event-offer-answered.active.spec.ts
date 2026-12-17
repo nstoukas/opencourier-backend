@@ -118,7 +118,7 @@ describe('DeliveryEventService - Rows 154 & 155: Offer Answer Targets, Silence P
       mockDeliveryEventRepository,
       { scheduleTask: jest.fn() } as unknown as TaskBusScheduler,
       { registerTaskHandler: jest.fn() } as unknown as TaskBusService,
-      { sendDeliveryUpdatePartnerWebhook: jest.fn() } as unknown as PartnerWebhookService,
+      { recordStatusChange: jest.fn() } as unknown as PartnerWebhookService,
       mockDeliveryMatchingService,
       mockDeliveryCalculationService,
       mockBullMQService,

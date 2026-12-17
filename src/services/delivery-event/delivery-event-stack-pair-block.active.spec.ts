@@ -138,7 +138,7 @@ describe('Pair block TTL follows stackPairBlockMinutes co-op setting (row 147, C
       mockDeliveryEventRepo as unknown as DeliveryEventRepository,
       { scheduleTask: jest.fn() } as unknown as TaskBusScheduler,
       { registerTaskHandler: jest.fn() } as unknown as TaskBusService,
-      { sendDeliveryUpdatePartnerWebhook: jest.fn() } as unknown as PartnerWebhookService,
+      { recordStatusChange: jest.fn() } as unknown as PartnerWebhookService,
       { findCourierForDelivery: jest.fn(), matchDeliveryToCourier: jest.fn() } as unknown as DeliveryMatchingService,
       {
         calculateDeliveryAmountsForMatchedCourier: jest

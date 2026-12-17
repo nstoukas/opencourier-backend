@@ -26,7 +26,7 @@ describe('DeliveryEventService product report events (Spec 0032, AC-5, AC-7, AC-
       deliveryEventRepository as any,
       { scheduleTask: jest.fn() } as any,
       { registerTaskHandler: jest.fn() } as any,
-      { sendDeliveryUpdatePartnerWebhook: jest.fn() } as any,
+      { recordStatusChange: jest.fn() } as any,
       {} as any,
       {} as any,
       {} as any,

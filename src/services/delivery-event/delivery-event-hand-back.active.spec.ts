@@ -118,7 +118,7 @@ describe('DeliveryEventService - Hand Back & Auto Accept (Spec 0020 AC-2, AC-6, 
     mockTaskBusService = { registerTaskHandler: jest.fn(), scheduleTask: jest.fn().mockResolvedValue(undefined) }
     mockPartnerWebhookService = {
       sendWebhookForEvent: jest.fn().mockResolvedValue(undefined),
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     }
     mockDeliveryMatchingService = { findCourierForDelivery: jest.fn().mockResolvedValue(null) }
     mockDeliveryCalculationService = {

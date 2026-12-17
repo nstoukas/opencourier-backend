@@ -457,6 +457,7 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
         { withdrawOffer } as any,
         {} as any,
         {} as any,
+        {} as any,
         {} as any
       )
 
@@ -493,6 +494,7 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
           getOrderLegs: jest.fn().mockResolvedValue({ legs: [], missingLegNumbers: [] }),
           offeredRiderHasJob,
         } as any,
+        {} as any,
         {} as any,
         {} as any,
         {} as any

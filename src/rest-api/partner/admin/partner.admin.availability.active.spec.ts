@@ -67,7 +67,8 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
       mockPartnerDomainService,
       mockPartnerAdminRestApiService,
       mockPartnerAvailabilityDomainService,
-      { getWaitRecord: jest.fn() } as any
+      { getWaitRecord: jest.fn() } as any,
+      {} as any
     )
   })
 

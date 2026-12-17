@@ -13,6 +13,7 @@ import { RequestedErasureService } from './requested-erasure.service'
 import { RETENTION_JOBS, RetentionJob } from './retention-jobs'
 import { RetentionRunService } from './retention-run.service'
 import { UnusedQuoteEraserService } from './unused-quote-eraser.service'
+import { PartnerWebhookMessageRepository } from 'src/persistence/repositories/partner-webhook-message.repository'
 
 describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
   // The task bus keeps each job's handler by name; the queue calls it when the job comes due.
@@ -23,6 +24,8 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
   let retentionRuns: { record: jest.Mock; deleteOldRuns: jest.Mock }
   // Slice 3 (AC-17): the night's first step, the erasures people asked for that could not go at once.
   let requested: { eraseWaiting: jest.Mock }
+  // Spec 0079 (AC-14): the step that deletes old messages to restaurants' own systems.
+  let webhookMessages: { deleteOld: jest.Mock }
 
   beforeEach(() => {
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
@@ -47,6 +50,7 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
       deleteOldRuns: jest.fn().mockResolvedValue(0),
     }
     requested = { eraseWaiting: jest.fn().mockResolvedValue(9) }
+    webhookMessages = { deleteOld: jest.fn().mockResolvedValue(6) }
   })
 
   afterEach(() => jest.restoreAllMocks())
@@ -61,6 +65,8 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
     { job: 'offer-comparison-retention', outcome: 3 },
     { job: 'old-records-retention', outcome: 4 },
     { job: 'former-people-retention', outcome: 5 },
+    // Spec 0079 (AC-14): messages to restaurants' own systems, with its own record.
+    { job: 'partner-webhook-message-retention', outcome: 6 },
   ]
   const nightly = (eraseDue: () => Promise<number>) =>
     new PrivacyRetentionService(
@@ -71,6 +77,7 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
       { eraseDue: async () => 5 } as unknown as FormerPeopleEraserService,
       requested as unknown as RequestedErasureService,
       retentionRuns as unknown as RetentionRunService,
+      webhookMessages as unknown as PartnerWebhookMessageRepository,
       bullMQ as never,
       taskBus
     )
@@ -136,6 +143,30 @@ describe('The erasing jobs and their record (spec 0078, AC-12)', () => {
         { job: 'customer-details-retention', outcome: 7 },
         ...REST_OF_THE_NIGHT,
       ])
+    })
+
+    test('spec 0079 (AC-14): messages are kept 7 days after delivery and 30 after giving up, counted from the night', async () => {
+      jest.useFakeTimers('modern')
+      jest.setSystemTime(new Date('2026-12-17T02:40:00Z'))
+      try {
+        nightly(async () => 0)
+        await due('privacy-retention')
+      } finally {
+        jest.useRealTimers()
+      }
+      expect(webhookMessages.deleteOld).toHaveBeenCalledTimes(1)
+      expect(webhookMessages.deleteOld).toHaveBeenCalledWith(
+        new Date('2026-12-10T02:40:00Z'),
+        new Date('2026-11-17T02:40:00Z')
+      )
+    })
+
+    test('spec 0079: a failed message step is recorded as failed, and the night says so', async () => {
+      webhookMessages.deleteOld.mockRejectedValue(new Error('broken'))
+      nightly(async () => 7)
+      await expect(due('privacy-retention')).rejects.toThrow('partner-webhook-message-retention')
+      expect(recorded).toContainEqual({ job: 'partner-webhook-message-retention', outcome: 'failed' })
+      expect(recorded).toContainEqual({ job: 'former-people-retention', outcome: 5 })
     })
 
     test("old records that can't be deleted do not make a good night fail", async () => {

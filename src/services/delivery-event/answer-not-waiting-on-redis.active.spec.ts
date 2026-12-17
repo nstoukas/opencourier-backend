@@ -226,7 +226,7 @@ describe('Spec 0061: Rider decline and cache guards with hanging Redis (AC-1, AC
       deliveryEventRepository as unknown as DeliveryEventRepository,
       { scheduleTask: jest.fn() } as unknown as TaskBusScheduler,
       { registerTaskHandler: jest.fn() } as unknown as TaskBusService,
-      { sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined) } as unknown as PartnerWebhookService,
+      { recordStatusChange: jest.fn().mockResolvedValue(undefined) } as unknown as PartnerWebhookService,
       deliveryMatchingService as unknown as DeliveryMatchingService,
       {
         calculateDeliveryAmountsForMatchedCourier: jest

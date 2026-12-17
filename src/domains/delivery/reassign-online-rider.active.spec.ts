@@ -159,7 +159,7 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
       mockDeliveryEventRepo,
       { scheduleTask: jest.fn() } as any,
       { registerTaskHandler: jest.fn() } as any,
-      { sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined) } as any,
+      { recordStatusChange: jest.fn().mockResolvedValue(undefined) } as any,
       { matchDeliveryToCourier: jest.fn() } as any,
       {
         calculateDeliveryAmountsForMatchedCourier: jest.fn().mockResolvedValue({

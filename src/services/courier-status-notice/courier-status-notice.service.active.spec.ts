@@ -670,7 +670,7 @@ describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spe
         } as any,
         { removeOfferExpiry: jest.fn() } as any,
         { registerTaskHandler: jest.fn() } as any,
-        { sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined) } as any,
+        { recordStatusChange: jest.fn().mockResolvedValue(undefined) } as any,
         {} as any,
         {} as any,
         { removeDelayedJobsWithIdPrefix: jest.fn() } as any,

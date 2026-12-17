@@ -61,6 +61,7 @@ describe('Delivery Offer Reasons & Privacy (Spec 0044: AC-8, Security model)', (
       mockDeliveryDomainService,
       mockDeliveryEventDomainService,
       mockDeliveryIssueDomainService,
+      {} as any,
       {} as any
     )
   })

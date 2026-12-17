@@ -157,7 +157,7 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
     } as unknown as jest.Mocked<TaskBusService>
 
     mockPartnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<PartnerWebhookService>
 
     mockDeliveryMatchingService = {
@@ -806,7 +806,7 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       )
 
       // 4. Partner and courier notified
-      expect(mockPartnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalled()
+      expect(mockPartnerWebhookService.recordStatusChange).toHaveBeenCalled()
       expect(mockWebsocketDispatcher.dispatchDeliveryStatusUpdated).toHaveBeenCalledWith(
         courierEntity.userId,
         EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
@@ -949,7 +949,7 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       )
 
       // Nobody notified
-      expect(mockPartnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(mockPartnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(mockWebsocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
     })
   })

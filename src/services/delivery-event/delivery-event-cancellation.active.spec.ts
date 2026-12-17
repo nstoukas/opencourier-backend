@@ -114,7 +114,7 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
     } as unknown as jest.Mocked<TaskBusService>
 
     mockPartnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn().mockResolvedValue(undefined),
+      recordStatusChange: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<PartnerWebhookService>
 
     mockDeliveryMatchingService = {
@@ -317,7 +317,7 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
 
       // 5. NO notifications sent
       expect(mockWebsocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
-      expect(mockPartnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(mockPartnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
 
       // 6. matchWaitingDeliveries was NOT called (rider does not get new orders for a failed drop-off)
       expect(matchWaitingSpy).not.toHaveBeenCalled()

@@ -210,8 +210,8 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
     }
 
     partnerWebhookService = {
-      sendDeliveryUpdatePartnerWebhook: jest.fn(async (payload: any) => {
-        order.push(`notifyPartner:${payload?.deliveryId}:${payload?.event?.type}`)
+      recordStatusChange: jest.fn(async (payload: any) => {
+        order.push(`notifyPartner:${payload?.deliveryId}:${payload?.eventType}`)
       }),
     }
 
@@ -418,7 +418,7 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       expect(backstopSpy).toHaveBeenCalledWith(deliveryId)
 
       // No restaurant webhook, no rider notice, and never skip lists the rider (decision 172.4).
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
       expect(websocketDispatcher.sendOfferEnded).not.toHaveBeenCalled()
       expect(offerPushService.offerEnded).not.toHaveBeenCalled()
@@ -945,12 +945,12 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       ])
 
       // Verify notifyPartner received REASSIGNED from old status to ASSIGNING_COURIER.
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
-          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
           oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
-          event: expect.objectContaining({ type: EnumDeliveryEventType.REASSIGNED, deliveryId }),
+          eventType: EnumDeliveryEventType.REASSIGNED,
         })
       )
       // Verify OFFERED row and its admin offer reason.
@@ -1002,7 +1002,7 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
         )
         courierCompensationRepository.findWaitAwards.mockRejectedValueOnce(new Error('wait pay awards boom'))
       } else if (failingStep === 'notifyPartner') {
-        partnerWebhookService.sendDeliveryUpdatePartnerWebhook.mockRejectedValueOnce(new Error('webhook boom'))
+        partnerWebhookService.recordStatusChange.mockRejectedValueOnce(new Error('webhook boom'))
       } else if (failingStep === 'notifyCourier') {
         websocketDispatcher.dispatchDeliveryStatusUpdated.mockImplementationOnce(() => {
           throw new Error('dropped rider socket boom')
@@ -1027,12 +1027,12 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       // Later steps still ran.
       // Fable minor 2 / agy gap 4: assert partner webhook and dropped rider status notice after earlier failures too.
       if (failingStep !== 'notifyPartner') {
-        expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+        expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
           expect.objectContaining({
             deliveryId,
-            status: EnumDeliveryStatus.ASSIGNING_COURIER,
+            newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
             oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
-            event: expect.objectContaining({ type: EnumDeliveryEventType.REASSIGNED, deliveryId }),
+            eventType: EnumDeliveryEventType.REASSIGNED,
           })
         )
       }
@@ -1074,7 +1074,7 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
 
       await service.processDeliveryEvent(reassignEvent())
 
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).toHaveBeenCalledWith(
         `user-${droppedRiderId}`,
         EnumDeliveryStatus.ACCEPTED,
@@ -1118,7 +1118,7 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       expect(errorSpy).toHaveBeenCalledWith(
         expect.stringContaining(`Could not read delivery ${deliveryId} after its reassignment`)
       )
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
       expect(websocketDispatcher.sendOfferToCourier).not.toHaveBeenCalled()
 
@@ -1206,12 +1206,12 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       await service.processDeliveryEvent(reassignEvent())
 
       // Notices and OFFERED still go.
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalledWith(
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalledWith(
         expect.objectContaining({
           deliveryId,
-          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          newStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
           oldStatus: EnumDeliveryStatus.ACCEPTED,
-          event: expect.objectContaining({ type: EnumDeliveryEventType.REASSIGNED, deliveryId }),
+          eventType: EnumDeliveryEventType.REASSIGNED,
         })
       )
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).toHaveBeenCalledWith(
@@ -1272,7 +1272,7 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       // No follow-up ran.
       expect(deliveryRepository.settleStopSequence).not.toHaveBeenCalled()
       expect(settleWaitSpy).not.toHaveBeenCalled()
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
       expect(websocketDispatcher.sendOfferToCourier).not.toHaveBeenCalled()
       expect(offerPushService.newOffer).not.toHaveBeenCalled()
@@ -1323,7 +1323,7 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       )
       expect(deliveryRepository.settleStopSequence).not.toHaveBeenCalled()
       expect(settleWaitSpy).not.toHaveBeenCalled()
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).not.toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).not.toHaveBeenCalled()
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).not.toHaveBeenCalled()
       expect(websocketDispatcher.sendOfferToCourier).not.toHaveBeenCalled()
       expect(offerPushService.newOffer).not.toHaveBeenCalled()
@@ -1365,7 +1365,7 @@ describe('Spec 0064: Give back and REASSIGNED saved with their events (AC-1 to A
       expect(removalRequestRepository.closeOpenForDelivery).toHaveBeenCalledWith(deliveryId)
       expect(deliveryRepository.settleStopSequence).toHaveBeenCalledWith(offerGroupId)
       expect(settleWaitSpy).toHaveBeenCalledWith(deliveryId)
-      expect(partnerWebhookService.sendDeliveryUpdatePartnerWebhook).toHaveBeenCalled()
+      expect(partnerWebhookService.recordStatusChange).toHaveBeenCalled()
       expect(websocketDispatcher.dispatchDeliveryStatusUpdated).toHaveBeenCalledWith(
         `user-${droppedRiderId}`,
         EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,

@@ -10,6 +10,7 @@ import { LocationEntity } from 'src/domains/location/entities/location.entity'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
 import { PickupAddressAdminInput } from './queries/pickup-address.admin.input'
 import * as errors from 'src/errors'
+import { PartnerWebhookAdminService } from './partner-webhook.admin.service'
 
 describe('PartnerAdminRestApiService', () => {
   let service: PartnerAdminRestApiService
@@ -128,7 +129,9 @@ describe('PartnerAdminRestApiService', () => {
       mockPartnerDomainService,
       mockLocationDomainService,
       mockUserDomainService,
-      mockPasswordService
+      mockPasswordService,
+      // Spec 0079: the real address check; no key, so no secret is made in these tests.
+      new PartnerWebhookAdminService({} as any, {} as any, { isUsable: () => false } as any, {} as any)
     )
 
     loggerLogSpy = jest.spyOn((service as any).logger, 'log').mockImplementation(() => {})
@@ -272,7 +275,7 @@ describe('PartnerAdminRestApiService', () => {
         },
       }
 
-      await service.updateRestaurant('partner-100', updateInput)
+      await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
       // Row 150: creates a NEW Location row for the restaurant
       expect(mockLocationDomainService.create).toHaveBeenCalledWith(
@@ -315,7 +318,7 @@ describe('PartnerAdminRestApiService', () => {
         },
       }
 
-      await service.updateRestaurant('partner-100', updateInput)
+      await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
       expect(mockLocationDomainService.create).toHaveBeenCalled()
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
@@ -341,7 +344,7 @@ describe('PartnerAdminRestApiService', () => {
         },
       }
 
-      await service.updateRestaurant('partner-100', updateInput)
+      await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
       // Row 150: new location is created, old location is never updated
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
@@ -373,7 +376,7 @@ describe('PartnerAdminRestApiService', () => {
         },
       }
 
-      const result = await service.updateRestaurant('partner-100', updateInputSameAddress)
+      const { partner: result } = await service.updateRestaurant('partner-100', updateInputSameAddress, 'admin-1')
 
       // Row 150: unchanged pickup address keeps the row: no create, no update in place
       expect(mockLocationDomainService.create).not.toHaveBeenCalled()
@@ -402,7 +405,7 @@ describe('PartnerAdminRestApiService', () => {
         },
       }
 
-      await service.updateRestaurant('partner-100', updateInput)
+      await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
       expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
@@ -431,7 +434,7 @@ describe('PartnerAdminRestApiService', () => {
         },
       }
 
-      await service.updateRestaurant('partner-100', updateInputOnlyCoordChange)
+      await service.updateRestaurant('partner-100', updateInputOnlyCoordChange, 'admin-1')
 
       expect(mockLocationDomainService.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -465,7 +468,7 @@ describe('PartnerAdminRestApiService', () => {
         },
       }
 
-      await service.updateRestaurant('partner-100', updateInput)
+      await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
       expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
@@ -498,7 +501,7 @@ describe('PartnerAdminRestApiService', () => {
         },
       }
 
-      await service.updateRestaurant('partner-100', updateInputUndefinedFields)
+      await service.updateRestaurant('partner-100', updateInputUndefinedFields, 'admin-1')
 
       // null and undefined match via (saved ?? null) === (sent ?? null), no new row created
       expect(mockLocationDomainService.create).not.toHaveBeenCalled()
@@ -530,7 +533,7 @@ describe('PartnerAdminRestApiService', () => {
         },
       }
 
-      const result = await service.updateRestaurant('partner-100', updateInputRoundedCoords)
+      const { partner: result } = await service.updateRestaurant('partner-100', updateInputRoundedCoords, 'admin-1')
 
       // Unchanged pickup point within rounding tolerance keeps the row: no create, no update in place, no partner update
       expect(mockLocationDomainService.create).not.toHaveBeenCalled()
@@ -560,7 +563,7 @@ describe('PartnerAdminRestApiService', () => {
         },
       }
 
-      await service.updateRestaurant('partner-100', updateInputMovedPoint)
+      await service.updateRestaurant('partner-100', updateInputMovedPoint, 'admin-1')
 
       // New point gets a new Location row and repoints the partner; old location is never updated
       expect(mockLocationDomainService.create).toHaveBeenCalledWith(
@@ -595,7 +598,7 @@ describe('PartnerAdminRestApiService', () => {
         } as unknown as PickupAddressAdminInput,
       }
 
-      await service.updateRestaurant('partner-100', updateInputMissingLat)
+      await service.updateRestaurant('partner-100', updateInputMissingLat, 'admin-1')
 
       // A missing coordinate is never 'the same', so a new location row is created
       expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
@@ -625,7 +628,7 @@ describe('PartnerAdminRestApiService', () => {
         } as unknown as PickupAddressAdminInput,
       }
 
-      await service.updateRestaurant('partner-100', updateInputMissingLng)
+      await service.updateRestaurant('partner-100', updateInputMissingLng, 'admin-1')
 
       // A missing coordinate is never 'the same', so a new location row is created
       expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
@@ -656,7 +659,7 @@ describe('PartnerAdminRestApiService', () => {
         },
       }
 
-      await service.updateRestaurant('partner-100', updateInputSlightlyOverThreshold)
+      await service.updateRestaurant('partner-100', updateInputSlightlyOverThreshold, 'admin-1')
 
       expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
@@ -673,7 +676,7 @@ describe('PartnerAdminRestApiService', () => {
         name: 'New Restaurant Name',
       }
 
-      await service.updateRestaurant('partner-100', updateInput)
+      await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
       expect(mockLocationDomainService.create).not.toHaveBeenCalled()
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
@@ -690,7 +693,7 @@ describe('PartnerAdminRestApiService', () => {
         phoneNumber: null,
       }
 
-      await service.updateRestaurant('partner-100', updateInput)
+      await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
       expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
         phoneNumber: null,
@@ -735,7 +738,7 @@ describe('PartnerAdminRestApiService', () => {
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
       mockPartnerDomainService.update.mockResolvedValue(mockPartnerEntity)
 
-      await service.updateRestaurant('partner-100', { usualPrepMinutes: 0 })
+      await service.updateRestaurant('partner-100', { usualPrepMinutes: 0 }, 'admin-1')
 
       expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', { usualPrepMinutes: 0 })
     })
@@ -744,7 +747,7 @@ describe('PartnerAdminRestApiService', () => {
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
       mockPartnerDomainService.update.mockResolvedValue(mockPartnerEntity)
 
-      await service.updateRestaurant('partner-100', { name: 'Renamed' })
+      await service.updateRestaurant('partner-100', { name: 'Renamed' }, 'admin-1')
 
       expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', { name: 'Renamed' })
       expect(mockPartnerDomainService.update.mock.calls[0]?.[1]).not.toHaveProperty('usualPrepMinutes')
@@ -766,7 +769,7 @@ describe('PartnerAdminRestApiService', () => {
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
       mockPartnerDomainService.update.mockResolvedValue(mockPartnerEntity)
 
-      await service.updateRestaurant('partner-100', { name: 'Renamed', usualPrepMinutes: null as any })
+      await service.updateRestaurant('partner-100', { name: 'Renamed', usualPrepMinutes: null as any }, 'admin-1')
 
       expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', { name: 'Renamed' })
       expect(mockPartnerDomainService.update.mock.calls[0]?.[1]).not.toHaveProperty('usualPrepMinutes')
@@ -775,7 +778,7 @@ describe('PartnerAdminRestApiService', () => {
     test('update with only usualPrepMinutes null leaves update data empty and skips update call', async () => {
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
 
-      const result = await service.updateRestaurant('partner-100', { usualPrepMinutes: null as any })
+      const { partner: result } = await service.updateRestaurant('partner-100', { usualPrepMinutes: null as any }, 'admin-1')
 
       expect(mockPartnerDomainService.update).not.toHaveBeenCalled()
       expect(result).toBe(mockPartnerEntity)

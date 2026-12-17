@@ -71,7 +71,7 @@ describe('DeliveryEventService ready signals (spec 0023)', () => {
       deliveryEventRepository,
       { scheduleTask: jest.fn() } as unknown as TaskBusScheduler,
       { registerTaskHandler: jest.fn() } as unknown as TaskBusService,
-      { sendDeliveryUpdatePartnerWebhook: jest.fn() } as unknown as PartnerWebhookService,
+      { recordStatusChange: jest.fn() } as unknown as PartnerWebhookService,
       {} as any,
       {} as any,
       {} as any,
