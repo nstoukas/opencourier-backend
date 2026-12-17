@@ -69,7 +69,7 @@ export class EarningsShiftDto extends WorkedShiftDto {
 }
 
 // What the rider's month and the admin's range share.
-export class EarningsViewDto {
+class EarningsViewDto {
   @ApiProperty({ type: String }) from: string
   @ApiProperty({ type: String }) to: string
   @ApiProperty({ type: Date, nullable: true }) recordedFrom: Date | null
@@ -211,7 +211,7 @@ export function toEarningsShiftDto(shift: WorkedShift, withAdminLabels: boolean)
   return { ...toShiftDto(shift, withAdminLabels), jobs: shift.jobs.map(toEarningsJobDto) }
 }
 
-export function toEarningsViewDto(view: EarningsView, withAdminLabels: boolean): EarningsViewDto {
+function toEarningsViewDto(view: EarningsView, withAdminLabels: boolean): EarningsViewDto {
   return {
     from: view.from,
     to: view.to,
