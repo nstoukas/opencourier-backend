@@ -122,6 +122,13 @@ export class CourierAccountRepository extends EntityRepository {
 
   // AC-3, cross check 9: clears the fields and the password, ends sessions again, and records it. Bookings
   // and devices are not restored; the rider is Offline already.
+  // Spec 0078 (AC-18): false once the rider's login was erased at their request. Read again under the lock in
+  // `reactivate`; this answer only spares checking an email that would not be used.
+  async hasLogin(courierId: string): Promise<boolean> {
+    const courier = await this.prisma.courier.findUnique({ where: { id: courierId }, select: { user: { select: { email: true } } } })
+    return !!courier?.user.email
+  }
+
   async reactivate(
     courierId: string,
     adminUserId: string,

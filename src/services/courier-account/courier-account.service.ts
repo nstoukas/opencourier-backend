@@ -115,7 +115,9 @@ export class CourierAccountService {
     reason: string | null,
     email: string | null = null
   ): Promise<CourierEntity> {
-    const result = await this.reactivateWithEmail(courierId, adminUserId, reason, await this.freeEmail(email))
+    // A rider who still has a login keeps it, so a new email is not even checked (Edit details changes that one).
+    const newEmail = (await this.accounts.hasLogin(courierId)) ? null : await this.freeEmail(email)
+    const result = await this.reactivateWithEmail(courierId, adminUserId, reason, newEmail)
     if (result.outcome === 'MISSING') throw new errors.NotFoundException('Courier not found')
     if (result.outcome === 'NOT_DEACTIVATED') throw new ConflictException(ACCOUNT_SENTENCES.notDeactivated)
     if (result.outcome === 'ERASED') throw new ConflictException(ACCOUNT_SENTENCES.erased)

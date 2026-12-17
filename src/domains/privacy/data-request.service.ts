@@ -253,7 +253,9 @@ export class DataRequestService {
     await this.recordDownload(id, adminUserId, copyCounts(copy))
     return {
       body,
-      contentType: format === 'json' ? 'application/json' : 'application/pdf',
+      // The data file goes as a file to save, not as an answer: the admin site passes a JSON answer through its own
+      // reader, which would leave nothing of it. The name still ends in .json.
+      contentType: format === 'json' ? 'application/octet-stream' : 'application/pdf',
       filename: copyFileName(copy, format as CopyFormat, day),
     }
   }
