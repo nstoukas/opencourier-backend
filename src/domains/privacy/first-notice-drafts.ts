@@ -76,7 +76,12 @@ const RIDER_EL = `# Ενημέρωση για τα προσωπικά δεδομ
 
 ## Αν είστε και διαχειριστής
 
-Ό,τι κάνετε ως διαχειριστής καταγράφεται με το όνομα ή το email σας. Η σελίδα διαχείρισης κρατά στον browser τη σύνδεση, τη γλώσσα και τις ειδοποιήσεις SOS σας.
+Ό,τι κάνετε ως διαχειριστής καταγράφεται με το όνομα ή το email σας. Η σελίδα διαχείρισης κρατά στον browser σας μόνο όσα χρειάζεται για να λειτουργεί:
+
+- **persist:opencourier** (αποθήκευση του browser): σας κρατά συνδεδεμένους. Αδειάζει όταν αποσυνδεθείτε.
+- **oc_lang** (cookie): θυμάται τη γλώσσα σας. Διαρκεί 1 χρόνο από την τελευταία επιλογή σας.
+- **sosAlertsEnabled** (αποθήκευση του browser): θυμάται ότι ενεργοποιήσατε τις ειδοποιήσεις SOS. Μένει μέχρι να καθαρίσετε τα δεδομένα του browser.
+- **sosNotifiedIds** (αποθήκευση του browser): τα ανοιχτά SOS για τα οποία σας ειδοποίησε ήδη αυτός ο browser, για να μη σας ειδοποιήσει δεύτερη φορά. Δεν έχει ονόματα ούτε θέσεις, και ένα SOS φεύγει από εκεί όταν λήξει.
 
 ## Τι μπορείτε να ζητήσετε
 
@@ -153,7 +158,12 @@ If you ask, we delete your messages, your notes about addresses, your email and 
 
 ## If you are also an admin
 
-What you do as an admin is recorded with your name or email. The admin page keeps in your browser your sign in, your language and your SOS alerts.
+What you do as an admin is recorded with your name or email. The admin page keeps in your browser only what it needs to work:
+
+- **persist:opencourier** (browser storage): keeps you signed in. Emptied when you sign out.
+- **oc_lang** (cookie): remembers your language. Lasts 1 year from your last choice.
+- **sosAlertsEnabled** (browser storage): remembers that you turned SOS alerts on. Stays until you clear your browser's data.
+- **sosNotifiedIds** (browser storage): the open SOS alerts this browser has already shown you, so it does not show them twice. It holds no names or positions, and an SOS leaves it once it ends.
 
 ## What you can ask for
 
