@@ -15,7 +15,8 @@ export type PartnerWebhookDelivery = Omit<DeliveryPartnerDto, 'dropoff'> & {
 }
 
 // This leaves the co-op: never put a stored row or an entity in it, only what the restaurant may already read.
-export class DeliveryStatusChangedEventPayload implements IPartnerWebhookPayload {
+// An interface, not a class: nothing makes one with `new`, it only names the shape of the JSON that is posted.
+export interface DeliveryStatusChangedEventPayload extends IPartnerWebhookPayload {
   eventType: PartnerWebhookEventType
   event: EnumDeliveryEventType
   partnerId: string

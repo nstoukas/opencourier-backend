@@ -66,7 +66,6 @@ export class PartnerAdminRestApiService {
     adminUserId: string,
   ): Promise<{ partner: PartnerEntity; newWebhookSecret: string | null }> {
     const partner = await this.partnerDomainService.getByIdOrThrow(partnerId)
-    let pickupLocationId = partner.pickupLocationId
 
     // Spec 0079 (AC-8, AC-10): the address is checked first, and its secret made or cleared with it. First, so a
     // refused address (422) never leaves behind a pickup Location made below (row 291 review).
@@ -75,19 +74,7 @@ export class PartnerAdminRestApiService {
         ? this.partnerWebhookAdminService.addressUpdate(partner, input.webhookUrl, adminUserId, new Date())
         : null
 
-    // Row 150: a changed pickup address gets a Location row of its own, and the restaurant points at it. The
-    // old row is never written: a Location can be shared (quotes and deliveries find or create one by address
-    // and point), so an update in place would move every quote and delivery on it too, as row 102 found for
-    // drop offs. An edit that changes nothing keeps the row.
-    if (input.pickupAddress) {
-      const current = partner.pickupLocationId
-        ? await this.locationDomainService.getById(partner.pickupLocationId)
-        : null
-      if (!current || !this.isSamePickup(current, input.pickupAddress)) {
-        const newLocation = await this.locationDomainService.create(this.toLocationCreate(input.pickupAddress))
-        pickupLocationId = newLocation.id
-      }
-    }
+    const pickupLocationId = await this.pickupLocationIdAfterEdit(partner, input.pickupAddress)
 
     let updateData: IPartnerUpdate = {}
     if (input.name !== undefined) updateData.name = input.name.trim()
@@ -104,6 +91,21 @@ export class PartnerAdminRestApiService {
       return { partner: saved, newWebhookSecret }
     }
     return { partner: await this.partnerDomainService.getByIdOrThrow(partnerId), newWebhookSecret }
+  }
+
+  // Row 150: a changed pickup address gets a Location row of its own, and the restaurant points at it. The
+  // old row is never written: a Location can be shared (quotes and deliveries find or create one by address
+  // and point), so an update in place would move every quote and delivery on it too, as row 102 found for
+  // drop offs. An edit that changes nothing keeps the row.
+  private async pickupLocationIdAfterEdit(
+    partner: PartnerEntity,
+    pickupAddress: PartnerUpdateAdminInput['pickupAddress'],
+  ): Promise<string | null> {
+    if (!pickupAddress) return partner.pickupLocationId
+    const current = partner.pickupLocationId ? await this.locationDomainService.getById(partner.pickupLocationId) : null
+    if (current && this.isSamePickup(current, pickupAddress)) return partner.pickupLocationId
+    const newLocation = await this.locationDomainService.create(this.toLocationCreate(pickupAddress))
+    return newLocation.id
   }
 
   // Answers the restaurant's new API key when it had one, else null (spec 0037, AC-1).
