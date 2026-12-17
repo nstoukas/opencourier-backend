@@ -9,7 +9,7 @@ import {
 } from 'src/persistence/repositories/partner-webhook-message.repository'
 import { PartnerRepository } from 'src/persistence/repositories/partner.repository'
 import { PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
-import { errorSummaryForLog } from 'src/utils/errorForLog'
+import { describeError, errorSummaryForLog } from 'src/utils/errorForLog'
 import { PartnerWebhookMessageBody } from './events/delivery-status-changed-event-payload'
 import { PartnerWebhookPayloadService } from './partner-webhook-payload.service'
 import { signatureHeader, WebhookSecretService } from './webhook-secret'
@@ -121,7 +121,8 @@ export class PartnerWebhookSenderService implements OnApplicationBootstrap, OnMo
       } catch (error) {
         // AC-5: building the body failed (the delivery read, the partner answer). Counted as a failed try, so it can
         // never hold the order's later messages for ever.
-        this.logger.error(`Webhook message ${row.id} could not be built: ${errorSummaryForLog(error)}`)
+        // The name and code only: this is the one place that handles the customer's name and phone (row 291 review).
+        this.logger.error(`Webhook message ${row.id} could not be built: ${describeError(error)}`)
         result = { kind: 'FAILED', lastAnswer: INTERNAL_ERROR }
       }
 
@@ -191,7 +192,12 @@ export class PartnerWebhookSenderService implements OnApplicationBootstrap, OnMo
         // An AbortSignal is a stop button handed to the request; this one presses itself after the time given. It
         // covers the whole post; axios's own `timeout` would wait for ever on a server that keeps sending a little.
         signal: AbortSignal.timeout(WEBHOOK_TIMEOUT_MS),
+        // Only the status is used, so the answer's body is never read: it arrives as a stream, closed at once below.
+        // A server sending a huge answer then costs the backend nothing (row 291 review).
+        responseType: 'stream',
       })
+      // `?.`: a stream has destroy(); the call is skipped when there is no body object at all.
+      response.data?.destroy?.()
       if (response.status >= 200 && response.status < 300) return { kind: 'DELIVERED' }
       const kind = response.status >= 300 && response.status < 400 ? 'redirect' : 'HTTP'
       return { kind: 'FAILED', lastAnswer: `${kind} ${response.status}` }

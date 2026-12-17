@@ -22,6 +22,9 @@ export class PartnerEntity implements PartnerColumns {
   phoneNumber: string | null
   webhookUrl: string | null
   // Spec 0079: when the current signing secret was made (null: none), and until when the previous one still signs.
+  // Optional only so hand built test entities may leave them out. addressUpdate reads "no secret" from a missing
+  // webhookSecretCreatedAt and would then make a new one over the stored secret; that cannot happen with a real row,
+  // because PartnerRepository.toDomain takes a whole Partner row, so a partial select fails the typecheck.
   webhookSecretCreatedAt?: Date | null
   webhookPreviousSecretUntil?: Date | null
   // Whole minutes this restaurant usually needs to prepare an order (spec 0023).

@@ -21,6 +21,8 @@ export const GIVEN_UP_SHOWN_MAX = 100
 export interface WebhookAddressUpdate {
   data: IPartnerUpdate
   newWebhookSecret: string | null
+  // What to log once the write has happened (ids only); see logSaved.
+  logLines: string[]
 }
 
 // Spec 0079: an admin's side of a restaurant's webhook: its address and signing secret, its messages, Send again.
@@ -58,15 +60,23 @@ export class PartnerWebhookAdminService {
       data.webhookPreviousSecretUntil = null
     }
 
+    // Logged by the caller after the save (logSaved), so a refused or failed write never leaves a log line saying
+    // it happened (row 291 review).
+    const logLines: string[] = []
     if (check.address !== partner.webhookUrl) {
-      this.logger.log(
+      logLines.push(
         check.address === null
           ? `Admin ${adminUserId} removed the webhook address of partner ${partner.id}`
           : `Admin ${adminUserId} set a new webhook address for partner ${partner.id}`
       )
     }
-    if (newWebhookSecret) this.logger.log(`Admin ${adminUserId} made a webhook secret for partner ${partner.id}`)
-    return { data, newWebhookSecret }
+    if (newWebhookSecret) logLines.push(`Admin ${adminUserId} made a webhook secret for partner ${partner.id}`)
+    return { data, newWebhookSecret, logLines }
+  }
+
+  // The lines addressUpdate prepared, once the restaurant's row is written.
+  logSaved(update: WebhookAddressUpdate): void {
+    for (const line of update.logLines) this.logger.log(line)
   }
 
   // AC-8: a new secret, shown once; the one it replaces still signs for 24 hours. A previous one still inside its

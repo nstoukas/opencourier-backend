@@ -68,6 +68,13 @@ export class PartnerAdminRestApiService {
     const partner = await this.partnerDomainService.getByIdOrThrow(partnerId)
     let pickupLocationId = partner.pickupLocationId
 
+    // Spec 0079 (AC-8, AC-10): the address is checked first, and its secret made or cleared with it. First, so a
+    // refused address (422) never leaves behind a pickup Location made below (row 291 review).
+    const webhook =
+      input.webhookUrl !== undefined
+        ? this.partnerWebhookAdminService.addressUpdate(partner, input.webhookUrl, adminUserId, new Date())
+        : null
+
     // Row 150: a changed pickup address gets a Location row of its own, and the restaurant points at it. The
     // old row is never written: a Location can be shared (quotes and deliveries find or create one by address
     // and point), so an update in place would move every quote and delivery on it too, as row 102 found for
@@ -83,21 +90,18 @@ export class PartnerAdminRestApiService {
     }
 
     let updateData: IPartnerUpdate = {}
-    let newWebhookSecret: string | null = null
     if (input.name !== undefined) updateData.name = input.name.trim()
     if (input.phoneNumber !== undefined) updateData.phoneNumber = input.phoneNumber
     if (input.logo !== undefined) updateData.logo = input.logo
-    // Spec 0079 (AC-8, AC-10): the address is checked, and its secret made or cleared with it.
-    if (input.webhookUrl !== undefined) {
-      const webhook = this.partnerWebhookAdminService.addressUpdate(partner, input.webhookUrl, adminUserId, new Date())
-      updateData = { ...updateData, ...webhook.data }
-      newWebhookSecret = webhook.newWebhookSecret
-    }
+    if (webhook) updateData = { ...updateData, ...webhook.data }
     if (input.usualPrepMinutes !== undefined && input.usualPrepMinutes !== null) updateData.usualPrepMinutes = input.usualPrepMinutes
     if (pickupLocationId !== partner.pickupLocationId) updateData.pickupLocationId = pickupLocationId
 
+    const newWebhookSecret = webhook?.newWebhookSecret ?? null
     if (Object.keys(updateData).length > 0) {
-      return { partner: await this.partnerDomainService.update(partnerId, updateData), newWebhookSecret }
+      const saved = await this.partnerDomainService.update(partnerId, updateData)
+      if (webhook) this.partnerWebhookAdminService.logSaved(webhook)
+      return { partner: saved, newWebhookSecret }
     }
     return { partner: await this.partnerDomainService.getByIdOrThrow(partnerId), newWebhookSecret }
   }
