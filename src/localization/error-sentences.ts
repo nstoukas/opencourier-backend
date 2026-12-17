@@ -32,6 +32,7 @@ import {
 } from 'src/domains/courier/account-upkeep'
 import { TIME_WORKED_NOT_KEPT_MESSAGE } from 'src/domains/time-worked/time-worked-kept'
 import { DATA_REQUEST_SENTENCES } from 'src/domains/privacy/data-request-rules'
+import { WEBHOOK_SENTENCES } from 'src/domains/partner/webhook-address'
 import { EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE } from 'src/domains/courier/emergency-contact-phone'
 import { DISPATCH_PHONE_NUMBER_REFUSAL } from 'src/domains/config/dispatch-phone-number'
 import { OFFLINE_POSITION_REFUSED_MESSAGE } from 'src/domains/courier/courier.domain.service'
@@ -143,6 +144,12 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [DATA_REQUEST_SENTENCES.restaurantOpen, 'DATA_REQUEST_RESTAURANT_OPEN'],
   [DATA_REQUEST_SENTENCES.outcome, 'DATA_REQUEST_OUTCOME'],
   [DATA_REQUEST_SENTENCES.stillWaiting, 'DATA_REQUEST_STILL_WAITING'],
+  [WEBHOOK_SENTENCES.addressInvalid, 'WEBHOOK_ADDRESS_INVALID'],
+  [WEBHOOK_SENTENCES.addressNotHttps, 'WEBHOOK_ADDRESS_NOT_HTTPS'],
+  [WEBHOOK_SENTENCES.addressMissing, 'WEBHOOK_ADDRESS_MISSING'],
+  [WEBHOOK_SENTENCES.signingUnavailable, 'WEBHOOK_SIGNING_UNAVAILABLE'],
+  [WEBHOOK_SENTENCES.messageNotFound, 'WEBHOOK_MESSAGE_NOT_FOUND'],
+  [WEBHOOK_SENTENCES.messageNotGivenUp, 'WEBHOOK_MESSAGE_NOT_GIVEN_UP'],
   [ACCOUNT_SENTENCES.inSos, 'ACCOUNT_IN_SOS'],
   [ACCOUNT_SENTENCES.isAdmin, 'ACCOUNT_IS_ADMIN'],
   [ACCOUNT_SENTENCES.alreadyDeactivated, 'ACCOUNT_ALREADY_DEACTIVATED'],

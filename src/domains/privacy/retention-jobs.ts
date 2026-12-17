@@ -15,6 +15,8 @@ export const RETENTION_JOBS = [
   'offer-comparison-retention',
   'old-records-retention',
   'former-people-retention',
+  // Spec 0079: messages to restaurants' own systems.
+  'partner-webhook-message-retention',
   // Run by the waiting order sweep, every minute: one row, updated in place.
   'live-position-retention',
 ] as const

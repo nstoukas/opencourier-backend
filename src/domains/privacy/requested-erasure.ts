@@ -17,6 +17,11 @@ export const REQUESTED_RESTAURANT_LOGIN_VALUES = {
 export const REQUESTED_RESTAURANT_VALUES = {
   phoneNumber: null,
   webhookUrl: null,
+  // Spec 0079: the signing secrets go with the address.
+  webhookSecretEncrypted: null,
+  webhookSecretCreatedAt: null,
+  webhookPreviousSecretEncrypted: null,
+  webhookPreviousSecretUntil: null,
 } satisfies Prisma.PartnerUncheckedUpdateInput
 
 // AC-18: the values and reasons of every change to the rider's account. The kind, the field, who and when stay.

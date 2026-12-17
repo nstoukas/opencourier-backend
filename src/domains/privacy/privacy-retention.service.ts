@@ -11,10 +11,16 @@ import { RequestedErasureService } from './requested-erasure.service'
 import { RetentionJob } from './retention-jobs'
 import { RetentionRunService } from './retention-run.service'
 import { UnusedQuoteEraserService } from './unused-quote-eraser.service'
+import { PartnerWebhookMessageRepository } from 'src/persistence/repositories/partner-webhook-message.repository'
 
 const PRIVACY_RETENTION_JOB_NAME = 'privacy-retention'
 // Every night at 04:40 Volos time, after the four older retention jobs.
 const PRIVACY_RETENTION_JOB_PATTERN = '40 4 * * *'
+
+// Spec 0079 (AC-14): how long messages to restaurants' own systems are kept, by how they ended.
+export const WEBHOOK_DELIVERED_KEPT_DAYS = 7
+export const WEBHOOK_GIVEN_UP_KEPT_DAYS = 30
+const DAY_MS = 24 * 60 * 60 * 1000
 
 // Spec 0078: the nightly job that runs the new erasing, one kind after the other, each with its own record.
 @Injectable()
@@ -29,6 +35,7 @@ export class PrivacyRetentionService implements OnModuleInit {
     private readonly formerPeopleEraserService: FormerPeopleEraserService,
     private readonly requestedErasureService: RequestedErasureService,
     private readonly retentionRunService: RetentionRunService,
+    private readonly webhookMessageRepository: PartnerWebhookMessageRepository,
     private readonly bullMQService: BullMQService,
     private readonly taskBusService: TaskBusService
   ) {
@@ -70,6 +77,7 @@ export class PrivacyRetentionService implements OnModuleInit {
       { job: 'offer-comparison-retention', work: () => this.oldRecordsEraserService.eraseComparisons() },
       { job: 'old-records-retention', work: () => this.oldRecordsEraserService.eraseOldRecords() },
       { job: 'former-people-retention', work: () => this.formerPeopleEraserService.eraseDue() },
+      { job: 'partner-webhook-message-retention', work: () => this.deleteOldWebhookMessages(new Date()) },
     ]
     const failed: RetentionJob[] = []
     for (const step of steps) {
@@ -86,5 +94,13 @@ export class PrivacyRetentionService implements OnModuleInit {
       this.logger.error(`Could not delete the old retention runs: ${errorSummaryForLog(error)}`)
     }
     if (failed.length > 0) throw new Error(`Privacy retention failed for: ${failed.join(', ')}`)
+  }
+
+  // Spec 0079 (AC-14): an order's messages go together, once all are past their period.
+  private deleteOldWebhookMessages(now: Date): Promise<number> {
+    return this.webhookMessageRepository.deleteOld(
+      new Date(now.getTime() - WEBHOOK_DELIVERED_KEPT_DAYS * DAY_MS),
+      new Date(now.getTime() - WEBHOOK_GIVEN_UP_KEPT_DAYS * DAY_MS)
+    )
   }
 }

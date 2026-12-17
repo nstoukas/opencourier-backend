@@ -2,7 +2,18 @@ import { Partner } from '@prisma/types'
 import { LocationColumns, LocationEntity } from 'src/domains/location/entities/location.entity'
 
 // Spec 0078: `personalErasedAt` is left out of the entity; the erasing jobs read it with their own query.
-export type PartnerColumns = Omit<Partner, 'personalErasedAt'>
+// Spec 0079: so are the two encrypted signing secrets; only the webhook sender and the secret route read them
+// (`PartnerRepository.findWebhookTarget`), so an entity can never carry one into an answer or a log. The two dates
+// beside them are optional here, filled whenever a whole row is read (every repository query reads one).
+export type PartnerColumns = Omit<
+  Partner,
+  | 'personalErasedAt'
+  | 'webhookSecretEncrypted'
+  | 'webhookPreviousSecretEncrypted'
+  | 'webhookSecretCreatedAt'
+  | 'webhookPreviousSecretUntil'
+>
+type PartnerSecretDates = Partial<Pick<Partner, 'webhookSecretCreatedAt' | 'webhookPreviousSecretUntil'>>
 
 export class PartnerEntity implements PartnerColumns {
   id: string
@@ -10,6 +21,9 @@ export class PartnerEntity implements PartnerColumns {
   logo: string | null
   phoneNumber: string | null
   webhookUrl: string | null
+  // Spec 0079: when the current signing secret was made (null: none), and until when the previous one still signs.
+  webhookSecretCreatedAt?: Date | null
+  webhookPreviousSecretUntil?: Date | null
   // Whole minutes this restaurant usually needs to prepare an order (spec 0023).
   usualPrepMinutes: number
 
@@ -34,7 +48,8 @@ export class PartnerEntity implements PartnerColumns {
   updatedAt: Date
 
   constructor(
-    data: PartnerColumns & {
+    data: PartnerColumns &
+      PartnerSecretDates & {
       // `apiKeyCreatedAt` is required whenever the user is loaded (spec 0037 review): a query that
       // loads the email but forgets the key's date fails typecheck instead of showing "No API key".
       user?: { email: string | null; apiKeyCreatedAt: Date | null; apiKeyRemovedByResetAt: Date | null } | null
@@ -47,6 +62,8 @@ export class PartnerEntity implements PartnerColumns {
     this.logo = data.logo
     this.phoneNumber = data.phoneNumber
     this.webhookUrl = data.webhookUrl
+    this.webhookSecretCreatedAt = data.webhookSecretCreatedAt
+    this.webhookPreviousSecretUntil = data.webhookPreviousSecretUntil
     this.usualPrepMinutes = data.usualPrepMinutes
     this.busyExtraMinutes = data.busyExtraMinutes
     this.pausedUntil = data.pausedUntil

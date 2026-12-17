@@ -24,6 +24,8 @@ import { DeliverySubmitEventAdminInput } from './queries/delivery-submit-event.a
 import { DeliveryWithdrawOfferAdminInput } from './queries/delivery-withdraw-offer.admin.input'
 import { DeliveryFinishForRiderAdminInput } from './queries/delivery-finish-for-rider.admin.input'
 import { DeliveryReassignAdminInput } from './queries/delivery-reassign.admin.input'
+import { PartnerWebhookAdminService } from 'src/rest-api/partner/admin/partner-webhook.admin.service'
+import { PartnerWebhookMessageAdminDto } from 'src/rest-api/partner/admin/dtos/partner-webhook.admin.dto'
 
 @swagger.ApiBearerAuth()
 @swagger.ApiTags('deliveries')
@@ -34,7 +36,8 @@ export class DeliveryAdminRestApiController {
     private readonly deliveryDomainService: DeliveryDomainService,
     private readonly deliveryEventDomainService: DeliveryEventDomainService,
     private readonly deliveryIssueDomainService: DeliveryIssueDomainService,
-    private readonly productReportDomainService: ProductReportDomainService
+    private readonly productReportDomainService: ProductReportDomainService,
+    private readonly partnerWebhookAdminService: PartnerWebhookAdminService
   ) {}
 
   @common.Get('')
@@ -126,6 +129,23 @@ export class DeliveryAdminRestApiController {
 
     const events = await this.deliveryEventDomainService.getEventHistoryForDelivery(deliveryId)
     return events.map((event) => new DeliveryEventAdminDto(event))
+  }
+
+  // Spec 0079 (AC-12): this order's messages to its restaurant's own system, in sequence.
+  @common.Get(':deliveryId/webhook-messages')
+  @swagger.ApiOkResponse({ type: [PartnerWebhookMessageAdminDto] })
+  @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiOperation({ summary: "An order's messages to its restaurant's own system" })
+  @Roles(EnumUserRole.ADMIN)
+  async getDeliveryWebhookMessages(
+    @common.Param('deliveryId') deliveryId: string
+  ): Promise<PartnerWebhookMessageAdminDto[]> {
+    const delivery = await this.deliveryDomainService.getById(deliveryId)
+    if (!delivery) {
+      throw new errors.DeliveryNotFoundException(`Delivery ${deliveryId} not found`)
+    }
+    const messages = await this.partnerWebhookAdminService.messagesOfDelivery(deliveryId)
+    return messages.map((message) => new PartnerWebhookMessageAdminDto(message))
   }
 
   @common.Get(':deliveryId/issues')

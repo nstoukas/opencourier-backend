@@ -37,7 +37,6 @@ async function main() {
       name: PARTNER_NAME,
       logo: 'http://localhost:3000/assets/partner-logo.png',
       phoneNumber: `+3024210${Math.floor(10000 + Math.random() * 89999)}`,
-      webhookUrl: 'http://localhost:3000/v1/courier/webhooks',
       userId: user.id,
     },
   })

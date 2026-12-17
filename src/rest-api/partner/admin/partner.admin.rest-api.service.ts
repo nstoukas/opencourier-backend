@@ -13,6 +13,7 @@ import { UserDomainService } from 'src/domains/user/user.domain.service'
 import { PartnerCreateAdminInput } from './queries/partner-create.admin.input'
 import { PartnerUpdateAdminInput } from './queries/partner-update.admin.input'
 import { PickupAddressAdminInput } from './queries/pickup-address.admin.input'
+import { PartnerWebhookAdminService } from './partner-webhook.admin.service'
 
 // Row 150 (live check): two coordinates closer than this, in degrees (about 0.1 mm), are the same point.
 const SAME_POINT_DEGREES = 1e-9
@@ -26,6 +27,7 @@ export class PartnerAdminRestApiService {
     private locationDomainService: LocationDomainService,
     private userDomainService: UserDomainService,
     private passwordService: PasswordService,
+    private partnerWebhookAdminService: PartnerWebhookAdminService,
   ) {}
 
   async createRestaurant(input: PartnerCreateAdminInput): Promise<PartnerEntity> {
@@ -57,7 +59,12 @@ export class PartnerAdminRestApiService {
     })
   }
 
-  async updateRestaurant(partnerId: string, input: PartnerUpdateAdminInput): Promise<PartnerEntity> {
+  // Spec 0079: also answers the webhook secret the edit made, if any (shown once).
+  async updateRestaurant(
+    partnerId: string,
+    input: PartnerUpdateAdminInput,
+    adminUserId: string,
+  ): Promise<{ partner: PartnerEntity; newWebhookSecret: string | null }> {
     const partner = await this.partnerDomainService.getByIdOrThrow(partnerId)
     let pickupLocationId = partner.pickupLocationId
 
@@ -75,18 +82,24 @@ export class PartnerAdminRestApiService {
       }
     }
 
-    const updateData: IPartnerUpdate = {}
+    let updateData: IPartnerUpdate = {}
+    let newWebhookSecret: string | null = null
     if (input.name !== undefined) updateData.name = input.name.trim()
     if (input.phoneNumber !== undefined) updateData.phoneNumber = input.phoneNumber
     if (input.logo !== undefined) updateData.logo = input.logo
-    if (input.webhookUrl !== undefined) updateData.webhookUrl = input.webhookUrl
+    // Spec 0079 (AC-8, AC-10): the address is checked, and its secret made or cleared with it.
+    if (input.webhookUrl !== undefined) {
+      const webhook = this.partnerWebhookAdminService.addressUpdate(partner, input.webhookUrl, adminUserId, new Date())
+      updateData = { ...updateData, ...webhook.data }
+      newWebhookSecret = webhook.newWebhookSecret
+    }
     if (input.usualPrepMinutes !== undefined && input.usualPrepMinutes !== null) updateData.usualPrepMinutes = input.usualPrepMinutes
     if (pickupLocationId !== partner.pickupLocationId) updateData.pickupLocationId = pickupLocationId
 
     if (Object.keys(updateData).length > 0) {
-      return this.partnerDomainService.update(partnerId, updateData)
+      return { partner: await this.partnerDomainService.update(partnerId, updateData), newWebhookSecret }
     }
-    return this.partnerDomainService.getByIdOrThrow(partnerId)
+    return { partner: await this.partnerDomainService.getByIdOrThrow(partnerId), newWebhookSecret }
   }
 
   // Answers the restaurant's new API key when it had one, else null (spec 0037, AC-1).

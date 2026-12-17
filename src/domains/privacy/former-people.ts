@@ -30,6 +30,11 @@ export const ERASED_PARTNER_VALUES = {
   logo: null,
   phoneNumber: null,
   webhookUrl: null,
+  // Spec 0079: the signing secrets go with the address.
+  webhookSecretEncrypted: null,
+  webhookSecretCreatedAt: null,
+  webhookPreviousSecretEncrypted: null,
+  webhookPreviousSecretUntil: null,
   disabledReason: null,
 } satisfies Prisma.PartnerUncheckedUpdateInput
 

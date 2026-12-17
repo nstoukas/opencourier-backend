@@ -4,9 +4,11 @@ import { DeliveryEventDomainModule } from '../../../domains/delivery-event/deliv
 import { DeliveryAdminRestApiController } from './delivery.admin.rest-api.controller'
 import { DeliveryIssueDomainModule } from '../../../domains/delivery-issue/delivery-issue.domain.module'
 import { ProductReportDomainModule } from '../../../domains/product-report/product-report.domain.module'
+import { PartnerWebhookAdminService } from '../../partner/admin/partner-webhook.admin.service'
 
 @Module({
   imports: [DeliveryDomainModule, DeliveryEventDomainModule, DeliveryIssueDomainModule, ProductReportDomainModule],
   controllers: [DeliveryAdminRestApiController],
+  providers: [PartnerWebhookAdminService],
 })
 export class DeliveryAdminRestApiModule {}

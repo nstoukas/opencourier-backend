@@ -27,3 +27,11 @@ export class DeliveryStatusChangedEventPayload implements IPartnerWebhookPayload
   // The same rider as `delivery.courier`; null while no rider holds the order.
   courier: DeliveryCourierPartnerDto | null
 }
+
+// Spec 0079 (AC-4): what every message carries besides, so a restaurant's system can sort messages and drop a
+// duplicate. `occurredAt` is when the step happened, as an ISO time.
+export type PartnerWebhookMessageBody = DeliveryStatusChangedEventPayload & {
+  messageId: string
+  sequence: number
+  occurredAt: string
+}

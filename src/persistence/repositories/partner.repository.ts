@@ -9,6 +9,7 @@ import {
   IPartnerCreateWithLogin,
   IPartnerRepository,
   IPartnerUpdate,
+  PartnerWebhookTarget,
 } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { createPaginator } from '../../rest-api/Paginator'
@@ -29,6 +30,20 @@ export class PartnerRepository extends EntityRepository implements IPartnerRepos
     })
 
     return result ? this.toDomain(result) : null
+  }
+
+  // Spec 0079: the address and the encrypted secrets, null for an unknown restaurant. Never mapped to an entity.
+  async findWebhookTarget(partnerId: string): Promise<PartnerWebhookTarget | null> {
+    return this.prisma.partner.findUnique({
+      where: { id: partnerId },
+      select: {
+        webhookUrl: true,
+        webhookSecretEncrypted: true,
+        webhookSecretCreatedAt: true,
+        webhookPreviousSecretEncrypted: true,
+        webhookPreviousSecretUntil: true,
+      },
+    })
   }
 
   async findByIdOrThrow(partnerId: string) {
@@ -177,6 +192,11 @@ export class PartnerRepository extends EntityRepository implements IPartnerRepos
         ...(data.webhookUrl !== undefined && { webhookUrl: data.webhookUrl }),
         ...(data.pickupLocationId !== undefined && { pickupLocationId: data.pickupLocationId }),
         ...(data.usualPrepMinutes !== undefined && { usualPrepMinutes: data.usualPrepMinutes }),
+        // Spec 0079: Prisma leaves a column as it is when its value is `undefined`, so these need no condition.
+        webhookSecretEncrypted: data.webhookSecretEncrypted,
+        webhookSecretCreatedAt: data.webhookSecretCreatedAt,
+        webhookPreviousSecretEncrypted: data.webhookPreviousSecretEncrypted,
+        webhookPreviousSecretUntil: data.webhookPreviousSecretUntil,
       },
       include: {
         user: { select: { email: true, apiKeyCreatedAt: true, apiKeyRemovedByResetAt: true } },

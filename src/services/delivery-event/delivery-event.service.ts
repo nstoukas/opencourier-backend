@@ -4345,8 +4345,10 @@ export class DeliveryEventService {
     return updatedDelivery
   }
 
+  // Spec 0079 (AC-1, AC-2): tells the restaurant's own system by writing one waiting message; the sender posts it
+  // later, so no step here waits for a restaurant's server. A failure is logged and never fails the step.
   private async notifyPartner(
-    userId: string,
+    partnerId: string,
     newStatus: EnumDeliveryStatus,
     oldStatus: EnumDeliveryStatus,
     event: DeliveryEvent
@@ -4354,15 +4356,17 @@ export class DeliveryEventService {
     if (EVENTS_NOT_SENT_TO_PARTNERS.includes(event.type)) return
 
     try {
-      await this.partnerWebhookService.sendDeliveryUpdatePartnerWebhook({
+      await this.partnerWebhookService.recordStatusChange({
         deliveryId: event.deliveryId,
-        oldStatus: oldStatus,
-        status: newStatus,
-        event: event,
+        partnerId,
+        eventType: event.type,
+        oldStatus,
+        newStatus,
+        occurredAt: event.occurredAt,
       })
     } catch (error) {
       this.logger.error(
-        `Error sending event notification for delivery ${event.deliveryId} to partner ${userId}: ${errorSummaryForLog(
+        `Error recording the webhook message for delivery ${event.deliveryId} to partner ${partnerId}: ${errorSummaryForLog(
           error
         )}`
       )

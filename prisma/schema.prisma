@@ -90,6 +90,8 @@ model User {
   privacyNoticesApproved  PrivacyNoticeVersion[]
   dataRequestsClosed      DataRequest[]
   dataRequestActions      DataRequestAction[]
+  // Spec 0079: messages to a restaurant's own system this admin sent again.
+  webhookMessagesResent   PartnerWebhookMessage[]
 }
 
 model Comment {
@@ -273,6 +275,14 @@ model Partner {
   // Spec 0078 (AC-19): when this former restaurant's name and phone were erased. Null: never.
   personalErasedAt DateTime?
 
+  // Spec 0079: the secret that signs each message to the restaurant's own system, encrypted with
+  // WEBHOOK_SECRET_KEY (never stored plain, never sent but once when made). The previous one still signs
+  // until webhookPreviousSecretUntil, so the restaurant can switch over. All four are null without one.
+  webhookSecretEncrypted         String?   @postgres.Text
+  webhookSecretCreatedAt         DateTime?
+  webhookPreviousSecretEncrypted String?   @postgres.Text
+  webhookPreviousSecretUntil     DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -289,6 +299,8 @@ model Partner {
   complaintsFiled Complaint[]
   // Spec 0078: this restaurant's own requests about its data.
   dataRequests   DataRequest[]
+  // Spec 0079: messages waiting for, or sent to, this restaurant's own system.
+  webhookMessages PartnerWebhookMessage[]
 
   userId String? @unique
   user   User?   @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -578,6 +590,8 @@ model Delivery {
   sosIncidents         SosIncident[]
   // Chat messages tagged with this delivery (spec 0034, chat).
   chatMessages         ChatMessage[]
+  // Spec 0079: the messages telling the restaurant's own system about this order.
+  webhookMessages      PartnerWebhookMessage[]
   // The admin search's folded reference, customer and restaurant (spec 0025). Written only by the
   // database trigger `delivery_search_fold`; Prisma code never sets it, and no entity or DTO carries it.
   searchFold           String?
@@ -2138,4 +2152,53 @@ model RetentionRun {
   erasedCount Int?
 
   @@index([job, startedAt])
+}
+
+// Spec 0079: one message to a restaurant's own system (its webhook) about one status change of one order.
+// The rider's step writes the row and goes on; PartnerWebhookSenderService posts it later. The body is built
+// when it is sent, so the row holds no customer data: only ids, statuses and times.
+model PartnerWebhookMessage {
+  id         String   @id @default(cuid())
+  delivery   Delivery @relation(fields: [deliveryId], references: [id], onDelete: Cascade)
+  deliveryId String
+  partner    Partner  @relation(fields: [partnerId], references: [id], onDelete: Cascade)
+  partnerId  String
+  // 1, 2, 3 per order, in the order the rows were written. The sender never posts one while a lower one of the
+  // same order still waits.
+  sequence   Int
+
+  // Copied from the event (not a link to its row), so the nine status change paths stay as they were.
+  eventType  EnumDeliveryEventType
+  oldStatus  EnumDeliveryStatus
+  newStatus  EnumDeliveryStatus
+  occurredAt DateTime
+
+  status      EnumPartnerWebhookStatus @default(WAITING)
+  tries       Int                      @default(0)
+  // When it may next be tried. Also the claim: a run moves it forward before posting, with a write
+  // conditional on the value it read, so no two runs post the same row.
+  nextTryAt   DateTime
+  lastTryAt   DateTime?
+  // A short reason, never a body: "HTTP 500", "no answer in 5 s", "cannot sign", "no address".
+  lastAnswer  String?                  @postgres.VarChar(200)
+  deliveredAt DateTime?
+  givenUpAt   DateTime?
+
+  // An admin's Send again.
+  resentAt       DateTime?
+  resentBy       User?     @relation(fields: [resentByUserId], references: [id], onDelete: SetNull)
+  resentByUserId String?
+
+  createdAt DateTime
+
+  @@unique([deliveryId, sequence])
+  @@index([status, nextTryAt])
+  @@index([partnerId, status, givenUpAt])
+  @@index([deliveryId, status, sequence])
+}
+
+enum EnumPartnerWebhookStatus {
+  WAITING
+  DELIVERED
+  GIVEN_UP
 }

@@ -9,6 +9,13 @@ import { PartnerDomainService } from 'src/domains/partner/partner.domain.service
 import { AvailabilityActor, PartnerAvailabilityDomainService } from 'src/domains/partner/partner-availability.domain.service'
 import * as errors from 'src/errors'
 import { PartnerAdminDto } from './dtos/partner.admin.dto'
+import {
+  PartnerUpdateAdminDto,
+  PartnerWebhookMessageAdminDto,
+  PartnerWebhookMessagesAdminDto,
+  PartnerWebhookSecretAdminDto,
+} from './dtos/partner-webhook.admin.dto'
+import { PartnerWebhookAdminService } from './partner-webhook.admin.service'
 import { PartnerApiKeyAdminDto, PartnerRotatePasswordAdminDto } from './dtos/partner-api-key.admin.dto'
 import { PartnerAvailabilityChangeAdminDto } from './dtos/partner-availability.admin.dto'
 import { PartnerWaitRecordAdminDto } from './dtos/partner-wait-record.admin.dto'
@@ -32,6 +39,7 @@ export class PartnerAdminRestApiController {
     private readonly partnerAdminRestApiService: PartnerAdminRestApiService,
     private readonly partnerAvailabilityDomainService: PartnerAvailabilityDomainService,
     private readonly partnerWaitRecordDomainService: PartnerWaitRecordDomainService,
+    private readonly partnerWebhookAdminService: PartnerWebhookAdminService,
   ) {}
 
   @common.Get('')
@@ -69,7 +77,8 @@ export class PartnerAdminRestApiController {
 
   @common.Patch(':id')
   @swagger.ApiBody({ type: PartnerUpdateAdminInput })
-  @swagger.ApiResponse({ type: PartnerAdminDto })
+  // Spec 0079 (AC-8): `newWebhookSecret` only when the edit made one; 422 for an address that breaks AC-10.
+  @swagger.ApiResponse({ type: PartnerUpdateAdminDto })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'Update partner (restaurant)' })
@@ -77,9 +86,49 @@ export class PartnerAdminRestApiController {
   async updatePartner(
     @common.Param('id') id: string,
     @common.Body() body: PartnerUpdateAdminInput,
-  ): Promise<PartnerAdminDto> {
-    const partner = await this.partnerAdminRestApiService.updateRestaurant(id, body)
-    return new PartnerAdminDto(partner)
+    @CurrentUser() admin: UserEntity,
+  ): Promise<PartnerUpdateAdminDto> {
+    const { partner, newWebhookSecret } = await this.partnerAdminRestApiService.updateRestaurant(id, body, admin.id)
+    return new PartnerUpdateAdminDto(partner, newWebhookSecret)
+  }
+
+  // Spec 0079 (AC-8): a new signing secret for the restaurant's webhook, shown once; the old one signs 24 h more.
+  @common.Post(':id/webhook-secret')
+  @swagger.ApiResponse({ status: 201, type: PartnerWebhookSecretAdminDto })
+  @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiOperation({ summary: "Make a new signing secret for a restaurant's webhook (shown once)" })
+  @Roles(EnumUserRole.ADMIN)
+  async createWebhookSecret(
+    @common.Param('id') id: string,
+    @CurrentUser() admin: UserEntity,
+  ): Promise<PartnerWebhookSecretAdminDto> {
+    return new PartnerWebhookSecretAdminDto(await this.partnerWebhookAdminService.makeSecret(id, admin.id, new Date()))
+  }
+
+  // Spec 0079 (AC-11): the restaurant page's block on messages to its own system.
+  @common.Get(':id/webhook-messages')
+  @swagger.ApiResponse({ type: PartnerWebhookMessagesAdminDto })
+  @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiOperation({ summary: "Messages to a restaurant's own system: waiting, last delivered, given up" })
+  @Roles(EnumUserRole.ADMIN)
+  async getWebhookMessages(@common.Param('id') id: string): Promise<PartnerWebhookMessagesAdminDto> {
+    return new PartnerWebhookMessagesAdminDto(await this.partnerWebhookAdminService.messagesOf(id, new Date()))
+  }
+
+  // Spec 0079 (AC-13): a given up message waits again, with fresh tries.
+  @common.Post(':id/webhook-messages/:messageId/resend')
+  @common.HttpCode(200)
+  @swagger.ApiResponse({ type: PartnerWebhookMessageAdminDto })
+  @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiOperation({ summary: 'Send a given up webhook message again' })
+  @Roles(EnumUserRole.ADMIN)
+  async resendWebhookMessage(
+    @common.Param('id') id: string,
+    @common.Param('messageId') messageId: string,
+    @CurrentUser() admin: UserEntity,
+  ): Promise<PartnerWebhookMessageAdminDto> {
+    const message = await this.partnerWebhookAdminService.resend(id, messageId, admin.id, new Date())
+    return new PartnerWebhookMessageAdminDto(message)
   }
 
   @common.Post(':id/rotate-password')

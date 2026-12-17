@@ -114,10 +114,14 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
   },
   Partner: {
     RESTAURANT: ['name', 'logo', 'phoneNumber', 'webhookUrl'],
+    // Spec 0079: the encrypted secrets that sign messages to the restaurant's own system; erased with its address.
+    LOGIN: ['webhookSecretEncrypted', 'webhookPreviousSecretEncrypted'],
     FREE_TEXT: ['disabledReason'],
     PERSON_ID: ['userId'],
     RECORD: [
       'id',
+      'webhookSecretCreatedAt',
+      'webhookPreviousSecretUntil',
       'usualPrepMinutes',
       'busyExtraMinutes',
       'pausedUntil',
@@ -651,6 +655,30 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
   },
   ErasedRecord: { RECORD: ['id', 'requestId', 'recordType', 'recordId', 'createdAt', 'erasedAt'] },
   RetentionRun: { RECORD: ['id', 'job', 'startedAt', 'finishedAt', 'succeeded', 'erasedCount'] },
+  // Spec 0079: messages to restaurants' own systems. No customer data (the body is built when sent); deleted 7 days
+  // after delivery, 30 after giving up (partner-webhook-message-retention). The admin who sent one again is an id.
+  PartnerWebhookMessage: {
+    PERSON_ID: ['resentByUserId'],
+    RECORD: [
+      'id',
+      'deliveryId',
+      'partnerId',
+      'sequence',
+      'eventType',
+      'oldStatus',
+      'newStatus',
+      'occurredAt',
+      'status',
+      'tries',
+      'nextTryAt',
+      'lastTryAt',
+      'lastAnswer',
+      'deliveredAt',
+      'givenUpAt',
+      'resentAt',
+      'createdAt',
+    ],
+  },
 }
 
 // Personal data kept outside the database. No test can find these, so this list is kept by hand, for the notices

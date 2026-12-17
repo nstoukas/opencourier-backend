@@ -17,6 +17,21 @@ export interface IPartnerUpdate {
   webhookUrl?: string | null
   pickupLocationId?: string | null
   usualPrepMinutes?: number
+  // Spec 0079: the signing secrets, already encrypted. Written together, or all four cleared (null).
+  webhookSecretEncrypted?: string | null
+  webhookSecretCreatedAt?: Date | null
+  webhookPreviousSecretEncrypted?: string | null
+  webhookPreviousSecretUntil?: Date | null
+}
+
+// Spec 0079: what the webhook sender and the secret route need, read apart from the entity so the encrypted
+// secrets never reach one.
+export interface PartnerWebhookTarget {
+  webhookUrl: string | null
+  webhookSecretEncrypted: string | null
+  webhookSecretCreatedAt: Date | null
+  webhookPreviousSecretEncrypted: string | null
+  webhookPreviousSecretUntil: Date | null
 }
 
 export interface IPartnerCreateWithLogin {
