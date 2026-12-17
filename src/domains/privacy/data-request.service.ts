@@ -158,11 +158,15 @@ export class DataRequestService {
     adminUserId: string,
     now: Date
   ): Promise<Pick<DataRequestDetails, 'matches' | 'blocked'>> {
+    // What blocks an erase is said only on a request to erase: a rider asking for a copy is never told to leave.
+    const erasing = request.kind === EnumDataRequestKind.ERASURE
     if (request.courier) {
-      return { matches: null, blocked: request.courier.deactivatedAt ? [] : [{ reason: 'MEMBERSHIP_ACTIVE', count: 1 }] }
+      const active = erasing && !request.courier.deactivatedAt
+      return { matches: null, blocked: active ? [{ reason: 'MEMBERSHIP_ACTIVE', count: 1 }] : [] }
     }
     if (request.partner) {
-      return { matches: null, blocked: request.partner.disabledAt ? [] : [{ reason: 'RESTAURANT_ENABLED', count: 1 }] }
+      const enabled = erasing && !request.partner.disabledAt
+      return { matches: null, blocked: enabled ? [{ reason: 'RESTAURANT_ENABLED', count: 1 }] : [] }
     }
     if (!request.phone) return { matches: null, blocked: [] }
     const match = await this.dataSubjectRepository.findCustomer(request.phone)
@@ -174,6 +178,7 @@ export class DataRequestService {
     }
     await this.recordSearch(request.id, adminUserId, matches, now)
     const blocked: DataRequestDetails['blocked'] = []
+    if (!erasing) return { matches, blocked }
     if (match.underWay > 0) blocked.push({ reason: 'UNDER_WAY', count: match.underWay })
     if (match.onOpenCase > 0) blocked.push({ reason: 'OPEN_CASE', count: match.onOpenCase })
     return { matches, blocked }
