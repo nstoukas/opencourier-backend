@@ -31,6 +31,8 @@ export type DeliveryState = 'GONE' | 'ERASED' | 'ERASABLE' | 'WAITING'
 type PhoneRow = { id: string; phone: string | null }
 
 // The last 10 digits: a Greek number with or without +30 or 0030, and most foreign ones, end the same way.
+// Sent as `::int`: Prisma sends a number as bigint, and Postgres has no right(text, bigint). Only Postgres can show it;
+// the in-memory test database can't (found by the live check, 17 December).
 const MATCHED_DIGITS = 10
 
 // Spec 0078 (AC-14, AC-17 to AC-19): one person's rows, found for a request, and what a request erases at once. No log
@@ -49,12 +51,12 @@ export class DataSubjectRepository extends EntityRepository {
     const digits = phone.replace(/\D/g, '').slice(-MATCHED_DIGITS)
     const deliveryRows = await this.prisma.$queryRaw<PhoneRow[]>`
       SELECT "id", "dropoffPhoneNumber" AS "phone" FROM "Delivery"
-      WHERE "customerErasedAt" IS NULL AND right(oc_search_digits("dropoffPhoneNumber"), ${MATCHED_DIGITS}) = ${digits}
+      WHERE "customerErasedAt" IS NULL AND right(oc_search_digits("dropoffPhoneNumber"), ${MATCHED_DIGITS}::int) = ${digits}
     `
     // A quote is matched by its own phone: it can hold an older one than the delivery made from it.
     const quoteRows = await this.prisma.$queryRaw<PhoneRow[]>`
       SELECT "id", "dropoffPhoneNumber" AS "phone" FROM "DeliveryQuote"
-      WHERE right(oc_search_digits("dropoffPhoneNumber"), ${MATCHED_DIGITS}) = ${digits}
+      WHERE right(oc_search_digits("dropoffPhoneNumber"), ${MATCHED_DIGITS}::int) = ${digits}
     `
     const deliveryIds = samePhone(deliveryRows, phone)
     const savedCustomers = await this.prisma.savedCustomer.findMany({
