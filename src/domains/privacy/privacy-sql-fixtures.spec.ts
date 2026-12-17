@@ -105,7 +105,7 @@ class Statement {
       return (this.value(match[1] ?? '', scope) as number) - unit * (this.value(match[3] ?? '', scope) as number)
     }
     // Slice 3 (AC-14): the last digits of a phone, as the database function `oc_search_digits` keeps only its digits.
-    if ((match = /^right\(oc_search_digits\((.+)\), (\$\d+)\)$/.exec(text))) {
+    if ((match = /^right\(oc_search_digits\((.+)\), (\$\d+)(?:::int)?\)$/.exec(text))) {
       const digits = String(this.value(match[1] ?? '', scope) ?? '').replace(/[^0-9]/g, '')
       const count = this.value(match[2] ?? '', scope) as number
       return count > 0 ? digits.slice(-count) : ''
