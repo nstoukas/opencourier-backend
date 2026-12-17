@@ -22,7 +22,7 @@ import { RequestedErasureService } from './requested-erasure.service'
 
 // 17 December 2026, 10:00 in Athens.
 export const NOW = new Date('2026-12-17T08:00:00Z')
-export const DAY_MS = 24 * 60 * 60 * 1000
+const DAY_MS = 24 * 60 * 60 * 1000
 export const daysAgo = (days: number) => new Date(NOW.getTime() - days * DAY_MS)
 
 // One customer's phone in its stored form, and the spellings restaurants type it in.
@@ -35,7 +35,7 @@ export const ADMIN = 'admin-1'
 export const OTHER_ADMIN = 'admin-2'
 
 // A chat store that keeps lines the way the real one does: one per thread and client id (a unique index).
-export class FakeChatStore {
+class FakeChatStore {
   messages: ChatMessageRow[] = []
   // A partner whose line can't be written, to play a run cut off before the restaurant heard.
   failFor: string | null = null
@@ -169,7 +169,7 @@ function addPeople(db: FakeDatabase): void {
   })
 }
 
-export function savedCustomer(db: FakeDatabase, id: string, partnerId: string, phone: string): Row {
+function savedCustomer(db: FakeDatabase, id: string, partnerId: string, phone: string): Row {
   return db.add('savedCustomer', {
     id,
     partnerId,
@@ -184,7 +184,7 @@ export function savedCustomer(db: FakeDatabase, id: string, partnerId: string, p
   })
 }
 
-export function complaint(db: FakeDatabase, id: string, deliveryId: string, extra: Partial<Row> = {}): Row {
+function complaint(db: FakeDatabase, id: string, deliveryId: string, extra: Partial<Row> = {}): Row {
   return db.add('complaint', {
     id,
     deliveryId,
@@ -205,7 +205,7 @@ export function complaint(db: FakeDatabase, id: string, deliveryId: string, extr
 }
 
 // A note written on a delivery's event, the kind AC-7 erases.
-export function eventNote(db: FakeDatabase, id: string, deliveryId: string, note: string): Row {
+function eventNote(db: FakeDatabase, id: string, deliveryId: string, note: string): Row {
   return addEvent(db, id, deliveryId, daysAgo(4), {
     type: 'CANCELED',
     courierId: 'rider-1',
