@@ -162,6 +162,19 @@ export class CourierAccountRepository extends EntityRepository {
       await tx.courierAccountChange.create({
         data: { courierId, actorUserId: adminUserId, kind: EnumCourierAccountChangeKind.REACTIVATED, reason },
       })
+      // The new email is recorded as Edit details records one: the field, before and after.
+      if (email) {
+        await tx.courierAccountChange.create({
+          data: {
+            courierId,
+            actorUserId: adminUserId,
+            kind: EnumCourierAccountChangeKind.FIELD_EDITED,
+            field: 'email',
+            oldValue: null,
+            newValue: email,
+          },
+        })
+      }
       return { outcome: 'DONE', userId: row.userId }
     })
   }

@@ -30,6 +30,7 @@ export const REQUESTED_ACCOUNT_CHANGE_VALUES = {
 export interface RiderErasedNow {
   chatThreads: number
   addressNotes: number
+  flags: number
   comments: number
   accountChanges: number
   login: number

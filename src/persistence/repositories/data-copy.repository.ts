@@ -32,6 +32,7 @@ export class DataCopyRepository extends EntityRepository {
         dropoffFloor: true,
         dropoffDoorbell: true,
         dropoffNotes: true,
+        dropoffSellerNotes: true,
         customerNotes: true,
         dropoffLocation: { select: { formattedAddress: true } },
       },
@@ -86,6 +87,7 @@ export class DataCopyRepository extends EntityRepository {
             floor: d.dropoffFloor,
             doorbell: d.dropoffDoorbell,
             notes: d.dropoffNotes,
+            sellerNotes: d.dropoffSellerNotes,
             customerNotes: d.customerNotes.join(' · '),
           }))
         ),
@@ -256,6 +258,11 @@ export class DataCopyRepository extends EntityRepository {
       orderBy: { createdAt: 'asc' },
       select: { createdAt: true, note: true, latitude: true, longitude: true },
     })
+    const comments = await this.prisma.comment.findMany({
+      where,
+      orderBy: { createdAt: 'asc' },
+      select: { createdAt: true, text: true },
+    })
     const changes = await this.prisma.courierAccountChange.findMany({
       where,
       orderBy: { createdAt: 'asc' },
@@ -374,6 +381,7 @@ export class DataCopyRepository extends EntityRepository {
           }))
         ),
         section('chat', chat),
+        section('comments', comments.map((c) => ({ date: c.createdAt, text: c.text }))),
         section('addressNotes', notes.map((n) => ({ date: n.createdAt, note: n.note, latitude: n.latitude, longitude: n.longitude }))),
         // Who changed it: the rider themself, or "the co-op".
         section(

@@ -37,8 +37,9 @@ export class DataRequestRepository extends EntityRepository {
     super(prisma)
   }
 
-  async inTransaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-    return this.prisma.$transaction(work)
+  // `timeoutMs`: a customer's list can hold many records, more than Prisma's 5 seconds allow.
+  async inTransaction<T>(work: (tx: Prisma.TransactionClient) => Promise<T>, timeoutMs?: number): Promise<T> {
+    return this.prisma.$transaction(work, timeoutMs ? { timeout: timeoutMs } : undefined)
   }
 
   async create(data: Prisma.DataRequestUncheckedCreateInput, adminUserId: string): Promise<DataRequestRow> {
@@ -152,7 +153,11 @@ export class DataRequestRepository extends EntityRepository {
   // Puts these records on the request's list, waiting. One that an earlier request already named moves to this one and
   // waits again: a person who came back and asks once more is erased once more.
   async addRecords(requestId: string, records: ErasedRecordKey[], tx: Prisma.TransactionClient): Promise<void> {
-    for (const { recordType, recordId } of records) {
+    // Always in the same order, so two requests listing the same records at once wait for each other, never deadlock.
+    const ordered = [...records].sort((a, b) =>
+      a.recordType === b.recordType ? a.recordId.localeCompare(b.recordId) : a.recordType.localeCompare(b.recordType)
+    )
+    for (const { recordType, recordId } of ordered) {
       await tx.erasedRecord.upsert({
         where: { recordType_recordId: { recordType, recordId } },
         create: { requestId, recordType, recordId },

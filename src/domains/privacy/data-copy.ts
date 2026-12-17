@@ -22,6 +22,7 @@ export type CopySectionKey =
   | 'splitRequests'
   | 'sos'
   | 'chat'
+  | 'comments'
   | 'addressNotes'
   | 'accountChanges'
   | 'availability'
@@ -118,6 +119,7 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       splitRequests: 'Split requests',
       sos: 'SOS',
       chat: 'Chat with the co-op',
+      comments: 'Comments you wrote',
       addressNotes: 'Address notes you wrote',
       accountChanges: 'Account changes',
       availability: 'Availability changes',
@@ -138,6 +140,7 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       doorbell: 'Doorbell',
       notes: 'Notes',
       customerNotes: 'Customer notes',
+      sellerNotes: 'Restaurant’s notes',
       lastUsed: 'Last used',
       category: 'Category',
       text: 'Text',
@@ -235,6 +238,7 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       splitRequests: 'Αιτήματα διαχωρισμού',
       sos: 'SOS',
       chat: 'Συνομιλία με τον συνεταιρισμό',
+      comments: 'Σχόλια που γράψατε',
       addressNotes: 'Σημειώσεις διευθύνσεων που γράψατε',
       accountChanges: 'Αλλαγές λογαριασμού',
       availability: 'Αλλαγές διαθεσιμότητας',
@@ -255,6 +259,7 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       doorbell: 'Κουδούνι',
       notes: 'Σημειώσεις',
       customerNotes: 'Σημειώσεις πελάτη',
+      sellerNotes: 'Σημειώσεις καταστήματος',
       lastUsed: 'Τελευταία χρήση',
       category: 'Κατηγορία',
       text: 'Κείμενο',

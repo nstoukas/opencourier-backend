@@ -1,6 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger'
 import { EnumCourierAccountChangeKind } from '@prisma/types'
-import { IsOptional, IsString, MaxLength, MinLength } from 'class-validator'
+import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator'
 import { Transform } from 'class-transformer'
 import { DEACTIVATION_REASON_MAX } from 'src/domains/courier/account-upkeep'
 import { AccountChangeWithActor } from 'src/persistence/repositories/courier-account.repository'
@@ -31,7 +31,7 @@ export class CourierReactivateAdminInput {
   // Ignored for a rider who still has their login; Edit details changes that one.
   @ApiProperty({ type: String, required: false, maxLength: 255 })
   @IsOptional()
-  @IsString()
+  @IsEmail()
   @MaxLength(255)
   email?: string
 }

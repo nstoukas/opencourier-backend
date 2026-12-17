@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { EnumComplaintAbout, EnumUserRole } from '@prisma/types'
+import { EnumComplaintAbout, EnumUserRole, Prisma } from '@prisma/types'
 import { PARTNER_ENDED_STATUSES } from 'src/domains/delivery/ready-signals'
 import { ERASED_QUOTE_VALUES } from 'src/domains/privacy/customer-erasing'
 import { ERASABLE_NOW, WAITING_ON_A_CASE } from 'src/domains/privacy/erasable-deliveries'
@@ -127,7 +127,13 @@ export class DataSubjectRepository extends EntityRepository {
 
   // 'ACTIVE' while the rider is still a member: the membership ends first. Takes the lock a reactivation takes, so the
   // two can't cross. Name, phone, pay and hours stay for AC-11; case text for AC-7.
-  async eraseRiderNow(courierId: string, now: Date): Promise<'MISSING' | 'ACTIVE' | RiderErasedNow> {
+  // `alsoInTransaction` runs inside the same transaction once the erase is written: the request's record of it goes with
+  // it, all or nothing (AC-20).
+  async eraseRiderNow(
+    courierId: string,
+    now: Date,
+    alsoInTransaction: (tx: Prisma.TransactionClient, erased: RiderErasedNow) => Promise<void>
+  ): Promise<'MISSING' | 'ACTIVE' | RiderErasedNow> {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Courier" WHERE "id" = ${courierId} FOR UPDATE`
       const rider = await tx.courier.findUnique({
@@ -139,8 +145,10 @@ export class DataSubjectRepository extends EntityRepository {
 
       // Their messages go with the thread. A thread is made again if the rider comes back.
       const chatThreads = (await tx.chatThread.deleteMany({ where: { courierId } })).count
-      // Their flags and likes on other notes go with them (the rows cascade from the rider's notes and from the rider).
+      // The flags on them go too (they cascade from the note).
       const addressNotes = (await tx.locationNote.deleteMany({ where: { courierId } })).count
+      // Their own flags on other riders' notes: the reason is their text. Their likes stay, ids only.
+      const flags = (await tx.locationNoteFlag.deleteMany({ where: { courierId } })).count
       const comments = (await tx.comment.deleteMany({ where: { courierId } })).count
       const accountChanges = (
         await tx.courierAccountChange.updateMany({ where: { courierId }, data: REQUESTED_ACCOUNT_CHANGE_VALUES })
@@ -154,14 +162,20 @@ export class DataSubjectRepository extends EntityRepository {
         })
         login = 1
       }
-      return { chatThreads, addressNotes, comments, accountChanges, login }
+      const erased = { chatThreads, addressNotes, flags, comments, accountChanges, login }
+      await alsoInTransaction(tx, erased)
+      return erased
     })
   }
 
   // ---- A restaurant that left (AC-19) ----
 
   // 'OPEN' until an admin has disabled it. Name, address, deliveries and bills stay for the record period.
-  async eraseRestaurantNow(partnerId: string, now: Date): Promise<'MISSING' | 'OPEN' | RestaurantErasedNow> {
+  async eraseRestaurantNow(
+    partnerId: string,
+    now: Date,
+    alsoInTransaction: (tx: Prisma.TransactionClient, erased: RestaurantErasedNow) => Promise<void>
+  ): Promise<'MISSING' | 'OPEN' | RestaurantErasedNow> {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Partner" WHERE "id" = ${partnerId} FOR UPDATE`
       const restaurant = await tx.partner.findUnique({
@@ -182,7 +196,9 @@ export class DataSubjectRepository extends EntityRepository {
         })
         login = 1
       }
-      return { savedCustomers, chatThreads, login }
+      const erased = { savedCustomers, chatThreads, login }
+      await alsoInTransaction(tx, erased)
+      return erased
     })
   }
 }
