@@ -323,12 +323,105 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
       expect(logged.join('\n')).not.toMatch(/691|Eleni|Papadaki/)
     })
 
-    test('the ERASED act is recorded with the admin and counts only', async () => {
+    // Review major (17 Dec): the act is on record with the list, in the same transaction, before anything is erased.
+    test('the ERASED act is recorded once, with the admin and how many records were listed', async () => {
       const { id } = await erase()
-      expect(actionsOf(world, id).find((a) => a.action === 'ERASED')).toMatchObject({
-        adminUserId: ADMIN,
-        counts: { erased: 9, waiting: 2 },
+      const acts = actionsOf(world, id).filter((a) => a.action === 'ERASED')
+      expect(acts).toEqual([expect.objectContaining({ adminUserId: ADMIN, counts: { listed: 11 } })])
+    })
+
+    test('the act is written in the listing transaction, before the first record is erased', async () => {
+      await erase()
+      const log = world.db.log
+      const act = log.indexOf('dataRequestAction.create', log.lastIndexOf('erasedRecord.upsert'))
+      const commit = log.indexOf('commit', log.lastIndexOf('erasedRecord.upsert'))
+      expect(act).toBeGreaterThan(log.lastIndexOf('erasedRecord.upsert'))
+      expect(act).toBeLessThan(commit)
+      // Nothing was erased before that commit.
+      const erasing = log.findIndex((write) =>
+        /^(delivery\.update|savedCustomer\.deleteMany|deliveryQuote\.)/.test(write)
+      )
+      expect(erasing).toBeGreaterThan(commit)
+    })
+
+    test('the act is on record even when every record then fails to be erased', async () => {
+      jest.spyOn(world.erasure, 'eraseWaiting').mockRejectedValue(new Error('the database went away'))
+      const { id, answer } = await erase()
+      expect(answer).toEqual({ erased: 0, waiting: 11 })
+      expect(
+        actionsOf(world, id)
+          .filter((a) => a.action === 'ERASED')
+          .map((a) => a.counts)
+      ).toEqual([{ listed: 11 }])
+    })
+
+    test('a listing that fails leaves neither the list nor the act', async () => {
+      world.db.failOn = (write, where) => write === 'erasedRecord.upsert' && JSON.stringify(where).includes('sc-2')
+      const id = await openRequest(world, { confirmed: true })
+      await expect(world.service.erase(id, true, ADMIN, NOW)).rejects.toThrow('the database went away')
+      expect(recordsOf(world, id)).toEqual([])
+      expect(actionsOf(world, id).filter((a) => a.action === 'ERASED')).toEqual([])
+      expect(world.db.get('delivery', 'd-ended').customerErasedAt).toBeNull()
+    })
+
+    test('the listing gets a longer time limit: 60 seconds', async () => {
+      const inTransaction = jest.spyOn(world.requests, 'inTransaction')
+      await erase()
+      const listing = inTransaction.mock.calls.find((call) => call[1] !== undefined)
+      expect(listing?.[1]).toBe(60_000)
+    })
+
+    // Review minor 7.
+    describe('records the nightly job got to first, or that are gone', () => {
+      const listOnly = async (records: { recordType: 'DELIVERY'; recordId: string }[]) => {
+        const id = await openRequest(world, { confirmed: true })
+        await world.requests.inTransaction((tx) => world.requests.addRecords(id, records, tx))
+        return id
+      }
+
+      test('a listed delivery the nightly job already erased is marked erased, and its closed cases still lose their words', async () => {
+        const id = await listOnly([{ recordType: 'DELIVERY', recordId: 'd-ended' }])
+        const earlier = daysAgo(1)
+        Object.assign(world.db.get('delivery', 'd-ended'), { customerErasedAt: earlier, dropoffName: '' })
+
+        expect(await world.erasure.eraseWaiting(id, NOW)).toBe(1)
+
+        expect(recordsOf(world, id)[0]?.erasedAt).toEqual(NOW)
+        // Not erased again.
+        expect(world.db.get('delivery', 'd-ended').customerErasedAt).toEqual(earlier)
+        expect(world.db.get('complaint', 'c-closed')).toMatchObject({ text: '', photoKey: null, textErasedAt: NOW })
+        expect(world.photosDeleted).toEqual([{ key: 'complaints/c-closed.jpg', stillNamed: true }])
+        expect(JSON.stringify(world.db.get('deliveryEvent', 'n-ended'))).not.toContain('side door')
       })
+
+      test('a listed delivery deleted meanwhile is marked erased, not failed', async () => {
+        const id = await listOnly([{ recordType: 'DELIVERY', recordId: 'd-ended' }])
+        world.db.tables.delivery = (world.db.tables.delivery ?? []).filter((d) => d.id !== 'd-ended')
+
+        expect(await world.erasure.eraseWaiting(id, NOW)).toBe(1)
+        expect(recordsOf(world, id)[0]?.erasedAt).toEqual(NOW)
+      })
+    })
+
+    test('a record an earlier request listed moves to the newer one and waits again', async () => {
+      const first = await openRequest(world, { confirmed: true })
+      await world.service.erase(first, true, ADMIN, NOW)
+      await world.service.close(first, 'PARTLY_DONE' as never, null, ADMIN, NOW)
+      const erasedBefore = recordsOf(world, first).find((r) => r.recordId === 'd-ended')
+      expect(erasedBefore?.erasedAt).toEqual(NOW)
+
+      const second = await openRequest(world, { confirmed: true })
+      const later = new Date(NOW.getTime() + 3600 * 1000)
+      await world.requests.inTransaction((tx) =>
+        world.requests.addRecords(second, [{ recordType: 'DELIVERY' as never, recordId: 'd-ended' }], tx)
+      )
+      // The same row, now the newer request's, and waiting again.
+      const moved = (world.db.tables.erasedRecord ?? []).filter((r) => r.recordId === 'd-ended')
+      expect(moved).toEqual([expect.objectContaining({ id: erasedBefore?.id, requestId: second, erasedAt: null })])
+      // The waiting ones the first request left (under way, open case) move with a second erase too.
+      await world.service.erase(second, true, ADMIN, later)
+      expect(recordsOf(world, second).map((r) => r.recordId)).toEqual(expect.arrayContaining(['d-way', 'd-case']))
+      expect(recordsOf(world, first).map((r) => r.recordId)).not.toContain('d-way')
     })
 
     test('the phone is the one on the request: nothing of another person is touched', async () => {
@@ -365,6 +458,20 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
       world.db.add('chatThread', { id: `thread-${id}`, courierId: id, partnerId: null })
       world.db.add('locationNote', { id: `note-${id}`, courierId: id, locationId: null, note: 'Dog in the yard' })
       world.db.add('comment', { id: `comment-${id}`, courierId: id, text: 'Nice street' })
+      // Each rider flags and likes the other's note; the rider's own flag reason is their own text.
+      const other = id === 'rider-1' ? 'rider-2' : 'rider-1'
+      world.db.add('locationNoteFlag', {
+        id: `flag-by-${id}`,
+        locationNoteId: `note-${other}`,
+        courierId: id,
+        reason: `Wrong, says ${id}`,
+      })
+      world.db.add('locationNoteReaction', {
+        id: `like-by-${id}`,
+        locationNoteId: `note-${other}`,
+        courierId: id,
+        reaction: 'LIKE',
+      })
       world.db.add('courierAccountChange', {
         id: `change-${id}`,
         courierId: id,
@@ -433,15 +540,60 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
       expect(recordsOf(world, id).map((r) => [r.recordType, r.recordId, r.erasedAt])).toEqual([
         ['COURIER', 'rider-1', null],
       ])
-      expect(actionsOf(world, id).find((a) => a.action === 'ERASED')?.counts).toEqual({
-        chatThreads: 1,
-        addressNotes: 1,
-        comments: 1,
-        accountChanges: 1,
-        login: 1,
-        erased: 0,
-        waiting: 1,
+      expect(
+        actionsOf(world, id)
+          .filter((a) => a.action === 'ERASED')
+          .map((a) => [a.adminUserId, a.counts])
+      ).toEqual([[ADMIN, { chatThreads: 1, addressNotes: 1, flags: 1, comments: 1, accountChanges: 1, login: 1 }]])
+    })
+
+    test("their own flags on other riders' notes go; their likes stay; another rider's flags stay", async () => {
+      addRider('rider-1')
+      addRider('rider-2')
+      const id = await openRequest(world, { courierId: 'rider-1', confirmed: true })
+      await world.service.erase(id, true, ADMIN, NOW)
+
+      expect(world.db.has('locationNoteFlag', 'flag-by-rider-1')).toBe(false)
+      expect(world.db.has('locationNoteReaction', 'like-by-rider-1')).toBe(true)
+      // Another rider's own flag on a note that stays (rider-2's on rider-1's went with that note).
+      expect(world.db.has('locationNote', 'note-rider-2')).toBe(true)
+      expect(world.db.get('locationNoteReaction', 'like-by-rider-1').locationNoteId).toBe('note-rider-2')
+    })
+
+    test("another rider's flag on a note that stays is untouched", async () => {
+      addRider('rider-1')
+      addRider('rider-2')
+      world.db.add('locationNote', { id: 'note-third', courierId: 'rider-3', locationId: null, note: 'Steep ramp' })
+      world.db.add('locationNoteFlag', {
+        id: 'flag-by-rider-2-on-third',
+        locationNoteId: 'note-third',
+        courierId: 'rider-2',
+        reason: 'Gone now',
       })
+      const id = await openRequest(world, { courierId: 'rider-1', confirmed: true })
+      await world.service.erase(id, true, ADMIN, NOW)
+      expect(world.db.get('locationNoteFlag', 'flag-by-rider-2-on-third').reason).toBe('Gone now')
+      expect(world.db.has('locationNote', 'note-rider-2')).toBe(true)
+    })
+
+    test('a failure inside the erase rolls back the erase, its record and its act together', async () => {
+      addRider('rider-1')
+      const id = await openRequest(world, { courierId: 'rider-1', confirmed: true })
+      world.db.failOn = (write) => write === 'dataRequestAction.create'
+      await expect(world.service.erase(id, true, ADMIN, NOW)).rejects.toThrow('the database went away')
+
+      expect(world.db.get('user', 'user-rider-1').email).toBe('rider-1@example.gr')
+      expect(world.db.has('chatThread', 'thread-rider-1')).toBe(true)
+      expect(world.db.has('locationNoteFlag', 'flag-by-rider-1')).toBe(true)
+      expect(recordsOf(world, id)).toEqual([])
+      expect(actionsOf(world, id).filter((a) => a.action === 'ERASED')).toEqual([])
+
+      // Tried again, all three are there.
+      world.db.failOn = null
+      await world.service.erase(id, true, ADMIN, NOW)
+      expect(world.db.get('user', 'user-rider-1').email).toBeNull()
+      expect(recordsOf(world, id).map((r) => r.recordType)).toEqual(['COURIER'])
+      expect(actionsOf(world, id).filter((a) => a.action === 'ERASED')).toHaveLength(1)
     })
 
     test('a rider who is also an admin keeps the login they sign in with', async () => {
@@ -481,6 +633,19 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
       world.db.add('savedCustomer', { id: `saved-${id}`, partnerId: id, phone: '+306911111111', name: 'A customer' })
       world.db.add('delivery', { id: `order-${id}`, partnerId: id, pickupBusinessName: 'Souvlaki Bar', pay: 350 })
     }
+
+    test('a failure inside the erase rolls back the erase, its record and its act together', async () => {
+      addRestaurant('partner-9', daysAgo(2))
+      const id = await openRequest(world, { partnerId: 'partner-9', confirmed: true })
+      world.db.failOn = (write) => write === 'erasedRecord.upsert'
+      await expect(world.service.erase(id, true, ADMIN, NOW)).rejects.toThrow('the database went away')
+
+      expect(world.db.has('savedCustomer', 'saved-partner-9')).toBe(true)
+      expect(world.db.get('user', 'user-partner-9').apiKeyHash).toBe('sha256-of-key')
+      expect(world.db.get('partner', 'partner-9').webhookUrl).toBe('https://souvlaki.example/hook')
+      expect(recordsOf(world, id)).toEqual([])
+      expect(actionsOf(world, id).filter((a) => a.action === 'ERASED')).toEqual([])
+    })
 
     test('refused until an admin has disabled it: 409 DATA_REQUEST_RESTAURANT_OPEN, and nothing is erased', async () => {
       addRestaurant('partner-9', null)
@@ -530,6 +695,12 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
       // And the requested erasure step never marks it: that is the former people step's work.
       await world.erasure.eraseWaiting(null, NOW)
       expect(recordsOf(world, id)[0]?.erasedAt).toBeNull()
+
+      expect(
+        actionsOf(world, id)
+          .filter((a) => a.action === 'ERASED')
+          .map((a) => [a.adminUserId, a.counts])
+      ).toEqual([[ADMIN, { savedCustomers: 1, chatThreads: 1, login: 1 }]])
 
       // Another restaurant is untouched.
       expect(world.db.has('savedCustomer', 'saved-partner-8')).toBe(true)

@@ -64,6 +64,25 @@ describe('Rider account upkeep inputs and answers (spec 0051)', () => {
     })
   })
 
+  // Spec 0078 (AC-18), review ruling of 17 December (minor 3): the new email given when reactivating a rider whose
+  // login was erased must be an email; leaving it out is allowed (a rider who keeps their login needs none).
+  describe('CourierReactivateAdminInput.email (spec 0078, AC-18)', () => {
+    test.each(['not an email', 'nikos@', '@coop.gr', 'nikos coop.gr', ''])('%j is refused', async (email) => {
+      expect(await refusedFields(CourierReactivateAdminInput, { email })).toEqual(['email'])
+    })
+
+    test('an email is accepted, and so is none', async () => {
+      expect(await refusedFields(CourierReactivateAdminInput, { email: 'nikos.back@coop.gr' })).toEqual([])
+      expect(await refusedFields(CourierReactivateAdminInput, { reason: 'Came back' })).toEqual([])
+    })
+
+    test('an email longer than 255 characters is refused', async () => {
+      expect(await refusedFields(CourierReactivateAdminInput, { email: `${'a'.repeat(250)}@coop.gr` })).toEqual([
+        'email',
+      ])
+    })
+  })
+
   describe('ChangePasswordCourierInput: the new password follows the existing rules, 8 to 72 characters (AC-8)', () => {
     const body = (newPassword: unknown) => ({ currentPassword: 'current-password', newPassword })
 

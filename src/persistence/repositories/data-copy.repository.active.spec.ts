@@ -88,6 +88,7 @@ const delivery = (id: string, extra: Row = {}): Row => ({
   dropoffFloor: '3',
   dropoffDoorbell: 'PAPADAKI',
   dropoffNotes: 'Ring twice',
+  dropoffSellerNotes: 'Regular, pays cash',
   customerNotes: ['No onions'],
   pay: 350,
   tips: 100,
@@ -265,6 +266,22 @@ function world(): Record<string, Row[]> {
         body: 'Order ready',
       },
     ],
+    comment: [
+      {
+        courierId: 'rider-1',
+        createdAt: at('2026-11-04'),
+        text: 'Nice quiet street',
+        commentableId: 'note-9',
+        likers: ['rider-2'],
+      },
+      {
+        courierId: 'rider-2',
+        createdAt: at('2026-11-05'),
+        text: 'Kostas says the ramp is steep',
+        commentableId: 'note-9',
+        likers: [],
+      },
+    ],
     locationNote: [
       {
         courierId: 'rider-1',
@@ -412,6 +429,8 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       }
       expect(rowsOf(copy, 'deliveries')).toHaveLength(2)
       expect(rowsOf(copy, 'complaints')).toHaveLength(3)
+      // Review ruling (minor 6): the comments they wrote, theirs only, with no one else's id (not who liked them).
+      expect(rowsOf(copy, 'comments')).toEqual([{ date: at('2026-11-04'), text: 'Nice quiet street' }])
       expect(rowsOf(copy, 'chat')).toEqual([
         expect.objectContaining({ byThem: false, text: 'Where are you?' }),
         expect.objectContaining({ byThem: true, text: 'At the door' }),
@@ -482,6 +501,8 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
         restaurant: 'Nosh',
         status: 'DROPPED_OFF',
         customerNotes: 'No onions',
+        // Review ruling (minor 6): what the restaurant wrote about the customer is the customer's data too.
+        sellerNotes: 'Regular, pays cash',
       })
       // A quote someone ordered from holds the same as the order: only the unused one is listed.
       expect(rowsOf(copy, 'quotes')).toEqual([expect.objectContaining({ restaurant: 'Nosh', name: 'Eleni Papadaki' })])

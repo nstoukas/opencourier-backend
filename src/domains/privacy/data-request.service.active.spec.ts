@@ -284,6 +284,56 @@ describe('DataRequestService (spec 0078, AC-13 to AC-16, AC-20)', () => {
     })
   })
 
+  // Adminweb review (17 Dec), binding value 4: a rider who asks only for a copy is never told to leave first.
+  describe('what blocks an erase is said only on a request to erase', () => {
+    beforeEach(() => {
+      world.db.add('courier', {
+        id: 'rider-1',
+        userId: 'u-r1',
+        firstName: 'Nikos',
+        lastName: 'Pappas',
+        deactivatedAt: null,
+      })
+    })
+
+    test.each(['ACCESS', 'CORRECTION', 'OBJECTION'])(
+      'a %s request about an active rider shows no block',
+      async (kind) => {
+        const id = await openRequest(world, { courierId: 'rider-1', kind })
+        expect((await world.service.details(id, ADMIN, NOW)).blocked).toEqual([])
+      }
+    )
+
+    test('an ERASURE request about an active rider says the membership must end first', async () => {
+      const id = await openRequest(world, { courierId: 'rider-1', kind: 'ERASURE' })
+      expect((await world.service.details(id, ADMIN, NOW)).blocked).toEqual([{ reason: 'MEMBERSHIP_ACTIVE', count: 1 }])
+    })
+
+    test('the same for a restaurant still enabled', async () => {
+      const access = await openRequest(world, { partnerId: 'partner-2', kind: 'ACCESS' })
+      const erasure = await openRequest(world, { partnerId: 'partner-2', kind: 'ERASURE' })
+      expect((await world.service.details(access, ADMIN, NOW)).blocked).toEqual([])
+      expect((await world.service.details(erasure, ADMIN, NOW)).blocked).toEqual([
+        { reason: 'RESTAURANT_ENABLED', count: 1 },
+      ])
+    })
+
+    test("a customer's ACCESS request still counts and records the search, and shows no UNDER_WAY or OPEN_CASE", async () => {
+      addCustomer(world)
+      const access = await openRequest(world, { kind: 'ACCESS' })
+      const details = await world.service.details(access, ADMIN, NOW)
+      expect(details.matches).toEqual({ deliveries: 4, quotes: 5, savedCustomers: 2, complaintsAboutThem: 2 })
+      expect(details.blocked).toEqual([])
+      expect(actionsOf(world, access).map((a) => a.action)).toContain('SEARCHED')
+
+      const erasure = await openRequest(world, { kind: 'ERASURE' })
+      expect((await world.service.details(erasure, ADMIN, NOW)).blocked).toEqual([
+        { reason: 'UNDER_WAY', count: 1 },
+        { reason: 'OPEN_CASE', count: 1 },
+      ])
+    })
+  })
+
   describe('confirming who is asking (AC-15)', () => {
     test('stamps the request and records IDENTITY_CONFIRMED with the admin', async () => {
       const id = await openRequest(world)

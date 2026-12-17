@@ -393,6 +393,22 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
         expect(tx.courier.update).toHaveBeenCalledTimes(1)
       })
 
+      // Review minor 3: recorded as Edit details records an email change: the field, before (none) and after.
+      test('the new email is recorded as a FIELD_EDITED account change, after the REACTIVATED one', async () => {
+        await repository.reactivate(COURIER_ID, ADMIN_ID, 'Came back', NOW, 'nikos.back@coop.gr')
+        expect(tx.courierAccountChange.create.mock.calls.map(([args]) => args.data)).toEqual([
+          { courierId: COURIER_ID, actorUserId: ADMIN_ID, kind: EnumCourierAccountChangeKind.REACTIVATED, reason: 'Came back' },
+          {
+            courierId: COURIER_ID,
+            actorUserId: ADMIN_ID,
+            kind: EnumCourierAccountChangeKind.FIELD_EDITED,
+            field: 'email',
+            oldValue: null,
+            newValue: 'nikos.back@coop.gr',
+          },
+        ])
+      })
+
       test('the login is read inside the locked transaction, after the lock', async () => {
         await repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW, 'nikos.back@coop.gr')
         expect(tx.user.findUnique).toHaveBeenCalledWith({ where: { id: USER_ID }, select: { email: true } })
@@ -406,6 +422,10 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
         where: { id: USER_ID },
         data: { password: null, credentialsChangedAt: NOW },
       })
+      // And no email change is recorded: only the REACTIVATED row.
+      expect(tx.courierAccountChange.create.mock.calls.map(([args]) => args.data.kind)).toEqual([
+        EnumCourierAccountChangeKind.REACTIVATED,
+      ])
     })
   })
 

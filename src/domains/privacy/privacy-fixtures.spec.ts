@@ -85,6 +85,8 @@ const TABLES = [
   'chatThread',
   'chatMessage',
   'comment',
+  'locationNoteFlag',
+  'locationNoteReaction',
 ]
 
 // What the database itself fills in when a row is made without it.
@@ -306,6 +308,12 @@ export class FakeDatabase {
       this.rows('delivery')
         .filter((d) => d.deliveryQuoteId === row.id)
         .forEach((d) => this.remove('delivery', d))
+    }
+    // A note's flags and likes go with it (both cascade from LocationNote).
+    if (table === 'locationNote') {
+      for (const child of ['locationNoteFlag', 'locationNoteReaction']) {
+        this.tables[child] = this.rows(child).filter((r) => r.locationNoteId !== row.id)
+      }
     }
     if (table === 'dataRequest') {
       for (const child of ['dataRequestAction', 'erasedRecord']) {
