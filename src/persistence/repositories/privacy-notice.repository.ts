@@ -112,13 +112,13 @@ export class PrivacyNoticeRepository extends EntityRepository {
     readUpdatedAt: Date,
     approval: { approvedByUserId: string; showAgain: boolean; approvedAt: Date },
     tx: Prisma.TransactionClient
-  ): Promise<PrivacyNoticeVersion | typeof NOTICE_CHANGED> {
+  ): Promise<ApprovedNoticeRow | typeof NOTICE_CHANGED> {
     const updated = await tx.privacyNoticeVersion.updateMany({
       where: { id: draftId, approvedAt: null, updatedAt: readUpdatedAt },
       data: approval,
     })
     if (updated.count === 0) return NOTICE_CHANGED
-    return tx.privacyNoticeVersion.findUniqueOrThrow({ where: { id: draftId } })
+    return tx.privacyNoticeVersion.findUniqueOrThrow({ where: { id: draftId }, include: APPROVED_BY })
   }
 
   async findById(id: string): Promise<PrivacyNoticeVersion | null> {

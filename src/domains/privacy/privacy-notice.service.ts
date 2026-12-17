@@ -159,7 +159,7 @@ export class PrivacyNoticeService implements OnModuleInit {
     audience: EnumPrivacyNoticeAudience,
     approval: { draftId: string; readUpdatedAt: Date; showAgain: boolean },
     adminUserId: string
-  ): Promise<PrivacyNoticeVersion> {
+  ): Promise<ApprovedNoticeRow> {
     const draft = await this.privacyNoticeRepository.findById(approval.draftId)
     if (
       !draft ||
