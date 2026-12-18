@@ -28,6 +28,8 @@ export type DataRequestRow = Prisma.DataRequestGetPayload<{ include: typeof REQU
 export type DataRequestActionRow = DataRequestAction & { adminUser: AdminLabelSource | null }
 
 export type ErasedRecordKey = { recordType: EnumErasedRecordType; recordId: string }
+// `&` joins two types: a record's key, and the day it was erased.
+export type ErasedRecordEntry = ErasedRecordKey & { erasedAt: Date }
 
 // Spec 0078 (AC-13 to AC-20): people's requests about their data, every act on them, and the list of records each one
 // asked to erase. No log line here: a Prisma error can repeat a customer's phone.
@@ -185,13 +187,24 @@ export class DataRequestRepository extends EntityRepository {
     })
   }
 
-  // AC-28: every record erased since `since`, types and ids only, in a fixed order so two lists can be compared.
-  async findErasedSince(since: Date): Promise<ErasedRecordKey[]> {
-    return this.prisma.erasedRecord.findMany({
+  // AC-28: every record erased since `since`: its type, its id and when.
+  async findErasedSince(since: Date): Promise<ErasedRecordEntry[]> {
+    const rows = await this.prisma.erasedRecord.findMany({
       where: { erasedAt: { gte: since } },
-      select: { recordType: true, recordId: true },
+      select: { recordType: true, recordId: true, erasedAt: true },
       orderBy: [{ recordType: 'asc' }, { recordId: 'asc' }],
     })
+    // The condition leaves no empty date; this only tells TypeScript so.
+    return rows.flatMap(({ erasedAt, ...key }) => (erasedAt ? [{ ...key, erasedAt }] : []))
+  }
+
+  // When this record was last erased on request, as this database knows it. Null: never, or it waits again.
+  async findErasedAt({ recordType, recordId }: ErasedRecordKey): Promise<Date | null> {
+    const row = await this.prisma.erasedRecord.findUnique({
+      where: { recordType_recordId: { recordType, recordId } },
+      select: { erasedAt: true },
+    })
+    return row?.erasedAt ?? null
   }
 
   // Answers false when another run had marked it first.

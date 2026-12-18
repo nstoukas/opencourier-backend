@@ -3,7 +3,7 @@ import { EnumErasedRecordType } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CaseTextErasureRepository } from 'src/persistence/repositories/case-text-erasure.repository'
 import { CustomerErasureRepository } from 'src/persistence/repositories/customer-erasure.repository'
-import { ErasedRecordKey } from 'src/persistence/repositories/data-request.repository'
+import { DataRequestRepository, ErasedRecordEntry } from 'src/persistence/repositories/data-request.repository'
 import { DataSubjectRepository } from 'src/persistence/repositories/data-subject.repository'
 import { StorageProvider } from 'src/services/storage/models/StorageProvider'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
@@ -14,19 +14,22 @@ import { NOT_ERASED_YET } from './erasable-deliveries'
 // deactivated, a restaurant not disabled): their erase needs an admin to end the membership again first.
 export interface EraseAgainResult {
   erased: number
+  // The restored copy already shows this erase, or a later one: the backup was made after it, so nothing came back.
+  alreadyErased: number
   // Not in the restored copy at all: nothing to erase.
   gone: number
-  left: ErasedRecordKey[]
-  failed: ErasedRecordKey[]
+  left: ErasedRecordEntry[]
+  failed: ErasedRecordEntry[]
 }
 
-type Outcome = 'ERASED' | 'GONE' | 'LEFT'
+type Outcome = 'ERASED' | 'ALREADY_ERASED' | 'GONE' | 'LEFT'
 
-// Spec 0078 (AC-28): erasing again, after a restore, the records on the erased list (erased-list.ts). Every record on
-// the list was really erased after the backup was made, so erase again repeats it whatever the restored copy says
-// about the delivery (under way, a case still open): the operator's call, 18 December (decision 46.64). It writes no
-// request and no action: the restored copy may not hold the request any more. Running it twice changes nothing more.
-// Logs types and ids only.
+// Spec 0078 (AC-28): erasing again, after a restore, the records on the erased list (erased-list.ts). The list
+// covers 90 days, so the backup may already hold some of these erases: those are left alone, because a rider may have
+// come back since (decision 46.73). Every other one was really made after the backup, so it is repeated whatever the
+// restored copy says about the delivery (under way, a case still open): the operator's call, 18 December (decision
+// 46.64). It writes no request and no action: the restored copy may not hold the request any more; the list itself
+// remembers (decision 46.71). Running it twice changes nothing more. Logs types and ids only.
 @Injectable()
 export class EraseAgainService {
   private readonly logger = new Logger(EraseAgainService.name)
@@ -36,17 +39,19 @@ export class EraseAgainService {
     private readonly customerErasureRepository: CustomerErasureRepository,
     private readonly caseTextErasureRepository: CaseTextErasureRepository,
     private readonly configDomainService: ConfigDomainService,
-    private readonly photoStorage: StorageProvider
+    private readonly photoStorage: StorageProvider,
+    private readonly dataRequestRepository: DataRequestRepository
   ) {}
 
   // One record that fails never stops the others; each is reported by type and id.
-  async eraseAgain(records: ErasedRecordKey[], now: Date = new Date()): Promise<EraseAgainResult> {
+  async eraseAgain(records: ErasedRecordEntry[], now: Date = new Date()): Promise<EraseAgainResult> {
     const townName = await this.configDomainService.instanceConfig.getTownName()
-    const result: EraseAgainResult = { erased: 0, gone: 0, left: [], failed: [] }
+    const result: EraseAgainResult = { erased: 0, alreadyErased: 0, gone: 0, left: [], failed: [] }
     for (const record of records) {
       try {
         const outcome = await this.eraseOne(record, townName, now)
         if (outcome === 'ERASED') result.erased++
+        else if (outcome === 'ALREADY_ERASED') result.alreadyErased++
         else if (outcome === 'GONE') result.gone++
         else result.left.push(record)
       } catch (error) {
@@ -57,7 +62,10 @@ export class EraseAgainService {
     return result
   }
 
-  private async eraseOne({ recordType, recordId }: ErasedRecordKey, townName: string, now: Date): Promise<Outcome> {
+  private async eraseOne(record: ErasedRecordEntry, townName: string, now: Date): Promise<Outcome> {
+    const { recordType, recordId, erasedAt } = record
+    const knownErase = await this.dataRequestRepository.findErasedAt(record)
+    if (knownErase && knownErase >= erasedAt) return 'ALREADY_ERASED'
     switch (recordType) {
       case EnumErasedRecordType.DELIVERY:
         return this.eraseDelivery(recordId, townName, now)
@@ -78,7 +86,7 @@ export class EraseAgainService {
     if (state === 'GONE') return 'GONE'
     const texts = this.caseTextErasureRepository
     if (state === 'ERASED') {
-      // Erased before the backup was made, so a case opened after that may really still be open: the request's own
+      // Its customer was erased by the nightly job before the backup was made, so a case opened after that may really still be open: the request's own
       // rule, closed cases only.
       await eraseCaseWordsOfDelivery(texts, this.photoStorage, deliveryId, now, 'CLOSED')
       return 'ERASED'

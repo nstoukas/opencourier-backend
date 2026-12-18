@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common'
 import { Prisma } from '@prisma/types'
-import { CleanedCopyRepository, ColumnInfo } from 'src/persistence/repositories/cleaned-copy.repository'
+import {
+  CleanedCopyRepository,
+  ColumnInfo,
+  hasEmptyValue,
+  isNumber,
+} from 'src/persistence/repositories/cleaned-copy.repository'
 import {
   adminCode,
   CleanedCopyRule,
@@ -11,18 +16,43 @@ import {
   formerRiderName,
   tablesUnder,
 } from './cleaned-copy'
+import { CUSTOMER_SOURCES, KEPT_TYPED_TEXT, KeptText, knownCustomers, namesACustomer } from './kept-text'
 import { PERSONAL_DATA_REGISTER } from './personal-data-register'
 
 // The cleaned copy is made only in a database whose name ends so: a restored throwaway, never the live one.
 const CLEAN_COPY_SUFFIX = '_cleancopy'
 
-// Kept whole on purpose, so the email scan leaves them: the co-op's own settings and notices hold the co-op's own
+// Kept whole on purpose, so the email and mobile scans leave them: the co-op's own settings and notices hold the co-op's own
 // address, and PostGIS's table of map projections is not data.
-const EMAIL_SCAN_SKIPPED = new Set(['Config', 'SettingChange', 'PrivacyNoticeVersion', 'spatial_ref_sys'])
+const SCAN_SKIPPED = new Set(['Config', 'SettingChange', 'PrivacyNoticeVersion', 'spatial_ref_sys'])
 
 const TEXT_TYPES = new Set(['text', 'character varying', 'jsonb', 'json', 'ARRAY'])
 
+// Types that can't hold a written name or address. A type in neither list stops the command: it would be scanned by
+// nobody. USER-DEFINED is this database's enums and PostGIS points; bytea is the photo of a door, always cleared.
+const OTHER_TYPES = new Set([
+  'USER-DEFINED',
+  'bigint',
+  'boolean',
+  'bytea',
+  'date',
+  'double precision',
+  'integer',
+  'numeric',
+  'real',
+  'smallint',
+  'timestamp with time zone',
+  'timestamp without time zone',
+])
+
+// Columns the statements name themselves, so a backup without them can't be cleaned.
+const NEEDED_COLUMNS = ['Location.isAreaOnly', 'Courier.deactivatedAt', 'DeliveryEvent.messageCode']
+
 const EVENT_BATCH = 1000
+const KEPT_TEXT_BATCH = 1000
+
+// At most this many ids are named per column when the kept text holds a customer's name or phone.
+const IDS_NAMED = 20
 
 // A reason the command refused before changing anything.
 export class CleanedCopyRefused extends Error {}
@@ -43,6 +73,7 @@ export class CleanedCopyService {
 
   async make(): Promise<CleanedCopyReport> {
     const columns = await this.refuseUnlessSafe()
+    await this.refuseIfKeptTextNamesACustomer(columns)
     const changed = await this.clean(columns)
     return { changed, left: await this.check(columns) }
   }
@@ -55,25 +86,57 @@ export class CleanedCopyService {
         `Refused: the database "${name}" does not end in ${CLEAN_COPY_SUFFIX}. Run this only on a restored throwaway copy.`
       )
     }
-    const { missing, unknown } = columnsWithoutRule()
-    if (missing.length > 0 || unknown.length > 0) {
-      throw new CleanedCopyRefused(
-        `Refused: the cleaned copy rules do not match the personal data register. No rule: ${
-          missing.join(', ') || 'none'
-        }. ` + `A rule for no such column: ${unknown.join(', ') || 'none'}.`
-      )
-    }
+    refuseUnlessRulesMatch()
     const columns = await this.repository.columns()
-    const notInRegister = columns
-      .filter(({ table, column }) => !registerColumns(table).has(column))
-      .map(({ table, column }) => `${table}.${column}`)
+    const notInRegister = columns.filter(({ table, column }) => !registerColumns(table).has(column)).map(nameOf)
     if (notInRegister.length > 0) {
       throw new CleanedCopyRefused(
         `Refused: this database has columns the personal data register does not list: ${notInRegister.join(', ')}. ` +
           'Run the version of the backend that made this backup, or list them first.'
       )
     }
-    return new Map(columns.map((column) => [`${column.table}.${column.column}`, column]))
+    const byName = new Map(columns.map((column) => [nameOf(column), column]))
+    const problems = [...missingColumns(byName), ...columnsItCannotClean(byName)]
+    if (problems.length > 0) {
+      throw new CleanedCopyRefused(`Refused: this database can't be cleaned. ${problems.join('. ')}.`)
+    }
+    return byName
+  }
+
+  // Asked before the first write, while the database still knows its customers: once their names are cleared, a second run
+  // could no longer find one in an order reference and would call the same copy clean.
+  private async refuseIfKeptTextNamesACustomer(columns: Map<string, ColumnInfo>): Promise<void> {
+    const has = (table: string, ...names: (string | undefined)[]) =>
+      names.every((name) => name === undefined || columns.has(`${table}.${name}`))
+    const sources = CUSTOMER_SOURCES.filter(({ table, name, phone }) => has(table, name, phone))
+    const known = knownCustomers(await this.repository.findCustomers(sources))
+    const found: string[] = []
+    for (const text of KEPT_TYPED_TEXT.filter(({ table, column }) => has(table, column))) {
+      const ids = await this.rowsNamingACustomer(text, known)
+      if (ids.length === 0) continue
+      const name = [text.table, text.column, text.param].filter(Boolean).join('.')
+      const more = ids.length > IDS_NAMED ? ', ...' : ''
+      found.push(`${name}: ${ids.length} rows (${ids.slice(0, IDS_NAMED).join(', ')}${more})`)
+    }
+    if (found.length === 0) return
+    throw new CleanedCopyRefused(
+      'Refused, nothing was changed: text this copy would keep holds a customer name or phone. Clear it in this copy, ' +
+        `then run again.\n  ${found.join('\n  ')}`
+    )
+  }
+
+  private async rowsNamingACustomer(text: KeptText, known: ReturnType<typeof knownCustomers>): Promise<string[]> {
+    const ids: string[] = []
+    let afterId: string | null = null
+    let batch: Awaited<ReturnType<CleanedCopyRepository['findKeptText']>>
+    do {
+      batch = await this.repository.findKeptText(text, afterId, KEPT_TEXT_BATCH)
+      for (const row of batch) {
+        afterId = row.id
+        if (namesACustomer(row.text, row.customer, known)) ids.push(row.id)
+      }
+    } while (batch.length === KEPT_TEXT_BATCH)
+    return ids
   }
 
   // Each step answers what it changed. The order matters only for the rows deleted first: nothing then clears them.
@@ -129,7 +192,7 @@ export class CleanedCopyService {
     return cleaned
   }
 
-  // Asks every rule again, on every row, and scans every text column for an email address. One check at a time, in a
+  // Asks every rule again, on every row, and scans every text column for an email address or a Greek mobile. One check at a time, in a
   // fixed order, so the report reads the same every run.
   private async check(columns: Map<string, ColumnInfo>): Promise<CleanedCopyReport['left']> {
     const checks = [
@@ -189,8 +252,9 @@ function textChecks(repository: CleanedCopyRepository, columns: Map<string, Colu
       () => repository.countNotRefolded(table, column),
     ])
   }
-  for (const { table, column } of emailScanned(columns)) {
+  for (const { table, column } of scanned(columns)) {
     checks.push([`${table}.${column}: an email address`, () => repository.countEmails(table, column)])
+    checks.push([`${table}.${column}: a mobile number`, () => repository.countMobiles(table, column)])
   }
   return checks
 }
@@ -200,10 +264,43 @@ function stillNamed(rider: { id: string; firstName: string; lastName: string }):
   return rider.firstName !== formerRiderName(rider.id) || rider.lastName !== ''
 }
 
-function emailScanned(columns: Map<string, ColumnInfo>): ColumnInfo[] {
-  return [...columns.values()].filter(
-    (column) => !EMAIL_SCAN_SKIPPED.has(column.table) && TEXT_TYPES.has(column.dataType)
+// The rules in cleaned-copy.ts against the register.
+function refuseUnlessRulesMatch(): void {
+  const { missing, unknown } = columnsWithoutRule()
+  if (missing.length > 0 || unknown.length > 0) {
+    throw new CleanedCopyRefused(
+      `Refused: the cleaned copy rules do not match the personal data register. No rule: ${
+        missing.join(', ') || 'none'
+      }. ` + `A rule for no such column: ${unknown.join(', ') || 'none'}.`
+    )
+  }
+}
+
+function scanned(columns: Map<string, ColumnInfo>): ColumnInfo[] {
+  return [...columns.values()].filter((column) => !SCAN_SKIPPED.has(column.table) && TEXT_TYPES.has(column.dataType))
+}
+
+function nameOf({ table, column }: ColumnInfo): string {
+  return `${table}.${column}`
+}
+
+function missingColumns(columns: Map<string, ColumnInfo>): string[] {
+  return NEEDED_COLUMNS.filter((name) => !columns.has(name)).map((name) => `It has no ${name}`)
+}
+
+// Found here instead of halfway through: a column with no empty value, and a type neither scan knows.
+function columnsItCannotClean(columns: Map<string, ColumnInfo>): string[] {
+  const cleared = columnsIn(columns, 'CLEAR').map(({ info }) => info)
+  // A point's numbers are rounded, not emptied.
+  const addresses = present(columns, 'Location', 'AREA_ONLY').filter((column) => !isNumber(column))
+  const noEmptyValue = [...cleared, ...addresses].filter((column) => !hasEmptyValue(column))
+  const unknownType = [...columns.values()].filter(
+    ({ dataType }) => !TEXT_TYPES.has(dataType) && !OTHER_TYPES.has(dataType)
   )
+  return [
+    ...noEmptyValue.map((column) => `${nameOf(column)} can't be null and has no empty value (${column.dataType})`),
+    ...unknownType.map((column) => `${nameOf(column)} has a type this command does not know (${column.dataType})`),
+  ]
 }
 
 function registerColumns(table: string): Set<string> {

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { DeliveryEvent, Prisma } from '@prisma/types'
 import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS } from 'src/domains/privacy/cleaned-copy'
+import { CUSTOMER_SOURCES, CustomerRow, KeptText } from 'src/domains/privacy/kept-text'
 import { EventMessageParams } from 'src/shared-types/event-messages'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
@@ -21,6 +22,10 @@ export type EventToClean = Pick<DeliveryEvent, 'id' | 'messageCode' | 'message'>
 // An address of a person, written the usual ways. Only its count per column is ever read, never the value.
 const EMAIL_PATTERN = '[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}'
 
+// A Greek mobile, its digits written together or with a space or a dash between them. Not inside a longer number or word,
+// and not the decimals of one. `(?<!...)` means "not right after this".
+const GREEK_MOBILE_PATTERN = '(?<![0-9]\\.)(?<![0-9A-Za-z])((\\+|00)?30[ -]?)?69[0-9]([ -]?[0-9]){7}(?![0-9A-Za-z])'
+
 // The folded search copy, worked out the way the database's triggers do it (migration 20261103060000_add_search_fold).
 // A copy that differs from this still holds an old name or phone. If a later migration changes a trigger, the check
 // fails here until this is changed too.
@@ -36,6 +41,11 @@ function ident(name: string): Prisma.Sql {
   return Prisma.raw(`"${name}"`)
 }
 
+// False for a column that can't be null and whose type has no empty value here: it can't be cleared.
+export function hasEmptyValue({ nullable, dataType }: ColumnInfo): boolean {
+  return nullable || ['text', 'character varying', 'ARRAY'].includes(dataType)
+}
+
 // What a cleared column holds: null where it may, else the empty value of its type.
 function emptyValueOf(column: ColumnInfo): Prisma.Sql {
   if (column.nullable) return Prisma.sql`NULL`
@@ -44,7 +54,8 @@ function emptyValueOf(column: ColumnInfo): Prisma.Sql {
   throw new Error(`${column.table}.${column.column} can't be null and has no empty value (${column.dataType})`)
 }
 
-function isNumber(column: ColumnInfo): boolean {
+// A point's numbers: rounded, never emptied.
+export function isNumber(column: ColumnInfo): boolean {
   return ['double precision', 'real', 'numeric'].includes(column.dataType)
 }
 
@@ -56,7 +67,8 @@ function pickupAddressIds(): Prisma.Sql {
 }
 
 // Spec 0078 (AC-27): the writes and the checks of the cleaned copy. It is only ever run on a restored throwaway
-// database (CleanedCopyService refuses any other). Nothing here reads a personal value back out, only counts and ids.
+// database (CleanedCopyService refuses any other). Names, labels and texts are read into memory to be cleaned or searched
+// for; nothing here logs one, and the service reports counts, column names and ids only.
 @Injectable()
 export class CleanedCopyRepository extends EntityRepository {
   constructor(prisma: PrismaService) {
@@ -78,6 +90,38 @@ export class CleanedCopyRepository extends EntityRepository {
       ORDER BY c.table_name, c.ordinal_position
     `
     return rows.map((row) => ({ ...row, nullable: row.nullable === 'YES' }))
+  }
+
+  // ---- Asked before the first write ----
+
+  // Every customer name and phone the database still holds, from the sources it has.
+  async findCustomers(sources: typeof CUSTOMER_SOURCES): Promise<CustomerRow[]> {
+    if (sources.length === 0) return []
+    const selects = sources.map(
+      ({ table, name, phone }) =>
+        Prisma.sql`SELECT ${name ? ident(name) : Prisma.sql`NULL`}::text AS "name", ${ident(
+          phone
+        )}::text AS "phone" FROM ${ident(table)}`
+    )
+    // UNION, not UNION ALL: each pair once.
+    return this.prisma.$queryRaw<CustomerRow[]>(Prisma.join(selects, ' UNION '))
+  }
+
+  // The next rows of one kept text, by id after `afterId`, each with the name on the delivery it is about.
+  async findKeptText(
+    { table, column, param, deliveryIdColumn }: KeptText,
+    afterId: string | null,
+    take: number
+  ): Promise<{ id: string; text: string; customer: string | null }[]> {
+    const text = param ? Prisma.sql`t.${ident(column)}->>${param}` : Prisma.sql`t.${ident(column)}`
+    const customer = deliveryIdColumn
+      ? Prisma.sql`(SELECT d."dropoffName" FROM "Delivery" d WHERE d."id" = t.${ident(deliveryIdColumn)})`
+      : Prisma.sql`NULL::text`
+    return this.prisma.$queryRaw`
+      SELECT t."id" AS "id", ${text} AS "text", ${customer} AS "customer" FROM ${ident(table)} t
+      WHERE COALESCE(${text}, '') <> '' ${afterId ? Prisma.sql`AND t."id" > ${afterId}` : Prisma.empty}
+      ORDER BY t."id" LIMIT ${take}
+    `
   }
 
   // ---- The writes ----
@@ -120,8 +164,9 @@ export class CleanedCopyRepository extends EntityRepository {
     })
   }
 
+  // Raw, like every write here: Prisma's own update would also move `updatedAt` and ask for columns an older backup lacks.
   async renameRider(id: string, firstName: string): Promise<void> {
-    await this.prisma.courier.update({ where: { id }, data: { firstName, lastName: '' } })
+    await this.prisma.$executeRaw`UPDATE "Courier" SET "firstName" = ${firstName}, "lastName" = '' WHERE "id" = ${id}`
   }
 
   // The admin names or logins in this column that are not a code yet.
@@ -149,10 +194,10 @@ export class CleanedCopyRepository extends EntityRepository {
   }
 
   async updateEventText(id: string, messageParams: EventMessageParams | null, message: string): Promise<void> {
-    await this.prisma.deliveryEvent.update({
-      where: { id },
-      data: { messageParams: messageParams ?? Prisma.DbNull, message },
-    })
+    const params = messageParams ? Prisma.sql`${JSON.stringify(messageParams)}::jsonb` : Prisma.sql`NULL`
+    await this.prisma.$executeRaw`
+      UPDATE "DeliveryEvent" SET "messageParams" = ${params}, "message" = ${message} WHERE "id" = ${id}
+    `
   }
 
   // ---- The checks: each answers how many rows still hold something they should not ----
@@ -206,6 +251,12 @@ export class CleanedCopyRepository extends EntityRepository {
     `)
   }
 
+  async countMobiles(table: string, column: string): Promise<number> {
+    return this.count(Prisma.sql`
+      SELECT COUNT(*)::int AS "count" FROM ${ident(table)} WHERE ${ident(column)}::text ~ ${GREEK_MOBILE_PATTERN}
+    `)
+  }
+
   private async count(query: Prisma.Sql): Promise<number> {
     const [row] = await this.prisma.$queryRaw<{ count: number }[]>(query)
     return row?.count ?? 0
@@ -227,8 +278,8 @@ export class CleanedCopyRepository extends EntityRepository {
   // English sentence.
   private eventTextLeft(): Prisma.Sql {
     return Prisma.sql`
-      ("messageCode" IS NULL AND COALESCE("message", '') <> '')
-      OR ("messageCode" IS NOT NULL AND (
+      (COALESCE("messageCode", '') = '' AND COALESCE("message", '') <> '')
+      OR (COALESCE("messageCode", '') <> '' AND (
         COALESCE("messageParams"->>'note', '') <> ''
         OR COALESCE("messageParams"->>'from', '') <> ''
         OR COALESCE("messageParams"->>'to', '') <> ''

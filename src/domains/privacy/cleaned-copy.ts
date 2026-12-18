@@ -6,7 +6,9 @@ import { PERSONAL_DATA_REGISTER, PersonalDataKind, TableRegister } from './perso
 
 // Spec 0078 (AC-27): the cleaned copy kept for 5 years, made from a restored throwaway database. No customer details,
 // free text, messages, positions, logins, phones or emails, and no name for a rider who has left. Names of current
-// riders and of restaurants, pay, hours, bills and event codes stay, and so does every id and date.
+// riders and of restaurants, pay, hours, bills and event codes stay, and so does every id and date. The ids and the
+// short codes below still lead back to a person for someone who also has the live database: the copy holds no names, but
+// it is not anonymous.
 //
 // It follows the personal data register: every column the register lists under a kind other than RECORD or PERSON_ID
 // has one rule below. A new column in the register with no rule here stops the command before it changes anything
@@ -277,19 +279,23 @@ export function cleanedEventText(
 
 // Someone's own words: the same mark the nightly erasing leaves (event-notes.ts).
 function wordsErased(params: EventMessageParams | null): EventMessageParams {
-  return hasText(params?.note) ? { note: '', noteErased: true } : {}
+  return isLeft(params?.note) ? { note: '', noteErased: true } : {}
 }
 
 // The customer's door, twice, on a moved pin (customer-erasing.ts).
 function doorErased(params: EventMessageParams | null): EventMessageParams {
-  return hasText(params?.from) || hasText(params?.to) ? { from: '', to: '', pointErased: true } : {}
+  return isLeft(params?.from) || isLeft(params?.to) ? { from: '', to: '', pointErased: true } : {}
 }
 
 function adminCoded(params: EventMessageParams | null): EventMessageParams {
-  const admin = params?.admin
-  return typeof admin === 'string' && !isAdminCode(admin) ? { admin: adminCode(admin) } : {}
+  const admin: unknown = params?.admin
+  if (admin === undefined || admin === null) return {}
+  const label = typeof admin === 'string' ? admin : JSON.stringify(admin)
+  return isAdminCode(label) ? {} : { admin: adminCode(label) }
 }
 
-function hasText(value: unknown): boolean {
-  return typeof value === 'string' && value !== ''
+// Anything but nothing: the same question the database is asked (eventTextLeft in cleaned-copy.repository.ts), so an event
+// it finds is always one this cleans.
+function isLeft(value: unknown): boolean {
+  return value !== undefined && value !== null && value !== ''
 }

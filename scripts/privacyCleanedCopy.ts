@@ -5,11 +5,18 @@
 //
 //   DB_URL=postgresql://…/<name>_cleancopy corepack yarn ts-node -r tsconfig-paths/register scripts/privacyCleanedCopy.ts
 //
-// It refuses any database whose name does not end in _cleancopy. Exits 1 when it refused, or when its own check found
-// anything left: then the copy must not be kept. Prints counts and column names only, never a value.
+// It refuses any database whose name does not end in _cleancopy, and one where text the copy would keep (an order
+// reference, an item's name) holds a customer's name or phone: clear that text in the copy, then run it again. Exits 1
+// when it refused, or when its own check found anything left: then the copy must not be kept. Prints counts, column names
+// and ids only, never a value.
+//
+// Keep the result only as a pg_dump of the cleaned database, never as its data files or a pgBackRest backup of them: the
+// database's files still hold the old rows until it rewrites them. The ids and the short codes stay, so the copy holds no
+// names but is not anonymous.
 import { CleanedCopyRefused, CleanedCopyService } from 'src/domains/privacy/cleaned-copy.service'
 import { CleanedCopyRepository } from 'src/persistence/repositories/cleaned-copy.repository'
 import { PrismaService } from 'src/services/prisma/prisma.service'
+import { errorForConsole } from 'src/utils/errorForLog'
 
 async function main() {
   const db = new PrismaService()
@@ -17,7 +24,9 @@ async function main() {
     const report = await new CleanedCopyService(new CleanedCopyRepository(db)).make()
     for (const { step, rows } of report.changed) console.log(`${step}: ${rows}`)
     if (report.left.length === 0) {
-      console.log('Checked: nothing personal is left. This copy can be kept.')
+      console.log(
+        'Checked: every rule holds, and the text it keeps has no email address, Greek mobile or known customer. Keep this copy as a pg_dump.'
+      )
       return
     }
     console.error('NOT CLEAN, do not keep this copy. Left:')
@@ -29,7 +38,8 @@ async function main() {
 }
 
 main().catch((error) => {
-  // A refusal is a sentence for the person running it; anything else is a fault, with its stack.
-  console.error(error instanceof CleanedCopyRefused ? error.message : error)
+  // A refusal is a sentence for the person running it. Anything else is a fault: never the error itself, because a database
+  // error can repeat a name or a phone.
+  console.error(error instanceof CleanedCopyRefused ? error.message : errorForConsole(error))
   process.exit(1)
 })
