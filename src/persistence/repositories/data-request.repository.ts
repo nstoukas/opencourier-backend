@@ -185,6 +185,15 @@ export class DataRequestRepository extends EntityRepository {
     })
   }
 
+  // AC-28: every record erased since `since`, types and ids only, in a fixed order so two lists can be compared.
+  async findErasedSince(since: Date): Promise<ErasedRecordKey[]> {
+    return this.prisma.erasedRecord.findMany({
+      where: { erasedAt: { gte: since } },
+      select: { recordType: true, recordId: true },
+      orderBy: [{ recordType: 'asc' }, { recordId: 'asc' }],
+    })
+  }
+
   // Answers false when another run had marked it first.
   async markErased(id: string, now: Date): Promise<boolean> {
     const { count } = await this.prisma.erasedRecord.updateMany({

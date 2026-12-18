@@ -9,6 +9,7 @@ import { DataRequestRepository } from 'src/persistence/repositories/data-request
 import { DataSubjectRepository } from 'src/persistence/repositories/data-subject.repository'
 import { StorageProvider } from 'src/services/storage/models/StorageProvider'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
+import { eraseCaseWordsOfDelivery } from './delivery-case-words'
 import { savedCustomerLineId } from './requested-erasure'
 import { RETENTION_BATCH_SIZE } from './retention-steps'
 
@@ -94,34 +95,13 @@ export class RequestedErasureService {
     const deliveryId = record.recordId
     const state = await this.dataSubjectRepository.deliveryState(deliveryId)
     if (state === 'WAITING') return false
-    if (state !== 'GONE') await this.eraseCaseWordsOf(deliveryId, now)
+    if (state !== 'GONE') {
+      await eraseCaseWordsOfDelivery(this.caseTextErasureRepository, this.photoStorage, deliveryId, now, 'CLOSED')
+    }
     // It may have stopped qualifying since (a case opened meanwhile): then it waits for the next run.
     if (state === 'ERASABLE' && !(await this.customerErasureRepository.eraseCustomer(deliveryId, townName, now))) {
       return false
     }
     return this.dataRequestRepository.markErased(record.id, now)
-  }
-
-  // What AC-7 would erase later, now: the words of the delivery's closed cases and of its events. A case still open
-  // keeps them, and the nightly job erases them once it has closed for the period.
-  private async eraseCaseWordsOf(deliveryId: string, now: Date): Promise<void> {
-    const texts = this.caseTextErasureRepository
-    // The *TextDue rules ask "closed before the cutoff"; a request erases everything closed up to now, this moment too.
-    const cutoff = new Date(now.getTime() + 1)
-    // The photo first, its key after: a photo no row names would stay for good. A missing photo counts as deleted.
-    for (const { id, photoKey } of await texts.findComplaintsDue(cutoff, null, RETENTION_BATCH_SIZE, deliveryId)) {
-      if (photoKey !== null) await this.photoStorage.delete(photoKey)
-      await texts.eraseComplaint(id, now)
-    }
-    await texts.eraseReviewRequests(cutoff, now, deliveryId)
-    await texts.eraseRemovalRequests(cutoff, now, deliveryId)
-    await texts.eraseSplitRequests(cutoff, now, deliveryId)
-    await texts.eraseDeliveryIssues(cutoff, now, deliveryId)
-    await texts.eraseProductReports(cutoff, now, deliveryId)
-    await texts.eraseSosIncidents(cutoff, now, deliveryId)
-    // Events are not cases: their notes go whatever their age.
-    for (const eventId of await texts.findEventNotesDue(cutoff, null, RETENTION_BATCH_SIZE, deliveryId)) {
-      await texts.eraseEventNote(eventId)
-    }
   }
 }

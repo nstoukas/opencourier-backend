@@ -92,6 +92,32 @@ export class CaseTextErasureRepository extends EntityRepository {
     return (await this.prisma.sosIncident.updateMany({ where: { ...sosIncidentTextDue(cutoff), ...ofDelivery(deliveryId) }, data })).count
   }
 
+  // ---- Every case of one delivery, open or closed (AC-28) ----
+  // Erase again after a restore: the delivery was really erased after the backup, so every case the backup holds had
+  // closed by then and lost its words. The restored copy may still show one open.
+
+  async findComplaintsOf(deliveryId: string): Promise<{ id: string; photoKey: string | null }[]> {
+    return this.prisma.complaint.findMany({
+      where: { deliveryId, textErasedAt: null },
+      orderBy: { id: 'asc' },
+      select: { id: true, photoKey: true },
+    })
+  }
+
+  // Every case but the complaints, whose photos go first (findComplaintsOf, eraseComplaint).
+  async eraseEveryCaseOf(deliveryId: string, now: Date): Promise<void> {
+    const where = { deliveryId, textErasedAt: null }
+    await this.prisma.reviewRequest.updateMany({ where, data: { ...ERASED_REVIEW_REQUEST_TEXT, textErasedAt: now } })
+    await this.prisma.deliveryRemovalRequest.updateMany({
+      where,
+      data: { ...ERASED_REMOVAL_REQUEST_TEXT, textErasedAt: now },
+    })
+    await this.prisma.splitRequest.updateMany({ where, data: { ...ERASED_SPLIT_REQUEST_TEXT, textErasedAt: now } })
+    await this.prisma.deliveryIssue.updateMany({ where, data: { ...ERASED_DELIVERY_ISSUE_TEXT, textErasedAt: now } })
+    await this.prisma.productReport.updateMany({ where, data: { ...ERASED_PRODUCT_REPORT_TEXT, textErasedAt: now } })
+    await this.prisma.sosIncident.updateMany({ where, data: { ...ERASED_SOS_INCIDENT_TEXT, textErasedAt: now } })
+  }
+
   // ---- Event notes ----
 
   // The next events older than the cutoff that still hold someone's own words, as ids after `afterId`. An event with no

@@ -121,8 +121,9 @@ export class DataSubjectRepository extends EntityRepository {
     return row ? { partnerId: row.partnerId, language: row.partner.user?.language ?? null } : null
   }
 
-  async deleteSavedCustomer(id: string): Promise<void> {
-    await this.prisma.savedCustomer.deleteMany({ where: { id } })
+  // Answers false when it was gone already.
+  async deleteSavedCustomer(id: string): Promise<boolean> {
+    return (await this.prisma.savedCustomer.deleteMany({ where: { id } })).count > 0
   }
 
   // ---- A rider who left (AC-18) ----

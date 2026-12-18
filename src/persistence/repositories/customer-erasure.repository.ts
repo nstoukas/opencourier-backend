@@ -67,8 +67,15 @@ export class CustomerErasureRepository extends EntityRepository {
 
   // Erases the customer from one delivery, all of it or nothing (one transaction). Answers false when there was
   // nothing to do: already erased, not ended, or a case is open.
-  async eraseCustomer(deliveryId: string, townName: string, now: Date): Promise<boolean> {
-    return this.prisma.$transaction((tx) => this.eraseCustomerIn(tx, deliveryId, townName, now))
+  // `which` is the rule the delivery must still meet once locked: by default ended with no open case. Erase again after a
+  // restore (AC-28) passes NOT_ERASED_YET, because the list names a delivery that was really erased after the backup.
+  async eraseCustomer(
+    deliveryId: string,
+    townName: string,
+    now: Date,
+    which: Prisma.DeliveryWhereInput = ERASABLE_NOW
+  ): Promise<boolean> {
+    return this.prisma.$transaction((tx) => this.eraseCustomerIn(tx, deliveryId, townName, now, which))
   }
 
   // The steps in the order spec 0078 fixes ("Order inside one erase"): never reorder them. Deleting a Location
@@ -77,13 +84,14 @@ export class CustomerErasureRepository extends EntityRepository {
     tx: Prisma.TransactionClient,
     deliveryId: string,
     townName: string,
-    now: Date
+    now: Date,
+    which: Prisma.DeliveryWhereInput = ERASABLE_NOW
   ): Promise<boolean> {
     // 1. Lock the delivery, then ask again: a complaint may have been filed since the list was read. While the lock
     //    is held a new case must wait, because writing one needs this row.
     await tx.$queryRaw`SELECT "id" FROM "Delivery" WHERE "id" = ${deliveryId} FOR UPDATE`
     const delivery = await tx.delivery.findFirst({
-      where: { AND: [{ id: deliveryId }, ERASABLE_NOW] },
+      where: { AND: [{ id: deliveryId }, which] },
       select: {
         deliveryQuoteId: true,
         dropoffLocation: true,
