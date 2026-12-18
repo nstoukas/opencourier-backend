@@ -4,6 +4,38 @@ import * as path from 'path'
 import { STATE_MACHINE } from 'src/shared-types/stateMachine'
 import { EnumDeliveryEventType } from '@prisma/types'
 
+// What a reviewRequest write passes in: the text between the brackets of `reviewRequest.<method>( ... )`, on one line.
+function reviewRequestWriteArguments(content: string): { method: string; args: string }[] {
+  const writes: { method: string; args: string }[] = []
+  const start = /\.reviewRequest\s*\.\s*(update|updateMany|upsert|create|createMany)\s*\(/g
+  for (const match of content.matchAll(start)) {
+    let depth = 1
+    let end = (match.index ?? 0) + match[0].length
+    while (depth > 0 && end < content.length) {
+      if (content[end] === '(') depth++
+      if (content[end] === ')') depth--
+      end++
+    }
+    const args = content.slice((match.index ?? 0) + match[0].length, end - 1)
+    writes.push({ method: match[1] ?? '', args: args.replace(/\s+/g, ' ').trim() })
+  }
+  return writes
+}
+
+// True only for exactly the two writes that blank words: both updateMany, the AC-7 one with its `data` defined as
+// ERASED_REVIEW_REQUEST_TEXT plus textErasedAt, the AC-28 one with that same data written inline. Nothing else.
+function onlyTheTwoWordErasures(content: string): boolean {
+  const writes = reviewRequestWriteArguments(content)
+  if (writes.length !== 2 || writes.some((write) => write.method !== 'updateMany')) return false
+  const nightlyData = 'const data = { ...ERASED_REVIEW_REQUEST_TEXT, textErasedAt: now }'
+  const nightlyDefined = content.split(nightlyData).length === 2
+  const nightly = writes.some((write) => /^\{ where: [^]*, data \}$/.test(write.args) && !/status/i.test(write.args))
+  const eraseAgain = writes.some(
+    (write) => write.args === '{ where, data: { ...ERASED_REVIEW_REQUEST_TEXT, textErasedAt: now } }'
+  )
+  return nightlyDefined && nightly && eraseAgain && !('status' in ERASED_REVIEW_REQUEST_TEXT)
+}
+
 describe('Platform Work Directive Readiness Guards (spec 0038, AC-16)', () => {
   // AC-16 Guard 1: The server never stores a read record for a rider's review answer.
   describe('Guard: No read tracking stored for review requests (AC-9, AC-16)', () => {
@@ -82,13 +114,11 @@ describe('Platform Work Directive Readiness Guards (spec 0038, AC-16)', () => {
         }
 
         if (!isRepo) {
-          // 2. Any Prisma write to reviewRequest outside repository. One is allowed (spec 0078, AC-7): the nightly job blanks
-          //    the words of requests closed long ago, and what it writes names no status.
+          // 2. Any Prisma write to reviewRequest outside repository. Two are allowed, both in case-text-erasure.repository.ts,
+          //    both blanking words and naming no status: the nightly job (spec 0078, AC-7) and erase again after a restore
+          //    (AC-28). Each is tied to its own data, so a status or any other field added to either one fails here.
           const erasesOldWords =
-            path.basename(file) === 'case-text-erasure.repository.ts' &&
-            (content.match(/\.reviewRequest\s*\.\s*(update|updateMany|upsert|create|createMany)\b/g) ?? []).length === 1 &&
-            content.includes('const data = { ...ERASED_REVIEW_REQUEST_TEXT, textErasedAt: now }') &&
-            !('status' in ERASED_REVIEW_REQUEST_TEXT)
+            path.basename(file) === 'case-text-erasure.repository.ts' && onlyTheTwoWordErasures(content)
           if (
             !erasesOldWords &&
             /\.reviewRequest\s*\.\s*(update|updateMany|upsert|create|createMany)\b/.test(content)

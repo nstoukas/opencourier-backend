@@ -251,6 +251,8 @@ describe('search-fold (spec 0025)', () => {
       'persistence/repositories/courier.repository.ts',
       // Spec 0078: the personal data register only names the column, like every other.
       'domains/privacy/personal-data-register.ts',
+      // Spec 0078 (AC-27): names the column in the cleaned copy rules, as the register does.
+      'domains/privacy/cleaned-copy.ts',
     ])
 
     function tsFilesUnder(directory: string): string[] {
