@@ -5,6 +5,7 @@ import { EventMessageParams } from 'src/shared-types/event-messages'
 import * as cleanedCopyRules from './cleaned-copy'
 import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS } from './cleaned-copy'
 import { CleanedCopyRefused, CleanedCopyService } from './cleaned-copy.service'
+import { GREEK_MOBILE_PATTERN } from './kept-text'
 import { PERSONAL_DATA_REGISTER } from './personal-data-register'
 
 // Spec 0078 (AC-27, AC-29, Value sourcing "a former rider's number"): end-to-end tests of CleanedCopyService over a
@@ -140,17 +141,25 @@ function expectedCourierFold(row: Row): string {
   ].join('\n')
 }
 
+// What Postgres's `->>` answers for one key of a Json column: the value as text, SQL NULL (here null) for a missing key or
+// a JSON null, and the JSON text of anything that is not a string.
+function arrowText(params: unknown, key: string): string | null {
+  if (typeof params !== 'object' || params === null) return null
+  const value = (params as Record<string, unknown>)[key]
+  if (value === undefined || value === null) return null
+  return typeof value === 'string' ? value : JSON.stringify(value)
+}
+
+// The database's own question for "does this event still hold something" (eventTextLeft in the repository), written
+// from the SQL's meaning and not from the TypeScript rule: COALESCE(x, '') <> '' on `->>`, and `!~` on the admin.
 function isDirtyEvent(row: Row): boolean {
-  const code = row.messageCode as string | null
-  const message = row.message as string | null
-  if (!code) return Boolean(message && message !== '')
-  const params = (row.messageParams ?? {}) as EventMessageParams
-  return (
-    (typeof params.note === 'string' && params.note !== '') ||
-    (typeof params.from === 'string' && params.from !== '') ||
-    (typeof params.to === 'string' && params.to !== '') ||
-    (typeof params.admin === 'string' && !ADMIN_CODE_RE.test(params.admin))
-  )
+  const code = (row.messageCode as string | null) ?? ''
+  const message = (row.message as string | null) ?? ''
+  if (code === '') return message !== ''
+  const params = row.messageParams
+  const filled = (key: string) => (arrowText(params, key) ?? '') !== ''
+  const admin = arrowText(params, 'admin')
+  return filled('note') || filled('from') || filled('to') || (admin !== null && !ADMIN_CODE_RE.test(admin))
 }
 
 // In-memory fake of CleanedCopyRepository that stores real rows per table and runs the same writes and checks.
@@ -177,6 +186,11 @@ class FakeCleanedCopyRepository {
   // Events the database's query would find although cleanedEventText has nothing to change in them.
   alsoFound = new Set<string>()
   findCalls = 0
+  keptTextReads = 0
+  // The name of the first write the service made.
+  firstWrite: string | null = null
+  // Fault switch for clause C: a replacement that does nothing, as if the write were skipped.
+  skipKeptTextReplacement = false
   maxFindCalls = Infinity
 
   rows(table: string): Row[] {
@@ -220,6 +234,7 @@ class FakeCleanedCopyRepository {
 
   async deleteRows(table: string): Promise<number> {
     this.writes++
+    this.firstWrite ??= 'deleteRows'
     this.deletedTables.push(table)
     if (this.skipDeleteTables.has(table)) return 0
     const count = this.rows(table).length
@@ -229,6 +244,7 @@ class FakeCleanedCopyRepository {
 
   async clear(table: string, columns: ColumnInfo[], marker: string | undefined): Promise<number> {
     this.writes++
+    this.firstWrite ??= 'clear'
     this.clearCalls.push({ table, columns: columns.map((column) => column.column), marker })
     let changed = 0
     for (const row of this.rows(table)) {
@@ -250,6 +266,7 @@ class FakeCleanedCopyRepository {
 
   async makeAreaOnly(columns: ColumnInfo[]): Promise<number> {
     this.writes++
+    this.firstWrite ??= 'makeAreaOnly'
     this.areaOnlyColumns = columns.map((column) => column.column)
     if (this.skipAreaOnly) return 0
     const pickups = this.pickupLocationIds()
@@ -284,6 +301,7 @@ class FakeCleanedCopyRepository {
 
   async renameRider(id: string, firstName: string): Promise<void> {
     this.writes++
+    this.firstWrite ??= 'renameRider'
     if (this.skipRenameRiders) return
     const row = this.get('Courier', id)
     row.firstName = firstName
@@ -302,6 +320,7 @@ class FakeCleanedCopyRepository {
 
   async replaceAdminLabel(table: string, column: string, label: string, code: string): Promise<number> {
     this.writes++
+    this.firstWrite ??= 'replaceAdminLabel'
     if (this.skipAdminColumns.has(`${table}.${column}`)) return 0
     let count = 0
     for (const row of this.rows(table)) {
@@ -332,6 +351,7 @@ class FakeCleanedCopyRepository {
 
   async updateEventText(id: string, messageParams: EventMessageParams | null, message: string): Promise<void> {
     this.writes++
+    this.firstWrite ??= 'updateEventText'
     if (this.skipEventUpdates) return
     this.updatedEventIds.push(id)
     const row = this.get('DeliveryEvent', id)
@@ -384,6 +404,82 @@ class FakeCleanedCopyRepository {
       return this.rows('Courier').filter((row) => row[column] !== expectedCourierFold(row)).length
     }
     return null
+  }
+
+  async findCustomers(
+    sources: readonly { table: string; name?: string; phone: string }[]
+  ): Promise<{ name: string | null; phone: string | null }[]> {
+    return sources.flatMap(({ table, name, phone }) =>
+      this.rows(table).map((row) => ({
+        name: name ? (row[name] as string | null) ?? null : null,
+        phone: (row[phone] as string | null) ?? null,
+      }))
+    )
+  }
+
+  async findKeptText(
+    { table, column, param, onItsDelivery }: { table: string; column: string; param?: string; onItsDelivery?: boolean },
+    afterId: string | null,
+    take: number
+  ): Promise<{ id: string; text: string; customer: string | null }[]> {
+    this.keptTextReads++
+    return this.rows(table)
+      .map((row) => ({
+        row,
+        text: param ? arrowText(row[column], param) : (row[column] as string | null | undefined) ?? null,
+      }))
+      .filter(({ text, row }) => (text ?? '') !== '' && (!afterId || String(row.id) > afterId))
+      .sort((a, b) => String(a.row.id).localeCompare(String(b.row.id)))
+      .slice(0, take)
+      .map(({ row, text }) => ({
+        id: String(row.id),
+        text: String(text),
+        // The name on the text's own delivery: its own row for a Delivery, the delivery it names for another table.
+        customer: onItsDelivery
+          ? ((row.dropoffName ?? this.rows('Delivery').find((d) => d.id === row.deliveryId)?.dropoffName ?? null) as
+              | string
+              | null)
+          : null,
+      }))
+  }
+
+  // Every row holding exactly this text gets the code, and the database's trigger writes the search copy again.
+  async replaceKeptText(
+    { table, column }: { table: string; column: string },
+    text: string,
+    code: string
+  ): Promise<number> {
+    this.writes++
+    this.firstWrite ??= 'replaceKeptText'
+    if (this.skipKeptTextReplacement) return 0
+    const rows = this.rows(table).filter((row) => row[column] === text)
+    for (const row of rows) {
+      row[column] = code
+      this.refold(table, row)
+    }
+    return rows.length
+  }
+
+  async findEventsHolding(param: string, text: string): Promise<EventToClean[]> {
+    return this.rows('DeliveryEvent')
+      .filter((row) => arrowText(row.messageParams, param) === text)
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      .map((row) => ({
+        id: String(row.id),
+        messageCode: (row.messageCode as string | null) ?? null,
+        messageParams: (row.messageParams as EventMessageParams | null) ?? null,
+        message: (row.message as string | null) ?? null,
+      }))
+  }
+
+  // A Greek mobile as the spec words it: 69 and eight more digits, a country code and spaces or dashes allowed, not inside a longer number or word.
+  async countMobiles(table: string, column: string): Promise<number> {
+    const mobile = new RegExp(GREEK_MOBILE_PATTERN)
+    return this.rows(table).filter((row) => {
+      const value = row[column]
+      if (value === null || value === undefined) return false
+      return mobile.test(typeof value === 'string' ? value : JSON.stringify(value))
+    }).length
   }
 
   async countEmails(table: string, column: string): Promise<number> {
@@ -826,20 +922,21 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
   })
 
   describe('self-check reports anything left behind (clause g)', () => {
-    test('reports an email planted in a kept column (Delivery.orderReference) while ignoring Config', async () => {
+    test('reports an email planted in a kept column (Delivery.pickupBusinessName) while ignoring Config', async () => {
       const repo = new FakeCleanedCopyRepository()
       seedCopy(repo)
-      repo.get('Delivery', 'del-1').orderReference = 'eleni@example.gr'
+      // Not one of the texts that are replaced by a code (clause C): an email in orderReference would be replaced.
+      repo.get('Delivery', 'del-1').pickupBusinessName = 'kitchen@example.gr'
       const service = new CleanedCopyService(repo as unknown as CleanedCopyRepository)
 
       const report = await service.make()
 
-      // The database trigger copies orderReference into Delivery.searchFold, so the email is honestly found twice.
+      // The database trigger copies pickupBusinessName into Delivery.searchFold, so the email is honestly found twice.
       expect(report.left).toHaveLength(2)
       expect(report.left).toEqual(
         expect.arrayContaining([
           { what: 'Delivery.searchFold: an email address', rows: 1 },
-          { what: 'Delivery.orderReference: an email address', rows: 1 },
+          { what: 'Delivery.pickupBusinessName: an email address', rows: 1 },
         ])
       )
     })
@@ -972,13 +1069,14 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
   describe('email scan reads every text type, in every table but the three kept on purpose', () => {
     // One kept column of each type the database reports, as prisma/schema.prisma makes them: the scan must look in all.
     const keptColumns: [string, string, string][] = [
-      ['Delivery', 'orderReference', 'text'],
+      ['Delivery', 'pickupBusinessName', 'text'],
       ['User', 'language', 'character varying'],
       ['ShiftSlotChange', 'before', 'json'],
       ['OfferReason', 'weights', 'jsonb'],
       ['Delivery', 'deliveryTypes', 'ARRAY'],
     ]
-    const EMAIL = 'eleni@example.gr'
+    // Not one of the texts replaced by a code (clause C), or an email in it would be replaced before the scan.
+    const EMAIL = 'kitchen@example.gr'
 
     function plant(repo: FakeCleanedCopyRepository, table: string, column: string): void {
       if (table === 'ShiftSlotChange') repo.add(table, { id: 'ssc-1', before: { slot: EMAIL }, after: null })
@@ -1137,6 +1235,538 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       expect(repo.updatedEventIds).toHaveLength(1000)
       expect(repo.updatedEventIds[999]).toBe('c-1')
+    })
+  })
+
+  describe('the check also finds a Greek mobile in any scanned text column (clause D)', () => {
+    const MOBILE = 'call 698 765 4321'
+    const columnsOfEveryType: [string, string, string][] = [
+      ['Delivery', 'pickupBusinessName', 'text'],
+      ['User', 'language', 'character varying'],
+      ['ShiftSlotChange', 'before', 'json'],
+      ['OfferReason', 'weights', 'jsonb'],
+      ['Delivery', 'deliveryTypes', 'ARRAY'],
+    ]
+
+    function plant(repo: FakeCleanedCopyRepository, table: string, column: string): void {
+      if (table === 'ShiftSlotChange') repo.add(table, { id: 'ssc-1', before: { slot: MOBILE }, after: null })
+      else if (table === 'OfferReason') repo.get(table, 'or-1').weights = { note: MOBILE }
+      else if (table === 'User') repo.get(table, 'u-admin').language = MOBILE
+      else if (column === 'deliveryTypes') repo.get(table, 'del-1').deliveryTypes = [MOBILE]
+      else repo.get(table, 'del-1')[column] = MOBILE
+    }
+
+    test.each(columnsOfEveryType)(
+      'finds a mobile planted in %s.%s (%s), as it does an email',
+      async (table, column) => {
+        const repo = new FakeCleanedCopyRepository()
+        seedCopy(repo)
+        plant(repo, table, column)
+
+        const report = await new CleanedCopyService(repo as unknown as CleanedCopyRepository).make()
+
+        expect(report.left).toContainEqual({ what: `${table}.${column}: a mobile number`, rows: 1 })
+      }
+    )
+
+    test('finds a mobile in a kept value of an event', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.add('DeliveryEvent', {
+        id: 'ev-6',
+        messageCode: 'CANCELLATION_PAY',
+        messageParams: { courierId: 'courier-active-1', policy: MOBILE },
+        message: 'Paid',
+      })
+
+      const report = await new CleanedCopyService(repo as unknown as CleanedCopyRepository).make()
+
+      expect(report.left).toContainEqual({ what: 'DeliveryEvent.messageParams: a mobile number', rows: 1 })
+    })
+
+    test('a mobile in Config is not looked for, and a clean copy reports none', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.add('Config', { key: 'supportPhone', type: 'STRING', value: MOBILE })
+
+      const report = await new CleanedCopyService(repo as unknown as CleanedCopyRepository).make()
+
+      expect(report.left.filter((entry) => entry.what.includes('a mobile number'))).toEqual([])
+    })
+  })
+
+  describe('refuses before any write when it cannot clean (clause E)', () => {
+    const refused = async (repo: FakeCleanedCopyRepository): Promise<string> => {
+      const snapshot = JSON.stringify(repo.tables)
+      const caught = await new CleanedCopyService(repo as unknown as CleanedCopyRepository).make().then(
+        () => null,
+        (error: unknown) => error as Error
+      )
+      expect(caught).toBeInstanceOf(CleanedCopyRefused)
+      expect(repo.writes).toBe(0)
+      expect(JSON.stringify(repo.tables)).toBe(snapshot)
+      return (caught as Error).message
+    }
+    const change = (repo: FakeCleanedCopyRepository, name: string, changes: Partial<ColumnInfo>) => {
+      const column = repo.schema.find((c) => `${c.table}.${c.column}` === name)
+      if (!column) throw new Error(`${name} is not in the test schema`)
+      Object.assign(column, changes)
+    }
+
+    test('a column that must be cleared, cannot be null and has no empty value', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      change(repo, 'Delivery.dropoffCorrectedLatitude', { dataType: 'integer', nullable: false })
+
+      expect(await refused(repo)).toContain('Delivery.dropoffCorrectedLatitude')
+    })
+
+    test('an address column that is not a number, cannot be null and has no empty value', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      change(repo, 'Location.zipCode', { dataType: 'integer', nullable: false })
+
+      expect(await refused(repo)).toContain('Location.zipCode')
+    })
+
+    test('Location.latitude and longitude, not null numbers that are rounded, do NOT cause a refusal', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      change(repo, 'Location.latitude', { dataType: 'double precision', nullable: false })
+      change(repo, 'Location.longitude', { dataType: 'double precision', nullable: false })
+
+      const report = await new CleanedCopyService(repo as unknown as CleanedCopyRepository).make()
+
+      expect(report.left).toEqual([])
+      expect(repo.get('Location', 'loc-customer')).toMatchObject({ latitude: 39.36, longitude: 22.94 })
+    })
+
+    test('a column type the command does not know, named with its type', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      change(repo, 'Courier.firstName', { dataType: 'money' })
+
+      const message = await refused(repo)
+
+      expect(message).toContain('Courier.firstName')
+      expect(message).toContain('money')
+    })
+
+    test.each(['Location.isAreaOnly', 'Courier.deactivatedAt', 'DeliveryEvent.messageCode'])(
+      'a database without %s',
+      async (name) => {
+        const repo = new FakeCleanedCopyRepository()
+        seedCopy(repo)
+        repo.schema = repo.schema.filter((c) => `${c.table}.${c.column}` !== name)
+
+        expect(await refused(repo)).toContain(name)
+      }
+    )
+
+    test('every problem is named at once, not one per run', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      change(repo, 'Courier.firstName', { dataType: 'money' })
+      repo.schema = repo.schema.filter((c) => !(c.table === 'Courier' && c.column === 'deactivatedAt'))
+
+      const message = await refused(repo)
+
+      expect(message).toContain('Courier.firstName')
+      expect(message).toContain('Courier.deactivatedAt')
+    })
+  })
+
+  describe('events: the SQL rule and the TypeScript rule agree (clause F)', () => {
+    // [description, messageCode, messageParams, message]
+    const EVENTS: [string, string | null, unknown, string | null][] = [
+      ['no code, a sentence', null, null, 'Delivered to Eleni'],
+      ['an empty code, a sentence', '', null, 'Delivered to Eleni'],
+      ['an empty code, params and a sentence', '', { note: 'x' }, 'Delivered to Eleni'],
+      ['no code, no sentence', null, null, null],
+      ['no code, an empty sentence', null, null, ''],
+      ['an empty code, an empty sentence', '', null, ''],
+      ['a code with nothing personal', 'CANCELLATION_PAY', { amount: 350, currency: 'EUR' }, 'Paid'],
+      ['a code and no params', 'CANCELLATION_PAY', null, 'Paid'],
+      ['a text note', 'REASSIGNED_WITH_NOTE', { note: 'side door' }, 'Reassigned'],
+      ['an empty note', 'REASSIGNED_WITH_NOTE', { note: '' }, 'Reassigned'],
+      ['a null note', 'REASSIGNED_WITH_NOTE', { note: null }, 'Reassigned'],
+      ['a number as note', 'REASSIGNED_WITH_NOTE', { note: 5 }, 'Reassigned'],
+      ['zero as note', 'REASSIGNED_WITH_NOTE', { note: 0 }, 'Reassigned'],
+      ['an object as note', 'REASSIGNED_WITH_NOTE', { note: { text: 'side door' } }, 'Reassigned'],
+      ['a list as note', 'REASSIGNED_WITH_NOTE', { note: ['side door'] }, 'Reassigned'],
+      ['true as note', 'REASSIGNED_WITH_NOTE', { note: true }, 'Reassigned'],
+      ['a text from', 'DROPOFF_MOVED_BY_RIDER', { metres: 5, from: '39.36, 22.94', to: '' }, 'Moved'],
+      ['a text to', 'DROPOFF_MOVED_BY_RIDER', { metres: 5, from: '', to: '39.36, 22.94' }, 'Moved'],
+      ['a number as from', 'DROPOFF_MOVED_BY_RIDER', { metres: 5, from: 39.36, to: '' }, 'Moved'],
+      ['an object as to', 'DROPOFF_MOVED_BY_RIDER', { metres: 5, from: '', to: { lat: 39.36 } }, 'Moved'],
+      ['empty from and to', 'DROPOFF_MOVED_BY_RIDER', { metres: 5, from: '', to: '' }, 'Moved'],
+      ['an admin name', 'OFFER_WITHDRAWN_BY_ADMIN', { admin: 'Maria (maria@coop.gr)' }, 'Withdrawn'],
+      ['an admin code', 'OFFER_WITHDRAWN_BY_ADMIN', { admin: 'Admin 0a1b2c3d' }, 'Withdrawn'],
+      ['an admin that is a number', 'OFFER_WITHDRAWN_BY_ADMIN', { admin: 12 }, 'Withdrawn'],
+      ['an admin that is an object', 'OFFER_WITHDRAWN_BY_ADMIN', { admin: { name: 'Maria' } }, 'Withdrawn'],
+      ['an empty admin', 'OFFER_WITHDRAWN_BY_ADMIN', { admin: '' }, 'Withdrawn'],
+      ['a null admin', 'OFFER_WITHDRAWN_BY_ADMIN', { admin: null }, 'Withdrawn'],
+    ]
+
+    const sqlSaysLeft = (messageCode: string | null, messageParams: unknown, message: string | null) =>
+      isDirtyEvent({ id: 'e', messageCode, messageParams, message } as Row)
+
+    test.each(EVENTS)(
+      '%s: the query finds it exactly when the cleaner has something to do',
+      (_name, code, params, message) => {
+        const cleaned = cleanedCopyRules.cleanedEventText(code, params as EventMessageParams | null, message)
+
+        expect(cleaned !== null).toBe(sqlSaysLeft(code, params, message))
+      }
+    )
+
+    test.each(EVENTS)('%s: after the cleaner, the query finds nothing more', (_name, code, params, message) => {
+      const cleaned = cleanedCopyRules.cleanedEventText(code, params as EventMessageParams | null, message)
+      if (!cleaned) return
+
+      expect(sqlSaysLeft(code, cleaned.messageParams, cleaned.message)).toBe(false)
+    })
+
+    test('the run cleans every event the query finds, whatever the type of its values, and passes its check', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.tables.DeliveryEvent = []
+      EVENTS.forEach(([, code, params, message], index) => {
+        repo.add('DeliveryEvent', {
+          id: `ev-${String(index).padStart(2, '0')}`,
+          messageCode: code,
+          messageParams: params,
+          message,
+        })
+      })
+
+      const report = await new CleanedCopyService(repo as unknown as CleanedCopyRepository).make()
+
+      expect(report.left).toEqual([])
+      expect(JSON.stringify(repo.tables.DeliveryEvent)).not.toMatch(/side door|Eleni|maria@coop|39\.36/)
+      expect(repo.rows('DeliveryEvent').every((row) => !isDirtyEvent(row))).toBe(true)
+    })
+
+    test('an event with an empty code loses its sentence, like one with no code', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.add('DeliveryEvent', { id: 'ev-empty', messageCode: '', messageParams: null, message: 'Delivered to Eleni' })
+
+      await new CleanedCopyService(repo as unknown as CleanedCopyRepository).make()
+
+      expect(repo.get('DeliveryEvent', 'ev-empty').message).toBe('')
+    })
+  })
+
+  describe('a kept text that names a customer becomes a code (clause C1 to C3)', () => {
+    const run = (repo: FakeCleanedCopyRepository) =>
+      new CleanedCopyService(repo as unknown as CleanedCopyRepository).make()
+    // A copy where no customer is known any more: the four sources hold nobody.
+    const nobodyKnown = (repo: FakeCleanedCopyRepository) => {
+      seedCopy(repo)
+      Object.assign(repo.get('Delivery', 'del-1'), { dropoffName: '', dropoffPhoneNumber: '' })
+      Object.assign(repo.get('DeliveryQuote', 'quote-1'), { dropoffName: null, dropoffPhoneNumber: null })
+      Object.assign(repo.get('SavedCustomer', 'sc-1'), { name: '', phone: '' })
+      Object.assign(repo.get('DataRequest', 'dr-1'), { phone: null })
+    }
+    const stepFor = (report: { changed: { step: string; rows: number }[] }, name: string) =>
+      report.changed.find((change) => change.step.startsWith(`${name}:`))
+
+    // Each searched text: its name in the report, where to put a value in it, and how to read it back.
+    const KEPT: {
+      name: string
+      put: (repo: FakeCleanedCopyRepository, value: string) => void
+      read: (repo: FakeCleanedCopyRepository) => unknown
+    }[] = [
+      ...['orderReference', 'externalId', 'externalStoreId', 'idempotencyKey'].map((column) => ({
+        name: `Delivery.${column}`,
+        put: (repo: FakeCleanedCopyRepository, value: string) => void (repo.get('Delivery', 'del-1')[column] = value),
+        read: (repo: FakeCleanedCopyRepository) => repo.get('Delivery', 'del-1')[column],
+      })),
+      {
+        name: 'ProductReport.itemName',
+        put: (repo, value) => void repo.add('ProductReport', { id: 'pr-1', deliveryId: 'del-1', itemName: value }),
+        read: (repo) => repo.get('ProductReport', 'pr-1').itemName,
+      },
+      {
+        name: 'PartnerBill.reference',
+        put: (repo, value) => void repo.add('PartnerBill', { id: 'bill-ref', reference: value }),
+        read: (repo) => repo.get('PartnerBill', 'bill-ref').reference,
+      },
+      {
+        name: 'Payout.description',
+        put: (repo, value) => void repo.add('Payout', { id: 'po-1', description: value }),
+        read: (repo) => repo.get('Payout', 'po-1').description,
+      },
+      {
+        name: 'Payout.statementDescriptor',
+        put: (repo, value) => void repo.add('Payout', { id: 'po-2', statementDescriptor: value }),
+        read: (repo) => repo.get('Payout', 'po-2').statementDescriptor,
+      },
+      {
+        name: 'Refund.description',
+        put: (repo, value) => void repo.add('Refund', { id: 'rf-1', description: value }),
+        read: (repo) => repo.get('Refund', 'rf-1').description,
+      },
+    ]
+    const addItemEvent = (repo: FakeCleanedCopyRepository, itemName: string) =>
+      repo.add('DeliveryEvent', {
+        id: 'ev-item',
+        deliveryId: 'del-1',
+        messageCode: 'PRODUCT_REPORTED_ITEM',
+        messageParams: { kind: 'MISSING', itemName, source: 'RIDER' },
+        message: `Reported MISSING: ${itemName} (RIDER)`,
+      })
+
+    test.each(KEPT.map((kept) => [kept.name, kept] as const))(
+      '%s: a known customer\'s full name makes the text "Ref " and 8 hex characters, and the run does not refuse',
+      async (name, kept) => {
+        const repo = new FakeCleanedCopyRepository()
+        seedCopy(repo)
+        kept.put(repo, 'Eleni Papadaki')
+
+        const report = await run(repo)
+
+        expect(kept.read(repo)).toBe('Ref ca9cab71')
+        expect(stepFor(report, name)?.rows).toBe(1)
+        expect(report.left).toEqual([])
+      }
+    )
+
+    test('the itemName value of an event: only that value is replaced, and its sentence is written again with the code', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      addItemEvent(repo, 'Eleni Papadaki')
+
+      const report = await run(repo)
+
+      const event = repo.get('DeliveryEvent', 'ev-item')
+      expect(event.messageParams).toEqual({ kind: 'MISSING', itemName: 'Ref ca9cab71', source: 'RIDER' })
+      expect(String(event.message)).toContain('Ref ca9cab71')
+      expect(String(event.message)).not.toContain('Eleni')
+      expect(stepFor(report, 'DeliveryEvent.messageParams.itemName')?.rows).toBe(1)
+      expect(report.left).toEqual([])
+    })
+
+    test('an event whose itemName names nobody is left as it is, sentence included', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      addItemEvent(repo, 'Pizza Margherita')
+
+      await run(repo)
+
+      expect(repo.get('DeliveryEvent', 'ev-item')).toMatchObject({
+        messageParams: { kind: 'MISSING', itemName: 'Pizza Margherita', source: 'RIDER' },
+        message: 'Reported MISSING: Pizza Margherita (RIDER)',
+      })
+    })
+
+    test('a mobile or an email in a kept text becomes a code even when no customer is known any more', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      nobodyKnown(repo)
+      repo.get('Delivery', 'del-1').orderReference = 'Μαρία 6912345678'
+      repo.add('PartnerBill', { id: 'bill-ref-1', reference: 'call 698 765 4321' })
+      repo.add('Refund', { id: 'rf-1', description: 'kitchen@example.gr' })
+
+      const report = await run(repo)
+
+      expect(repo.get('Delivery', 'del-1').orderReference).toBe('Ref 3e5009f7')
+      expect(repo.get('PartnerBill', 'bill-ref-1').reference).toBe('Ref ea10b87e')
+      expect(repo.get('Refund', 'rf-1').description).toBe('Ref a5724b04')
+      expect(report.left).toEqual([])
+    })
+
+    test.each([
+      ['Delivery', 'name', 'Order Zoe Alexiou', 'Ref 84bfd0da'],
+      ['Delivery', 'phone', 'call 24210 55501', 'Ref 1b445df0'],
+      ['DeliveryQuote', 'name', 'Order Zoe Alexiou', 'Ref 84bfd0da'],
+      ['DeliveryQuote', 'phone', 'call 24210 55501', 'Ref 1b445df0'],
+      ['SavedCustomer', 'name', 'Order Zoe Alexiou', 'Ref 84bfd0da'],
+      ['SavedCustomer', 'phone', 'call 24210 55501', 'Ref 1b445df0'],
+      ['DataRequest', 'phone', 'call 24210 55501', 'Ref 1b445df0'],
+    ])('a customer known only from %s (%s) is found: "%s"', async (source, _kind, text, code) => {
+      const repo = new FakeCleanedCopyRepository()
+      nobodyKnown(repo)
+      // The text sits on another delivery, so it is the known customer and not the delivery's own that finds it.
+      repo.add('Delivery', { id: 'del-2', orderReference: text, dropoffName: '' })
+      const zoe = { name: 'Zoe Alexiou', phone: '24210 55501' }
+      if (source === 'Delivery')
+        Object.assign(repo.get('Delivery', 'del-1'), { dropoffName: zoe.name, dropoffPhoneNumber: zoe.phone })
+      if (source === 'DeliveryQuote')
+        Object.assign(repo.get('DeliveryQuote', 'quote-1'), { dropoffName: zoe.name, dropoffPhoneNumber: zoe.phone })
+      if (source === 'SavedCustomer')
+        Object.assign(repo.get('SavedCustomer', 'sc-1'), { name: zoe.name, phone: zoe.phone })
+      if (source === 'DataRequest') Object.assign(repo.get('DataRequest', 'dr-1'), { phone: zoe.phone })
+
+      await run(repo)
+
+      expect(repo.get('Delivery', 'del-2').orderReference).toBe(code)
+    })
+
+    test('with nobody known the same texts stay', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      nobodyKnown(repo)
+      repo.add('Delivery', { id: 'del-2', orderReference: 'Order Zoe Alexiou call 24210 55501', dropoffName: '' })
+
+      await run(repo)
+
+      expect(repo.get('Delivery', 'del-2').orderReference).toBe('Order Zoe Alexiou call 24210 55501')
+    })
+
+    test("the same text gets the same code, so two legs of one order share a reference, also when only one leg's customer is still known", async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      // One word of the customer's name: only the first leg's own customer still says so, the second leg's was erased.
+      repo.get('Delivery', 'del-1').orderReference = 'Eleni #12'
+      repo.add('Delivery', { id: 'del-2', orderReference: 'Eleni #12', dropoffName: '' })
+
+      await run(repo)
+
+      expect(repo.get('Delivery', 'del-1').orderReference).toBe('Ref 8b310a23')
+      expect(repo.get('Delivery', 'del-2').orderReference).toBe('Ref 8b310a23')
+    })
+
+    test('it is the first write, made while the customers are still known', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.get('Delivery', 'del-1').orderReference = 'Eleni #12'
+
+      await run(repo)
+
+      expect(repo.firstWrite).toBe('replaceKeptText')
+      expect(repo.get('Delivery', 'del-1').orderReference).toBe('Ref 8b310a23')
+      // And the customer was cleared after, as ever.
+      expect(repo.get('Delivery', 'del-1').dropoffName).toBe('')
+    })
+
+    test('the search is made again: a text still found is in left, so the copy is not clean', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.get('Delivery', 'del-1').orderReference = 'Eleni Papadaki'
+      repo.skipKeptTextReplacement = true
+
+      const report = await run(repo)
+
+      expect(report.left).toContainEqual({ what: expect.stringContaining('Delivery.orderReference'), rows: 1 })
+    })
+
+    test('a clean copy reports one line per searched text with its number of rows, 0 included', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+
+      const report = await run(repo)
+
+      for (const { name } of [...KEPT, { name: 'DeliveryEvent.messageParams.itemName' }]) {
+        expect(stepFor(report, name)).toEqual({ step: expect.any(String), rows: 0 })
+      }
+      expect(report.changed.filter((change) => /customer/.test(change.step))).toHaveLength(10)
+    })
+
+    test('a second run replaces nothing more and changes nothing', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.get('Delivery', 'del-1').orderReference = 'Eleni #12'
+      repo.add('PartnerBill', { id: 'bill-ref-1', reference: 'Eleni Papadaki' })
+      addItemEvent(repo, 'Eleni Papadaki')
+      await run(repo)
+      const afterFirst = JSON.stringify(repo.tables)
+
+      const second = await run(repo)
+
+      expect(JSON.stringify(repo.tables)).toBe(afterFirst)
+      expect(second.left).toEqual([])
+      for (const change of second.changed.filter((c) => /customer/.test(c.step))) expect(change.rows).toBe(0)
+    })
+
+    test('only the four references on the delivery use its own customer: an item name or a bill reference with one word stays', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.get('Delivery', 'del-1').externalStoreId = 'Eleni #12'
+      repo.add('ProductReport', { id: 'pr-1', deliveryId: 'del-1', itemName: 'Eleni special' })
+      repo.add('PartnerBill', { id: 'bill-ref-1', reference: 'Eleni' })
+      addItemEvent(repo, 'Eleni special')
+
+      await run(repo)
+
+      expect(repo.get('Delivery', 'del-1').externalStoreId).toBe('Ref 8b310a23')
+      expect(repo.get('ProductReport', 'pr-1').itemName).toBe('Eleni special')
+      expect(repo.get('PartnerBill', 'bill-ref-1').reference).toBe('Eleni')
+      expect(repo.get('DeliveryEvent', 'ev-item').messageParams).toMatchObject({ itemName: 'Eleni special' })
+    })
+
+    test("a dish that shares one word with a customer's name stays; the full name inside an item is replaced", async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.add('Delivery', { id: 'del-m', dropoffName: 'Μαργαρίτα Κώστα', orderReference: 'N-9' })
+      repo.add('ProductReport', { id: 'pr-dish', deliveryId: 'del-m', itemName: 'Πίτσα Μαργαρίτα' })
+      repo.add('ProductReport', { id: 'pr-name', deliveryId: 'del-1', itemName: 'Pizza Eleni Papadaki' })
+
+      await run(repo)
+
+      expect(repo.get('ProductReport', 'pr-dish').itemName).toBe('Πίτσα Μαργαρίτα')
+      expect(repo.get('ProductReport', 'pr-name').itemName).toBe('Ref 6bd4d7dd')
+    })
+
+    test('an order number beside a date, an ordinary reference and a code already made are left alone', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.add('PartnerBill', { id: 'b-1', reference: '#6912 18/12/26' })
+      repo.add('PartnerBill', { id: 'b-2', reference: 'INV-2026-12' })
+      repo.add('PartnerBill', { id: 'b-3', reference: 'Ref 1a2b3c4d' })
+
+      const report = await run(repo)
+
+      expect(
+        repo
+          .rows('PartnerBill')
+          .filter((row) => String(row.id).startsWith('b-'))
+          .map((row) => row.reference)
+      ).toEqual(['#6912 18/12/26', 'INV-2026-12', 'Ref 1a2b3c4d'])
+      expect(report.left).toEqual([])
+    })
+
+    test('reads every row of a kept text, past the first batch of 1000', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      for (let i = 1; i <= 1500; i++) {
+        repo.add('Delivery', {
+          id: `d-${String(i).padStart(4, '0')}`,
+          orderReference: `ref ${i}`,
+          dropoffName: 'Someone Else',
+        })
+      }
+      repo.get('Delivery', 'd-1100').orderReference = 'Eleni Papadaki'
+      repo.get('Delivery', 'd-1400').orderReference = 'Eleni Papadaki'
+
+      const report = await run(repo)
+
+      // By text: both rows hold the one text, so one text is replaced in two rows.
+      expect(repo.get('Delivery', 'd-1100').orderReference).toBe('Ref ca9cab71')
+      expect(repo.get('Delivery', 'd-1400').orderReference).toBe('Ref ca9cab71')
+      expect(stepFor(report, 'Delivery.orderReference')?.rows).toBe(2)
+      expect(repo.keptTextReads).toBeGreaterThanOrEqual(2)
+    })
+
+    test('a very long text is answered, within a generous limit', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.get('Delivery', 'del-1').orderReference = Array.from({ length: 20_000 }, (_, i) => String(i % 97)).join(' ')
+      const started = Date.now()
+
+      await run(repo)
+
+      expect(Date.now() - started).toBeLessThan(15_000)
+    })
+
+    test('every other column is only checked at the end: a mobile in Location.city makes the copy not clean, unchanged', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.get('Location', 'loc-customer').city = 'Volos 698 765 4321'
+
+      const report = await run(repo)
+
+      expect(report.left).toContainEqual({ what: 'Location.city: a mobile number', rows: 1 })
+      expect(repo.get('Location', 'loc-customer').city).toBe('Volos 698 765 4321')
     })
   })
 

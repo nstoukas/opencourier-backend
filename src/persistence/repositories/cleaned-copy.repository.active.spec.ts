@@ -3,7 +3,8 @@ import { join } from 'path'
 import { Prisma } from '@prisma/types'
 import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS } from 'src/domains/privacy/cleaned-copy'
 import { PrismaService } from 'src/services/prisma/prisma.service'
-import { CleanedCopyRepository, ColumnInfo } from './cleaned-copy.repository'
+import { EMAIL_PATTERN, GREEK_MOBILE_PATTERN } from 'src/domains/privacy/kept-text'
+import { CleanedCopyRepository, ColumnInfo, hasEmptyValue, isNumber } from './cleaned-copy.repository'
 
 // Spec 0078 (row 46 slice 5), AC-27: the SQL of the cleaned copy. No test here reaches Postgres, so none of them proves
 // that a statement RUNS: that was proven once on a throwaway copy of the database (verify.md, slice 5). What these
@@ -185,7 +186,9 @@ describe('CleanedCopyRepository, the SQL (spec 0078, AC-27)', () => {
 
     test('covers a note, a from, a to, an admin that is not a code, and a sentence with no code', async () => {
       for (const { sql, values } of await askedBoth()) {
-        expect(sql).toContain(`"messageCode" IS NULL AND COALESCE("message", '') <> ''`)
+        // An empty code counts as no code (clause F): the sentence of both goes.
+        expect(sql).toContain(`COALESCE("messageCode", '') = '' AND COALESCE("message", '') <> ''`)
+        expect(sql).toContain(`COALESCE("messageCode", '') <> '' AND (`)
         expect(sql).toContain(`COALESCE("messageParams"->>'note', '') <> ''`)
         expect(sql).toContain(`COALESCE("messageParams"->>'from', '') <> ''`)
         expect(sql).toContain(`COALESCE("messageParams"->>'to', '') <> ''`)
@@ -299,6 +302,162 @@ describe('CleanedCopyRepository, the SQL (spec 0078, AC-27)', () => {
 
     test('Courier: every part of the trigger, in the same order', async () => {
       expect(await expressionSent('Courier')).toBe(triggerExpression('courier_search_fold'))
+    })
+  })
+
+  describe('the Greek mobile check (clause D)', () => {
+    test('the database is asked the very same mobile and email patterns the code uses (clause C6)', async () => {
+      await repository.countMobiles('Delivery', 'pickupBusinessName')
+      expect(prisma.last.values).toEqual([GREEK_MOBILE_PATTERN])
+      await repository.countEmails('Delivery', 'pickupBusinessName')
+      expect(prisma.last.values).toEqual([EMAIL_PATTERN])
+    })
+
+    const mobilePattern = async () => {
+      await repository.countMobiles('Delivery', 'pickupBusinessName')
+      const [pattern] = prisma.last.values as string[]
+      return new RegExp(pattern ?? '')
+    }
+
+    test('counts the rows of the column, read as text, that match the pattern', async () => {
+      await repository.countMobiles('Delivery', 'pickupBusinessName')
+      expect(prisma.last.sql).toContain('FROM "Delivery" WHERE "pickupBusinessName"::text ~ $1')
+    })
+
+    test.each([
+      '6987654321',
+      '+30 698 765 4321',
+      '0030 6987654321',
+      '30-698-765-4321',
+      'call 698 7654321 now',
+      '691-234-5678',
+    ])('matches the Greek mobile in "%s"', async (text) => expect((await mobilePattern()).test(text)).toBe(true))
+
+    test.each(['2421012345', '5987654321', '16987654321', '69876543210', '698765432', 'N-1042', '18/12/2026'])(
+      'does not match "%s"',
+      async (text) => expect((await mobilePattern()).test(text)).toBe(false)
+    )
+  })
+
+  describe('the writes leave updatedAt alone (clause G)', () => {
+    test('renaming a former rider is one raw UPDATE of the two names and nothing else', async () => {
+      await repository.renameRider('courier-1', 'Former rider 36aab3a6')
+
+      expect(prisma.last.sql).toBe(`UPDATE "Courier" SET "firstName" = $1, "lastName" = '' WHERE "id" = $2`)
+      expect(prisma.last.values).toEqual(['Former rider 36aab3a6', 'courier-1'])
+      expect(prisma.last.sql).not.toContain('updatedAt')
+    })
+
+    test('updating an event is one raw UPDATE of the two text columns and nothing else', async () => {
+      await repository.updateEventText('ev-1', { note: '', noteErased: true }, 'Reassigned')
+
+      expect(prisma.last.sql).toBe(
+        `UPDATE "DeliveryEvent" SET "messageParams" = $1::jsonb, "message" = $2 WHERE "id" = $3`
+      )
+      expect(prisma.last.values).toEqual([JSON.stringify({ note: '', noteErased: true }), 'Reassigned', 'ev-1'])
+      expect(prisma.last.sql).not.toContain('updatedAt')
+    })
+
+    test('an event without params gets NULL, not the text "null"', async () => {
+      await repository.updateEventText('ev-1', null, '')
+
+      expect(prisma.last.sql).toContain('"messageParams" = NULL')
+      expect(prisma.last.values).toEqual(['', 'ev-1'])
+    })
+
+    test("neither goes through Prisma's own update, which would move updatedAt", async () => {
+      const updates = jest.fn()
+      const withModels = { ...prisma, courier: { update: updates }, deliveryEvent: { update: updates } }
+      const guarded = new CleanedCopyRepository(withModels as unknown as PrismaService)
+
+      await guarded.renameRider('courier-1', 'Former rider 36aab3a6')
+      await guarded.updateEventText('ev-1', { note: '', noteErased: true }, 'x')
+
+      expect(updates).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('which columns can be emptied (clause E)', () => {
+    const info = (dataType: string, nullable: boolean): ColumnInfo => ({ table: 'T', column: 'c', dataType, nullable })
+
+    test.each([
+      ['a nullable column of any type', info('integer', true), true],
+      ['text that cannot be null', info('text', false), true],
+      ['character varying that cannot be null', info('character varying', false), true],
+      ['a list that cannot be null', info('ARRAY', false), true],
+      ['a number that cannot be null', info('double precision', false), false],
+      ['jsonb that cannot be null', info('jsonb', false), false],
+      ['a date that cannot be null', info('timestamp without time zone', false), false],
+    ])('%s', (_name, columnInfo, expected) => {
+      expect(hasEmptyValue(columnInfo)).toBe(expected)
+    })
+
+    test('numbers are the ones rounded, not emptied', () => {
+      expect(['double precision', 'real', 'numeric'].map((type) => isNumber(info(type, false)))).toEqual([
+        true,
+        true,
+        true,
+      ])
+      expect(isNumber(info('text', false))).toBe(false)
+      expect(isNumber(info('integer', false))).toBe(false)
+    })
+  })
+
+  describe('the questions asked before the first write (clause C, SQL only)', () => {
+    test('findCustomers asks nothing when no source is given', async () => {
+      expect(await repository.findCustomers([])).toEqual([])
+      expect(prisma.sent).toEqual([])
+    })
+
+    test("findCustomers reads each source's name and phone once, as text, joined with UNION", async () => {
+      await repository.findCustomers([
+        { table: 'Delivery', name: 'dropoffName', phone: 'dropoffPhoneNumber' },
+        { table: 'DataRequest', phone: 'phone' },
+      ])
+
+      expect(prisma.last.sql).toBe(
+        'SELECT "dropoffName"::text AS "name", "dropoffPhoneNumber"::text AS "phone" FROM "Delivery" UNION ' +
+          'SELECT NULL::text AS "name", "phone"::text AS "phone" FROM "DataRequest"'
+      )
+    })
+
+    test('findKeptText reads a reference of the delivery itself with the name on that same row, in id order', async () => {
+      await repository.findKeptText({ table: 'Delivery', column: 'orderReference', onItsDelivery: true }, 'd-5', 1000)
+
+      expect(prisma.last.sql).toContain('"orderReference" AS "text"')
+      expect(prisma.last.sql).toContain('"dropoffName" AS "customer"')
+      expect(prisma.last.sql).toContain(`WHERE COALESCE("orderReference", '') <> '' AND "id" > $`)
+      expect(prisma.last.sql).toContain('ORDER BY "id" LIMIT $')
+      expect(prisma.last.values).toEqual(['d-5', 1000])
+    })
+
+    test('findKeptText of an item name has no customer: only full names are looked for there', async () => {
+      await repository.findKeptText({ table: 'ProductReport', column: 'itemName' }, null, 1000)
+
+      expect(prisma.last.sql).toContain('NULL::text AS "customer"')
+      expect(prisma.last.sql).not.toContain('dropoffName')
+    })
+
+    test('findKeptText reads one value of a Json column with ->>', async () => {
+      await repository.findKeptText({ table: 'DeliveryEvent', column: 'messageParams', param: 'itemName' }, null, 50)
+
+      expect(prisma.last.sql).toContain('"messageParams"->>$1 AS "text"')
+      expect(prisma.last.sql).toContain('NULL::text AS "customer"')
+      expect(prisma.last.sql).not.toContain('"id" >')
+    })
+
+    test('replaceKeptText sets every row holding exactly this text, by text and not by row', async () => {
+      await repository.replaceKeptText({ table: 'Delivery', column: 'orderReference' }, 'Eleni #12', 'Ref 8b310a23')
+
+      expect(prisma.last.sql).toBe('UPDATE "Delivery" SET "orderReference" = $1 WHERE "orderReference" = $2')
+      expect(prisma.last.values).toEqual(['Ref 8b310a23', 'Eleni #12'])
+    })
+
+    test('findEventsHolding reads the events whose one value is exactly this text', async () => {
+      await repository.findEventsHolding('itemName', 'Pizza Eleni Papadaki')
+
+      expect(prisma.last.sql).toContain(`FROM "DeliveryEvent" WHERE "messageParams"->>$1 = $2 ORDER BY "id"`)
+      expect(prisma.last.values).toEqual(['itemName', 'Pizza Eleni Papadaki'])
     })
   })
 

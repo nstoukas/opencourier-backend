@@ -305,6 +305,45 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
       expect(cleaned?.message).not.toMatch(/39\.36|22\.94/)
     })
 
+    test.each([
+      ['a number as note', { note: 5 }, { note: '', noteErased: true }],
+      ['zero as note', { note: 0 }, { note: '', noteErased: true }],
+      ['an object as note', { note: { text: 'side door' } }, { note: '', noteErased: true }],
+      ['a number as from', { from: 39.36, to: '' }, { from: '', to: '', pointErased: true }],
+      ['an object as to', { from: '', to: { lat: 39.36 } }, { from: '', to: '', pointErased: true }],
+    ])('cleans %s too (clause F)', (_name, params, expected) => {
+      const cleaned = cleanedEventText('REASSIGNED_WITH_NOTE', params as unknown as EventMessageParams, 'old sentence')
+
+      expect(cleaned?.messageParams).toMatchObject(expected)
+      expect(JSON.stringify(cleaned?.messageParams)).not.toMatch(/side door|39\.36/)
+    })
+
+    test.each([
+      ['a number', 12, 'Admin '],
+      ['an object', { name: 'Maria' }, 'Admin '],
+    ])('turns an admin that is %s into a code (clause F)', (_name, admin, prefix) => {
+      const cleaned = cleanedEventText('OFFER_WITHDRAWN_BY_ADMIN', { admin } as unknown as EventMessageParams, 'old')
+
+      expect(String(cleaned?.messageParams?.admin)).toMatch(new RegExp(`^${prefix}[0-9a-f]{8}$`))
+    })
+
+    test('an admin that is already a code is left, also when it is the only thing in the event', () => {
+      expect(cleanedEventText('OFFER_WITHDRAWN_BY_ADMIN', { admin: 'Admin 0a1b2c3d' }, 'old')).toBeNull()
+    })
+
+    test('an event with an empty code loses its sentence like one with no code, and one already empty is skipped (clause F)', () => {
+      expect(cleanedEventText('', null, 'Delivered to Eleni at Iasonos 12')).toEqual({
+        messageParams: null,
+        message: '',
+      })
+      expect(cleanedEventText('', { note: 'x' }, 'Delivered to Eleni')).toEqual({
+        messageParams: { note: 'x' },
+        message: '',
+      })
+      expect(cleanedEventText('', null, '')).toBeNull()
+      expect(cleanedEventText('', null, null)).toBeNull()
+    })
+
     test('clears the sentence of an older event with no messageCode, and skips one already empty', () => {
       expect(cleanedEventText(null, null, 'Delivered to Eleni at Iasonos 12')).toEqual({
         messageParams: null,
