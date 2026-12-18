@@ -6,20 +6,24 @@
 //
 // It reads the file that is there first and keeps its records until they are 90 days old: a restored database has
 // forgotten every erase made after its backup. So it refuses to start from nothing: with no file there it exits 1, unless
-// --new says this is the very first list. After a restore, or on a new server, put the newest uploaded list there first.
+// --new says this is the very first list (and with a file there, --new is refused). After a restore, or on a new server, put the newest uploaded list there first.
 //
 // The file is written whole under another name and then renamed, so an upload never reads half a list.
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { erasedListJson, erasedListSince, mergedErasedList, parseErasedList } from 'src/domains/privacy/erased-list'
-import { DataRequestRepository, ErasedRecordEntry } from 'src/persistence/repositories/data-request.repository'
+import { DataRequestRepository } from 'src/persistence/repositories/data-request.repository'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { errorForConsole } from 'src/utils/errorForLog'
 
-// The last list's records, or null when there is no list and nobody said this is the first one. A file that can't be
-// read throws, so it is never written over.
-function lastRecords(file: string, isFirst: boolean): ErasedRecordEntry[] | null {
-  if (existsSync(file)) return parseErasedList(readFileSync(file, 'utf8')).records
-  return isFirst ? [] : null
+// Why this run may not start, or null. --new must match what is there: left in the timer's command by mistake, it fails
+// on the next run instead of starting an empty list one day on a new server.
+function refusal(file: string, isFirst: boolean): string | null {
+  const isThere = existsSync(file)
+  if (isThere && isFirst) return `there is a list at ${file} already. Leave --new out.`
+  if (!isThere && !isFirst) {
+    return `there is no list at ${file}. Put the newest uploaded list there first, or add --new if none was ever made.`
+  }
+  return null
 }
 
 async function main() {
@@ -28,13 +32,14 @@ async function main() {
     console.error('Usage: privacyErasedList.ts <file> [--new]')
     process.exit(2)
   }
-  const last = lastRecords(file, flag === '--new')
-  if (!last) {
-    console.error(
-      `Refused: there is no list at ${file}. Put the newest uploaded list there first, or add --new if none was ever made.`
-    )
+  const isFirst = flag === '--new'
+  const reason = refusal(file, isFirst)
+  if (reason) {
+    console.error(`Refused: ${reason}`)
     process.exit(1)
   }
+  // A file that can't be read throws here, so it is never written over.
+  const last = isFirst ? [] : parseErasedList(readFileSync(file, 'utf8')).records
   const db = new PrismaService()
   try {
     const now = new Date()

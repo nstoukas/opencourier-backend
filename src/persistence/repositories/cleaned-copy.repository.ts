@@ -1,7 +1,13 @@
 import { Injectable } from '@nestjs/common'
 import { DeliveryEvent, Prisma } from '@prisma/types'
 import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS } from 'src/domains/privacy/cleaned-copy'
-import { CUSTOMER_SOURCES, CustomerRow, KeptText } from 'src/domains/privacy/kept-text'
+import {
+  CUSTOMER_SOURCES,
+  CustomerRow,
+  EMAIL_PATTERN,
+  GREEK_MOBILE_PATTERN,
+  KeptText,
+} from 'src/domains/privacy/kept-text'
 import { EventMessageParams } from 'src/shared-types/event-messages'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
@@ -18,13 +24,6 @@ export interface ColumnInfo {
 export type EventToClean = Pick<DeliveryEvent, 'id' | 'messageCode' | 'message'> & {
   messageParams: EventMessageParams | null
 }
-
-// An address of a person, written the usual ways. Only its count per column is ever read, never the value.
-const EMAIL_PATTERN = '[a-z0-9._%+-]+@[a-z0-9.-]+\\.[a-z]{2,}'
-
-// A Greek mobile, its digits written together or with a space or a dash between them. Not inside a longer number or word,
-// and not the decimals of one. `(?<!...)` means "not right after this".
-const GREEK_MOBILE_PATTERN = '(?<![0-9]\\.)(?<![0-9A-Za-z])((\\+|00)?30[ -]?)?69[0-9]([ -]?[0-9]){7}(?![0-9A-Za-z])'
 
 // The folded search copy, worked out the way the database's triggers do it (migration 20261103060000_add_search_fold).
 // A copy that differs from this still holds an old name or phone. If a later migration changes a trigger, the check
@@ -92,7 +91,7 @@ export class CleanedCopyRepository extends EntityRepository {
     return rows.map((row) => ({ ...row, nullable: row.nullable === 'YES' }))
   }
 
-  // ---- Asked before the first write ----
+  // ---- Asked while the database still knows its customers ----
 
   // Every customer name and phone the database still holds, from the sources it has.
   async findCustomers(sources: typeof CUSTOMER_SOURCES): Promise<CustomerRow[]> {
@@ -107,24 +106,37 @@ export class CleanedCopyRepository extends EntityRepository {
     return this.prisma.$queryRaw<CustomerRow[]>(Prisma.join(selects, ' UNION '))
   }
 
-  // The next rows of one kept text, by id after `afterId`, each with the name on the delivery it is about.
+  // The next rows of one kept text, by id after `afterId`, each with the name on its own delivery when it is a reference.
   async findKeptText(
-    { table, column, param, deliveryIdColumn }: KeptText,
+    { table, column, param, onItsDelivery }: KeptText,
     afterId: string | null,
     take: number
   ): Promise<{ id: string; text: string; customer: string | null }[]> {
-    const text = param ? Prisma.sql`t.${ident(column)}->>${param}` : Prisma.sql`t.${ident(column)}`
-    const customer = deliveryIdColumn
-      ? Prisma.sql`(SELECT d."dropoffName" FROM "Delivery" d WHERE d."id" = t.${ident(deliveryIdColumn)})`
-      : Prisma.sql`NULL::text`
+    const text = param ? Prisma.sql`${ident(column)}->>${param}` : ident(column)
+    const customer = onItsDelivery ? Prisma.sql`"dropoffName"` : Prisma.sql`NULL::text`
     return this.prisma.$queryRaw`
-      SELECT t."id" AS "id", ${text} AS "text", ${customer} AS "customer" FROM ${ident(table)} t
-      WHERE COALESCE(${text}, '') <> '' ${afterId ? Prisma.sql`AND t."id" > ${afterId}` : Prisma.empty}
-      ORDER BY t."id" LIMIT ${take}
+      SELECT "id", ${text} AS "text", ${customer} AS "customer" FROM ${ident(table)}
+      WHERE COALESCE(${text}, '') <> '' ${afterId ? Prisma.sql`AND "id" > ${afterId}` : Prisma.empty}
+      ORDER BY "id" LIMIT ${take}
     `
   }
 
   // ---- The writes ----
+
+  // Every row holding exactly this text gets the same code.
+  async replaceKeptText({ table, column }: KeptText, text: string, code: string): Promise<number> {
+    return this.prisma.$executeRaw`UPDATE ${ident(table)} SET ${ident(column)} = ${code} WHERE ${ident(
+      column
+    )} = ${text}`
+  }
+
+  // The events whose values hold exactly this text under `param`. Their sentence repeats it, so it is written again.
+  async findEventsHolding(param: string, text: string): Promise<EventToClean[]> {
+    return this.prisma.$queryRaw<EventToClean[]>`
+      SELECT "id", "messageCode", "messageParams", "message" FROM "DeliveryEvent"
+      WHERE "messageParams"->>${param} = ${text} ORDER BY "id"
+    `
+  }
 
   async deleteRows(table: string): Promise<number> {
     return this.prisma.$executeRaw`DELETE FROM ${ident(table)}`

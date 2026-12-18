@@ -24,9 +24,14 @@ import { LocationRepository } from 'src/persistence/repositories/location.reposi
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { errorForConsole } from 'src/utils/errorForLog'
 
+// `2026-12-17 22:30 UTC`: two or three hours behind Greek time, so it says which clock it is.
+function utc(date: Date): string {
+  return `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`
+}
+
 function listed(records: ErasedRecordEntry[]): string {
   return records
-    .map(({ recordType, recordId, erasedAt }) => `${recordType} ${recordId}, erased ${erasedAt.toISOString()}`)
+    .map(({ recordType, recordId, erasedAt }) => `${recordType} ${recordId}, erased ${utc(erasedAt)}`)
     .join('\n  ')
 }
 
@@ -38,7 +43,7 @@ async function main() {
   }
   // Read and checked whole before anything is erased.
   const { writtenAt, records } = parseErasedList(readFileSync(file, 'utf8'))
-  console.log(`The list was written ${writtenAt.toISOString()}`)
+  console.log(`The list was written ${utc(writtenAt)}`)
   const db = new PrismaService()
   try {
     const configs = new ConfigRepository(db)
@@ -58,12 +63,12 @@ async function main() {
     const noneFound = records.length > 0 && result.gone === records.length
     if (noneFound) {
       console.log(
-        'None of them is in this database. Check that it is the restored one. Only on a second run can this be right: the quotes and saved customers the first run deleted are gone.'
+        'None of them is in this database. Check that it is the restored one. It can be right: when every record on the list was made after this backup, or on a second run, when the first one deleted them.'
       )
     }
     if (result.left.length > 0) {
       console.log(
-        `Still members in this database, so not erased. If they came back after the day shown, leave them; if not, end the membership and run this again:\n  ${listed(
+        `Still members in this database, so not erased. If they came back after the moment shown, leave them: this command then keeps exiting 1 for them until the record is 90 days old, and that is no fault. If not, end the membership and run this again:\n  ${listed(
           result.left
         )}`
       )

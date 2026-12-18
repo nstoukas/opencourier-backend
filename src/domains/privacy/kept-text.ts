@@ -1,27 +1,31 @@
+import { createHash } from 'crypto'
 import { Prisma } from '@prisma/types'
 import { foldSearchText } from 'src/rest-api/common/search-fold'
 
-// Spec 0078 (AC-27; operator, 18 Dec, decision 46.72): the cleaned copy keeps some text a person types, such as a
-// restaurant's order reference. Someone may have typed a customer's name or phone there ("Μαρία 6912345678"), and no
-// rule can see that. So before the copy is changed, this text is searched for the customers the database still knows.
-// Pure functions: what is found is answered as yes or no, never as a value.
+// Spec 0078 (AC-27; operator, 18 Dec, decisions 46.72 and 46.75): the cleaned copy keeps some text a person types, such
+// as a restaurant's order reference. Someone may have typed a customer's name or phone there ("Μαρία 6912345678"), and
+// no rule can see that. So while the database still knows its customers, this text is searched for them, and a text that
+// names one is replaced in the copy by a code. Pure functions, no database.
 
 // One kept text to search. `param` reads one value of a Json column instead of the whole column.
 export interface KeptText {
   table: Prisma.ModelName
   column: string
   param?: string
-  // The column holding the id of the delivery the text is about: its own customer's first name alone counts as a name.
-  deliveryIdColumn?: string
+  // A reference on the delivery itself: one word of that delivery's customer's name is enough ("Μαρία #12").
+  onItsDelivery?: true
 }
 
-// Every column the copy keeps that a person (a restaurant, an admin, a payment provider) fills with free text. Codes,
-// ids, areas, and the names of restaurants and riders are not here.
+// Every column the copy keeps that a person or another system (a restaurant, an admin, a payment provider) fills with
+// free text. Codes, ids, areas, and the names of restaurants and riders are not here. An item's name is searched for full
+// names only: "Πίτσα Μαργαρίτα" is not about a customer called Μαργαρίτα.
 export const KEPT_TYPED_TEXT: readonly KeptText[] = [
-  { table: 'Delivery', column: 'orderReference', deliveryIdColumn: 'id' },
-  { table: 'Delivery', column: 'externalId', deliveryIdColumn: 'id' },
-  { table: 'ProductReport', column: 'itemName', deliveryIdColumn: 'deliveryId' },
-  { table: 'DeliveryEvent', column: 'messageParams', param: 'itemName', deliveryIdColumn: 'deliveryId' },
+  { table: 'Delivery', column: 'orderReference', onItsDelivery: true },
+  { table: 'Delivery', column: 'externalId', onItsDelivery: true },
+  { table: 'Delivery', column: 'externalStoreId', onItsDelivery: true },
+  { table: 'Delivery', column: 'idempotencyKey', onItsDelivery: true },
+  { table: 'ProductReport', column: 'itemName' },
+  { table: 'DeliveryEvent', column: 'messageParams', param: 'itemName' },
   { table: 'PartnerBill', column: 'reference' },
   { table: 'Payout', column: 'description' },
   { table: 'Payout', column: 'statementDescriptor' },
@@ -50,13 +54,35 @@ export interface KnownCustomers {
 }
 
 // A shorter number is too easily an order number.
-const SHORTEST_PHONE = 8
+const SHORTEST_PHONE = 10
 // With a country code: 0030 and ten digits.
 const LONGEST_PHONE = 14
 const SHORTEST_NAME_WORD = 3
 
-// A Greek mobile, with or without its country code. Found even when the customer was erased long ago.
-const GREEK_MOBILE = /^(?:0030|30)?69\d{8}$/
+// Short words a name can share with any text ("Άννα του Νίκου").
+const JOINING_WORDS = new Set(['του', 'τησ', 'των', 'τον', 'την', 'και', 'the', 'and', 'von', 'van', 'der'])
+
+// A Greek mobile, with or without its country code, in the ways people write one: 6912345678, 691 2345678, 691 234 5678,
+// 6912 345 678, 6912 345678, 69 12345678, 69 12 34 56 78. Not any ten digits in a row of groups: "6912 18-12-26" is an
+// order number and a date. Dots only where there are two or more, since 69.12345678 is a decimal number. Not inside a
+// longer number or word: `(?<!...)` means "not right after this" and `(?!...)` "not right before". Found even when the
+// customer was erased long ago. Kept as text because the database is asked the same pattern (cleaned-copy.repository.ts).
+export const GREEK_MOBILE_PATTERN =
+  '(?<![0-9][.])(?<![0-9A-Za-zΑ-ώ])(?:(?:[+]|00)?30[ .-]?)?' +
+  '(?:69[0-9]{8}|69[0-9][ -][0-9]{7}|69[0-9][ .-][0-9]{3}[ .-][0-9]{4}|69[0-9]{2}[ .-][0-9]{3}[ .-][0-9]{3}' +
+  '|69[0-9]{2}[ -][0-9]{6}|69[ -][0-9]{8}|69(?:[ .-][0-9]{2}){4})(?![0-9A-Za-zΑ-ώ])'
+
+// An address of a person, written the usual ways. Asked of the database too.
+export const EMAIL_PATTERN = '[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}'
+
+const GREEK_MOBILE = new RegExp(GREEK_MOBILE_PATTERN)
+const EMAIL = new RegExp(EMAIL_PATTERN, 'i')
+
+// What a text that names a customer becomes: the same text always the same code, so the legs of one order still share one
+// reference and two bills can still be told apart.
+export function textCode(text: string): string {
+  return `Ref ${createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 8)}`
+}
 
 export function knownCustomers(rows: readonly CustomerRow[]): KnownCustomers {
   const known: KnownCustomers = { fullNames: new Set(), longestName: 0, phones: new Set() }
@@ -73,11 +99,14 @@ export function knownCustomers(rows: readonly CustomerRow[]): KnownCustomers {
   return known
 }
 
-// Does this text name a customer? `ownCustomer` is the name on the delivery the text is about, when there is one.
+// Does this text name a customer, or hold a phone or an email address? `ownCustomer` is the name on the text's own
+// delivery, when it has one.
 export function namesACustomer(text: string, ownCustomer: string | null, known: KnownCustomers): boolean {
   const textWords = words(text)
   return (
-    possiblePhones(text).some((digits) => GREEK_MOBILE.test(digits) || known.phones.has(phoneKey(digits))) ||
+    GREEK_MOBILE.test(text) ||
+    EMAIL.test(text) ||
+    numbersIn(text).some((digits) => known.phones.has(phoneKey(digits))) ||
     ownName(textWords, ownCustomer) ||
     holdsFullName(textWords, known)
   )
@@ -85,7 +114,9 @@ export function namesACustomer(text: string, ownCustomer: string | null, known: 
 
 // Any one word of the customer's name: "Μαρία #12" on Μαρία Παπαδοπούλου's own order.
 function ownName(textWords: string[], ownCustomer: string | null): boolean {
-  const nameWords = words(ownCustomer).filter((word) => word.length >= SHORTEST_NAME_WORD && !/\d/.test(word))
+  const nameWords = words(ownCustomer).filter(
+    (word) => word.length >= SHORTEST_NAME_WORD && !/\d/.test(word) && !JOINING_WORDS.has(word)
+  )
   return nameWords.some((word) => textWords.includes(word))
 }
 
@@ -100,9 +131,9 @@ function holdsFullName(textWords: string[], { fullNames, longestName }: KnownCus
   return false
 }
 
-// The numbers a person could mean: "691 234 5678" is one number, and "1042 6912345678" is an order number beside a
+// The numbers a person could mean, looked up among the phones of known customers: "691 234 5678" is one number, and "1042 6912345678" is an order number beside a
 // phone. So neighbouring groups of digits are read alone and joined.
-function possiblePhones(text: string): string[] {
+function numbersIn(text: string): string[] {
   const runs = text.match(/\d[\d\s.\-/()+]*/g) ?? []
   return runs.flatMap((run) => {
     const groups = run.match(/\d+/g) ?? []

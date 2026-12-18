@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { Prisma } from '@prisma/types'
+import { renderEventMessage } from 'src/localization/translate'
 import {
   CleanedCopyRepository,
   ColumnInfo,
@@ -16,7 +17,15 @@ import {
   formerRiderName,
   tablesUnder,
 } from './cleaned-copy'
-import { CUSTOMER_SOURCES, KEPT_TYPED_TEXT, KeptText, knownCustomers, namesACustomer } from './kept-text'
+import {
+  CUSTOMER_SOURCES,
+  KEPT_TYPED_TEXT,
+  KeptText,
+  KnownCustomers,
+  knownCustomers,
+  namesACustomer,
+  textCode,
+} from './kept-text'
 import { PERSONAL_DATA_REGISTER } from './personal-data-register'
 
 // The cleaned copy is made only in a database whose name ends so: a restored throwaway, never the live one.
@@ -51,9 +60,6 @@ const NEEDED_COLUMNS = ['Location.isAreaOnly', 'Courier.deactivatedAt', 'Deliver
 const EVENT_BATCH = 1000
 const KEPT_TEXT_BATCH = 1000
 
-// At most this many ids are named per column when the kept text holds a customer's name or phone.
-const IDS_NAMED = 20
-
 // A reason the command refused before changing anything.
 export class CleanedCopyRefused extends Error {}
 
@@ -73,9 +79,9 @@ export class CleanedCopyService {
 
   async make(): Promise<CleanedCopyReport> {
     const columns = await this.refuseUnlessSafe()
-    await this.refuseIfKeptTextNamesACustomer(columns)
-    const changed = await this.clean(columns)
-    return { changed, left: await this.check(columns) }
+    const customerText = await this.replaceCustomerText(columns)
+    const changed = [...customerText.changed, ...(await this.clean(columns))]
+    return { changed, left: [...customerText.left, ...(await this.check(columns))] }
   }
 
   // Everything that can stop the command is asked before the first write.
@@ -103,40 +109,55 @@ export class CleanedCopyService {
     return byName
   }
 
-  // Asked before the first write, while the database still knows its customers: once their names are cleared, a second run
-  // could no longer find one in an order reference and would call the same copy clean.
-  private async refuseIfKeptTextNamesACustomer(columns: Map<string, ColumnInfo>): Promise<void> {
+  // First of the writes, while the database still knows its customers: once their names are cleared, nothing could find
+  // one in an order reference any more. Every text that names a customer becomes a code (textCode), then the search is
+  // made again, as part of the copy's own check.
+  private async replaceCustomerText(columns: Map<string, ColumnInfo>): Promise<CleanedCopyReport> {
     const has = (table: string, ...names: (string | undefined)[]) =>
       names.every((name) => name === undefined || columns.has(`${table}.${name}`))
     const sources = CUSTOMER_SOURCES.filter(({ table, name, phone }) => has(table, name, phone))
     const known = knownCustomers(await this.repository.findCustomers(sources))
-    const found: string[] = []
-    for (const text of KEPT_TYPED_TEXT.filter(({ table, column }) => has(table, column))) {
-      const ids = await this.rowsNamingACustomer(text, known)
-      if (ids.length === 0) continue
-      const name = [text.table, text.column, text.param].filter(Boolean).join('.')
-      const more = ids.length > IDS_NAMED ? ', ...' : ''
-      found.push(`${name}: ${ids.length} rows (${ids.slice(0, IDS_NAMED).join(', ')}${more})`)
+    const report: CleanedCopyReport = { changed: [], left: [] }
+    for (const kept of KEPT_TYPED_TEXT.filter(({ table, column }) => has(table, column))) {
+      const name = [kept.table, kept.column, kept.param].filter(Boolean).join('.')
+      let rows = 0
+      for (const text of await this.textsNamingACustomer(kept, known)) rows += await this.replaceText(kept, text)
+      report.changed.push({ step: `${name}: customer texts replaced by a code`, rows })
+      const left = (await this.textsNamingACustomer(kept, known)).size
+      if (left > 0) report.left.push({ what: `${name}: a customer's name, phone or email`, rows: left })
     }
-    if (found.length === 0) return
-    throw new CleanedCopyRefused(
-      'Refused, nothing was changed: text this copy would keep holds a customer name or phone. Clear it in this copy, ' +
-        `then run again.\n  ${found.join('\n  ')}`
-    )
+    return report
   }
 
-  private async rowsNamingACustomer(text: KeptText, known: ReturnType<typeof knownCustomers>): Promise<string[]> {
-    const ids: string[] = []
+  // The different texts of one column that name a customer. Never logged.
+  private async textsNamingACustomer(kept: KeptText, known: KnownCustomers): Promise<Set<string>> {
+    const found = new Set<string>()
     let afterId: string | null = null
     let batch: Awaited<ReturnType<CleanedCopyRepository['findKeptText']>>
     do {
-      batch = await this.repository.findKeptText(text, afterId, KEPT_TEXT_BATCH)
-      for (const row of batch) {
-        afterId = row.id
-        if (namesACustomer(row.text, row.customer, known)) ids.push(row.id)
+      batch = await this.repository.findKeptText(kept, afterId, KEPT_TEXT_BATCH)
+      for (const { id, text, customer } of batch) {
+        afterId = id
+        if (namesACustomer(text, customer, known)) found.add(text)
       }
     } while (batch.length === KEPT_TEXT_BATCH)
-    return ids
+    return found
+  }
+
+  // By text, not by row: a leg whose own customer was erased earlier still shares its order's reference.
+  private async replaceText(kept: KeptText, text: string): Promise<number> {
+    const code = textCode(text)
+    if (!kept.param) return this.repository.replaceKeptText(kept, text, code)
+    const events = await this.repository.findEventsHolding(kept.param, text)
+    for (const { id, messageCode, messageParams } of events) {
+      const params = { ...messageParams, [kept.param]: code }
+      await this.repository.updateEventText(
+        id,
+        params,
+        messageCode ? renderEventMessage('en', messageCode, params) : ''
+      )
+    }
+    return events.length
   }
 
   // Each step answers what it changed. The order matters only for the rows deleted first: nothing then clears them.

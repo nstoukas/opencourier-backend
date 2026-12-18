@@ -5,10 +5,11 @@
 //
 //   DB_URL=postgresql://…/<name>_cleancopy corepack yarn ts-node -r tsconfig-paths/register scripts/privacyCleanedCopy.ts
 //
-// It refuses any database whose name does not end in _cleancopy, and one where text the copy would keep (an order
-// reference, an item's name) holds a customer's name or phone: clear that text in the copy, then run it again. Exits 1
-// when it refused, or when its own check found anything left: then the copy must not be kept. Prints counts, column names
-// and ids only, never a value.
+// Text the copy keeps that a person types (an order reference, an item's name) becomes a code, `Ref 1a2b3c4d`, where it
+// holds a customer's name, phone or email. Only in this copy: the live database keeps it.
+//
+// It refuses any database whose name does not end in _cleancopy. Exits 1 when it refused, or when its own check found
+// anything left: then the copy must not be kept. Prints counts and column names only, never a value.
 //
 // Keep the result only as a pg_dump of the cleaned database, never as its data files or a pgBackRest backup of them: the
 // database's files still hold the old rows until it rewrites them. The ids and the short codes stay, so the copy holds no
@@ -25,7 +26,7 @@ async function main() {
     for (const { step, rows } of report.changed) console.log(`${step}: ${rows}`)
     if (report.left.length === 0) {
       console.log(
-        'Checked: every rule holds, and the text it keeps has no email address, Greek mobile or known customer. Keep this copy as a pg_dump.'
+        'Checked: every rule holds, and no email address or Greek mobile was found in the text it keeps. Keep this copy as a pg_dump.'
       )
       return
     }
