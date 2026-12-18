@@ -117,20 +117,22 @@ export class CleanedCopyService {
       names.every((name) => name === undefined || columns.has(`${table}.${name}`))
     const sources = CUSTOMER_SOURCES.filter(({ table, name, phone }) => has(table, name, phone))
     const known = knownCustomers(await this.repository.findCustomers(sources))
+    const restaurants = new Set(await this.repository.findRestaurantNames())
     const report: CleanedCopyReport = { changed: [], left: [] }
     for (const kept of KEPT_TYPED_TEXT.filter(({ table, column }) => has(table, column))) {
       const name = [kept.table, kept.column, kept.param].filter(Boolean).join('.')
       let rows = 0
-      for (const text of await this.textsNamingACustomer(kept, known)) rows += await this.replaceText(kept, text)
+      const stays = kept.restaurantNamesStay ? restaurants : new Set<string>()
+      for (const text of await this.textsNamingACustomer(kept, known, stays)) rows += await this.replaceText(kept, text)
       report.changed.push({ step: `${name}: customer texts replaced by a code`, rows })
-      const left = (await this.textsNamingACustomer(kept, known)).size
+      const left = (await this.textsNamingACustomer(kept, known, stays)).size
       if (left > 0) report.left.push({ what: `${name}: a customer's name, phone or email`, rows: left })
     }
     return report
   }
 
-  // The different texts of one column that name a customer. Never logged.
-  private async textsNamingACustomer(kept: KeptText, known: KnownCustomers): Promise<Set<string>> {
+  // The different texts of one column that name a customer, but for those in `stays`. Never logged.
+  private async textsNamingACustomer(kept: KeptText, known: KnownCustomers, stays: Set<string>): Promise<Set<string>> {
     const found = new Set<string>()
     let afterId: string | null = null
     let batch: Awaited<ReturnType<CleanedCopyRepository['findKeptText']>>
@@ -138,7 +140,7 @@ export class CleanedCopyService {
       batch = await this.repository.findKeptText(kept, afterId, KEPT_TEXT_BATCH)
       for (const { id, text, customer } of batch) {
         afterId = id
-        if (namesACustomer(text, customer, known)) found.add(text)
+        if (!stays.has(text) && namesACustomer(text, customer, known)) found.add(text)
       }
     } while (batch.length === KEPT_TEXT_BATCH)
     return found

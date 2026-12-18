@@ -14,6 +14,9 @@ export interface KeptText {
   param?: string
   // A reference on the delivery itself: one word of that delivery's customer's name is enough ("Μαρία #12").
   onItsDelivery?: true
+  // A restaurant's name is expected here: a text that is exactly one stays, also when a customer has the same name (a
+  // restaurant that orders for itself).
+  restaurantNamesStay?: true
 }
 
 // Every column the copy keeps that a person or another system (a restaurant, an admin, a payment provider) fills with
@@ -24,6 +27,8 @@ export const KEPT_TYPED_TEXT: readonly KeptText[] = [
   { table: 'Delivery', column: 'externalId', onItsDelivery: true },
   { table: 'Delivery', column: 'externalStoreId', onItsDelivery: true },
   { table: 'Delivery', column: 'idempotencyKey', onItsDelivery: true },
+  // Typed on every order in the portal's form.
+  { table: 'Delivery', column: 'pickupBusinessName', restaurantNamesStay: true },
   { table: 'ProductReport', column: 'itemName' },
   { table: 'DeliveryEvent', column: 'messageParams', param: 'itemName' },
   { table: 'PartnerBill', column: 'reference' },

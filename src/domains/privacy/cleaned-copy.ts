@@ -126,7 +126,7 @@ const CLEANED_COPY_RULES: Partial<Record<Prisma.ModelName, Record<string, Cleane
     // Whom the rider asked for at the restaurant, and their phone.
     pickupName: 'CLEAR',
     pickupPhoneNumber: 'CLEAR',
-    // The restaurant's name.
+    // The restaurant's name, typed on each order: searched for customers first (kept-text.ts).
     pickupBusinessName: 'KEEP',
     searchFold: 'REFOLDED',
   },

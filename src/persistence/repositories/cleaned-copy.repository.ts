@@ -106,6 +106,11 @@ export class CleanedCopyRepository extends EntityRepository {
     return this.prisma.$queryRaw<CustomerRow[]>(Prisma.join(selects, ' UNION '))
   }
 
+  async findRestaurantNames(): Promise<string[]> {
+    const rows = await this.prisma.$queryRaw<{ name: string }[]>`SELECT DISTINCT "name" FROM "Partner"`
+    return rows.map((row) => row.name)
+  }
+
   // The next rows of one kept text, by id after `afterId`, each with the name on its own delivery when it is a reference.
   async findKeptText(
     { table, column, param, onItsDelivery }: KeptText,
