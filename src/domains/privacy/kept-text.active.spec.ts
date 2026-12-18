@@ -24,13 +24,14 @@ const known = knownCustomers([MARIA, JOHN])
 const nobodyKnown = knownCustomers([])
 
 describe('Which kept texts are searched (clause C)', () => {
-  test('exactly the texts a person or another system types, in this order', () => {
+  test('exactly the texts a person or another system types (eleven), in this order', () => {
     expect(KEPT_TYPED_TEXT.map(({ table, column, param }) => [table, column, param].filter(Boolean).join('.'))).toEqual(
       [
         'Delivery.orderReference',
         'Delivery.externalId',
         'Delivery.externalStoreId',
         'Delivery.idempotencyKey',
+        'Delivery.pickupBusinessName',
         'ProductReport.itemName',
         'DeliveryEvent.messageParams.itemName',
         'PartnerBill.reference',

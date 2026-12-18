@@ -417,6 +417,10 @@ class FakeCleanedCopyRepository {
     )
   }
 
+  async findRestaurantNames(): Promise<string[]> {
+    return [...new Set(this.rows('Partner').map((row) => String(row.name)))]
+  }
+
   async findKeptText(
     { table, column, param, onItsDelivery }: { table: string; column: string; param?: string; onItsDelivery?: boolean },
     afterId: string | null,
@@ -922,23 +926,16 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
   })
 
   describe('self-check reports anything left behind (clause g)', () => {
-    test('reports an email planted in a kept column (Delivery.pickupBusinessName) while ignoring Config', async () => {
+    test('reports an email planted in a kept column (Location.city) while ignoring Config', async () => {
       const repo = new FakeCleanedCopyRepository()
       seedCopy(repo)
       // Not one of the texts that are replaced by a code (clause C): an email in orderReference would be replaced.
-      repo.get('Delivery', 'del-1').pickupBusinessName = 'kitchen@example.gr'
+      repo.get('Location', 'loc-customer').city = 'kitchen@example.gr'
       const service = new CleanedCopyService(repo as unknown as CleanedCopyRepository)
 
       const report = await service.make()
 
-      // The database trigger copies pickupBusinessName into Delivery.searchFold, so the email is honestly found twice.
-      expect(report.left).toHaveLength(2)
-      expect(report.left).toEqual(
-        expect.arrayContaining([
-          { what: 'Delivery.searchFold: an email address', rows: 1 },
-          { what: 'Delivery.pickupBusinessName: an email address', rows: 1 },
-        ])
-      )
+      expect(report.left).toEqual([{ what: 'Location.city: an email address', rows: 1 }])
     })
 
     test('reports an address not made area-only', async () => {
@@ -1069,7 +1066,7 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
   describe('email scan reads every text type, in every table but the three kept on purpose', () => {
     // One kept column of each type the database reports, as prisma/schema.prisma makes them: the scan must look in all.
     const keptColumns: [string, string, string][] = [
-      ['Delivery', 'pickupBusinessName', 'text'],
+      ['Location', 'city', 'text'],
       ['User', 'language', 'character varying'],
       ['ShiftSlotChange', 'before', 'json'],
       ['OfferReason', 'weights', 'jsonb'],
@@ -1079,7 +1076,8 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
     const EMAIL = 'kitchen@example.gr'
 
     function plant(repo: FakeCleanedCopyRepository, table: string, column: string): void {
-      if (table === 'ShiftSlotChange') repo.add(table, { id: 'ssc-1', before: { slot: EMAIL }, after: null })
+      if (table === 'Location') repo.get(table, 'loc-customer')[column] = EMAIL
+      else if (table === 'ShiftSlotChange') repo.add(table, { id: 'ssc-1', before: { slot: EMAIL }, after: null })
       else if (table === 'OfferReason') repo.get(table, 'or-1').weights = { note: EMAIL }
       else if (table === 'User') repo.get(table, 'u-admin').language = EMAIL
       else if (column === 'deliveryTypes') repo.get(table, 'del-1').deliveryTypes = [EMAIL]
@@ -1241,7 +1239,7 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
   describe('the check also finds a Greek mobile in any scanned text column (clause D)', () => {
     const MOBILE = 'call 698 765 4321'
     const columnsOfEveryType: [string, string, string][] = [
-      ['Delivery', 'pickupBusinessName', 'text'],
+      ['Location', 'city', 'text'],
       ['User', 'language', 'character varying'],
       ['ShiftSlotChange', 'before', 'json'],
       ['OfferReason', 'weights', 'jsonb'],
@@ -1249,7 +1247,8 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
     ]
 
     function plant(repo: FakeCleanedCopyRepository, table: string, column: string): void {
-      if (table === 'ShiftSlotChange') repo.add(table, { id: 'ssc-1', before: { slot: MOBILE }, after: null })
+      if (table === 'Location') repo.get(table, 'loc-customer')[column] = MOBILE
+      else if (table === 'ShiftSlotChange') repo.add(table, { id: 'ssc-1', before: { slot: MOBILE }, after: null })
       else if (table === 'OfferReason') repo.get(table, 'or-1').weights = { note: MOBILE }
       else if (table === 'User') repo.get(table, 'u-admin').language = MOBILE
       else if (column === 'deliveryTypes') repo.get(table, 'del-1').deliveryTypes = [MOBILE]
@@ -1484,6 +1483,12 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
         read: (repo: FakeCleanedCopyRepository) => repo.get('Delivery', 'del-1')[column],
       })),
       {
+        name: 'Delivery.pickupBusinessName',
+        put: (repo: FakeCleanedCopyRepository, value: string) =>
+          void (repo.get('Delivery', 'del-1').pickupBusinessName = value),
+        read: (repo: FakeCleanedCopyRepository) => repo.get('Delivery', 'del-1').pickupBusinessName,
+      },
+      {
         name: 'ProductReport.itemName',
         put: (repo, value) => void repo.add('ProductReport', { id: 'pr-1', deliveryId: 'del-1', itemName: value }),
         read: (repo) => repo.get('ProductReport', 'pr-1').itemName,
@@ -1659,7 +1664,7 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       for (const { name } of [...KEPT, { name: 'DeliveryEvent.messageParams.itemName' }]) {
         expect(stepFor(report, name)).toEqual({ step: expect.any(String), rows: 0 })
       }
-      expect(report.changed.filter((change) => /customer/.test(change.step))).toHaveLength(10)
+      expect(report.changed.filter((change) => /customer/.test(change.step))).toHaveLength(11)
     })
 
     test('a second run replaces nothing more and changes nothing', async () => {
@@ -1767,6 +1772,117 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       expect(report.left).toContainEqual({ what: 'Location.city: a mobile number', rows: 1 })
       expect(repo.get('Location', 'loc-customer').city).toBe('Volos 698 765 4321')
+    })
+  })
+
+  describe('the restaurant name typed on an order (the eleventh searched text)', () => {
+    const run = (repo: FakeCleanedCopyRepository) =>
+      new CleanedCopyService(repo as unknown as CleanedCopyRepository).make()
+    const pickupName = (repo: FakeCleanedCopyRepository, id = 'del-1') => repo.get('Delivery', id).pickupBusinessName
+    const stepFor = (report: { changed: { step: string; rows: number }[] }, name: string) =>
+      report.changed.find((change) => change.step.startsWith(`${name}:`))
+
+    test.each([
+      ['a Greek mobile', 'call 698 765 4321', 'Ref ea10b87e'],
+      ['an email address', 'kitchen@example.gr', 'Ref a5724b04'],
+      ["a known customer's phone", 'call 24210 55501', 'Ref 1b445df0'],
+      ["a known customer's full name", 'Eleni Papadaki', 'Ref ca9cab71'],
+      ['a full name inside a longer text', 'Eleni Papadaki Grill', 'Ref 6abb02dc'],
+    ])('%s in it becomes a code, and the copy is clean', async (_name, text, code) => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      Object.assign(repo.get('DeliveryQuote', 'quote-1'), { dropoffPhoneNumber: '24210 55501' })
+      repo.get('Delivery', 'del-1').pickupBusinessName = text
+
+      const report = await run(repo)
+
+      expect(pickupName(repo)).toBe(code)
+      expect(stepFor(report, 'Delivery.pickupBusinessName')?.rows).toBe(1)
+      expect(report.left).toEqual([])
+    })
+
+    test("the delivery's own customer's first name alone does not count there: it may be a restaurant's name", async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.get('Delivery', 'del-1').pickupBusinessName = 'Eleni'
+
+      const report = await run(repo)
+
+      expect(pickupName(repo)).toBe('Eleni')
+      expect(report.left).toEqual([])
+    })
+
+    describe("a text that is exactly a restaurant's own name", () => {
+      // A restaurant that orders for itself: its name is also a customer's full name.
+      const restaurantCalledLikeACustomer = (repo: FakeCleanedCopyRepository) => {
+        seedCopy(repo)
+        repo.add('Partner', { id: 'partner-eleni', name: 'Eleni Papadaki', pickupLocationId: 'loc-pickup' })
+        repo.add('Delivery', {
+          id: 'del-2',
+          pickupBusinessName: 'Eleni Papadaki',
+          orderReference: 'N-2',
+          dropoffName: '',
+        })
+        repo.get('Delivery', 'del-1').pickupBusinessName = 'Eleni Papadaki'
+      }
+
+      test('stays on every order, also when a customer has that same name, and is not reported in left', async () => {
+        const repo = new FakeCleanedCopyRepository()
+        restaurantCalledLikeACustomer(repo)
+
+        const report = await run(repo)
+
+        expect(pickupName(repo, 'del-1')).toBe('Eleni Papadaki')
+        expect(pickupName(repo, 'del-2')).toBe('Eleni Papadaki')
+        expect(stepFor(report, 'Delivery.pickupBusinessName')?.rows).toBe(0)
+        expect(report.left).toEqual([])
+      })
+
+      test('a text that only contains it is replaced', async () => {
+        const repo = new FakeCleanedCopyRepository()
+        restaurantCalledLikeACustomer(repo)
+        repo.add('Delivery', {
+          id: 'del-3',
+          pickupBusinessName: 'Eleni Papadaki Grill',
+          orderReference: 'N-3',
+          dropoffName: '',
+        })
+
+        await run(repo)
+
+        expect(pickupName(repo, 'del-3')).toBe('Ref 6abb02dc')
+        expect(pickupName(repo, 'del-1')).toBe('Eleni Papadaki')
+      })
+
+      test('the exception is for this column only: an orderReference that equals it and names a customer is replaced', async () => {
+        const repo = new FakeCleanedCopyRepository()
+        restaurantCalledLikeACustomer(repo)
+        repo.get('Delivery', 'del-2').orderReference = 'Eleni Papadaki'
+
+        await run(repo)
+
+        expect(repo.get('Delivery', 'del-2').orderReference).toBe('Ref ca9cab71')
+        expect(pickupName(repo, 'del-2')).toBe('Eleni Papadaki')
+      })
+
+      test("the restaurant's own name in Partner is never changed", async () => {
+        const repo = new FakeCleanedCopyRepository()
+        restaurantCalledLikeACustomer(repo)
+
+        await run(repo)
+
+        expect(repo.get('Partner', 'partner-eleni').name).toBe('Eleni Papadaki')
+        expect(repo.get('Partner', 'partner-1').name).toBe('Nosh')
+      })
+
+      test('a restaurant name that names nobody stays too', async () => {
+        const repo = new FakeCleanedCopyRepository()
+        seedCopy(repo)
+
+        await run(repo)
+
+        expect(pickupName(repo)).toBe('Nosh')
+      })
     })
   })
 

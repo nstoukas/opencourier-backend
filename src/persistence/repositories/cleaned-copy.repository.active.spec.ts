@@ -421,6 +421,13 @@ describe('CleanedCopyRepository, the SQL (spec 0078, AC-27)', () => {
       )
     })
 
+    test('findRestaurantNames asks each distinct name in Partner and answers the names as text', async () => {
+      prisma.answers = [[{ name: 'Nosh' }, { name: 'Grill House' }]]
+
+      expect(await repository.findRestaurantNames()).toEqual(['Nosh', 'Grill House'])
+      expect(prisma.last.sql).toBe('SELECT DISTINCT "name" FROM "Partner"')
+    })
+
     test('findKeptText reads a reference of the delivery itself with the name on that same row, in id order', async () => {
       await repository.findKeptText({ table: 'Delivery', column: 'orderReference', onItsDelivery: true }, 'd-5', 1000)
 
