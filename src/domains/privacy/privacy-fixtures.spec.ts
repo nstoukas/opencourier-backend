@@ -50,6 +50,8 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     deliveries: { table: 'delivery', many: 'partnerId' },
     // Slice 3 (AC-17, AC-19): the restaurant's login, for its language and its roles.
     user: { table: 'user', one: 'userId' },
+    // Row 296: PartnerAvailabilityChangeRepository.enable loads PAGE_INCLUDE (user and pickupLocation).
+    pickupLocation: { table: 'location', one: 'pickupLocationId' },
   },
   shiftBooking: { events: { table: 'shiftBookingEvent', many: 'shiftBookingId' } },
   dataRequest: {
@@ -362,6 +364,11 @@ export class FakeDatabase {
         const row = this.find(table, args)[0]
         return row ? this.readAs(table, row, args) : null
       },
+      findUniqueOrThrow: async (args: Where) => {
+        const row = this.find(table, args)[0]
+        if (!row) throw new Error(`${table} not found`)
+        return this.readAs(table, row, args)
+      },
       // Only what the code asks of it: the smallest value of one column.
       aggregate: async (args: { _min: Where }) => {
         const column = Object.keys(args._min)[0] ?? ''
@@ -399,7 +406,7 @@ export class FakeDatabase {
         const row = this.find(table, args)[0]
         if (!row) throw new Error(`Nothing to update in ${table}`)
         this.assign(row, args.data as Where)
-        return { ...row }
+        return this.readAs(table, row, args)
       },
       upsert: async (args: Where) => {
         const row = this.find(table, args)[0]

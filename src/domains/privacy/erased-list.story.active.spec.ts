@@ -1,11 +1,13 @@
-import { EnumErasedRecordType } from '@prisma/types'
+import { EnumDataRequestOutcome, EnumDataRequestStatus, EnumErasedRecordType, EnumUserRole } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CaseTextErasureRepository } from 'src/persistence/repositories/case-text-erasure.repository'
+import { CourierAccountRepository } from 'src/persistence/repositories/courier-account.repository'
 import { CustomerErasureRepository } from 'src/persistence/repositories/customer-erasure.repository'
 import { ErasedRecordEntry } from 'src/persistence/repositories/data-request.repository'
 import { DataSubjectRepository } from 'src/persistence/repositories/data-subject.repository'
 import { FormerPeopleErasureRepository } from 'src/persistence/repositories/former-people-erasure.repository'
 import { LocationRepository } from 'src/persistence/repositories/location.repository'
+import { PartnerAvailabilityChangeRepository } from 'src/persistence/repositories/partner-availability-change.repository'
 import { StorageProvider } from 'src/services/storage/models/StorageProvider'
 import {
   addCustomer,
@@ -377,5 +379,215 @@ describe('A person erased on request stays erased across two restores (AC-28)', 
     expect(world.db.get('user', 'user-r').email).toBe('nikos-new@example.gr')
     expect(world.db.has('chatThread', 'thread-r-new')).toBe(true)
     expect(JSON.stringify(world.db.tables)).toBe(before)
+  })
+
+  // Row 296 (review): a rider erased on request who comes back through the real CourierAccountRepository.reactivate,
+  // then erased list -> restore -> erase again answers alreadyErased and leaves the database untouched (both on a
+  // backup taken after the return and on one taken between the erase and the return).
+  test('a rider erased on request, reactivated through the real repository, listed and restored is alreadyErased and untouched', async () => {
+    const live = requestWorld()
+    live.db.add('user', {
+      id: 'user-r',
+      role: ['COURIER'],
+      email: 'nikos@example.gr',
+      username: 'nikos',
+      password: 'hash',
+      credentialsChangedAt: null,
+    })
+    live.db.add('courier', {
+      id: 'rider-r',
+      userId: 'user-r',
+      deactivatedAt: new Date(NOW.getTime() - 30 * 24 * HOUR_MS),
+      personalErasedAt: null,
+    })
+    live.db.add('chatThread', { id: 'thread-r', courierId: 'rider-r', partnerId: null })
+
+    // 1. Erase on request at NOW.
+    const request = await openRequest(live, { courierId: 'rider-r', confirmed: true })
+    await live.service.erase(request, true, ADMIN, NOW)
+    expect(recordsOf(live, request)).toEqual([
+      expect.objectContaining({ recordType: EnumErasedRecordType.COURIER, recordId: 'rider-r', erasedAt: null }),
+    ])
+    const listBeforeReturn = await writeList(live, null, new Date(NOW.getTime() + HOUR_MS))
+    const backupBetween = structuredClone(live.db.tables)
+
+    // 2. Later, the rider comes back through the REAL CourierAccountRepository.reactivate.
+    const returnAt = new Date(NOW.getTime() + 2 * HOUR_MS)
+    jest.setSystemTime(returnAt)
+    const accounts = new CourierAccountRepository(live.db.prisma)
+    const reactivated = await accounts.reactivate('rider-r', ADMIN, 'Came back', returnAt, 'nikos-back@example.gr')
+    expect(reactivated).toEqual({ outcome: 'DONE', userId: 'user-r' })
+
+    // The waiting record is settled with the real erase date (not waiting and not dated today), and the request closed.
+    expect(recordsOf(live, request)).toEqual([
+      expect.objectContaining({ recordType: EnumErasedRecordType.COURIER, recordId: 'rider-r', erasedAt: NOW }),
+    ])
+    expect(live.db.get('dataRequest', request)).toMatchObject({
+      status: EnumDataRequestStatus.CLOSED,
+      outcome: EnumDataRequestOutcome.WITHDRAWN,
+      closedByUserId: ADMIN,
+      closedAt: returnAt,
+    })
+
+    // Post-return activity on the working rider, then backup and list.
+    live.db.add('chatThread', { id: 'thread-r-back', courierId: 'rider-r', partnerId: null })
+    const backupAfterReturn = structuredClone(live.db.tables)
+    const listAfterReturn = await writeList(live, null, new Date(NOW.getTime() + 3 * HOUR_MS))
+    expect(parseErasedList(listAfterReturn).records).toEqual([
+      { recordType: EnumErasedRecordType.COURIER, recordId: 'rider-r', erasedAt: NOW },
+    ])
+
+    // 3. Restoring the post-return backup: erase again answers alreadyErased and touches nothing.
+    const afterReturn = restoredFrom(backupAfterReturn)
+    const afterReturnBefore = JSON.stringify(afterReturn.world.db.tables)
+    for (const list of [listAfterReturn, listBeforeReturn]) {
+      const result = await afterReturn.eraseAgain.eraseAgain(
+        parseErasedList(list).records,
+        new Date(NOW.getTime() + 4 * HOUR_MS)
+      )
+      expect(result).toEqual({
+        erased: 0,
+        alreadyErased: 1,
+        gone: 0,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [],
+      })
+    }
+    expect(afterReturn.world.db.get('user', 'user-r').email).toBe('nikos-back@example.gr')
+    expect(afterReturn.world.db.has('chatThread', 'thread-r-back')).toBe(true)
+    expect(JSON.stringify(afterReturn.world.db.tables)).toBe(afterReturnBefore)
+
+    // 4. Restoring a backup taken between erase and return: if the settled record had been dated returnAt instead of
+    //    NOW, listAfterReturn would carry returnAt > NOW and eraseAgain would wrongly repeat the erase here.
+    const between = restoredFrom(backupBetween)
+    const betweenBefore = JSON.stringify(between.world.db.tables)
+    const betweenResult = await between.eraseAgain.eraseAgain(
+      parseErasedList(listAfterReturn).records,
+      new Date(NOW.getTime() + 4 * HOUR_MS)
+    )
+    expect(betweenResult).toEqual({
+      erased: 0,
+      alreadyErased: 1,
+      gone: 0,
+      left: [],
+      failed: [],
+      restaurantsToAskAgain: [],
+    })
+    expect(JSON.stringify(between.world.db.tables)).toBe(betweenBefore)
+  })
+
+  // Row 296 (review): the same real-return story for a restaurant through PartnerAvailabilityChangeRepository.enable.
+  test('a restaurant erased on request, enabled through the real repository, listed and restored is alreadyErased and untouched', async () => {
+    const live = requestWorld()
+    const disabledAt = new Date(NOW.getTime() - 30 * 24 * HOUR_MS)
+    live.db.add('user', {
+      id: 'user-p',
+      role: ['PARTNER'],
+      email: 'taverna@example.gr',
+      username: null,
+      password: 'hash',
+      apiKeyHash: 'secret-key-hash',
+      apiKeyCreatedAt: disabledAt,
+      apiKeyRemovedByResetAt: null,
+      credentialsChangedAt: null,
+    })
+    live.db.add('partner', {
+      id: 'partner-r',
+      name: 'Volos Taverna',
+      logo: null,
+      userId: 'user-p',
+      pickupLocationId: 'restaurant-2',
+      usualPrepMinutes: 15,
+      busyExtraMinutes: null,
+      pausedUntil: null,
+      disabledAt,
+      disabledReason: 'Closed for winter',
+      personalErasedAt: null,
+      phoneNumber: '+302421099999',
+      webhookUrl: 'https://taverna.example.gr/hook',
+      createdAt: disabledAt,
+      updatedAt: disabledAt,
+    })
+    live.db.add('chatThread', { id: 'thread-p', courierId: null, partnerId: 'partner-r' })
+    live.db.add('savedCustomer', { id: 'sc-p', partnerId: 'partner-r', name: 'Kostas', phone: '+306900000000' })
+
+    // 1. Erase on request at NOW.
+    const request = await openRequest(live, { partnerId: 'partner-r', confirmed: true })
+    await live.service.erase(request, true, ADMIN, NOW)
+    expect(recordsOf(live, request)).toEqual([
+      expect.objectContaining({ recordType: EnumErasedRecordType.PARTNER, recordId: 'partner-r', erasedAt: null }),
+    ])
+    const listBeforeReturn = await writeList(live, null, new Date(NOW.getTime() + HOUR_MS))
+    const backupBetween = structuredClone(live.db.tables)
+
+    // 2. Later, an admin enables the restaurant through the REAL PartnerAvailabilityChangeRepository.enable.
+    const returnAt = new Date(NOW.getTime() + 2 * HOUR_MS)
+    jest.setSystemTime(returnAt)
+    const availability = new PartnerAvailabilityChangeRepository(live.db.prisma)
+    const enabled = await availability.enable('partner-r', EnumUserRole.ADMIN, ADMIN, returnAt)
+    expect(enabled).not.toBe('ERASED')
+    expect(live.db.get('partner', 'partner-r').disabledAt).toBeNull()
+
+    // The waiting record is settled with the real erase date (not waiting and not dated today), and the request closed.
+    expect(recordsOf(live, request)).toEqual([
+      expect.objectContaining({ recordType: EnumErasedRecordType.PARTNER, recordId: 'partner-r', erasedAt: NOW }),
+    ])
+    expect(live.db.get('dataRequest', request)).toMatchObject({
+      status: EnumDataRequestStatus.CLOSED,
+      outcome: EnumDataRequestOutcome.WITHDRAWN,
+      closedByUserId: ADMIN,
+      closedAt: returnAt,
+    })
+
+    // Post-return activity on the working restaurant, then backup and list.
+    live.db.get('partner', 'partner-r').phoneNumber = '+302421088888'
+    live.db.add('chatThread', { id: 'thread-p-back', courierId: null, partnerId: 'partner-r' })
+    live.db.add('savedCustomer', { id: 'sc-p-back', partnerId: 'partner-r', name: 'Anna', phone: '+306911111111' })
+    const backupAfterReturn = structuredClone(live.db.tables)
+    const listAfterReturn = await writeList(live, null, new Date(NOW.getTime() + 3 * HOUR_MS))
+    expect(parseErasedList(listAfterReturn).records).toEqual([
+      { recordType: EnumErasedRecordType.PARTNER, recordId: 'partner-r', erasedAt: NOW },
+    ])
+
+    // 3. Restoring the post-return backup: erase again answers alreadyErased and touches nothing.
+    const afterReturn = restoredFrom(backupAfterReturn)
+    const afterReturnBefore = JSON.stringify(afterReturn.world.db.tables)
+    for (const list of [listAfterReturn, listBeforeReturn]) {
+      const result = await afterReturn.eraseAgain.eraseAgain(
+        parseErasedList(list).records,
+        new Date(NOW.getTime() + 4 * HOUR_MS)
+      )
+      expect(result).toEqual({
+        erased: 0,
+        alreadyErased: 1,
+        gone: 0,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [],
+      })
+    }
+    expect(afterReturn.world.db.get('partner', 'partner-r').phoneNumber).toBe('+302421088888')
+    expect(afterReturn.world.db.has('chatThread', 'thread-p-back')).toBe(true)
+    expect(afterReturn.world.db.has('savedCustomer', 'sc-p-back')).toBe(true)
+    expect(JSON.stringify(afterReturn.world.db.tables)).toBe(afterReturnBefore)
+
+    // 4. Restoring a backup taken between erase and return: if the settled record had been dated returnAt instead of
+    //    NOW, listAfterReturn would carry returnAt > NOW and eraseAgain would wrongly repeat the erase here.
+    const between = restoredFrom(backupBetween)
+    const betweenBefore = JSON.stringify(between.world.db.tables)
+    const betweenResult = await between.eraseAgain.eraseAgain(
+      parseErasedList(listAfterReturn).records,
+      new Date(NOW.getTime() + 4 * HOUR_MS)
+    )
+    expect(betweenResult).toEqual({
+      erased: 0,
+      alreadyErased: 1,
+      gone: 0,
+      left: [],
+      failed: [],
+      restaurantsToAskAgain: [],
+    })
+    expect(JSON.stringify(between.world.db.tables)).toBe(betweenBefore)
   })
 })

@@ -192,12 +192,19 @@ describe('people who left (spec 0078, AC-11, AC-19)', () => {
     })
 
     // Row 296 (d): reactivating a rider who asked to be erased settles their waiting record with the last ERASED
-    // action on that request (not today, and keeping the record); an already dated record keeps its date.
-    test('reactivating settles a waiting erase record with its last ERASED action date, keeping the row', async () => {
+    // action on that request (not today, and keeping the record) and closes the open request as WITHDRAWN;
+    // an already dated record keeps its date.
+    test('reactivating settles a waiting erase record with its last ERASED action date, keeping the row, and closes the open request', async () => {
       const ranAt = new Date('2026-10-05T11:00:00Z')
       rider('r1')
       await leave()
-      db.add('dataRequest', { id: 'req-r1' })
+      db.add('dataRequest', {
+        id: 'req-r1',
+        status: 'OPEN',
+        outcome: null,
+        closedAt: null,
+        closedByUserId: null,
+      })
       db.add('dataRequestAction', { id: 'act-r1', requestId: 'req-r1', action: 'ERASED', createdAt: ranAt })
       db.add('erasedRecord', {
         id: 'er-r1',
@@ -213,13 +220,24 @@ describe('people who left (spec 0078, AC-11, AC-19)', () => {
       expect(db.has('erasedRecord', 'er-r1')).toBe(true)
       expect(db.get('erasedRecord', 'er-r1').erasedAt).toEqual(ranAt)
       expect(db.get('erasedRecord', 'er-r1').erasedAt).not.toEqual(NOW)
+      expect(db.get('dataRequest', 'req-r1')).toMatchObject({
+        status: 'CLOSED',
+        outcome: 'WITHDRAWN',
+        closedByUserId: 'admin-1',
+        closedAt: NOW,
+      })
+      const closedActions = (db.tables.dataRequestAction ?? []).filter(
+        (action) => action.requestId === 'req-r1' && action.action === 'CLOSED'
+      )
+      expect(closedActions).toHaveLength(1)
+      expect(closedActions[0]).toMatchObject({ adminUserId: 'admin-1', counts: { waiting: 0 } })
     })
 
     test('reactivating leaves an already dated erase record with its existing date', async () => {
       const existingDate = new Date('2026-08-10T09:00:00Z')
       rider('r1')
       await leave()
-      db.add('dataRequest', { id: 'req-r1' })
+      db.add('dataRequest', { id: 'req-r1', status: 'OPEN', outcome: null, closedAt: null, closedByUserId: null })
       db.add('dataRequestAction', { id: 'act-r1', requestId: 'req-r1', action: 'ERASED', createdAt: OLD })
       db.add('erasedRecord', {
         id: 'er-r1',
@@ -233,6 +251,7 @@ describe('people who left (spec 0078, AC-11, AC-19)', () => {
       expect(await accounts.reactivate('r1', 'admin-1', null, NOW)).toMatchObject({ outcome: 'DONE' })
 
       expect(db.get('erasedRecord', 'er-r1').erasedAt).toEqual(existingDate)
+      expect(db.get('dataRequest', 'req-r1').status).toBe('OPEN')
     })
   })
 
@@ -456,6 +475,72 @@ describe('people who left (spec 0078, AC-11, AC-19)', () => {
       expect(JSON.stringify(db.tables)).toBe(all)
       expect(db.get('partner', 'p1').name).toBe('Nosh')
       expect(db.get('partner', 'p1').personalErasedAt).toBeNull()
+    })
+
+    // Row 296 (review): a password or an API key an admin made between the request and the yearly step goes once the
+    // name goes; a login that is also an admin's stays untouched.
+    test('clears a password and an API key an admin made after the request once the name goes', async () => {
+      shop('p1', OLD, OLD, true)
+      shop('p2', null, OLD, false)
+      db.add('user', {
+        id: 'user-p1',
+        role: ['PARTNER'],
+        email: null,
+        username: null,
+        password: 'password-made-after-request',
+        apiKeyHash: 'key-hash-made-after-request',
+        apiKeyCreatedAt: LATER,
+      })
+      db.get('partner', 'p1').userId = 'user-p1'
+      db.add('user', {
+        id: 'user-p2',
+        role: ['PARTNER'],
+        email: 'other@example.gr',
+        username: 'other-shop',
+        password: 'other-password',
+        apiKeyHash: 'other-key-hash',
+        apiKeyCreatedAt: OLD,
+      })
+      db.get('partner', 'p2').userId = 'user-p2'
+
+      expect(await service.eraseDue(NOW)).toBe(1)
+
+      expect(db.get('partner', 'p1')).toMatchObject({ name: 'Πρώην κατάστημα', personalErasedAt: NOW })
+      expect(db.get('user', 'user-p1')).toMatchObject({
+        email: null,
+        username: null,
+        password: null,
+        apiKeyHash: null,
+        apiKeyCreatedAt: null,
+      })
+      // Another restaurant's login is untouched.
+      expect(db.get('user', 'user-p2')).toMatchObject({
+        email: 'other@example.gr',
+        username: 'other-shop',
+        password: 'other-password',
+        apiKeyHash: 'other-key-hash',
+        apiKeyCreatedAt: OLD,
+      })
+    })
+
+    test("leaves alone a restaurant login that is also an admin's while still erasing the restaurant's name", async () => {
+      shop('p1', OLD, OLD, true)
+      const adminLogin = db.add('user', {
+        id: 'user-p1-admin',
+        role: ['PARTNER', 'ADMIN'],
+        email: 'admin-shop@coop.gr',
+        username: 'admin-shop',
+        password: 'admin-password-hash',
+        apiKeyHash: 'admin-key-hash',
+        apiKeyCreatedAt: OLD,
+      })
+      db.get('partner', 'p1').userId = 'user-p1-admin'
+      const loginBefore = { ...adminLogin }
+
+      expect(await service.eraseDue(NOW)).toBe(1)
+
+      expect(db.get('partner', 'p1')).toMatchObject({ name: 'Πρώην κατάστημα', personalErasedAt: NOW })
+      expect(db.get('user', 'user-p1-admin')).toEqual(loginBefore)
     })
 
     // Row 296 (e): checked again under the Partner lock — if the waiting record is settled just before the lock
