@@ -9,7 +9,7 @@ import {
 } from '@prisma/types'
 import { CopyRow, CopySection, DataCopy } from 'src/domains/privacy/data-copy'
 import { whyYouFrom } from 'src/domains/matching/why-you'
-import { countedCents } from 'src/domains/time-worked/worked-shifts'
+import { countedCents, endLabelOf, EnumJobEndLabel, pairJobs } from 'src/domains/time-worked/worked-shifts'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 
@@ -306,6 +306,11 @@ export class DataCopyRepository extends EntityRepository {
         select: { deliveryId: true, occurredAt: true, createdAt: true },
       })
     )
+    const held = new Set(deliveries.map((delivery) => delivery.id))
+    const jobsNotHeld = await this.jobsNotHeldOf(
+      courierId,
+      [...accepts.keys()].filter((deliveryId) => !held.has(deliveryId))
+    )
     const changes = await this.prisma.courierAccountChange.findMany({
       where,
       orderBy: { createdAt: 'asc' },
@@ -351,6 +356,7 @@ export class DataCopyRepository extends EntityRepository {
             currency: d.currencyCode,
           }))
         ),
+        section('jobsNotHeld', jobsNotHeld),
         section(
           'pay',
           pay.map((p) => ({
@@ -564,6 +570,49 @@ export class DataCopyRepository extends EntityRepository {
         section('chat', chat),
       ],
     }
+  }
+
+  // The jobs this rider accepted and no longer holds: handed back, taken off them or given to another rider (row 298).
+  // When and how each ended for them comes from Earnings' own pairing of a rider's jobs. Nothing of what happened next is
+  // here: not who finished it, not what it paid, not how the order ended. What the rider was paid for such a job, if
+  // anything, is under Pay.
+  private async jobsNotHeldOf(courierId: string, deliveryIds: string[]): Promise<CopyRow[]> {
+    if (deliveryIds.length === 0) return []
+    const deliveries = await this.prisma.delivery.findMany({
+      where: { id: { in: deliveryIds } },
+      select: {
+        id: true,
+        createdAt: true,
+        pickupBusinessName: true,
+        pickupName: true,
+        dropoffLocation: { select: { area: true, city: true } },
+      },
+    })
+    const events = await this.prisma.deliveryEvent.findMany({
+      where: { deliveryId: { in: deliveryIds }, transitionSuccessful: true },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { id: true, deliveryId: true, type: true, oldStatus: true, courierId: true, occurredAt: true, createdAt: true },
+    })
+    const byId = new Map(deliveries.map((delivery) => [delivery.id, delivery]))
+    // Jobs come oldest first, and a later one replaces an earlier one here, so a job taken twice is listed once, as it
+    // ended the last time. No deliveries are passed, because none of these is held any more.
+    const lastJobs = new Map(pairJobs(courierId, events, [], null).map((job) => [job.deliveryId, job]))
+    return [...lastJobs.values()].flatMap((job) => {
+      const delivery = byId.get(job.deliveryId)
+      if (!delivery) return []
+      const howEnded = endLabelOf(job) ?? EnumJobEndLabel.ENDED
+      return [
+        {
+          date: delivery.createdAt,
+          restaurant: delivery.pickupBusinessName || delivery.pickupName,
+          area: delivery.dropoffLocation?.area ?? delivery.dropoffLocation?.city ?? null,
+          accepted: new Date(job.start),
+          // With no end of theirs on record, the pairing falls back to the order's last event, which is someone else's.
+          ended: howEnded === EnumJobEndLabel.ENDED || job.end === null ? null : new Date(job.end),
+          howEnded,
+        },
+      ]
+    })
   }
 
   // A wrong or missing item the person reported, with what the co-op answered. Who reported is theirs by the filter.

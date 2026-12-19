@@ -6,6 +6,7 @@ export type CopyRow = Record<string, CopyValue>
 
 export type CopySectionKey =
   | 'deliveries'
+  | 'jobsNotHeld'
   | 'quotes'
   | 'savedCustomers'
   | 'complaintsAboutThem'
@@ -112,6 +113,7 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
     extraPay: 'Other pay',
     sections: {
       deliveries: 'Deliveries',
+      jobsNotHeld: 'Jobs you took and no longer hold',
       quotes: 'Price quotes not ordered',
       savedCustomers: 'Saved by restaurants',
       complaintsAboutThem: 'Complaints about you',
@@ -215,6 +217,8 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       undone: 'Undone',
       undoReason: 'Undone because',
       accepted: 'Accepted',
+      ended: 'Ended for you',
+      howEnded: 'How it ended for you',
       counted: 'Counts in your pay',
       photoHeld: 'A photo is held',
       item: 'Item',
@@ -249,6 +253,7 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
     extraPay: 'Άλλες πληρωμές',
     sections: {
       deliveries: 'Παραδόσεις',
+      jobsNotHeld: 'Παραγγελίες που αναλάβατε και δεν έχετε πια',
       quotes: 'Προσφορές τιμής χωρίς παραγγελία',
       savedCustomers: 'Αποθηκευμένοι από καταστήματα',
       complaintsAboutThem: 'Παράπονα για εσάς',
@@ -352,6 +357,8 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       undone: 'Ακυρώθηκε',
       undoReason: 'Ακυρώθηκε γιατί',
       accepted: 'Αποδοχή',
+      ended: 'Τέλος για εσάς',
+      howEnded: 'Πώς τελείωσε για εσάς',
       counted: 'Μετρά στην αμοιβή σας',
       photoHeld: 'Κρατείται φωτογραφία',
       item: 'Προϊόν',

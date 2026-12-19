@@ -4,7 +4,7 @@ import { EnumDeliveryStatus } from '@prisma/types'
 import { INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
 import { FONT_DIR } from 'src/domains/statement/statement-pdf'
-import { formatMoney } from 'src/domains/statement/statement-labels'
+import { formatMoney, STATEMENT_LABELS } from 'src/domains/statement/statement-labels'
 import { translate } from 'src/localization/translate'
 import { CODE_LABELS, COPY_LABELS, CopyLanguage, CopyRow, CopySection, CopyValue, DataCopy, MONEY_FIELDS } from './data-copy'
 
@@ -71,14 +71,22 @@ function valueText(section: CopySection, field: string, value: CopyValue, row: C
   if (typeof value === 'number' && MONEY_FIELDS.has(field)) {
     return formatMoney(value, typeof row.currency === 'string' ? row.currency : 'EUR', language)
   }
-  const group = CODE_LABELS[section.key]?.[field]
-  if (group && typeof value === 'string') {
-    const key = `server.enum.${group}.${value}`
-    const worded = translate(language, key)
-    // A code the server has no words for reads as itself.
-    return worded === key ? value : worded
+  return typeof value === 'string' ? codeText(section, field, value, language) : String(value)
+}
+
+// A code in words, or the text as it is.
+function codeText(section: CopySection, field: string, value: string, language: CopyLanguage): string {
+  // How a job ended is worded as on the rider's monthly statement.
+  if (section.key === 'jobsNotHeld' && field === 'howEnded') {
+    const words: Record<string, string> = STATEMENT_LABELS[language].ends
+    return words[value] ?? value
   }
-  return String(value)
+  const group = CODE_LABELS[section.key]?.[field]
+  if (!group) return value
+  const key = `server.enum.${group}.${value}`
+  const worded = translate(language, key)
+  // A code the server has no words for reads as itself.
+  return worded === key ? value : worded
 }
 
 interface MonthTotals {
