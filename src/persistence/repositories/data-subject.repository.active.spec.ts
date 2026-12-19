@@ -1,13 +1,16 @@
-import { FakeDatabase } from 'src/domains/privacy/privacy-fixtures.spec'
+import { Prisma } from '@prisma/types'
+import { addDelivery, FakeDatabase } from 'src/domains/privacy/privacy-fixtures.spec'
+import { normalisePhone } from 'src/utils/phone'
 import { DataSubjectRepository } from './data-subject.repository'
 
-// Spec 0078 (row 46 slice 5), AC-28: the answers erase again reads from the data subject repository. A saved customer
-// is "erased" only if it was there; a rider or a restaurant still in the system is answered, not erased, and the
-// callback that would write the request's record never runs for it.
+// Spec 0078 (row 46 slice 5, AC-28; row 296, AC-14, AC-18, AC-19, AC-20): finding a customer across Greek and foreign
+// phone spellings, deleting saved customers, and erasing a rider or restaurant immediately (either in its own
+// transaction or inside a caller's transaction).
 const NOW = new Date('2026-12-18T10:00:00Z')
 const DAY_MS = 24 * 60 * 60 * 1000
+const ERASED_EARLIER = new Date('2026-06-01T00:00:00Z')
 
-describe('DataSubjectRepository (AC-28)', () => {
+describe('DataSubjectRepository (spec 0078, AC-14, AC-18, AC-19, AC-28)', () => {
   let db: FakeDatabase
   let repository: DataSubjectRepository
 
@@ -25,8 +28,85 @@ describe('DataSubjectRepository (AC-28)', () => {
     expect(db.has('savedCustomer', 'sc-2')).toBe(true)
   })
 
+  // Row 296 (f): foreign phone spellings with an optional (0) and Greek spellings find the same customer; another
+  // country's number ending in the same digits and another French number are not found.
+  describe('findCustomer (AC-14, row 296)', () => {
+    const FRENCH_SPELLINGS = ['+33 (0)6 12 34 56 78', '0033612345678', '+33612345678'] as const
+    const GREEK_SPELLINGS = ['6912345678', '+30 691 234 5678', '0030 6912345678'] as const
+    // Valid UK mobile whose last 9 digits (612345678) match the French number's national digits.
+    const UK_SAME_LAST_DIGITS = '+44 7612 345678'
+    const OTHER_FRENCH = '+33 6 99 88 77 66'
+    // Valid US number whose last 10 digits match the Greek number.
+    const US_SAME_LAST_DIGITS = '+1 691 234 5678'
+
+    beforeEach(() => {
+      FRENCH_SPELLINGS.forEach((phone, i) => {
+        addDelivery(db, `fr-d-${i}`, NOW, { dropoffPhoneNumber: phone })
+        db.get('deliveryQuote', `quote-fr-d-${i}`).dropoffPhoneNumber = phone
+      })
+      db.add('savedCustomer', { id: 'sc-fr', partnerId: 'partner-1', phone: '+33612345678' })
+
+      GREEK_SPELLINGS.forEach((phone, i) => {
+        addDelivery(db, `gr-d-${i}`, NOW, { dropoffPhoneNumber: phone })
+        db.get('deliveryQuote', `quote-gr-d-${i}`).dropoffPhoneNumber = phone
+      })
+      db.add('savedCustomer', { id: 'sc-gr', partnerId: 'partner-1', phone: '+306912345678' })
+
+      // Distractors: another country with the same last digits, and another French number.
+      addDelivery(db, 'uk-d', NOW, { dropoffPhoneNumber: UK_SAME_LAST_DIGITS })
+      db.get('deliveryQuote', 'quote-uk-d').dropoffPhoneNumber = UK_SAME_LAST_DIGITS
+      db.add('savedCustomer', { id: 'sc-uk', partnerId: 'partner-1', phone: '+447612345678' })
+
+      addDelivery(db, 'fr-other-d', NOW, { dropoffPhoneNumber: OTHER_FRENCH })
+      db.get('deliveryQuote', 'quote-fr-other-d').dropoffPhoneNumber = OTHER_FRENCH
+      db.add('savedCustomer', { id: 'sc-fr-other', partnerId: 'partner-1', phone: '+33699887766' })
+
+      addDelivery(db, 'us-d', NOW, { dropoffPhoneNumber: US_SAME_LAST_DIGITS })
+      db.get('deliveryQuote', 'quote-us-d').dropoffPhoneNumber = US_SAME_LAST_DIGITS
+      db.add('savedCustomer', { id: 'sc-us', partnerId: 'partner-1', phone: '+16912345678' })
+    })
+
+    test.each(FRENCH_SPELLINGS)(
+      'searching by %j finds all three French spellings, and skips the UK number with the same last digits and another French number',
+      async (input) => {
+        const stored = normalisePhone(input)
+        expect(stored).toBe('+33612345678')
+
+        const match = await repository.findCustomer(stored!)
+
+        expect(match.deliveryIds.sort()).toEqual(['fr-d-0', 'fr-d-1', 'fr-d-2'])
+        expect(match.quoteIds.sort()).toEqual(['quote-fr-d-0', 'quote-fr-d-1', 'quote-fr-d-2'])
+        expect(match.savedCustomers.map((row) => row.id)).toEqual(['sc-fr'])
+      }
+    )
+
+    test.each(GREEK_SPELLINGS)(
+      'searching by Greek spelling %j finds all usual Greek spellings and skips the US number with the same last digits',
+      async (input) => {
+        const stored = normalisePhone(input)
+        expect(stored).toBe('+306912345678')
+
+        const match = await repository.findCustomer(stored!)
+
+        expect(match.deliveryIds.sort()).toEqual(['gr-d-0', 'gr-d-1', 'gr-d-2'])
+        expect(match.quoteIds.sort()).toEqual(['quote-gr-d-0', 'quote-gr-d-1', 'quote-gr-d-2'])
+        expect(match.savedCustomers.map((row) => row.id)).toEqual(['sc-gr'])
+      }
+    )
+  })
+
   describe('eraseRiderNow', () => {
-    const addRider = (id: string, deactivatedAt: Date | null) => {
+    const addRider = (
+      id: string,
+      deactivatedAt: Date | null,
+      extra: {
+        personalErasedAt?: Date | null
+        emergencyContactName?: string | null
+        emergencyContactPhone?: string | null
+        currentLocation?: string | null
+        currentLocationAt?: Date | null
+      } = {}
+    ) => {
       db.add('user', {
         id: `user-${id}`,
         role: ['COURIER'],
@@ -35,37 +115,121 @@ describe('DataSubjectRepository (AC-28)', () => {
         password: 'hash',
         credentialsChangedAt: null,
       })
-      db.add('courier', { id, userId: `user-${id}`, deactivatedAt })
+      db.add('courier', {
+        id,
+        userId: `user-${id}`,
+        deactivatedAt,
+        personalErasedAt: null,
+        emergencyContactName: null,
+        emergencyContactPhone: null,
+        currentLocation: null,
+        currentLocationAt: null,
+        ...extra,
+      })
     }
 
-    test("'MISSING' for a rider that is not there, and the callback does not run", async () => {
-      const callback = jest.fn()
-      expect(await repository.eraseRiderNow('nobody', NOW, callback)).toBe('MISSING')
-      expect(callback).not.toHaveBeenCalled()
+    test("'MISSING' for a rider that is not there", async () => {
+      expect(await repository.eraseRiderNow('nobody', NOW)).toBe('MISSING')
     })
 
-    test("'ACTIVE' for a rider who has not been deactivated: nothing is erased, the callback does not run", async () => {
-      addRider('r-1', null)
-      const callback = jest.fn()
-      expect(await repository.eraseRiderNow('r-1', NOW, callback)).toBe('ACTIVE')
-      expect(callback).not.toHaveBeenCalled()
+    test("'ACTIVE' for a rider who has not been deactivated: nothing is erased", async () => {
+      addRider('r-1', null, { emergencyContactName: 'Maria', emergencyContactPhone: '+306922222222' })
+      expect(await repository.eraseRiderNow('r-1', NOW)).toBe('ACTIVE')
       expect(db.get('user', 'user-r-1').email).toBe('a@b.gr')
+      expect(db.get('courier', 'r-1').emergencyContactName).toBe('Maria')
     })
 
-    test('a deactivated rider is erased and the callback runs once, with the counts', async () => {
+    test('a deactivated rider whose name is still there is erased and reports nameGone: false', async () => {
       addRider('r-1', new Date(NOW.getTime() - DAY_MS))
-      const callback = jest.fn().mockResolvedValue(undefined)
 
-      const answer = await repository.eraseRiderNow('r-1', NOW, callback)
+      const answer = await repository.eraseRiderNow('r-1', NOW)
 
-      expect(answer).toMatchObject({ login: 1 })
-      expect(callback).toHaveBeenCalledTimes(1)
+      expect(answer).toMatchObject({ counts: { login: 1 }, nameGone: false })
+      expect(db.get('user', 'user-r-1').email).toBeNull()
+    })
+
+    // Row 296 (b): a rider whose name was already erased for good still loses anything left and reports nameGone: true.
+    test('a deactivated rider whose name was already erased reports nameGone: true and still erases what is left', async () => {
+      addRider('r-1', new Date(NOW.getTime() - DAY_MS), { personalErasedAt: ERASED_EARLIER })
+      db.add('chatThread', { id: 'thread-r-1', courierId: 'r-1', partnerId: null })
+
+      const answer = await repository.eraseRiderNow('r-1', NOW)
+
+      expect(answer).toMatchObject({ counts: { chatThreads: 1, login: 1 }, nameGone: true })
+      expect(db.has('chatThread', 'thread-r-1')).toBe(false)
+      expect(db.get('user', 'user-r-1').email).toBeNull()
+    })
+
+    // Row 296 (g): an emergency contact typed in after deactivation goes with the erase, along with any member-only rows.
+    test('clears an emergency contact typed in after deactivation, plus past emergency contact edits, tokens, settings and position', async () => {
+      addRider('r-1', new Date(NOW.getTime() - DAY_MS), {
+        emergencyContactName: 'Maria After',
+        emergencyContactPhone: '+306922222222',
+        currentLocation: 'POINT(22.94 39.36)',
+        currentLocationAt: NOW,
+      })
+      addRider('r-2', new Date(NOW.getTime() - DAY_MS), {
+        emergencyContactName: 'Other Contact',
+        emergencyContactPhone: '+306933333333',
+      })
+      db.add('courierDevice', { id: 'dev-r-1', courierId: 'r-1', token: 'tok-1' })
+      db.add('courierSetting', { id: 'set-r-1', courierId: 'r-1', preferredAreas: ['Κέντρο'] })
+      db.add('courierAccountChange', {
+        id: 'chg-ec',
+        courierId: 'r-1',
+        kind: 'FIELD_EDITED',
+        field: 'emergencyContactName',
+        oldValue: null,
+        newValue: 'Maria After',
+        reason: 'Typed after deactivation',
+      })
+
+      await repository.eraseRiderNow('r-1', NOW)
+
+      expect(db.get('courier', 'r-1')).toMatchObject({
+        emergencyContactName: null,
+        emergencyContactPhone: null,
+        currentLocation: null,
+        currentLocationAt: null,
+      })
+      expect(db.has('courierDevice', 'dev-r-1')).toBe(false)
+      expect(db.has('courierSetting', 'set-r-1')).toBe(false)
+      expect(db.get('courierAccountChange', 'chg-ec')).toMatchObject({
+        oldValue: null,
+        newValue: null,
+        reason: null,
+      })
+      // Another rider's emergency contact stays untouched.
+      expect(db.get('courier', 'r-2')).toMatchObject({
+        emergencyContactName: 'Other Contact',
+        emergencyContactPhone: '+306933333333',
+      })
+    })
+
+    // Row 296 (a): uses the caller's transaction client when given, and opens its own when omitted.
+    test('runs on the caller transaction client without opening a second transaction when outer is passed', async () => {
+      addRider('r-1', new Date(NOW.getTime() - DAY_MS))
+      const outerTx = db.prisma as unknown as Prisma.TransactionClient
+      // A plain prisma whose $transaction would fail if called: proves outerTx was used directly.
+      const plainPrisma = {
+        $transaction: jest.fn().mockRejectedValue(new Error('must not open a new transaction')),
+      }
+      const repoWithGuardedPrisma = new DataSubjectRepository(plainPrisma as never)
+
+      const answer = await repoWithGuardedPrisma.eraseRiderNow('r-1', NOW, outerTx)
+
+      expect(plainPrisma.$transaction).not.toHaveBeenCalled()
+      expect(answer).toMatchObject({ counts: { login: 1 }, nameGone: false })
       expect(db.get('user', 'user-r-1').email).toBeNull()
     })
   })
 
   describe('eraseRestaurantNow', () => {
-    const addRestaurant = (id: string, disabledAt: Date | null) => {
+    const addRestaurant = (
+      id: string,
+      disabledAt: Date | null,
+      extra: { personalErasedAt?: Date | null } = {}
+    ) => {
       db.add('user', {
         id: `user-${id}`,
         role: ['PARTNER'],
@@ -74,28 +238,62 @@ describe('DataSubjectRepository (AC-28)', () => {
         password: 'hash',
         credentialsChangedAt: null,
       })
-      db.add('partner', { id, userId: `user-${id}`, disabledAt, phoneNumber: '+30', webhookUrl: 'https://x.example' })
+      db.add('partner', {
+        id,
+        userId: `user-${id}`,
+        disabledAt,
+        personalErasedAt: null,
+        phoneNumber: '+30',
+        webhookUrl: 'https://x.example',
+        ...extra,
+      })
     }
 
     test("'MISSING' for a restaurant that is not there", async () => {
-      expect(await repository.eraseRestaurantNow('nobody', NOW, jest.fn())).toBe('MISSING')
+      expect(await repository.eraseRestaurantNow('nobody', NOW)).toBe('MISSING')
     })
 
-    test("'OPEN' for one not disabled: nothing is erased, the callback does not run", async () => {
+    test("'OPEN' for one not disabled: nothing is erased", async () => {
       addRestaurant('p-1', null)
-      const callback = jest.fn()
-      expect(await repository.eraseRestaurantNow('p-1', NOW, callback)).toBe('OPEN')
-      expect(callback).not.toHaveBeenCalled()
+      expect(await repository.eraseRestaurantNow('p-1', NOW)).toBe('OPEN')
       expect(db.get('partner', 'p-1').webhookUrl).toBe('https://x.example')
     })
 
-    test('a disabled restaurant is erased and the callback runs once', async () => {
+    test('a disabled restaurant whose name is still there is erased and reports nameGone: false', async () => {
       addRestaurant('p-1', new Date(NOW.getTime() - DAY_MS))
-      const callback = jest.fn().mockResolvedValue(undefined)
 
-      expect(await repository.eraseRestaurantNow('p-1', NOW, callback)).toMatchObject({ login: 1 })
+      expect(await repository.eraseRestaurantNow('p-1', NOW)).toMatchObject({
+        counts: { login: 1 },
+        nameGone: false,
+      })
+      expect(db.get('partner', 'p-1')).toMatchObject({ phoneNumber: null, webhookUrl: null })
+    })
 
-      expect(callback).toHaveBeenCalledTimes(1)
+    // Row 296 (b): a disabled restaurant whose name was already erased reports nameGone: true.
+    test('a disabled restaurant whose name was already erased reports nameGone: true and still erases what is left', async () => {
+      addRestaurant('p-1', new Date(NOW.getTime() - DAY_MS), { personalErasedAt: ERASED_EARLIER })
+      db.add('savedCustomer', { id: 'sc-p-1', partnerId: 'p-1', phone: '+306912345678' })
+
+      expect(await repository.eraseRestaurantNow('p-1', NOW)).toMatchObject({
+        counts: { savedCustomers: 1, login: 1 },
+        nameGone: true,
+      })
+      expect(db.has('savedCustomer', 'sc-p-1')).toBe(false)
+    })
+
+    // Row 296 (a): uses the caller's transaction client when given.
+    test('runs on the caller transaction client without opening a second transaction when outer is passed', async () => {
+      addRestaurant('p-1', new Date(NOW.getTime() - DAY_MS))
+      const outerTx = db.prisma as unknown as Prisma.TransactionClient
+      const plainPrisma = {
+        $transaction: jest.fn().mockRejectedValue(new Error('must not open a new transaction')),
+      }
+      const repoWithGuardedPrisma = new DataSubjectRepository(plainPrisma as never)
+
+      const answer = await repoWithGuardedPrisma.eraseRestaurantNow('p-1', NOW, outerTx)
+
+      expect(plainPrisma.$transaction).not.toHaveBeenCalled()
+      expect(answer).toMatchObject({ counts: { login: 1 }, nameGone: false })
       expect(db.get('partner', 'p-1')).toMatchObject({ phoneNumber: null, webhookUrl: null })
     })
   })

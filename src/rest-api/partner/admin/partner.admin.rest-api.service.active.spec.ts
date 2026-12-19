@@ -1,4 +1,7 @@
+import { ConflictException } from '@nestjs/common'
 import { EnumCountryCode, EnumUserRole } from '@prisma/types'
+import { codeForSentence } from 'src/localization/error-sentences'
+import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { PartnerAdminRestApiService } from './partner.admin.rest-api.service'
 import { PartnerDomainService } from 'src/domains/partner/partner.domain.service'
 import { LocationDomainService } from 'src/domains/location/location.domain.service'
@@ -1060,6 +1063,87 @@ describe('PartnerAdminRestApiService', () => {
 
       await expect(service.removeApiKey('partner-100', 'admin-user-77')).rejects.toThrow(errors.NotFoundException)
       expect(mockUserDomainService.removeApiKey).not.toHaveBeenCalled()
+    })
+  })
+
+  // Row 296 (c), spec 0078 (AC-19): a restaurant whose name was erased for good cannot be edited, given an API key,
+  // or given a new password: 409 with code RESTAURANT_ERASED and its sentence, and nothing is written.
+  describe('fully erased restaurant refusals (spec 0078 AC-19, row 296)', () => {
+    const erasedPartner = new PartnerEntity({
+      ...mockPartnerEntity,
+      name: 'Πρώην κατάστημα',
+      disabledAt: new Date('2021-06-01T10:00:00Z'),
+      personalErasedAt: new Date('2026-06-02T02:40:00Z'),
+    })
+
+    const expectErasedConflict = async (call: Promise<unknown>) => {
+      let caught: unknown
+      try {
+        await call
+      } catch (err) {
+        caught = err
+      }
+      expect(caught).toBeInstanceOf(ConflictException)
+      expect((caught as ConflictException).message).toBe(RESTAURANT_ERASED_SENTENCE)
+      expect(codeForSentence((caught as ConflictException).message)).toBe('RESTAURANT_ERASED')
+    }
+
+    test('updateRestaurant refuses a fully erased restaurant with 409 RESTAURANT_ERASED and writes nothing', async () => {
+      mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(erasedPartner)
+
+      await expectErasedConflict(
+        service.updateRestaurant('partner-100', {
+          name: 'Back From The Dead',
+          pickupAddress: {
+            street: 'Ermou',
+            city: 'Volos',
+            countryCode: EnumCountryCode.GR,
+            latitude: 39.363,
+            longitude: 22.945,
+          },
+        })
+      )
+
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
+      expect(mockLocationDomainService.update).not.toHaveBeenCalled()
+      expect(mockPartnerDomainService.update).not.toHaveBeenCalled()
+    })
+
+    test('createApiKey refuses a fully erased restaurant with 409 RESTAURANT_ERASED and writes nothing', async () => {
+      mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(erasedPartner)
+
+      await expectErasedConflict(service.createApiKey('partner-100', 'admin-user-77'))
+
+      expect(mockUserDomainService.findById).not.toHaveBeenCalled()
+      expect(mockUserDomainService.replaceApiKeyHash).not.toHaveBeenCalled()
+      expect(loggerLogSpy).not.toHaveBeenCalled()
+    })
+
+    test('rotatePassword refuses a fully erased restaurant with 409 RESTAURANT_ERASED and writes nothing', async () => {
+      mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(erasedPartner)
+
+      await expectErasedConflict(service.rotatePassword('partner-100', 'newSecretPassword123', 'admin-user-77'))
+
+      expect(mockUserDomainService.findById).not.toHaveBeenCalled()
+      expect(mockPasswordService.hash).not.toHaveBeenCalled()
+      expect(mockUserDomainService.setPasswordAndReplaceApiKey).not.toHaveBeenCalled()
+      expect(loggerLogSpy).not.toHaveBeenCalled()
+    })
+
+    test('a disabled restaurant whose name is still there (personalErasedAt null) can still be edited', async () => {
+      const disabledButNotErased = new PartnerEntity({
+        ...mockPartnerEntity,
+        disabledAt: new Date('2026-10-01T10:00:00Z'),
+        personalErasedAt: null,
+      })
+      mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(disabledButNotErased)
+      mockPartnerDomainService.update.mockResolvedValue(disabledButNotErased)
+
+      await service.updateRestaurant('partner-100', { name: 'Taverna Volos Renamed' })
+
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
+        name: 'Taverna Volos Renamed',
+      })
     })
   })
 })

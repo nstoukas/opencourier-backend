@@ -1,4 +1,4 @@
-import { EnumPartnerAvailabilityAction, EnumUserRole } from '@prisma/types'
+import { EnumErasedRecordType, EnumPartnerAvailabilityAction, EnumUserRole, Prisma } from '@prisma/types'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import {
   PartnerAvailabilityChangeData,
@@ -134,6 +134,129 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
       const result = await repository.applyChange('partner-1', partnerData, changeData)
 
       expect(result.userApiKeyRemovedByResetAt).toEqual(resetTime)
+    })
+  })
+
+  // Spec 0078 (AC-19), row 296 (c, d): enabling a restaurant locks its row, refuses a fully erased one without
+  // writing anything, enables a disabled one with its name intact, and settles any waiting PARTNER erase record
+  // with the date of its last ERASED action (not today, and never deleting the record).
+  describe('enable (spec 0078, AC-19, row 296)', () => {
+    let tx: {
+      $queryRaw: jest.Mock
+      partner: { findUniqueOrThrow: jest.Mock; update: jest.Mock }
+      partnerAvailabilityChange: { create: jest.Mock }
+      erasedRecord: { findFirst: jest.Mock; update: jest.Mock; delete: jest.Mock; deleteMany: jest.Mock }
+    }
+
+    const disabledPartnerRow = {
+      ...samplePartnerDbRow,
+      disabledAt: new Date('2026-10-01T10:00:00.000Z'),
+      disabledReason: 'Closed for autumn',
+      personalErasedAt: null,
+    }
+
+    beforeEach(() => {
+      tx = {
+        $queryRaw: jest.fn().mockResolvedValue([{ id: 'partner-1' }]),
+        partner: {
+          findUniqueOrThrow: jest.fn().mockResolvedValue(disabledPartnerRow),
+          update: jest.fn().mockResolvedValue({ ...disabledPartnerRow, disabledAt: null, disabledReason: null }),
+        },
+        partnerAvailabilityChange: { create: jest.fn().mockResolvedValue({ id: 'ch-enabled' }) },
+        erasedRecord: {
+          findFirst: jest.fn().mockResolvedValue(null),
+          update: jest.fn().mockResolvedValue({}),
+          delete: jest.fn(),
+          deleteMany: jest.fn(),
+        },
+      }
+      mockPrisma.$transaction.mockImplementation((work: (client: typeof tx) => unknown) => work(tx))
+    })
+
+    test("returns 'ERASED' and writes nothing when the restaurant's name was already erased", async () => {
+      tx.partner.findUniqueOrThrow.mockResolvedValue({
+        ...disabledPartnerRow,
+        name: 'Πρώην κατάστημα',
+        personalErasedAt: new Date('2026-10-15T02:40:00.000Z'),
+      })
+
+      const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1')
+
+      expect(result).toBe('ERASED')
+      // Locked FOR UPDATE before checking personalErasedAt.
+      const [strings, ...values] = tx.$queryRaw.mock.calls[0]
+      const query = Prisma.sql(strings, ...values)
+      expect(query.sql).toContain('FROM "Partner"')
+      expect(query.sql).toContain('FOR UPDATE')
+      expect(query.values).toEqual(['partner-1'])
+
+      expect(tx.partner.update).not.toHaveBeenCalled()
+      expect(tx.partnerAvailabilityChange.create).not.toHaveBeenCalled()
+      expect(tx.erasedRecord.update).not.toHaveBeenCalled()
+    })
+
+    test('enables a disabled restaurant that still has its name, records ENABLED, and settles nothing when not erased', async () => {
+      const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1')
+
+      expect(result).toBeInstanceOf(PartnerEntity)
+      expect((result as PartnerEntity).disabledAt).toBeNull()
+      expect((result as PartnerEntity).disabledReason).toBeNull()
+      expect((result as PartnerEntity).userEmail).toBe('kitchen@volos.gr')
+      expect(tx.partner.update).toHaveBeenCalledWith({
+        where: { id: 'partner-1' },
+        data: { disabledAt: null, disabledReason: null },
+        include: {
+          user: { select: { email: true, apiKeyCreatedAt: true, apiKeyRemovedByResetAt: true } },
+          pickupLocation: true,
+        },
+      })
+      expect(tx.partnerAvailabilityChange.create).toHaveBeenCalledWith({
+        data: {
+          partnerId: 'partner-1',
+          action: EnumPartnerAvailabilityAction.ENABLED,
+          actorRole: EnumUserRole.ADMIN,
+          actorUserId: 'admin-1',
+        },
+      })
+      expect(tx.erasedRecord.update).not.toHaveBeenCalled()
+    })
+
+    test('settles a waiting PARTNER erase record with its last ERASED action date (not today and not deleted)', async () => {
+      const lastErasedActionAt = new Date('2026-10-05T09:00:00.000Z')
+      tx.erasedRecord.findFirst.mockResolvedValue({
+        id: 'er-partner-1',
+        createdAt: new Date('2026-10-02T09:00:00.000Z'),
+        recordType: EnumErasedRecordType.PARTNER,
+        recordId: 'partner-1',
+        erasedAt: null,
+        request: { actions: [{ createdAt: lastErasedActionAt }] },
+      })
+
+      const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1')
+
+      expect(result).toBeInstanceOf(PartnerEntity)
+      expect(tx.erasedRecord.findFirst).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { recordType: EnumErasedRecordType.PARTNER, recordId: 'partner-1', erasedAt: null },
+        })
+      )
+      expect(tx.erasedRecord.update).toHaveBeenCalledWith({
+        where: { id: 'er-partner-1' },
+        data: { erasedAt: lastErasedActionAt },
+      })
+      expect(tx.erasedRecord.delete).not.toHaveBeenCalled()
+      expect(tx.erasedRecord.deleteMany).not.toHaveBeenCalled()
+    })
+
+    test('if another admin already enabled it, returns the partner without writing a second change or settling again', async () => {
+      tx.partner.findUniqueOrThrow.mockResolvedValue({ ...samplePartnerDbRow, disabledAt: null, personalErasedAt: null })
+
+      const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1')
+
+      expect(result).toBeInstanceOf(PartnerEntity)
+      expect(tx.partner.update).not.toHaveBeenCalled()
+      expect(tx.partnerAvailabilityChange.create).not.toHaveBeenCalled()
+      expect(tx.erasedRecord.findFirst).not.toHaveBeenCalled()
     })
   })
 

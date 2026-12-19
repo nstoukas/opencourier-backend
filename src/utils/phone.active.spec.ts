@@ -1,4 +1,4 @@
-import { normalisePhone } from './phone'
+import { nationalDigits, normalisePhone } from './phone'
 
 describe('normalisePhone (AC-4)', () => {
   it('normalises Greek mobile numbers in different formats to E.164 (+30...)', () => {
@@ -15,9 +15,29 @@ describe('normalisePhone (AC-4)', () => {
     expect(normalisePhone('+44 20 7946 0958')).toBe('+442079460958')
   })
 
+  // Row 296 (f): foreign phone spellings with optional (0), 00-prefix, and E.164 produce the same stored phone.
+  it('normalises French spellings with (0), 0033, and +33 to the same E.164 number', () => {
+    expect(normalisePhone('+33 (0)6 12 34 56 78')).toBe('+33612345678')
+    expect(normalisePhone('0033612345678')).toBe('+33612345678')
+    expect(normalisePhone('+33612345678')).toBe('+33612345678')
+  })
+
   it('returns null for impossible phone numbers or invalid input', () => {
     expect(normalisePhone('123')).toBeNull()
     expect(normalisePhone('abc')).toBeNull()
     expect(normalisePhone('')).toBeNull()
+  })
+})
+
+describe('nationalDigits (spec 0078 AC-14, row 296)', () => {
+  it('returns the national number without country code or trunk zero (9 digits for France, 10 for Greece)', () => {
+    expect(nationalDigits('+33612345678')).toBe('612345678')
+    expect(nationalDigits('+33 (0)6 12 34 56 78')).toBe('612345678')
+    expect(nationalDigits('+306912345678')).toBe('6912345678')
+    expect(nationalDigits('+447612345678')).toBe('7612345678')
+  })
+
+  it('falls back to digits only when the input cannot be parsed as a phone', () => {
+    expect(nationalDigits('123-456')).toBe('123456')
   })
 })

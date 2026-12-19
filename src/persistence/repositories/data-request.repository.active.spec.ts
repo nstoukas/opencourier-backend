@@ -1,7 +1,7 @@
 import { EnumDataRequestActionKind, EnumErasedRecordType } from '@prisma/types'
 import { FakeDatabase } from 'src/domains/privacy/privacy-fixtures.spec'
 import { PrismaService } from 'src/services/prisma/prisma.service'
-import { DataRequestRepository } from './data-request.repository'
+import { DataRequestRepository, settleErasedPerson } from './data-request.repository'
 
 // Spec 0078 slice 3, review rulings of 17 December (minor 4): the listing transaction gets a longer time limit, and
 // writes its records in one fixed order, so two erases of the same phone wait for each other and never deadlock.
@@ -53,9 +53,132 @@ describe('DataRequestRepository (spec 0078, AC-17)', () => {
     } as never)
     expect(upsert).toHaveBeenCalledWith({
       where: { recordType_recordId: { recordType: 'DELIVERY', recordId: 'd-1' } },
-      create: { requestId: 'req-2', recordType: 'DELIVERY', recordId: 'd-1' },
+      create: { requestId: 'req-2', recordType: 'DELIVERY', recordId: 'd-1', erasedAt: null },
       update: { requestId: 'req-2', erasedAt: null },
     })
+  })
+
+  // Row 296 (b): when a person's name was already erased for good, addRecords dates the record at once so it does not wait.
+  test('addRecords with an erasedAt date stores the record as already erased on both create and update', async () => {
+    const upsert = jest.fn().mockResolvedValue(undefined)
+    const repository = new DataRequestRepository({} as PrismaService)
+    const doneAt = new Date('2026-12-19T08:00:00Z')
+    await repository.addRecords(
+      'req-3',
+      [{ recordType: EnumErasedRecordType.COURIER, recordId: 'c-1' }],
+      { erasedRecord: { upsert } } as never,
+      doneAt
+    )
+    expect(upsert).toHaveBeenCalledWith({
+      where: { recordType_recordId: { recordType: 'COURIER', recordId: 'c-1' } },
+      create: { requestId: 'req-3', recordType: 'COURIER', recordId: 'c-1', erasedAt: doneAt },
+      update: { requestId: 'req-3', erasedAt: doneAt },
+    })
+  })
+})
+
+// Row 296 (d): a rider who is reactivated or a restaurant that is enabled settles its waiting erase record.
+// The record stays (never deleted) and gets the date of the last ERASED action on that request, not today.
+describe('settleErasedPerson (spec 0078, row 296)', () => {
+  const RAN_AT = new Date('2026-10-05T11:30:00.000Z')
+  const EARLIER_RUN = new Date('2026-09-01T09:00:00.000Z')
+  const LATER_CLOSED = new Date('2026-10-06T14:00:00.000Z')
+  const TODAY = new Date('2026-12-19T10:00:00.000Z')
+
+  let db: FakeDatabase
+
+  beforeEach(() => {
+    jest.useFakeTimers('modern')
+    jest.setSystemTime(TODAY)
+    db = new FakeDatabase()
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
+  test.each([EnumErasedRecordType.COURIER, EnumErasedRecordType.PARTNER])(
+    '%s: keeps the waiting record and dates it with the last ERASED action on its request, not today',
+    async (recordType) => {
+      db.add('dataRequest', { id: 'req-1' })
+      db.add('erasedRecord', {
+        id: 'er-1',
+        requestId: 'req-1',
+        recordType,
+        recordId: 'person-1',
+        erasedAt: null,
+        createdAt: EARLIER_RUN,
+      })
+      db.add('dataRequestAction', {
+        id: 'act-1',
+        requestId: 'req-1',
+        action: EnumDataRequestActionKind.ERASED,
+        createdAt: EARLIER_RUN,
+      })
+      db.add('dataRequestAction', {
+        id: 'act-2',
+        requestId: 'req-1',
+        action: EnumDataRequestActionKind.ERASED,
+        createdAt: RAN_AT,
+      })
+      // A newer non-ERASED action must not be picked as the date.
+      db.add('dataRequestAction', {
+        id: 'act-3',
+        requestId: 'req-1',
+        action: EnumDataRequestActionKind.CLOSED,
+        createdAt: LATER_CLOSED,
+      })
+
+      await settleErasedPerson(db.prisma, recordType, 'person-1')
+
+      expect(db.has('erasedRecord', 'er-1')).toBe(true)
+      expect(db.get('erasedRecord', 'er-1').erasedAt).toEqual(RAN_AT)
+      expect(db.get('erasedRecord', 'er-1').erasedAt).not.toEqual(TODAY)
+    }
+  )
+
+  test.each([EnumErasedRecordType.COURIER, EnumErasedRecordType.PARTNER])(
+    '%s: a record that is already dated keeps its date untouched',
+    async (recordType) => {
+      const existingDate = new Date('2026-08-15T12:00:00.000Z')
+      db.add('dataRequest', { id: 'req-1' })
+      db.add('erasedRecord', {
+        id: 'er-1',
+        requestId: 'req-1',
+        recordType,
+        recordId: 'person-1',
+        erasedAt: existingDate,
+        createdAt: existingDate,
+      })
+      db.add('dataRequestAction', {
+        id: 'act-1',
+        requestId: 'req-1',
+        action: EnumDataRequestActionKind.ERASED,
+        createdAt: RAN_AT,
+      })
+
+      await settleErasedPerson(db.prisma, recordType, 'person-1')
+
+      expect(db.get('erasedRecord', 'er-1').erasedAt).toEqual(existingDate)
+      expect(db.log).not.toContain('erasedRecord.update')
+    }
+  )
+
+  test('a person with no erase record has nothing to settle, and other people are untouched', async () => {
+    db.add('dataRequest', { id: 'req-other' })
+    db.add('erasedRecord', {
+      id: 'er-other',
+      requestId: 'req-other',
+      recordType: EnumErasedRecordType.PARTNER,
+      recordId: 'partner-other',
+      erasedAt: null,
+      createdAt: EARLIER_RUN,
+    })
+
+    await settleErasedPerson(db.prisma, EnumErasedRecordType.PARTNER, 'partner-never-erased')
+
+    expect(db.log).not.toContain('erasedRecord.update')
+    expect(db.get('erasedRecord', 'er-other').erasedAt).toBeNull()
   })
 })
 

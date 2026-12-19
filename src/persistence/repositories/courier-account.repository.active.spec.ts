@@ -1,6 +1,7 @@
 import {
   EnumCourierAccountChangeKind,
   EnumDeliveryStatus,
+  EnumErasedRecordType,
   EnumShiftBookingEventType,
   EnumShiftBookingStatus,
   EnumUserRole,
@@ -29,6 +30,7 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
     $executeRaw: jest.Mock
     courierDevice: { deleteMany: jest.Mock }
     courierSetting: { deleteMany: jest.Mock; upsert: jest.Mock }
+    erasedRecord: { findFirst: jest.Mock; update: jest.Mock; delete: jest.Mock; deleteMany: jest.Mock }
   }
   let prisma: {
     $transaction: jest.Mock
@@ -57,6 +59,9 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
     expect(tx.shiftBookingEvent.create).not.toHaveBeenCalled()
     expect(tx.courierAccountChange.create).not.toHaveBeenCalled()
     expect(tx.courierAccountChange.createMany).not.toHaveBeenCalled()
+    expect(tx.erasedRecord.update).not.toHaveBeenCalled()
+    expect(tx.erasedRecord.delete).not.toHaveBeenCalled()
+    expect(tx.erasedRecord.deleteMany).not.toHaveBeenCalled()
   }
 
   beforeEach(() => {
@@ -81,6 +86,13 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
       $executeRaw: noting('position'),
       courierDevice: { deleteMany: noting('courierDevice.deleteMany') },
       courierSetting: { deleteMany: noting('courierSetting.deleteMany'), upsert: noting('courierSetting.upsert') },
+      // Row 296: reactivating settles any waiting COURIER erase record inside the same transaction.
+      erasedRecord: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        update: noting('erasedRecord.update'),
+        delete: noting('erasedRecord.delete'),
+        deleteMany: noting('erasedRecord.deleteMany'),
+      },
     }
     prisma = {
       $transaction: jest.fn().mockImplementation((work: (client: typeof tx) => unknown) => work(tx)),
@@ -426,6 +438,46 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
       expect(tx.courierAccountChange.create.mock.calls.map(([args]) => args.data.kind)).toEqual([
         EnumCourierAccountChangeKind.REACTIVATED,
       ])
+    })
+
+    // Row 296 (d): reactivating settles a waiting COURIER erase record with the request's last ERASED action date,
+    // keeping the record (not deleting it and not dating it with today).
+    describe('settling an old erase record on reactivation (row 296)', () => {
+      test('dates a waiting COURIER erase record with its last ERASED action, keeps the row, and does not use today', async () => {
+        const lastErasedActionAt = new Date('2026-10-01T08:00:00.000Z')
+        tx.erasedRecord.findFirst.mockResolvedValue({
+          id: 'er-courier-1',
+          createdAt: new Date('2026-09-25T08:00:00.000Z'),
+          recordType: EnumErasedRecordType.COURIER,
+          recordId: COURIER_ID,
+          erasedAt: null,
+          request: { actions: [{ createdAt: lastErasedActionAt }] },
+        })
+
+        const done = await repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW)
+
+        expect(done).toEqual({ outcome: 'DONE', userId: USER_ID })
+        expect(tx.erasedRecord.findFirst).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { recordType: EnumErasedRecordType.COURIER, recordId: COURIER_ID, erasedAt: null },
+          })
+        )
+        expect(tx.erasedRecord.update).toHaveBeenCalledWith({
+          where: { id: 'er-courier-1' },
+          data: { erasedAt: lastErasedActionAt },
+        })
+        expect(tx.erasedRecord.delete).not.toHaveBeenCalled()
+        expect(tx.erasedRecord.deleteMany).not.toHaveBeenCalled()
+      })
+
+      test('when no waiting erase record exists (never erased or already dated), writes no erase record update', async () => {
+        tx.erasedRecord.findFirst.mockResolvedValue(null)
+
+        await repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW)
+
+        expect(tx.erasedRecord.update).not.toHaveBeenCalled()
+        expect(tx.erasedRecord.delete).not.toHaveBeenCalled()
+      })
     })
   })
 

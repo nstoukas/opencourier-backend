@@ -190,6 +190,50 @@ describe('people who left (spec 0078, AC-11, AC-19)', () => {
       expect(settings[0]).toMatchObject({ preferredAreas: [], foodPreferences: [], deliverySpeed: 'REGULAR' })
       expect(db.get('courier', 'r1')).toMatchObject({ deactivatedAt: null, emergencyContactName: null })
     })
+
+    // Row 296 (d): reactivating a rider who asked to be erased settles their waiting record with the last ERASED
+    // action on that request (not today, and keeping the record); an already dated record keeps its date.
+    test('reactivating settles a waiting erase record with its last ERASED action date, keeping the row', async () => {
+      const ranAt = new Date('2026-10-05T11:00:00Z')
+      rider('r1')
+      await leave()
+      db.add('dataRequest', { id: 'req-r1' })
+      db.add('dataRequestAction', { id: 'act-r1', requestId: 'req-r1', action: 'ERASED', createdAt: ranAt })
+      db.add('erasedRecord', {
+        id: 'er-r1',
+        requestId: 'req-r1',
+        recordType: 'COURIER',
+        recordId: 'r1',
+        erasedAt: null,
+        createdAt: ranAt,
+      })
+
+      expect(await accounts.reactivate('r1', 'admin-1', null, NOW)).toMatchObject({ outcome: 'DONE' })
+
+      expect(db.has('erasedRecord', 'er-r1')).toBe(true)
+      expect(db.get('erasedRecord', 'er-r1').erasedAt).toEqual(ranAt)
+      expect(db.get('erasedRecord', 'er-r1').erasedAt).not.toEqual(NOW)
+    })
+
+    test('reactivating leaves an already dated erase record with its existing date', async () => {
+      const existingDate = new Date('2026-08-10T09:00:00Z')
+      rider('r1')
+      await leave()
+      db.add('dataRequest', { id: 'req-r1' })
+      db.add('dataRequestAction', { id: 'act-r1', requestId: 'req-r1', action: 'ERASED', createdAt: OLD })
+      db.add('erasedRecord', {
+        id: 'er-r1',
+        requestId: 'req-r1',
+        recordType: 'COURIER',
+        recordId: 'r1',
+        erasedAt: existingDate,
+        createdAt: existingDate,
+      })
+
+      expect(await accounts.reactivate('r1', 'admin-1', null, NOW)).toMatchObject({ outcome: 'DONE' })
+
+      expect(db.get('erasedRecord', 'er-r1').erasedAt).toEqual(existingDate)
+    })
   })
 
   describe('5 years after a rider left (AC-11)', () => {
@@ -397,6 +441,37 @@ describe('people who left (spec 0078, AC-11, AC-19)', () => {
       db.failOn = (write) => write === 'deliveryQuote.sql update'
       await expect(service.eraseDue(NOW)).rejects.toThrow('former restaurants')
       expect(JSON.stringify(db.tables)).toBe(all)
+    })
+
+    // Row 296 (e), operator decision 19 December: a restaurant that asked to be erased, came back (settling its
+    // record), and left again later keeps its name unless it asks again.
+    test('a restaurant that came back (record settled) and left again later keeps its name unless it asks again', async () => {
+      shop('p1', OLD, OLD, true)
+      // Settled when the restaurant was enabled again earlier (non-null erasedAt, name still intact).
+      db.get('erasedRecord', 'asked-p1').erasedAt = new Date('2021-01-10T09:00:00Z')
+      const all = JSON.stringify(db.tables)
+
+      expect(await service.dryRun(NOW)).toEqual({ years: 5, riders: 0, restaurants: 0 })
+      expect(await service.eraseDue(NOW)).toBe(0)
+      expect(JSON.stringify(db.tables)).toBe(all)
+      expect(db.get('partner', 'p1').name).toBe('Nosh')
+      expect(db.get('partner', 'p1').personalErasedAt).toBeNull()
+    })
+
+    // Row 296 (e): checked again under the Partner lock — if the waiting record is settled just before the lock
+    // (e.g. an enable ran concurrently, even if disabled again), nothing is erased.
+    test('re-checks under the Partner lock that the record is still waiting, and erases nothing if settled meanwhile', async () => {
+      shop('p1', OLD, OLD, true)
+      db.onLock = (table, id) => {
+        if (table === 'Partner' && id === 'p1') {
+          db.get('erasedRecord', 'asked-p1').erasedAt = new Date('2021-01-10T09:00:00Z')
+        }
+      }
+
+      expect(await service.eraseDue(NOW)).toBe(0)
+      expect(db.get('partner', 'p1').name).toBe('Nosh')
+      expect(db.get('partner', 'p1').personalErasedAt).toBeNull()
+      expect(db.get('delivery', 'p1-1').pickupBusinessName).toBe('Nosh')
     })
   })
 

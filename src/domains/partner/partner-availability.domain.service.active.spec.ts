@@ -1,6 +1,8 @@
 import { ConflictException } from '@nestjs/common'
 import { EnumPartnerAvailabilityAction, EnumUserRole } from '@prisma/types'
+import { codeForSentence } from 'src/localization/error-sentences'
 import { PartnerEntity } from './entities/partner.entity'
+import { RESTAURANT_ERASED_SENTENCE } from './partner-availability'
 import { PartnerAvailabilityDomainService } from './partner-availability.domain.service'
 import { PartnerAvailabilityChangeRepository } from 'src/persistence/repositories/partner-availability-change.repository'
 
@@ -35,6 +37,7 @@ describe('PartnerAvailabilityDomainService (spec 0029, AC-1, AC-3, AC-5, AC-6, A
   beforeEach(() => {
     changeRepository = {
       applyChange: jest.fn(),
+      enable: jest.fn(),
       findLatest: jest.fn(),
     } as unknown as jest.Mocked<PartnerAvailabilityChangeRepository>
 
@@ -290,35 +293,50 @@ describe('PartnerAvailabilityDomainService (spec 0029, AC-1, AC-3, AC-5, AC-6, A
     })
   })
 
-  describe('enable (AC-5, AC-10)', () => {
-    test('clears disabledAt and disabledReason, leaves busyExtraMinutes and pausedUntil intact, and records ENABLED', async () => {
+  describe('enable (AC-5, AC-10, spec 0078 AC-19, row 296)', () => {
+    test('enables a disabled restaurant that still has its name via repository.enable, leaving busyExtraMinutes and pausedUntil intact', async () => {
       const pauseEnd = new Date(NOW.getTime() + 30 * 60_000)
       const partner = makePartner({
         busyExtraMinutes: 15,
         pausedUntil: pauseEnd,
         disabledAt: NOW,
         disabledReason: 'Past dispute',
+        personalErasedAt: null,
       })
       const updated = makePartner({
         busyExtraMinutes: 15,
         pausedUntil: pauseEnd,
         disabledAt: null,
         disabledReason: null,
+        personalErasedAt: null,
       })
-      changeRepository.applyChange.mockResolvedValue(updated)
+      changeRepository.enable.mockResolvedValue(updated)
 
       const result = await service.enable(partner, adminActor)
 
-      expect(changeRepository.applyChange).toHaveBeenCalledWith(
-        'partner-volos-1',
-        { disabledAt: null, disabledReason: null },
-        {
-          action: EnumPartnerAvailabilityAction.ENABLED,
-          actorRole: EnumUserRole.ADMIN,
-          actorUserId: 'admin-user-1',
-        }
-      )
+      expect(changeRepository.enable).toHaveBeenCalledWith('partner-volos-1', EnumUserRole.ADMIN, 'admin-user-1')
       expect(result).toBe(updated)
+    })
+
+    // Row 296 (c): a restaurant whose name was erased can never be enabled again (409 RESTAURANT_ERASED).
+    test('refuses with 409 ConflictException and RESTAURANT_ERASED sentence when the restaurant was fully erased', async () => {
+      const partner = makePartner({
+        disabledAt: NOW,
+        disabledReason: null,
+        personalErasedAt: NOW,
+      })
+      changeRepository.enable.mockResolvedValue('ERASED')
+
+      let caught: unknown
+      try {
+        await service.enable(partner, adminActor)
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(ConflictException)
+      expect((caught as ConflictException).message).toBe(RESTAURANT_ERASED_SENTENCE)
+      expect(codeForSentence((caught as ConflictException).message)).toBe('RESTAURANT_ERASED')
     })
 
     test('no-op: enabling when already enabled records nothing and returns partner untouched (AC-5)', async () => {
@@ -326,6 +344,7 @@ describe('PartnerAvailabilityDomainService (spec 0029, AC-1, AC-3, AC-5, AC-6, A
 
       const result = await service.enable(partner, adminActor)
 
+      expect(changeRepository.enable).not.toHaveBeenCalled()
       expect(changeRepository.applyChange).not.toHaveBeenCalled()
       expect(result).toBe(partner)
     })

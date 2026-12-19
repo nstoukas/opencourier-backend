@@ -36,6 +36,7 @@ import * as complaintRules from 'src/domains/complaint/complaint-rules'
 import { ADMIN_DISPLAY_NAME_LENGTH_MESSAGE, ADMIN_DISPLAY_NAME_MISSING_MESSAGE } from 'src/domains/user/admin-label'
 import { DeliveryOlderThanHistoryException } from 'src/errors'
 import { olderThanHistoryMessage, refuseIfNotVisibleToPartner } from 'src/rest-api/delivery/partner/partner-history'
+import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { el } from './el'
 import { en } from './en'
 import { codeForSentence, ERROR_SENTENCE_CODES } from './error-sentences'
@@ -859,5 +860,19 @@ describe('Server translations (spec 0054, AC-8)', () => {
       expect(renderedEl).not.toContain('{{')
       expect(renderedEl).not.toContain('$t(')
     }
+  })
+
+  // Row 296 (i): the new refusal sentence for a fully erased restaurant is mapped under RESTAURANT_ERASED
+  // in both English and Greek.
+  test('RESTAURANT_ERASED maps its sentence to code and has English and Greek wording (Row 296)', () => {
+    expect(ERROR_SENTENCE_CODES).toContainEqual([RESTAURANT_ERASED_SENTENCE, 'RESTAURANT_ERASED'])
+    expect(codeForSentence(RESTAURANT_ERASED_SENTENCE)).toBe('RESTAURANT_ERASED')
+    expect(en.server.error.RESTAURANT_ERASED).toBe(RESTAURANT_ERASED_SENTENCE)
+    const greek = el.server.error.RESTAURANT_ERASED
+    expect(typeof greek).toBe('string')
+    expect(greek.trim().length).toBeGreaterThan(0)
+    expect(greek).not.toBe(RESTAURANT_ERASED_SENTENCE)
+    expect(greek).toMatch(/[\u0370-\u03FF\u1F00-\u1FFF]{3,}/)
+    expect(greek).not.toMatch(/[A-Za-z]{2,}/)
   })
 })
