@@ -1,6 +1,14 @@
 import { Injectable } from '@nestjs/common'
-import { EnumComplaintAbout, EnumChatSenderKind } from '@prisma/types'
+import {
+  EnumChatSenderKind,
+  EnumComplaintAbout,
+  EnumDeliveryEventType,
+  EnumDeliveryStatus,
+  EnumProductReportSource,
+  Prisma,
+} from '@prisma/types'
 import { CopyRow, CopySection, DataCopy } from 'src/domains/privacy/data-copy'
+import { countedCents } from 'src/domains/time-worked/worked-shifts'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 
@@ -67,7 +75,7 @@ export class DataCopyRepository extends EntityRepository {
     const complaints = await this.prisma.complaint.findMany({
       where: { deliveryId: { in: ids.deliveryIds }, about: { in: [EnumComplaintAbout.CUSTOMER] } },
       orderBy: { createdAt: 'asc' },
-      select: { createdAt: true, category: true, text: true, finding: true, outcome: true, decidedAt: true },
+      select: { createdAt: true, category: true, text: true, finding: true, outcome: true, decidedAt: true, photoKey: true },
     })
 
     return {
@@ -125,6 +133,7 @@ export class DataCopyRepository extends EntityRepository {
             finding: c.finding,
             outcome: c.outcome,
             decided: c.decidedAt,
+            photoHeld: c.photoKey !== null,
           }))
         ),
       ],
@@ -137,6 +146,7 @@ export class DataCopyRepository extends EntityRepository {
     const rider = await this.prisma.courier.findUniqueOrThrow({
       where: { id: courierId },
       select: {
+        userId: true,
         firstName: true,
         lastName: true,
         phoneNumber: true,
@@ -175,6 +185,7 @@ export class DataCopyRepository extends EntityRepository {
           where,
           orderBy: { createdAt: 'asc' },
           select: {
+            id: true,
             createdAt: true,
             status: true,
             pickupBusinessName: true,
@@ -189,7 +200,15 @@ export class DataCopyRepository extends EntityRepository {
         this.prisma.courierCompensation.findMany({
           where,
           orderBy: { createdAt: 'asc' },
-          select: { createdAt: true, amount: true, currencyCode: true, reason: true, policy: true, settledAt: true },
+          select: {
+            deliveryId: true,
+            createdAt: true,
+            amount: true,
+            currencyCode: true,
+            reason: true,
+            policy: true,
+            settledAt: true,
+          },
         }),
         this.prisma.offerReason.findMany({
           where,
@@ -209,6 +228,7 @@ export class DataCopyRepository extends EntityRepository {
             outcome: true,
             decidedAt: true,
             withdrawnReason: true,
+            photoKey: true,
           },
         }),
         this.prisma.reviewRequest.findMany({
@@ -248,7 +268,10 @@ export class DataCopyRepository extends EntityRepository {
             closedAt: true,
             outcome: true,
             note: true,
-            points: { select: { latitude: true, longitude: true } },
+            points: {
+              orderBy: { recordedAt: 'asc' },
+              select: { recordedAt: true, latitude: true, longitude: true, accuracyMetres: true },
+            },
           },
         }),
       ])
@@ -262,6 +285,22 @@ export class DataCopyRepository extends EntityRepository {
       where,
       orderBy: { createdAt: 'asc' },
       select: { createdAt: true, text: true },
+    })
+    // Why the rider flagged someone else's address note: their own words. The note itself is not theirs, so it stays out.
+    const flags = await this.prisma.locationNoteFlag.findMany({
+      where,
+      orderBy: { createdAt: 'asc' },
+      select: { createdAt: true, reason: true },
+    })
+    const productReports = await this.productReportsOf({
+      source: EnumProductReportSource.COURIER,
+      reporterUserId: rider.userId,
+    })
+    // When the rider accepted each delivery, in the order the server received the accepts.
+    const accepts = await this.prisma.deliveryEvent.findMany({
+      where: { ...where, type: EnumDeliveryEventType.ACCEPTED, transitionSuccessful: true },
+      orderBy: { createdAt: 'asc' },
+      select: { deliveryId: true, occurredAt: true, createdAt: true },
     })
     const changes = await this.prisma.courierAccountChange.findMany({
       where,
@@ -301,7 +340,10 @@ export class DataCopyRepository extends EntityRepository {
             status: d.status,
             pay: d.pay,
             tips: d.tips,
-            total: d.totalCompensation,
+            // What the delivery paid, as Earnings counts it: a cancelled or failed one pays nothing here (what the co-op
+            // paid for it is a row of its own, under Pay).
+            total: d.status === EnumDeliveryStatus.DROPPED_OFF ? (d.totalCompensation ?? 0) + d.tips : 0,
+            accepted: acceptedAt(accepts, d.id, null),
             currency: d.currencyCode,
           }))
         ),
@@ -314,10 +356,16 @@ export class DataCopyRepository extends EntityRepository {
             reason: p.reason,
             policy: p.policy,
             settled: p.settledAt,
+            // Spec 0068: 0 once it was settled into the delivery's own pay.
+            counted: countedCents(p),
+            accepted: acceptedAt(accepts, p.deliveryId, p.createdAt),
           }))
         ),
         // Without `candidates`: the other riders an offer was compared with.
-        section('offerReasons', offerReasons.map((o) => jsonRow({ date: o.createdAt, ...o, createdAt: undefined }))),
+        section(
+          'offerReasons',
+          offerReasons.map((o) => jsonRow({ date: o.createdAt, ...o, values: ownFigures(o.values), createdAt: undefined }))
+        ),
         section(
           'complaints',
           complaints.map((c) => ({
@@ -330,6 +378,7 @@ export class DataCopyRepository extends EntityRepository {
             outcome: c.outcome,
             decided: c.decidedAt,
             withdrawnReason: c.withdrawnReason,
+            photoHeld: c.photoKey !== null,
           }))
         ),
         section(
@@ -356,6 +405,7 @@ export class DataCopyRepository extends EntityRepository {
             decided: r.decidedAt,
           }))
         ),
+        section('productReports', productReports),
         section('problemReports', issues.map((i) => ({ date: i.createdAt, reason: i.reason, note: i.note, handled: i.handledAt }))),
         section(
           'splitRequests',
@@ -377,12 +427,14 @@ export class DataCopyRepository extends EntityRepository {
             outcome: s.outcome,
             note: s.note,
             pointsHeld: s.points.length,
-            points: JSON.stringify(s.points.map((p) => [p.latitude, p.longitude])),
+            // Each one: when, where, and how exact in metres.
+            points: JSON.stringify(s.points.map((p) => [p.recordedAt, p.latitude, p.longitude, p.accuracyMetres])),
           }))
         ),
         section('chat', chat),
         section('comments', comments.map((c) => ({ date: c.createdAt, text: c.text }))),
         section('addressNotes', notes.map((n) => ({ date: n.createdAt, note: n.note, latitude: n.latitude, longitude: n.longitude }))),
+        section('addressNoteFlags', flags.map((f) => ({ date: f.createdAt, reason: f.reason }))),
         // Who changed it: the rider themself, or "the co-op".
         section(
           'accountChanges',
@@ -440,6 +492,10 @@ export class DataCopyRepository extends EntityRepository {
       }),
       this.prisma.savedCustomer.count({ where }),
     ])
+    const productReports = await this.productReportsOf({
+      source: EnumProductReportSource.PARTNER,
+      delivery: { partnerId },
+    })
     const chat = await this.chatOf({ partnerId })
 
     return {
@@ -491,9 +547,27 @@ export class DataCopyRepository extends EntityRepository {
             withdrawnReason: c.withdrawnReason,
           }))
         ),
+        section('productReports', productReports),
         section('chat', chat),
       ],
     }
+  }
+
+  // A wrong or missing item the person reported, with what the co-op answered. Who reported is theirs by the filter.
+  private async productReportsOf(where: Prisma.ProductReportWhereInput): Promise<CopyRow[]> {
+    const reports = await this.prisma.productReport.findMany({
+      where,
+      orderBy: { createdAt: 'asc' },
+      select: { createdAt: true, kind: true, itemName: true, note: true, resolvedAt: true, resolution: true },
+    })
+    return reports.map((r) => ({
+      date: r.createdAt,
+      kind: r.kind,
+      item: r.itemName,
+      note: r.note,
+      answered: r.resolvedAt,
+      answer: r.resolution,
+    }))
   }
 
   // The person's own thread. Who wrote each line: them, or "the co-op" (dispatch and the server alike).
@@ -508,6 +582,28 @@ export class DataCopyRepository extends EntityRepository {
     const theirs = [EnumChatSenderKind.COURIER, EnumChatSenderKind.PARTNER] as string[]
     return messages.map((m) => ({ date: m.createdAt, byThem: theirs.includes(m.senderKind), text: m.body }))
   }
+}
+
+// The rider's own figures behind an offer. A hand offer's hold only which admin made it: someone else's id, so it stays out
+// (the strategy already says ADMIN). Null when nothing is left.
+function ownFigures(values: Prisma.JsonValue): Prisma.JsonValue {
+  if (typeof values !== 'object' || values === null || Array.isArray(values)) return values
+  const own = Object.entries(values).filter(([key]) => key !== 'adminUserId')
+  return own.length > 0 ? Object.fromEntries(own) : null
+}
+
+interface Accept {
+  deliveryId: string
+  occurredAt: Date
+  createdAt: Date
+}
+
+// The accept a row's money belongs to, the way Earnings links them (worked-shifts.ts): the last one before `written`, else
+// the delivery's first. With no `written`, the last of all. `accepts` come oldest first. Null: none on record.
+function acceptedAt(accepts: Accept[], deliveryId: string, written: Date | null): Date | null {
+  const ofDelivery = accepts.filter((accept) => accept.deliveryId === deliveryId)
+  const before = written ? ofDelivery.filter((accept) => accept.createdAt <= written) : ofDelivery
+  return (before[before.length - 1] ?? ofDelivery[0])?.occurredAt ?? null
 }
 
 function section(key: CopySection['key'], rows: CopyRow[]): CopySection {

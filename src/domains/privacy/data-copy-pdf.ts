@@ -1,5 +1,6 @@
 import * as path from 'path'
 import PDFDocument from 'pdfkit'
+import { EnumDeliveryStatus } from '@prisma/types'
 import { INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
 import { FONT_DIR } from 'src/domains/statement/statement-pdf'
@@ -37,7 +38,7 @@ export function dataCopyPdf(copy: DataCopy, language: CopyLanguage, coopName: st
     doc.moveDown(1).font(BOLD).fontSize(11).text(labels.sections[section.key])
     doc.font(REGULAR).fontSize(9)
     if (copy.subjectKind === 'RIDER' && RIDER_TOTALS_ONLY.has(section.key)) {
-      writeMonthlyTotals(doc, section, language)
+      writeMonthlyTotals(doc, copy, section, language)
       continue
     }
     if (section.rows.length === 0) {
@@ -80,30 +81,70 @@ function valueText(section: CopySection, field: string, value: CopyValue, row: C
   return String(value)
 }
 
-// Per calendar month in Athens: how many deliveries, and the pay (deliveries' total, or the pay rows' amounts).
-function writeMonthlyTotals(doc: PDFKit.PDFDocument, section: CopySection, language: CopyLanguage): void {
+interface MonthTotals {
+  delivered: number
+  forDeliveries: number
+  extraPay: number
+}
+
+// Per calendar month in Athens, the month the rider accepted the job, as Earnings counts it (row 295). The Deliveries
+// section says how many were delivered; the Pay section says the money: for deliveries, other pay, and both together.
+function writeMonthlyTotals(doc: PDFKit.PDFDocument, copy: DataCopy, section: CopySection, language: CopyLanguage): void {
   const labels = COPY_LABELS[language]
-  const months = new Map<string, { count: number; cents: number; currency: string }>()
-  for (const row of section.rows) {
-    if (!(row.date instanceof Date)) continue
-    const month = day(row.date, 'YYYY-MM')
-    const cents = numberOf(row.total ?? row.amount)
-    const total = months.get(month) ?? { count: 0, cents: 0, currency: typeof row.currency === 'string' ? row.currency : 'EUR' }
-    total.count += 1
-    total.cents += cents
-    months.set(month, total)
-  }
-  if (months.size === 0) {
+  const isCount = section.key === 'deliveries'
+  const months = [...monthlyTotals(copy).entries()]
+    .filter(([, month]) => (isCount ? month.delivered > 0 : month.forDeliveries !== 0 || month.extraPay !== 0))
+    .sort(([a], [b]) => a.localeCompare(b))
+  if (months.length === 0) {
     doc.text(labels.empty)
     return
   }
+  const money = (cents: number) => formatMoney(cents, currencyOf(copy), language)
   doc.text(labels.monthlyTotals)
-  for (const [month, total] of [...months.entries()].sort(([a], [b]) => a.localeCompare(b))) {
-    const money = formatMoney(total.cents, total.currency, language)
-    // How many is said for deliveries only; for pay rows the amount is what counts.
-    const count = section.key === 'deliveries' ? ` · ${labels.count}: ${total.count}` : ''
-    doc.text(`${labels.month}: ${month}${count} · ${labels.fields.total}: ${money}`)
+  for (const [month, { delivered, forDeliveries, extraPay }] of months) {
+    const figures = isCount
+      ? [`${labels.count}: ${delivered}`]
+      : [
+          `${labels.forDeliveries}: ${money(forDeliveries)}`,
+          `${labels.extraPay}: ${money(extraPay)}`,
+          `${labels.fields.total}: ${money(forDeliveries + extraPay)}`,
+        ]
+    doc.text([`${labels.month}: ${month}`, ...figures].join(' · '))
   }
+}
+
+// The rows say what counts (`total` on a delivery, `counted` on a pay row); this only adds it up.
+function monthlyTotals(copy: DataCopy): Map<string, MonthTotals> {
+  const months = new Map<string, MonthTotals>()
+  const monthOf = (row: CopyRow): MonthTotals | null => {
+    const at = row.accepted ?? row.date
+    if (!(at instanceof Date)) return null
+    const key = day(at, 'YYYY-MM')
+    const month = months.get(key) ?? { delivered: 0, forDeliveries: 0, extraPay: 0 }
+    months.set(key, month)
+    return month
+  }
+  for (const row of rowsOf(copy, 'deliveries')) {
+    const month = monthOf(row)
+    if (!month) continue
+    if (row.status === EnumDeliveryStatus.DROPPED_OFF) month.delivered += 1
+    month.forDeliveries += numberOf(row.total)
+  }
+  for (const row of rowsOf(copy, 'pay')) {
+    const month = monthOf(row)
+    if (month) month.extraPay += numberOf(row.counted)
+  }
+  return months
+}
+
+function rowsOf(copy: DataCopy, key: CopySection['key']): CopyRow[] {
+  return copy.sections.find((section) => section.key === key)?.rows ?? []
+}
+
+// The co-op pays in one currency; the first row that names it says which.
+function currencyOf(copy: DataCopy): string {
+  const named = [...rowsOf(copy, 'deliveries'), ...rowsOf(copy, 'pay')].find((row) => typeof row.currency === 'string')
+  return typeof named?.currency === 'string' ? named.currency : 'EUR'
 }
 
 function numberOf(value: CopyValue | undefined): number {

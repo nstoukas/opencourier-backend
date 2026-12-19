@@ -18,12 +18,14 @@ export type CopySectionKey =
   | 'complaints'
   | 'reviewRequests'
   | 'removalRequests'
+  | 'productReports'
   | 'problemReports'
   | 'splitRequests'
   | 'sos'
   | 'chat'
   | 'comments'
   | 'addressNotes'
+  | 'addressNoteFlags'
   | 'accountChanges'
   | 'availability'
   | 'charges'
@@ -61,12 +63,13 @@ export function copyFileName(copy: DataCopy, format: CopyFormat, day: string): s
 }
 
 // Fields holding money in cents.
-export const MONEY_FIELDS = new Set(['pay', 'tips', 'total', 'amount'])
+export const MONEY_FIELDS = new Set(['pay', 'tips', 'total', 'amount', 'counted'])
 
 // Fields whose codes the server already words (`server.enum.<group>.<code>`), by section.
 export const CODE_LABELS: Partial<Record<CopySectionKey, Record<string, string>>> = {
   deliveries: { status: 'deliveryStatus' },
   reviewRequests: { topic: 'reviewTopic', outcome: 'reviewOutcome' },
+  productReports: { kind: 'productReportKind' },
   problemReports: { reason: 'deliveryIssueReason' },
 }
 
@@ -81,6 +84,8 @@ interface CopyLabels {
   monthlyTotals: string
   month: string
   count: string
+  forDeliveries: string
+  extraPay: string
   sections: Record<CopySectionKey, string>
   fields: Record<string, string>
 }
@@ -100,7 +105,9 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
     fullListInFile: 'Every row is in the data file that comes with this copy.',
     monthlyTotals: 'Deliveries and pay by month',
     month: 'Month',
-    count: 'Deliveries',
+    count: 'Delivered',
+    forDeliveries: 'For deliveries',
+    extraPay: 'Other pay',
     sections: {
       deliveries: 'Deliveries',
       quotes: 'Price quotes not ordered',
@@ -115,12 +122,14 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       complaints: 'Complaints',
       reviewRequests: 'Review requests',
       removalRequests: 'Removal requests',
+      productReports: 'Wrong or missing items you reported',
       problemReports: 'Problem reports',
       splitRequests: 'Split requests',
       sos: 'SOS',
       chat: 'Chat with the co-op',
       comments: 'Comments you wrote',
       addressNotes: 'Address notes you wrote',
+      addressNoteFlags: 'Address notes you flagged',
       accountChanges: 'Account changes',
       availability: 'Availability changes',
       charges: 'Charges',
@@ -203,6 +212,20 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       reference: 'Reference',
       undone: 'Undone',
       undoReason: 'Undone because',
+      accepted: 'Accepted',
+      counted: 'Counts in your pay',
+      photoHeld: 'A photo is held',
+      item: 'Item',
+      vehicleType: 'Vehicle',
+      preferredAreas: 'Preferred areas',
+      deliveryPreferences: 'Delivery preferences',
+      foodPreferences: 'Food preferences',
+      earningGoals: 'Earning goals',
+      deliverySpeed: 'Delivery speed',
+      strategy: 'How it was chosen',
+      score: 'Score',
+      weights: 'Weights',
+      values: 'Your figures',
     },
   },
   el: {
@@ -219,7 +242,9 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
     fullListInFile: 'Όλες οι γραμμές είναι στο αρχείο δεδομένων που συνοδεύει αυτό το αντίγραφο.',
     monthlyTotals: 'Παραδόσεις και αμοιβή ανά μήνα',
     month: 'Μήνας',
-    count: 'Παραδόσεις',
+    count: 'Παραδόθηκαν',
+    forDeliveries: 'Για παραδόσεις',
+    extraPay: 'Άλλες πληρωμές',
     sections: {
       deliveries: 'Παραδόσεις',
       quotes: 'Προσφορές τιμής χωρίς παραγγελία',
@@ -234,12 +259,14 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       complaints: 'Παράπονα',
       reviewRequests: 'Αιτήματα ελέγχου',
       removalRequests: 'Αιτήματα αφαίρεσης',
+      productReports: 'Λάθος προϊόντα ή ελλείψεις που αναφέρατε',
       problemReports: 'Αναφορές προβλήματος',
       splitRequests: 'Αιτήματα διαχωρισμού',
       sos: 'SOS',
       chat: 'Συνομιλία με τον συνεταιρισμό',
       comments: 'Σχόλια που γράψατε',
       addressNotes: 'Σημειώσεις διευθύνσεων που γράψατε',
+      addressNoteFlags: 'Σημειώσεις διευθύνσεων που αναφέρατε',
       accountChanges: 'Αλλαγές λογαριασμού',
       availability: 'Αλλαγές διαθεσιμότητας',
       charges: 'Χρεώσεις',
@@ -322,6 +349,20 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       reference: 'Αριθμός',
       undone: 'Ακυρώθηκε',
       undoReason: 'Ακυρώθηκε γιατί',
+      accepted: 'Αποδοχή',
+      counted: 'Μετρά στην αμοιβή σας',
+      photoHeld: 'Κρατείται φωτογραφία',
+      item: 'Προϊόν',
+      vehicleType: 'Όχημα',
+      preferredAreas: 'Προτιμώμενες περιοχές',
+      deliveryPreferences: 'Προτιμήσεις παράδοσης',
+      foodPreferences: 'Προτιμήσεις φαγητού',
+      earningGoals: 'Στόχοι αμοιβής',
+      deliverySpeed: 'Ταχύτητα παράδοσης',
+      strategy: 'Πώς επιλέχθηκε',
+      score: 'Βαθμολογία',
+      weights: 'Συντελεστές',
+      values: 'Τα στοιχεία σας',
     },
   },
 }
