@@ -9,7 +9,7 @@ import {
 } from '@prisma/types'
 import { CopyRow, CopySection, DataCopy } from 'src/domains/privacy/data-copy'
 import { whyYouFrom } from 'src/domains/matching/why-you'
-import { countedCents, endLabelOf, EnumJobEndLabel, PairedJob, pairJobs } from 'src/domains/time-worked/worked-shifts'
+import { countedCents, endLabelOf, EnumJobEndLabel, pairJobs } from 'src/domains/time-worked/worked-shifts'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 
@@ -601,7 +601,9 @@ export class DataCopyRepository extends EntityRepository {
     return [...lastJobs.values()].flatMap((job) => {
       const delivery = byId.get(job.deliveryId)
       if (!delivery) return []
-      const howEnded = howEndedForThem(job)
+      // Null is a drop off, which can't be this rider's here: with no end of theirs on record, the order's last event is
+      // someone else's. So it says ended, and the time below is left out.
+      const howEnded = endLabelOf(job) ?? EnumJobEndLabel.ENDED
       return [
         {
           date: delivery.createdAt,
@@ -651,15 +653,6 @@ export class DataCopyRepository extends EntityRepository {
 // made of other riders' pay.
 function orNull(figures: Record<string, unknown> = {}): Record<string, unknown> | null {
   return Object.keys(figures).length > 0 ? figures : null
-}
-
-// How a job the rider no longer holds ended for them, in Earnings' words. ENDED, shown with no time, when no end of theirs
-// is on record. Earnings then closes the job with the order's last event, which says nothing about this rider: their own
-// accept would read as "reassigned", and a drop off is another rider's (endLabelOf answers null for one).
-function howEndedForThem(job: PairedJob): EnumJobEndLabel {
-  const onlyTheirAccept =
-    job.endEventType === EnumDeliveryEventType.ACCEPTED && job.endCreatedAt === job.acceptCreatedAt
-  return onlyTheirAccept ? EnumJobEndLabel.ENDED : (endLabelOf(job) ?? EnumJobEndLabel.ENDED)
 }
 
 interface Accept {

@@ -105,6 +105,8 @@ export enum EnumJobEndLabel {
   REMOVED = 'REMOVED',
   HANDED_BACK = 'HANDED_BACK',
   REASSIGNED = 'REASSIGNED',
+  // Row 299: a dispatch stop or a long wait put the order back to waiting. Nobody else need have taken it.
+  BACK_TO_WAITING = 'BACK_TO_WAITING',
   FAILED = 'FAILED',
   ENDED = 'ENDED',
   IN_PROGRESS = 'IN_PROGRESS',
@@ -389,7 +391,7 @@ export function pickupWaitSecondsOf(job: Pick<PairedJob, 'arrivedAt' | 'pickedUp
 // Spec 0042 (AC-8, decision 75.23): the plain label key for how a job ended; null for this rider's
 // drop off. Read in order: still held, then the after pickup flag, then the end event itself.
 export function endLabelOf(
-  job: Pick<PairedJob, 'end' | 'endEventType' | 'droppedOff' | 'cancelledAfterPickup'>
+  job: Pick<PairedJob, 'end' | 'endEventType' | 'droppedOff' | 'cancelledAfterPickup' | 'acceptCreatedAt' | 'endCreatedAt'>
 ): EnumJobEndLabel | null {
   if (job.end === null) return EnumJobEndLabel.IN_PROGRESS
   if (job.droppedOff) return null
@@ -404,12 +406,15 @@ export function endLabelOf(
       return EnumJobEndLabel.REMOVED
     case EnumDeliveryEventType.HANDED_BACK:
       return EnumJobEndLabel.HANDED_BACK
-    case EnumDeliveryEventType.REASSIGNED:
     case EnumDeliveryEventType.RETURNED_TO_WAITING:
     case EnumDeliveryEventType.WAIT_UNDISPATCHED:
-    // A later ACCEPTED is another rider taking it (the rider's own second accept can only follow an end).
-    case EnumDeliveryEventType.ACCEPTED:
+      return EnumJobEndLabel.BACK_TO_WAITING
+    case EnumDeliveryEventType.REASSIGNED:
       return EnumJobEndLabel.REASSIGNED
+    // A later ACCEPTED is another rider taking it (the rider's own second accept can only follow an end). With no end on
+    // record, the order's last event closes the job, and that can be this job's own accept: nobody took it (row 299).
+    case EnumDeliveryEventType.ACCEPTED:
+      return job.endCreatedAt === job.acceptCreatedAt ? EnumJobEndLabel.ENDED : EnumJobEndLabel.REASSIGNED
     case EnumDeliveryEventType.FAILED:
       return EnumJobEndLabel.FAILED
     default:
