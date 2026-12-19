@@ -20,7 +20,8 @@ import { DataCopyRepository } from './data-copy.repository'
 // here exactly as it would in production, and the test fails.
 
 type Row = Record<string, unknown>
-type OrderBy = Record<string, 'asc' | 'desc'>
+type OrderByClause = Record<string, 'asc' | 'desc'>
+type OrderBy = OrderByClause | OrderByClause[]
 type SelectSpec = Row | { select?: Row; orderBy?: OrderBy }
 type Args = { where?: Row; select?: Row; orderBy?: OrderBy }
 
@@ -42,10 +43,11 @@ function matches(row: Row, where: Row = {}): boolean {
   })
 }
 
-// Sorts a copy of `rows` when the query asked for `orderBy`; leaves stored order alone when it did not.
+// Sorts a copy of `rows` when the query asked for `orderBy` (object or array of clauses); leaves stored order alone when it did not.
 function applyOrderBy(rows: Row[], orderBy: OrderBy | undefined): Row[] {
   if (!orderBy) return rows
-  const entries = Object.entries(orderBy)
+  const clauses = Array.isArray(orderBy) ? orderBy : [orderBy]
+  const entries = clauses.flatMap((clause) => Object.entries(clause))
   if (entries.length === 0) return rows
   return [...rows].sort((a, b) => {
     for (const [field, direction] of entries) {
@@ -501,9 +503,12 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       expect(rowsOf(copy, 'complaints').map((row) => row.filedByThem)).toEqual([false, true, false])
     })
 
-    test('offer reasons come without `candidates`', () => {
+    test('offer reasons come without `candidates` or `score`', () => {
       expect(rowsOf(copy, 'offerReasons')[0]).not.toHaveProperty('candidates')
+      expect(rowsOf(copy, 'offerReasons')[0]).not.toHaveProperty('score')
       expect(text(copy)).not.toContain('candidates')
+      expect(text(copy)).not.toContain('"score"')
+      expect(text(copy)).not.toContain('0.8')
     })
 
     test("pay rows come without `message`, which can hold another rider's id", () => {
@@ -669,7 +674,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
         createdAt: new Date('2026-11-01T10:15:00Z'),
         amount: 150,
         currencyCode: 'EUR',
-        reason: EnumCourierCompensationReason.WAITING,
+        reason: EnumCourierCompensationReason.REASSIGNMENT,
         policy: null,
         settledAt: new Date('2026-11-01T10:30:00Z'),
       }
@@ -721,6 +726,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       db.deliveryEvent = [
         // Stored out of order on purpose to verify orderBy createdAt asc.
         {
+          id: 'ev-reacc-2',
           deliveryId: 'd-reaccepted',
           courierId: 'rider-1',
           type: EnumDeliveryEventType.ACCEPTED,
@@ -729,6 +735,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
           createdAt: new Date('2026-11-05T11:05:01Z'),
         },
         {
+          id: 'ev-reacc-1',
           deliveryId: 'd-reaccepted',
           courierId: 'rider-1',
           type: EnumDeliveryEventType.ACCEPTED,
@@ -738,6 +745,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
         },
         // Failed accept transition must be ignored.
         {
+          id: 'ev-cross-fail',
           deliveryId: 'd-cross-month',
           courierId: 'rider-1',
           type: EnumDeliveryEventType.ACCEPTED,
@@ -747,6 +755,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
         },
         // Another rider's accept must be ignored.
         {
+          id: 'ev-cross-other',
           deliveryId: 'd-cross-month',
           courierId: 'rider-2',
           type: EnumDeliveryEventType.ACCEPTED,
@@ -755,6 +764,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
           createdAt: new Date('2026-11-02T10:00:00Z'),
         },
         {
+          id: 'ev-cross-1',
           deliveryId: 'd-cross-month',
           courierId: 'rider-1',
           type: EnumDeliveryEventType.ACCEPTED,
@@ -764,6 +774,17 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
         },
       ]
       db.courierCompensation = [
+        // Written BEFORE firstAccept: must fall back to the delivery's first accept (as Earnings does), never null.
+        {
+          courierId: 'rider-1',
+          deliveryId: 'd-reaccepted',
+          createdAt: new Date('2026-11-05T10:02:00Z'),
+          amount: 60,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.REVIEW,
+          policy: null,
+          settledAt: null,
+        },
         // Written between firstAccept and secondAccept: must link to firstAccept (as Earnings does).
         {
           courierId: 'rider-1',
@@ -806,7 +827,72 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       expect(deliveries[2]?.total).toBe(300)
 
       const payRows = rowsOf(copy, 'pay')
-      expect(payRows.map((p) => p.accepted)).toEqual([firstAccept, secondAccept, null])
+      expect(payRows.map((p) => p.accepted)).toEqual([firstAccept, firstAccept, secondAccept, null])
+    })
+
+    test('clause (a): two accepts stored in the same moment are ordered by id ascending, as Earnings does', async () => {
+      const db = world()
+      const sameMoment = new Date('2026-11-05T10:05:00.000Z')
+      const earlierIdOccurredAt = new Date('2026-10-31T21:30:00.000Z')
+      const laterIdOccurredAt = new Date('2026-11-01T08:00:00.000Z')
+      db.delivery = [
+        delivery('d-same-moment', {
+          status: EnumDeliveryStatus.DROPPED_OFF,
+          createdAt: new Date('2026-10-31T21:00:00.000Z'),
+          totalCompensation: 400,
+          tips: 0,
+        }),
+      ]
+      // Stored in reverse id order with identical createdAt so missing `{ id: 'asc' }` leaves ev-a last.
+      db.deliveryEvent = [
+        {
+          id: 'ev-b',
+          deliveryId: 'd-same-moment',
+          courierId: 'rider-1',
+          type: EnumDeliveryEventType.ACCEPTED,
+          transitionSuccessful: true,
+          occurredAt: laterIdOccurredAt,
+          createdAt: sameMoment,
+        },
+        {
+          id: 'ev-a',
+          deliveryId: 'd-same-moment',
+          courierId: 'rider-1',
+          type: EnumDeliveryEventType.ACCEPTED,
+          transitionSuccessful: true,
+          occurredAt: earlierIdOccurredAt,
+          createdAt: sameMoment,
+        },
+      ]
+      db.courierCompensation = [
+        // Written before the same-moment accepts: falls back to the first accept by id (ev-a).
+        {
+          courierId: 'rider-1',
+          deliveryId: 'd-same-moment',
+          createdAt: new Date('2026-11-05T10:00:00.000Z'),
+          amount: 50,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.REVIEW,
+          policy: null,
+          settledAt: null,
+        },
+        // Written at the same moment: links to the last accept by id (ev-b).
+        {
+          courierId: 'rider-1',
+          deliveryId: 'd-same-moment',
+          createdAt: sameMoment,
+          amount: 80,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.WAITING,
+          policy: null,
+          settledAt: null,
+        },
+      ]
+
+      const copy = await new DataCopyRepository(standIn(db)).riderCopy('rider-1')
+      // After sorting by [createdAt asc, id asc], ev-a is first and ev-b is last.
+      expect(rowsOf(copy, 'deliveries')[0]?.accepted).toEqual(laterIdOccurredAt)
+      expect(rowsOf(copy, 'pay').map((p) => p.accepted)).toEqual([earlierIdOccurredAt, laterIdOccurredAt])
     })
 
     test('clause (b): complaints record photoHeld true/false and never leak photoKey in rider or customer copies', async () => {
@@ -933,6 +1019,19 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
           delivery: { partnerId: 'partner-1' },
         },
         {
+          // An ADMIN product report filed by the SAME user (dual-role rider/admin): must stay out of rider-1's copy.
+          createdAt: at('2026-11-12'),
+          kind: EnumProductReportKind.WRONG_ITEM,
+          source: EnumProductReportSource.ADMIN,
+          reporterUserId: 'user-rider-1',
+          resolvedByUserId: 'planted-admin-pr-admin',
+          itemName: 'Admin role filed item',
+          note: 'Filed while acting as admin',
+          resolvedAt: null,
+          resolution: null,
+          delivery: { partnerId: 'partner-1' },
+        },
+        {
           // Another rider's report: must stay out of rider-1 AND partner-1 copies.
           createdAt: at('2026-11-13'),
           kind: EnumProductReportKind.WRONG_ITEM,
@@ -1009,11 +1108,13 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
           answer: 'Restaurant refunded customer',
         },
       ])
+      expect(text(rider)).not.toContain('Admin role filed item')
+      expect(text(rider)).not.toContain('Filed while acting as admin')
       expect(text(rider)).not.toContain('Other rider item')
       expect(text(rider)).not.toContain('Pita gyros')
       expect(text(rider)).not.toContain('planted-admin-pr-1')
 
-      // Restaurant gets only its own PARTNER product report, never rider reports on its deliveries or other shops.
+      // Restaurant gets only its own PARTNER product report, never rider/admin reports on its deliveries or other shops.
       expect(rowsOf(restaurant, 'productReports')).toEqual([
         {
           date: at('2026-11-14'),
@@ -1024,6 +1125,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
           answer: 'Replacement sent',
         },
       ])
+      expect(text(restaurant)).not.toContain('Admin role filed item')
       expect(text(restaurant)).not.toContain('Greek salad')
       expect(text(restaurant)).not.toContain('Other rider item')
       expect(text(restaurant)).not.toContain('Other restaurant item')
@@ -1112,9 +1214,10 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       const rider = await new DataCopyRepository(standIn(db)).riderCopy('rider-1')
       const reasons = rowsOf(rider, 'offerReasons')
       expect(reasons[0]).toMatchObject({ strategy: 'ADMIN', values: null })
+      expect(reasons[0]).not.toHaveProperty('score')
       expect(reasons[1]).toMatchObject({
         strategy: 'FAIRNESS',
-        score: 0.91,
+        weights: JSON.stringify({ roadTime: 50, earnings: 30, waiting: 20 }),
         values: JSON.stringify({
           roadSeconds: 420,
           roadEstimated: false,
@@ -1125,9 +1228,14 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
           straightMetres: 1150,
         }),
       })
+      expect(reasons[1]).not.toHaveProperty('score')
 
       const serialized = text(rider)
       const forbidden = [
+        '0.91',
+        '"score"',
+        'Score',
+        'Βαθμολογία',
         plantedAdminHandOffer,
         plantedAdminMixed,
         'adminUserId',
@@ -1146,7 +1254,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       }
     })
 
-    test('clause (g): offer figures follow the whyYouFrom allow list — no other riders pay, no scaled, no add-on freeRiderFound, no unlisted keys, while own centsPerHour and score stay', async () => {
+    test('clause (g): offer figures and weights follow whyYouFrom — score, other riders pay, scaled, zero/unlisted/add-on weights and unlisted keys stay out, while own figures and real weights stay', async () => {
       const db = world()
       // Planted unusual numbers so any leak into the serialized data copy is unmistakable.
       const assumedMeanPay = 17347
@@ -1154,14 +1262,15 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       const ownRiderPay = 1389
 
       db.offerReason = [
-        // 1. FAIRNESS with earningsAssumed true: stored centsPerHour is the co-op average of OTHER riders' pay.
+        // 1. FAIRNESS with earningsAssumed true, a 0 weight and an unlisted weight key:
+        //    centsPerHour, score, zero weight and unlisted weight stay out; positive listed weights stay.
         {
           courierId: 'rider-1',
           createdAt: at('2026-11-01'),
           kind: 'SINGLE',
           strategy: 'FAIRNESS',
           score: 0.371,
-          weights: { roadTime: 50, earnings: 30, waiting: 20 },
+          weights: { roadTime: 50, earnings: 30, waiting: 0, shift: 20, unlistedWeightKey: 77 },
           values: {
             roadSeconds: 480,
             roadEstimated: false,
@@ -1175,14 +1284,15 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
           },
           candidates: null,
         },
-        // 2. FAIRNESS with earningsEqual true: centsPerHour is also not this rider's own pay.
+        // 2. FAIRNESS with earningsEqual true and ONLY zero/unlisted weights:
+        //    centsPerHour and score stay out, and weights becomes null.
         {
           courierId: 'rider-1',
           createdAt: at('2026-11-02'),
           kind: 'SINGLE',
           strategy: 'FAIRNESS',
           score: 0.512,
-          weights: { roadTime: 50, earnings: 30, waiting: 20 },
+          weights: { roadTime: 0, earnings: 0, secretWeightOnly: 45 },
           values: {
             roadSeconds: 360,
             roadEstimated: true,
@@ -1195,7 +1305,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
           },
           candidates: null,
         },
-        // 3. FAIRNESS with both flags false: centsPerHour IS this rider's own pay and must stay, while scaled and unlisted stay out.
+        // 3. FAIRNESS with both flags false: rider's own centsPerHour and positive weights stay; score, scaled and unlisted stay out.
         {
           courierId: 'rider-1',
           createdAt: at('2026-11-03'),
@@ -1216,14 +1326,15 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
           },
           candidates: null,
         },
-        // 4. ADD_ON offer: keeps only extraKm, extraMinutes and carryingFood; drops freeRiderFound, policy and unlisted keys.
+        // 4. ADD_ON offer with weights stored on the row:
+        //    keeps only extraKm, extraMinutes and carryingFood; drops ALL weights (even positive ones), score, freeRiderFound, policy and unlisted keys.
         {
           courierId: 'rider-1',
           createdAt: at('2026-11-04'),
           kind: 'ADD_ON',
           strategy: 'FAIRNESS',
-          score: null,
-          weights: null,
+          score: 0.619,
+          weights: { roadTime: 65, earnings: 35, unlistedAddOnWeight: 25 },
           values: {
             currentDeliveryId: 'd-1',
             extraKm: 1.4,
@@ -1252,9 +1363,12 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       const rider = await new DataCopyRepository(standIn(db)).riderCopy('rider-1')
       const reasons = rowsOf(rider, 'offerReasons')
       expect(reasons).toHaveLength(5)
+      for (const reason of reasons) {
+        expect(reason).not.toHaveProperty('score')
+      }
 
-      // 1. earningsAssumed: true -> centsPerHour dropped, score and own raw figures stay.
-      expect(reasons[0]?.score).toBe(0.371)
+      // 1. earningsAssumed: true -> centsPerHour dropped, zero/unlisted weights dropped, real weights and own raw figures stay.
+      expect(JSON.parse(String(reasons[0]?.weights))).toEqual({ roadTime: 50, earnings: 30, shift: 20 })
       expect(JSON.parse(String(reasons[0]?.values))).toEqual({
         roadSeconds: 480,
         roadEstimated: false,
@@ -1264,8 +1378,8 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
         straightMetres: 1200,
       })
 
-      // 2. earningsEqual: true -> centsPerHour dropped, score and own raw figures stay.
-      expect(reasons[1]?.score).toBe(0.512)
+      // 2. earningsEqual: true + only zero/unlisted weights -> centsPerHour dropped, weights becomes null.
+      expect(reasons[1]?.weights).toBeNull()
       expect(JSON.parse(String(reasons[1]?.values))).toEqual({
         roadSeconds: 360,
         roadEstimated: true,
@@ -1275,8 +1389,8 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
         straightMetres: 900,
       })
 
-      // 3. Both false -> rider's own centsPerHour stays, score stays, scaled and unlisted keys stay out.
-      expect(reasons[2]?.score).toBe(0.245)
+      // 3. Both false -> rider's own centsPerHour and real weights stay; score, scaled and unlisted keys stay out.
+      expect(JSON.parse(String(reasons[2]?.weights))).toEqual({ roadTime: 50, earnings: 30, waiting: 20 })
       expect(JSON.parse(String(reasons[2]?.values))).toEqual({
         roadSeconds: 300,
         roadEstimated: false,
@@ -1287,23 +1401,35 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
         straightMetres: 850,
       })
 
-      // 4. ADD_ON -> only extraKm, extraMinutes, carryingFood stay; freeRiderFound and policy stay out.
+      // 4. ADD_ON -> any stored weights become null; only extraKm, extraMinutes, carryingFood stay.
+      expect(reasons[3]?.weights).toBeNull()
       expect(JSON.parse(String(reasons[3]?.values))).toEqual({
         extraKm: 1.4,
         extraMinutes: 4,
         carryingFood: true,
       })
 
-      // 5. Unknown strategy -> values becomes null.
+      // 5. Unknown strategy -> values and weights both null.
+      expect(reasons[4]?.weights).toBeNull()
       expect(reasons[4]?.values).toBeNull()
 
-      // Verify on the serialized JSON data file as a whole.
-      const serialized = text(rider)
+      // Verify on the serialized JSON data file as a whole (unescaping nested JSON strings so key/value checks match).
+      const serialized = text(rider).replace(/\\"/g, '"')
       expect(serialized).toContain(String(ownRiderPay))
-      expect(serialized).toContain('0.371')
-      expect(serialized).toContain('0.512')
-      expect(serialized).toContain('0.245')
+      expect(serialized).toContain('"roadTime":50,"earnings":30,"shift":20')
       for (const forbidden of [
+        '0.371',
+        '0.512',
+        '0.245',
+        '0.619',
+        '"score"',
+        'Score',
+        'Βαθμολογία',
+        'unlistedWeightKey',
+        'secretWeightOnly',
+        'unlistedAddOnWeight',
+        '"roadTime":65',
+        '"waiting":0',
         String(assumedMeanPay),
         String(equalMeanPay),
         'scaled',

@@ -72,7 +72,8 @@ describe('dataCopyPdf (spec 0078, AC-16)', () => {
     const pdf = await dataCopyPdf(riderCopy(), 'en', 'Volos Riders Co-op', at('2026-12-17T08:00:00Z'))
     expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-')
     const page = written.join('\n')
-    expect(page).toContain(COPY_LABELS.en.monthlyTotals)
+    expect(page).toContain(COPY_LABELS.en.deliveriesByMonth)
+    expect(page).toContain(COPY_LABELS.en.payByMonth)
     // Row 295: Deliveries lists how many were delivered; Pay lists delivery pay, other pay, and both together.
     expect(page).toContain('Month: 2026-11 · Delivered: 3')
     expect(page).toMatch(/Month: 2026-11 · For deliveries: .*8\.50 · Other pay: .*0\.00 · Total: .*8\.50/)
@@ -81,6 +82,32 @@ describe('dataCopyPdf (spec 0078, AC-16)', () => {
     // The cases are shown row by row, and the file says the data file holds every row.
     expect(page).toContain('He took my offer')
     expect(page).toContain(COPY_LABELS.en.fullListInFile)
+  })
+
+  test('Deliveries and Pay each have their own monthly sub-heading in English and Greek', async () => {
+    // Slices the lines written inside a given section so swapping or sharing the two headings fails.
+    const sectionLines = (lines: string[], startHeading: string, nextHeading: string) => {
+      const start = lines.indexOf(startHeading)
+      const end = lines.indexOf(nextHeading)
+      expect(start).toBeGreaterThan(-1)
+      expect(end).toBeGreaterThan(start)
+      return lines.slice(start + 1, end)
+    }
+
+    for (const lang of ['en', 'el'] as const) {
+      written = []
+      const labels = COPY_LABELS[lang]
+      expect(labels.deliveriesByMonth).not.toBe(labels.payByMonth)
+      await dataCopyPdf(riderCopy(), lang, 'Co-op', at('2026-12-19T08:00:00Z'))
+
+      const deliveriesLines = sectionLines(written, labels.sections.deliveries, labels.sections.pay)
+      const payLines = sectionLines(written, labels.sections.pay, labels.sections.complaints)
+
+      expect(deliveriesLines).toContain(labels.deliveriesByMonth)
+      expect(deliveriesLines).not.toContain(labels.payByMonth)
+      expect(payLines).toContain(labels.payByMonth)
+      expect(payLines).not.toContain(labels.deliveriesByMonth)
+    }
   })
 
   test('is worded in the language picked: Greek headings and the co-op name in the title', async () => {
@@ -277,6 +304,51 @@ describe('dataCopyPdf (spec 0078, AC-16)', () => {
       const page = written.join('\n')
       expect(page).not.toContain('Month: 2026-11')
       expect(written.filter((line) => line === COPY_LABELS.en.empty)).toHaveLength(2)
+    })
+
+    test('clause (a): a delivered month that paid 0 cents shows under both Deliveries and Pay, while a cancelled-only month shows in neither', async () => {
+      const copy: DataCopy = {
+        subjectKind: 'RIDER',
+        sections: [
+          {
+            key: 'deliveries',
+            rows: [
+              // Row 49 allows 0-cent quotes: delivered in October for 0 cents must appear in both Deliveries and Pay.
+              {
+                date: at('2026-10-10T10:00:00Z'),
+                accepted: at('2026-10-10T10:01:00Z'),
+                status: 'DROPPED_OFF',
+                total: 0,
+                currency: 'EUR',
+              },
+              // November has only a cancelled delivery (and no counted pay): must appear in neither Deliveries nor Pay.
+              {
+                date: at('2026-11-10T10:00:00Z'),
+                accepted: at('2026-11-10T10:01:00Z'),
+                status: 'CANCELED',
+                total: 0,
+                currency: 'EUR',
+              },
+            ],
+          },
+          { key: 'pay', rows: [] },
+        ],
+      }
+
+      await dataCopyPdf(copy, 'en', 'Co-op', at('2026-12-19T08:00:00Z'))
+      const enPage = written.join('\n')
+      expect(enPage).toContain('Month: 2026-10 · Delivered: 1')
+      expect(enPage).toMatch(/Month: 2026-10 · For deliveries: .*0\.00 · Other pay: .*0\.00 · Total: .*0\.00/)
+      expect(enPage).not.toContain('2026-11')
+      expect(enPage).not.toContain(COPY_LABELS.en.empty)
+
+      written = []
+      await dataCopyPdf(copy, 'el', 'Συνεταιρισμός', at('2026-12-19T08:00:00Z'))
+      const elPage = written.join('\n')
+      expect(elPage).toContain('Μήνας: 2026-10 · Παραδόθηκαν: 1')
+      expect(elPage).toMatch(/Μήνας: 2026-10 · Για παραδόσεις: 0,00 € · Άλλες πληρωμές: 0,00 € · Σύνολο: 0,00 €/)
+      expect(elPage).not.toContain('2026-11')
+      expect(elPage).not.toContain(COPY_LABELS.el.empty)
     })
 
     test('clause (b): complaints show whether a photo is held in both English and Greek', async () => {
