@@ -4,10 +4,11 @@ import {
   EnumDataRequestOutcome,
   EnumDataRequestStatus,
   EnumErasedRecordType,
+  Prisma,
 } from '@prisma/types'
 import { FakeDatabase } from 'src/domains/privacy/privacy-fixtures.spec'
 import { PrismaService } from 'src/services/prisma/prisma.service'
-import { DataRequestRepository, lockWaitingErase, settleErasedPerson } from './data-request.repository'
+import { DataRequestRepository, settleErasedPerson } from './data-request.repository'
 
 // Spec 0078 slice 3, review rulings of 17 December (minor 4): the listing transaction gets a longer time limit, and
 // writes its records in one fixed order, so two erases of the same phone wait for each other and never deadlock.
@@ -83,10 +84,44 @@ describe('DataRequestRepository (spec 0078, AC-17)', () => {
   })
 })
 
+// Row 296: an erase locks the person before the request, as a return does, so the two can never wait for each other.
+describe('lockPersonOf (spec 0078, AC-20, row 296)', () => {
+  let db: FakeDatabase
+  let repository: DataRequestRepository
+
+  beforeEach(() => {
+    db = new FakeDatabase()
+    repository = new DataRequestRepository(db.prisma)
+    db.add('courier', { id: 'rider-1' })
+    db.add('courier', { id: 'rider-2' })
+    db.add('partner', { id: 'shop-1' })
+    db.add('partner', { id: 'shop-2' })
+    db.add('dataRequest', { id: 'req-rider', courierId: 'rider-1', partnerId: null, phone: null })
+    db.add('dataRequest', { id: 'req-shop', courierId: null, partnerId: 'shop-1', phone: null })
+    db.add('dataRequest', { id: 'req-customer', courierId: null, partnerId: null, phone: '+306912345678' })
+  })
+
+  test.each([
+    ['req-rider', 'lock Courier rider-1'],
+    ['req-shop', 'lock Partner shop-1'],
+  ])('for %s: exactly one lock, %s, and the request itself is not locked by it', async (id, lock) => {
+    await repository.lockPersonOf(id, db.prisma as unknown as Prisma.TransactionClient)
+    expect(db.log).toEqual([lock])
+  })
+
+  // Counts the statements sent, because a lock on nobody (`"id" = NULL`) would leave no trace in the fake's log.
+  test.each(['req-customer', 'req-that-is-not-there'])('for %s: no lock at all is sent', async (id) => {
+    const $queryRaw = jest.fn().mockResolvedValue([])
+    const tx = { dataRequest: db.prisma.dataRequest, $queryRaw } as unknown as Prisma.TransactionClient
+    await expect(repository.lockPersonOf(id, tx)).resolves.toBeUndefined()
+    expect($queryRaw).not.toHaveBeenCalled()
+  })
+})
+
 // Row 296 (d): a rider who is reactivated or a restaurant that is enabled settles its waiting erase record and closes
-// its open erasure request as withdrawn, in the name of the admin who brought them back.
+// every open erasure request of theirs, run or not, as withdrawn, in the name of the admin who brought them back.
 // The record stays (never deleted) and gets the date of the last ERASED action on that request, not today.
-describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 296)', () => {
+describe('settleErasedPerson (spec 0078, AC-19, AC-20, row 296)', () => {
   const RAN_AT = new Date('2026-10-05T11:30:00.000Z')
   const EARLIER_RUN = new Date('2026-09-01T09:00:00.000Z')
   const LATER_CLOSED = new Date('2026-10-06T14:00:00.000Z')
@@ -94,6 +129,23 @@ describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 
   const ADMIN_ID = 'admin-return-1'
 
   let db: FakeDatabase
+
+  // Whose request it is, by the column a request names them in.
+  const subjectOf = (recordType: EnumErasedRecordType, personId: string) => ({
+    courierId: recordType === EnumErasedRecordType.COURIER ? personId : null,
+    partnerId: recordType === EnumErasedRecordType.PARTNER ? personId : null,
+  })
+
+  const closedActsOf = (requestId: string) =>
+    (db.tables.dataRequestAction ?? []).filter(
+      (action) => action.requestId === requestId && action.action === EnumDataRequestActionKind.CLOSED
+    )
+
+  const STILL_OPEN = { status: EnumDataRequestStatus.OPEN, outcome: null, closedAt: null, closedByUserId: null }
+
+  // An open request that was never run: no erase record names it.
+  const addOpenRequest = (id: string, subject: object, kind: EnumDataRequestKind = EnumDataRequestKind.ERASURE) =>
+    db.add('dataRequest', { id, kind, ...subject, ...STILL_OPEN })
 
   beforeEach(() => {
     jest.useFakeTimers('modern')
@@ -111,6 +163,7 @@ describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 
       db.add('dataRequest', {
         id: 'req-1',
         kind: EnumDataRequestKind.ERASURE,
+        ...subjectOf(recordType, 'person-1'),
         status: EnumDataRequestStatus.OPEN,
         outcome: null,
         closedAt: null,
@@ -158,6 +211,7 @@ describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 
       db.add('dataRequest', {
         id: 'req-open',
         kind: EnumDataRequestKind.ERASURE,
+        ...subjectOf(recordType, 'person-1'),
         status: EnumDataRequestStatus.OPEN,
         outcome: null,
         closedAt: null,
@@ -206,6 +260,7 @@ describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 
       db.add('dataRequest', {
         id: 'req-closed',
         kind: EnumDataRequestKind.ERASURE,
+        ...subjectOf(recordType, 'person-1'),
         status: EnumDataRequestStatus.CLOSED,
         outcome: EnumDataRequestOutcome.PARTLY_DONE,
         closedAt: LATER_CLOSED,
@@ -242,12 +297,13 @@ describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 
   )
 
   test.each([EnumErasedRecordType.COURIER, EnumErasedRecordType.PARTNER])(
-    '%s: a record that is already dated keeps its date untouched and writes nothing to its request',
+    '%s: a record that is already dated keeps its date untouched, while its request, still open, is closed as WITHDRAWN',
     async (recordType) => {
       const existingDate = new Date('2026-08-15T12:00:00.000Z')
       db.add('dataRequest', {
         id: 'req-1',
         kind: EnumDataRequestKind.ERASURE,
+        ...subjectOf(recordType, 'person-1'),
         status: EnumDataRequestStatus.OPEN,
         outcome: null,
         closedAt: null,
@@ -268,19 +324,26 @@ describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 
         createdAt: RAN_AT,
       })
 
-      await lockWaitingErase(db.prisma, recordType, 'person-1')
       await settleErasedPerson(db.prisma, recordType, 'person-1', ADMIN_ID, TODAY)
 
       expect(db.get('erasedRecord', 'er-1').erasedAt).toEqual(existingDate)
-      expect(db.get('dataRequest', 'req-1').status).toBe(EnumDataRequestStatus.OPEN)
-      expect(db.log).toEqual([])
+      expect(db.log.filter((entry) => entry.startsWith('erasedRecord.'))).toEqual([])
+      // Every erase request still open is closed, so this one can't be run on somebody who came back (AC-19).
+      expect(db.get('dataRequest', 'req-1')).toMatchObject({
+        status: EnumDataRequestStatus.CLOSED,
+        outcome: EnumDataRequestOutcome.WITHDRAWN,
+        closedByUserId: ADMIN_ID,
+        closedAt: TODAY,
+      })
+      expect(closedActsOf('req-1')).toHaveLength(1)
     }
   )
 
-  test('a person with no erase record has nothing locked, closed or written, and other people are untouched', async () => {
+  test('a person with no erase record and no request has nothing locked, closed or written, and other people are untouched', async () => {
     db.add('dataRequest', {
       id: 'req-other',
       kind: EnumDataRequestKind.ERASURE,
+      ...subjectOf(EnumErasedRecordType.PARTNER, 'partner-other'),
       status: EnumDataRequestStatus.OPEN,
       outcome: null,
       closedAt: null,
@@ -295,7 +358,6 @@ describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 
       createdAt: EARLIER_RUN,
     })
 
-    await lockWaitingErase(db.prisma, EnumErasedRecordType.PARTNER, 'partner-never-erased')
     await settleErasedPerson(db.prisma, EnumErasedRecordType.PARTNER, 'partner-never-erased', ADMIN_ID, TODAY)
 
     expect(db.log).toEqual([])
@@ -304,13 +366,12 @@ describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 
   })
 
   test.each([EnumErasedRecordType.COURIER, EnumErasedRecordType.PARTNER])(
-    '%s: an ACCESS request for the same person and another person’s request are not locked or touched',
+    '%s: an ACCESS request for the same person and another person’s request are not touched',
     async (recordType) => {
-      const subjectField = recordType === EnumErasedRecordType.COURIER ? 'courierId' : 'partnerId'
       db.add('dataRequest', {
         id: 'req-access-same-person',
         kind: EnumDataRequestKind.ACCESS,
-        [subjectField]: 'person-1',
+        ...subjectOf(recordType, 'person-1'),
         status: EnumDataRequestStatus.OPEN,
         outcome: null,
         closedAt: null,
@@ -319,7 +380,7 @@ describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 
       db.add('dataRequest', {
         id: 'req-erasure-other-person',
         kind: EnumDataRequestKind.ERASURE,
-        [subjectField]: 'person-2',
+        ...subjectOf(recordType, 'person-2'),
         status: EnumDataRequestStatus.OPEN,
         outcome: null,
         closedAt: null,
@@ -336,7 +397,7 @@ describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 
       db.add('dataRequest', {
         id: 'req-erasure-same-person',
         kind: EnumDataRequestKind.ERASURE,
-        [subjectField]: 'person-1',
+        ...subjectOf(recordType, 'person-1'),
         status: EnumDataRequestStatus.OPEN,
         outcome: null,
         closedAt: null,
@@ -357,11 +418,13 @@ describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 
         createdAt: RAN_AT,
       })
 
-      await lockWaitingErase(db.prisma, recordType, 'person-1')
       await settleErasedPerson(db.prisma, recordType, 'person-1', ADMIN_ID, TODAY)
 
-      // Only the waiting erasure request for person-1 was locked and closed.
-      expect(db.log.filter((entry) => entry.startsWith('lock '))).toEqual(['lock DataRequest req-erasure-same-person'])
+      // Only the waiting erasure request for person-1 was closed: one write to requests, one act.
+      expect(db.log.filter((entry) => entry.startsWith('dataRequest'))).toEqual([
+        'dataRequest.updateMany',
+        'dataRequestAction.create',
+      ])
       expect(db.get('dataRequest', 'req-erasure-same-person').status).toBe(EnumDataRequestStatus.CLOSED)
       // The ACCESS request for person-1 stays open with no CLOSED action.
       expect(db.get('dataRequest', 'req-access-same-person')).toMatchObject({
@@ -388,24 +451,132 @@ describe('settleErasedPerson and lockWaitingErase (spec 0078, AC-19, AC-20, row 
   test.each([EnumErasedRecordType.COURIER, EnumErasedRecordType.PARTNER])(
     '%s: a person with only an open ACCESS request has nothing locked, closed or written',
     async (recordType) => {
-      const subjectField = recordType === EnumErasedRecordType.COURIER ? 'courierId' : 'partnerId'
       db.add('dataRequest', {
         id: 'req-access-only',
         kind: EnumDataRequestKind.ACCESS,
-        [subjectField]: 'person-1',
+        ...subjectOf(recordType, 'person-1'),
         status: EnumDataRequestStatus.OPEN,
         outcome: null,
         closedAt: null,
         closedByUserId: null,
       })
 
-      await lockWaitingErase(db.prisma, recordType, 'person-1')
       await settleErasedPerson(db.prisma, recordType, 'person-1', ADMIN_ID, TODAY)
 
       expect(db.log).toEqual([])
       expect(db.get('dataRequest', 'req-access-only').status).toBe(EnumDataRequestStatus.OPEN)
     }
   )
+
+  // Agy's review, finding 2: coming back cancels what they asked, whether an admin had run it or not.
+  describe.each([EnumErasedRecordType.COURIER, EnumErasedRecordType.PARTNER])('%s: every open erase request', (recordType) => {
+    const person = subjectOf(recordType, 'person-1')
+
+    const expectWithdrawn = (id: string) => {
+      expect(db.get('dataRequest', id)).toMatchObject({
+        status: EnumDataRequestStatus.CLOSED,
+        outcome: EnumDataRequestOutcome.WITHDRAWN,
+        closedByUserId: ADMIN_ID,
+        closedAt: TODAY,
+      })
+      expect(closedActsOf(id)).toEqual([
+        expect.objectContaining({ adminUserId: ADMIN_ID, createdAt: TODAY, counts: { waiting: 0 } }),
+      ])
+    }
+
+    test('one that was never run (no erase record) is closed as WITHDRAWN with one act, and no erase record is made', async () => {
+      addOpenRequest('req-never-run', person)
+
+      await settleErasedPerson(db.prisma, recordType, 'person-1', ADMIN_ID, TODAY)
+
+      expectWithdrawn('req-never-run')
+      expect(db.tables.erasedRecord).toEqual([])
+    })
+
+    test('both of two are closed, each with exactly one act: one that had run and one that had not', async () => {
+      addOpenRequest('req-b-run', person)
+      addOpenRequest('req-a-never-run', person)
+      db.add('erasedRecord', {
+        id: 'er-1',
+        requestId: 'req-b-run',
+        recordType,
+        recordId: 'person-1',
+        erasedAt: null,
+        createdAt: RAN_AT,
+      })
+      db.add('dataRequestAction', {
+        id: 'act-erased',
+        requestId: 'req-b-run',
+        action: EnumDataRequestActionKind.ERASED,
+        createdAt: RAN_AT,
+      })
+
+      await settleErasedPerson(db.prisma, recordType, 'person-1', ADMIN_ID, TODAY)
+
+      expectWithdrawn('req-a-never-run')
+      expectWithdrawn('req-b-run')
+      expect(db.get('erasedRecord', 'er-1').erasedAt).toEqual(RAN_AT)
+    })
+
+    test.each([EnumDataRequestKind.ACCESS, EnumDataRequestKind.CORRECTION, EnumDataRequestKind.OBJECTION])(
+      'their %s request stays open beside it, with no act',
+      async (kind) => {
+        addOpenRequest('req-erasure', person)
+        addOpenRequest('req-kind', person, kind)
+
+        await settleErasedPerson(db.prisma, recordType, 'person-1', ADMIN_ID, TODAY)
+
+        expectWithdrawn('req-erasure')
+        expect(db.get('dataRequest', 'req-kind')).toMatchObject(STILL_OPEN)
+        expect(closedActsOf('req-kind')).toEqual([])
+      }
+    )
+
+    test("other people's erase requests stay open: another of the same kind, a namesake id of the other kind, a customer", async () => {
+      const otherType =
+        recordType === EnumErasedRecordType.COURIER ? EnumErasedRecordType.PARTNER : EnumErasedRecordType.COURIER
+      addOpenRequest('req-mine', person)
+      addOpenRequest('req-person-2', subjectOf(recordType, 'person-2'))
+      addOpenRequest('req-same-id-other-type', subjectOf(otherType, 'person-1'))
+      addOpenRequest('req-customer', { courierId: null, partnerId: null, phone: '+306912345678' })
+
+      await settleErasedPerson(db.prisma, recordType, 'person-1', ADMIN_ID, TODAY)
+
+      expectWithdrawn('req-mine')
+      for (const id of ['req-person-2', 'req-same-id-other-type', 'req-customer']) {
+        expect(db.get('dataRequest', id)).toMatchObject(STILL_OPEN)
+        expect(closedActsOf(id)).toEqual([])
+      }
+    })
+
+    test('one another admin closed meanwhile keeps its own outcome and gets no second act; the other one is still closed', async () => {
+      addOpenRequest('req-a', person)
+      addOpenRequest('req-b', person)
+      // The other admin's close lands after the open ones were read and before this one is written.
+      db.failOn = (write, where) => {
+        if (write === 'dataRequest.updateMany' && where.id === 'req-a') {
+          Object.assign(db.get('dataRequest', 'req-a'), {
+            status: EnumDataRequestStatus.CLOSED,
+            outcome: EnumDataRequestOutcome.REFUSED,
+            closedAt: LATER_CLOSED,
+            closedByUserId: 'admin-other',
+          })
+        }
+        return false
+      }
+
+      await settleErasedPerson(db.prisma, recordType, 'person-1', ADMIN_ID, TODAY)
+
+      expect(db.get('dataRequest', 'req-a')).toMatchObject({
+        status: EnumDataRequestStatus.CLOSED,
+        outcome: EnumDataRequestOutcome.REFUSED,
+        closedAt: LATER_CLOSED,
+        closedByUserId: 'admin-other',
+      })
+      expect(closedActsOf('req-a')).toEqual([])
+      expectWithdrawn('req-b')
+    })
+  })
 })
 
 // Spec 0078 (AC-28, decision 46.78): a rider or a restaurant is dated by the later of the record's own erasedAt and

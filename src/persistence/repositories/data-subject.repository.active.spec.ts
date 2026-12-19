@@ -93,6 +93,62 @@ describe('DataSubjectRepository (spec 0078, AC-14, AC-18, AC-19, AC-28)', () => 
         expect(match.savedCustomers.map((row) => row.id)).toEqual(['sc-gr'])
       }
     )
+
+    // Agy's review, gap 5: a country that keeps the leading 0 (Italy), and numbers shorter than nine digits (a Cypriot
+    // one, a German landline). `sameEnd` is another person's number that ends in the very same digits, so it passes the
+    // first search in the database; `nearMiss` differs by one digit, or by the 0.
+    describe.each([
+      {
+        country: 'an Italian landline',
+        stored: '+390612345678',
+        spellings: ['+39 06 1234 5678', '0039 06 1234 5678', '+390612345678'],
+        sameEnd: '+49 30 0612345678',
+        nearMiss: ['+39 06 1234 5679', '+39 6 1234 5678'],
+      },
+      {
+        country: 'a Cypriot mobile',
+        stored: '+35799123456',
+        spellings: ['+357 99 123456', '00357 99123456', '+35799123456'],
+        sameEnd: '+30 2199123456',
+        nearMiss: ['+357 99 123457'],
+      },
+      {
+        country: 'a German landline',
+        stored: '+4930123456',
+        spellings: ['+49 (0)30 123456', '0049 30 123456', '+4930123456'],
+        sameEnd: '+30 2130123456',
+        nearMiss: ['+49 (0)30 123457', '+49 (0)40 123456'],
+      },
+    ])('$country', ({ stored, spellings, sameEnd, nearMiss }) => {
+      beforeEach(() => {
+        const add = (id: string, phone: string) => {
+          addDelivery(db, id, NOW, { dropoffPhoneNumber: phone })
+          db.get('deliveryQuote', `quote-${id}`).dropoffPhoneNumber = phone
+          db.add('savedCustomer', { id: `sc-${id}`, partnerId: 'partner-1', phone: normalisePhone(phone) })
+        }
+        spellings.forEach((phone, i) => add(`own-${i}`, phone))
+        for (const [i, phone] of [sameEnd, ...nearMiss].entries()) add(`else-${i}`, phone)
+      })
+
+      test.each(spellings)('searching by %j finds every usual spelling, and nobody else', async (input) => {
+        expect(normalisePhone(input)).toBe(stored)
+
+        const match = await repository.findCustomer(normalisePhone(input) ?? '')
+
+        expect(match.deliveryIds.sort()).toEqual(['own-0', 'own-1', 'own-2'])
+        expect(match.quoteIds.sort()).toEqual(['quote-own-0', 'quote-own-1', 'quote-own-2'])
+        expect(match.savedCustomers.map((row) => row.id)).toEqual(['sc-own-0', 'sc-own-1', 'sc-own-2'])
+      })
+
+      test('a near miss is a real number of somebody else, and finds only that person', async () => {
+        for (const [i, phone] of [sameEnd, ...nearMiss].entries()) {
+          const other = normalisePhone(phone)
+          expect(other).not.toBeNull()
+          expect(other).not.toBe(stored)
+          expect((await repository.findCustomer(other ?? '')).deliveryIds).toEqual([`else-${i}`])
+        }
+      })
+    })
   })
 
   describe('eraseRiderNow', () => {

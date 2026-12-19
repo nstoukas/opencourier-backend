@@ -590,4 +590,134 @@ describe('A person erased on request stays erased across two restores (AC-28)', 
     })
     expect(JSON.stringify(between.world.db.tables)).toBe(betweenBefore)
   })
+
+  // Row 296, agy's review, gap 4: erased twice, with a return between. The backup is from while they worked again: it
+  // knows the first erase only, so the second one must not read as done already. They are still a member in that copy, so
+  // erase again leaves them and names them (decision 46.64's `left`); once an admin ends the membership, it erases them.
+  describe('erased, back, gone and erased again, then a backup from between is restored', () => {
+    const at = (hours: number) => new Date(NOW.getTime() + hours * HOUR_MS)
+    const NOTHING = { erased: 0, alreadyErased: 0, gone: 0, left: [], failed: [], restaurantsToAskAgain: [] }
+
+    test('a rider: left, not alreadyErased; erased once deactivated in the restored copy', async () => {
+      const live = requestWorld()
+      live.db.add('user', {
+        id: 'user-r',
+        role: ['COURIER'],
+        email: 'nikos@example.gr',
+        username: 'nikos',
+        password: 'hash',
+        credentialsChangedAt: null,
+      })
+      live.db.add('courier', { id: 'rider-r', userId: 'user-r', deactivatedAt: at(-720), personalErasedAt: null })
+
+      // 1. The first erase, and the list written after it.
+      const firstRequest = await openRequest(live, { courierId: 'rider-r', confirmed: true })
+      await live.service.erase(firstRequest, true, ADMIN, NOW)
+      const list1 = await writeList(live, null, at(1))
+
+      // 2. They come back; the backup is taken while they work.
+      jest.setSystemTime(at(2))
+      const accounts = new CourierAccountRepository(live.db.prisma)
+      const back = await accounts.reactivate('rider-r', ADMIN, null, at(2), 'nikos-back@example.gr')
+      expect(back).toEqual({ outcome: 'DONE', userId: 'user-r' })
+      live.db.add('chatThread', { id: 'thread-r-back', courierId: 'rider-r', partnerId: null })
+      const backup = structuredClone(live.db.tables)
+
+      // 3. They leave, ask again and are erased again: the list now has the second erase's moment.
+      jest.setSystemTime(at(4))
+      live.db.get('courier', 'rider-r').deactivatedAt = at(3)
+      const secondRequest = await openRequest(live, { courierId: 'rider-r', confirmed: true })
+      await live.service.erase(secondRequest, true, ADMIN, at(4))
+      expect(live.db.has('chatThread', 'thread-r-back')).toBe(false)
+      const list2 = await writeList(live, list1, at(5))
+      const secondErase = { recordType: EnumErasedRecordType.COURIER, recordId: 'rider-r', erasedAt: at(4) }
+      expect(parseErasedList(list2).records).toEqual([secondErase])
+
+      // 4. That backup is restored: an active rider, and only the first erase is known.
+      const restored = restoredFrom(backup)
+      expect(await restored.world.requests.findErasedAt(secondErase)).toEqual(NOW)
+      const before = JSON.stringify(restored.world.db.tables)
+      const answer = await restored.eraseAgain.eraseAgain(parseErasedList(list2).records, at(6))
+      expect(answer).toEqual({ ...NOTHING, left: [secondErase] })
+      expect(JSON.stringify(restored.world.db.tables)).toBe(before)
+
+      // 5. An admin deactivates them again, and erase again now does it.
+      restored.world.db.get('courier', 'rider-r').deactivatedAt = at(7)
+      const afterLeaving = await restored.eraseAgain.eraseAgain(parseErasedList(list2).records, at(8))
+      expect(afterLeaving).toEqual({ ...NOTHING, erased: 1 })
+      expect(restored.world.db.get('user', 'user-r')).toMatchObject({ email: null, password: null })
+      expect(restored.world.db.has('chatThread', 'thread-r-back')).toBe(false)
+    })
+
+    test('a restaurant: left, not alreadyErased; erased once disabled in the restored copy, and to be asked for again', async () => {
+      const live = requestWorld()
+      live.db.add('user', {
+        id: 'user-p',
+        role: ['PARTNER'],
+        email: 'taverna@example.gr',
+        username: null,
+        password: 'hash',
+        apiKeyHash: 'secret-key-hash',
+        apiKeyCreatedAt: at(-720),
+        apiKeyRemovedByResetAt: null,
+        credentialsChangedAt: null,
+      })
+      live.db.add('partner', {
+        id: 'partner-r',
+        name: 'Volos Taverna',
+        logo: null,
+        userId: 'user-p',
+        pickupLocationId: 'restaurant-2',
+        usualPrepMinutes: 15,
+        busyExtraMinutes: null,
+        pausedUntil: null,
+        disabledAt: at(-720),
+        disabledReason: 'Closed for winter',
+        personalErasedAt: null,
+        phoneNumber: '+302421099999',
+        webhookUrl: 'https://taverna.example.gr/hook',
+        createdAt: at(-720),
+        updatedAt: at(-720),
+      })
+
+      // 1. The first erase, and the list written after it.
+      const firstRequest = await openRequest(live, { partnerId: 'partner-r', confirmed: true })
+      await live.service.erase(firstRequest, true, ADMIN, NOW)
+      const list1 = await writeList(live, null, at(1))
+
+      // 2. It is enabled again; the backup is taken while it works.
+      jest.setSystemTime(at(2))
+      const availability = new PartnerAvailabilityChangeRepository(live.db.prisma)
+      expect(await availability.enable('partner-r', EnumUserRole.ADMIN, ADMIN, at(2))).not.toBe('ERASED')
+      live.db.get('partner', 'partner-r').phoneNumber = '+302421088888'
+      live.db.add('savedCustomer', { id: 'sc-p-back', partnerId: 'partner-r', name: 'Anna', phone: '+306911111111' })
+      const backup = structuredClone(live.db.tables)
+
+      // 3. It is disabled, asks again and is erased again: the list now has the second erase's moment.
+      jest.setSystemTime(at(4))
+      live.db.get('partner', 'partner-r').disabledAt = at(3)
+      const secondRequest = await openRequest(live, { partnerId: 'partner-r', confirmed: true })
+      await live.service.erase(secondRequest, true, ADMIN, at(4))
+      expect(live.db.has('savedCustomer', 'sc-p-back')).toBe(false)
+      const list2 = await writeList(live, list1, at(5))
+      const secondErase = { recordType: EnumErasedRecordType.PARTNER, recordId: 'partner-r', erasedAt: at(4) }
+      expect(parseErasedList(list2).records).toEqual([secondErase])
+
+      // 4. That backup is restored: an open restaurant, and only the first erase is known.
+      const restored = restoredFrom(backup)
+      expect(await restored.world.requests.findErasedAt(secondErase)).toEqual(NOW)
+      const before = JSON.stringify(restored.world.db.tables)
+      const answer = await restored.eraseAgain.eraseAgain(parseErasedList(list2).records, at(6))
+      expect(answer).toEqual({ ...NOTHING, left: [secondErase] })
+      expect(JSON.stringify(restored.world.db.tables)).toBe(before)
+
+      // 5. An admin disables it again, and erase again now does it. The copy forgot the second request, the one the
+      //    later step needs, so an admin is told to open and run a new one (AC-28).
+      restored.world.db.get('partner', 'partner-r').disabledAt = at(7)
+      const afterLeaving = await restored.eraseAgain.eraseAgain(parseErasedList(list2).records, at(8))
+      expect(afterLeaving).toEqual({ ...NOTHING, erased: 1, restaurantsToAskAgain: [secondErase] })
+      expect(restored.world.db.get('partner', 'partner-r')).toMatchObject({ phoneNumber: null, webhookUrl: null })
+      expect(restored.world.db.has('savedCustomer', 'sc-p-back')).toBe(false)
+    })
+  })
 })

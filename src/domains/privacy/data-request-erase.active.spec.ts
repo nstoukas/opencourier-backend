@@ -70,6 +70,36 @@ function ledger(world: RequestWorld) {
   }
 }
 
+// Where the first entry of the log that starts with one of these is, or -1.
+const firstOf = (log: string[], ...starts: string[]) =>
+  log.findIndex((entry) => starts.some((start) => entry.startsWith(start)))
+
+// Opens two erase requests of one person that nobody runs, and one of each other kind, all confirmed.
+async function openEveryKind(world: RequestWorld, person: { courierId?: string; partnerId?: string }) {
+  const open = (kind: EnumDataRequestKind) => openRequest(world, { ...person, kind, confirmed: true })
+  return {
+    erasures: [await open(EnumDataRequestKind.ERASURE), await open(EnumDataRequestKind.ERASURE)] as const,
+    others: [
+      await open(EnumDataRequestKind.ACCESS),
+      await open(EnumDataRequestKind.CORRECTION),
+      await open(EnumDataRequestKind.OBJECTION),
+    ],
+  }
+}
+
+// What a return does to one erase request of the person who came back (AC-19, AC-20).
+function expectWithdrawn(world: RequestWorld, id: string, adminUserId: string, at: Date): void {
+  expect(world.db.get('dataRequest', id)).toMatchObject({
+    status: EnumDataRequestStatus.CLOSED,
+    outcome: EnumDataRequestOutcome.WITHDRAWN,
+    closedByUserId: adminUserId,
+    closedAt: at,
+  })
+  expect(actionsOf(world, id).filter((a) => a.action === EnumDataRequestActionKind.CLOSED)).toEqual([
+    expect.objectContaining({ adminUserId, createdAt: at, counts: { waiting: 0 } }),
+  ])
+}
+
 const CHAT_LINE = {
   el: el.server.chat.SAVED_CUSTOMER_ERASED,
   en: en.server.chat.SAVED_CUSTOMER_ERASED,
@@ -436,6 +466,16 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
       expect(recordsOf(world, first).map((r) => r.recordId)).not.toContain('d-way')
     })
 
+    // Row 296: only a rider or a restaurant is locked before the request; a customer has no row of their own.
+    test('locks the request and no rider or restaurant', async () => {
+      const id = await openRequest(world, { confirmed: true })
+      world.db.log = []
+      await world.service.erase(id, true, ADMIN, NOW)
+      expect(world.db.log).toContain(`lock DataRequest ${id}`)
+      expect(firstOf(world.db.log, 'lock ')).toBe(world.db.log.indexOf(`lock DataRequest ${id}`))
+      expect(world.db.log.filter((entry) => /^lock (Courier|Partner) /.test(entry))).toEqual([])
+    })
+
     test('the phone is the one on the request: nothing of another person is touched', async () => {
       const other = world.db.get('delivery', 'd-other')
       const before = JSON.stringify(other)
@@ -695,12 +735,15 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
 
       expect(statusWhenRiderLocked).toBe(EnumDataRequestStatus.OPEN)
       expect(world.db.log.filter((entry) => entry === 'begin')).toHaveLength(1)
-      const requestLock = world.db.log.indexOf(`lock DataRequest ${id}`)
+      // The rider's own row first, as a return takes it; then the request; then the erase, all before the commit.
       const riderLock = world.db.log.indexOf('lock Courier rider-1')
+      const requestLock = world.db.log.indexOf(`lock DataRequest ${id}`)
+      const loginErased = world.db.log.indexOf('user.update')
       const commit = world.db.log.indexOf('commit')
-      expect(requestLock).toBeGreaterThan(-1)
-      expect(riderLock).toBeGreaterThan(requestLock)
-      expect(commit).toBeGreaterThan(riderLock)
+      expect(riderLock).toBeGreaterThan(-1)
+      expect(requestLock).toBeGreaterThan(riderLock)
+      expect(loginErased).toBeGreaterThan(requestLock)
+      expect(commit).toBeGreaterThan(loginErased)
     })
 
     // Row 296 (review): reactivating a rider closes their open erasure request as WITHDRAWN (with that admin, that
@@ -727,11 +770,11 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
       const outcome = await accounts.reactivate('rider-1', OTHER_ADMIN, 'Returned', returnedAt, 'rider1-back@coop.gr')
       expect(outcome).toEqual({ outcome: 'DONE', userId: 'user-rider-1' })
 
-      // Request lock came before the rider's row lock.
-      const requestLock = world.db.log.indexOf(`lock DataRequest ${erasureId}`)
+      // The rider's row is the first thing locked, and no request is locked or written before it.
       const riderLock = world.db.log.indexOf('lock Courier rider-1')
-      expect(requestLock).toBeGreaterThan(-1)
-      expect(riderLock).toBeGreaterThan(requestLock)
+      expect(riderLock).toBeGreaterThan(-1)
+      expect(firstOf(world.db.log, 'lock ')).toBe(riderLock)
+      expect(firstOf(world.db.log, 'lock DataRequest', 'dataRequest.')).toBeGreaterThan(riderLock)
 
       expect(world.db.get('dataRequest', erasureId)).toMatchObject({
         status: EnumDataRequestStatus.CLOSED,
@@ -756,6 +799,103 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
       })
       expect(world.db.has('chatThread', 'thread-rider-1-new')).toBe(true)
       expect(world.db.get('user', 'user-rider-1').email).toBe('rider1-back@coop.gr')
+    })
+
+    // Row 296, agy's review: the erase first waits for the rider's row, and another admin can close the request while it
+    // does. So the request is read again once it is locked itself.
+    test('a request closed while the erase waited for the rider answers 409 and erases nobody', async () => {
+      addRider('rider-1')
+      const id = await openRequest(world, { courierId: 'rider-1', confirmed: true })
+      let waited = false
+      world.db.onLock = (table, rowId) => {
+        if (table === 'Courier' && rowId === 'rider-1' && !waited) {
+          waited = true
+          Object.assign(world.db.get('dataRequest', id), {
+            status: EnumDataRequestStatus.CLOSED,
+            outcome: EnumDataRequestOutcome.WITHDRAWN,
+            closedAt: NOW,
+            closedByUserId: OTHER_ADMIN,
+          })
+        }
+      }
+
+      expect(await refusal(world.service.erase(id, true, ADMIN, NOW))).toEqual({
+        status: 409,
+        code: 'DATA_REQUEST_CLOSED',
+      })
+      expect(waited).toBe(true)
+      expect(world.db.get('user', 'user-rider-1')).toMatchObject({ email: 'rider-1@example.gr', password: 'hash' })
+      expect(world.db.has('chatThread', 'thread-rider-1')).toBe(true)
+      expect(world.db.has('locationNote', 'note-rider-1')).toBe(true)
+      expect(recordsOf(world, id)).toEqual([])
+      expect(actionsOf(world, id).filter((a) => a.action === 'ERASED')).toEqual([])
+    })
+
+    // Agy's review, finding 2: a request nobody had run yet must not be run on a rider who came back and left again.
+    test('a return closes every open erase request never run; the other kinds and other riders stay open; none can be run later', async () => {
+      addRider('rider-1')
+      addRider('rider-2')
+      const { erasures, others } = await openEveryKind(world, { courierId: 'rider-1' })
+      const otherRider = await openRequest(world, { courierId: 'rider-2', confirmed: true })
+      const returnedAt = new Date(NOW.getTime() + 60 * 60 * 1000)
+      jest.setSystemTime(returnedAt)
+
+      const accounts = new CourierAccountRepository(world.db.prisma)
+      expect(await accounts.reactivate('rider-1', OTHER_ADMIN, null, returnedAt)).toMatchObject({ outcome: 'DONE' })
+
+      for (const id of erasures) expectWithdrawn(world, id, OTHER_ADMIN, returnedAt)
+      expect(world.db.tables.erasedRecord).toEqual([])
+      for (const id of [...others, otherRider]) {
+        expect(world.db.get('dataRequest', id)).toMatchObject({ status: 'OPEN', outcome: null, closedAt: null })
+        expect(actionsOf(world, id).filter((a) => a.action === 'CLOSED')).toEqual([])
+      }
+
+      // The rider leaves again without asking for anything: neither old request can erase them.
+      world.db.get('courier', 'rider-1').deactivatedAt = returnedAt
+      for (const id of erasures) {
+        expect(await refusal(world.service.erase(id, true, ADMIN, returnedAt))).toEqual({
+          status: 409,
+          code: 'DATA_REQUEST_CLOSED',
+        })
+      }
+      expect(world.db.get('user', 'user-rider-1').email).toBe('rider-1@example.gr')
+      expect(world.db.has('chatThread', 'thread-rider-1')).toBe(true)
+    })
+
+    // Agy's review, finding 1: a first erase can commit while the return waits for the rider's row. What it wrote must be
+    // seen, so nothing about requests is read before that lock.
+    test('an erase that finished while the return waited for the rider is settled and its request closed', async () => {
+      addRider('rider-1')
+      const id = await openRequest(world, { courierId: 'rider-1', confirmed: true })
+      const returnedAt = new Date(NOW.getTime() + 60 * 60 * 1000)
+      jest.setSystemTime(returnedAt)
+      world.db.onLock = (table, rowId) => {
+        if (table !== 'Courier' || rowId !== 'rider-1' || world.db.has('erasedRecord', 'er-meanwhile')) return
+        Object.assign(world.db.get('user', 'user-rider-1'), { email: null, username: null, password: null })
+        world.db.add('erasedRecord', {
+          id: 'er-meanwhile',
+          requestId: id,
+          recordType: 'COURIER',
+          recordId: 'rider-1',
+          erasedAt: null,
+          createdAt: NOW,
+        })
+        world.db.add('dataRequestAction', {
+          id: 'act-meanwhile',
+          requestId: id,
+          adminUserId: ADMIN,
+          action: 'ERASED',
+          counts: null,
+          createdAt: NOW,
+        })
+      }
+
+      const accounts = new CourierAccountRepository(world.db.prisma)
+      const back = await accounts.reactivate('rider-1', OTHER_ADMIN, null, returnedAt, 'rider1-back@coop.gr')
+
+      expect(back).toMatchObject({ outcome: 'DONE' })
+      expect(world.db.get('erasedRecord', 'er-meanwhile').erasedAt).toEqual(NOW)
+      expectWithdrawn(world, id, OTHER_ADMIN, returnedAt)
     })
 
     // Row 296 (a): when eraseRiderNow throws, nothing is recorded.
@@ -1010,12 +1150,15 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
 
       expect(statusWhenPartnerLocked).toBe(EnumDataRequestStatus.OPEN)
       expect(world.db.log.filter((entry) => entry === 'begin')).toHaveLength(1)
-      const requestLock = world.db.log.indexOf(`lock DataRequest ${id}`)
+      // The restaurant's own row first, as a return takes it; then the request; then the erase, all before the commit.
       const partnerLock = world.db.log.indexOf('lock Partner partner-9')
+      const requestLock = world.db.log.indexOf(`lock DataRequest ${id}`)
+      const loginErased = world.db.log.indexOf('user.update')
       const commit = world.db.log.indexOf('commit')
-      expect(requestLock).toBeGreaterThan(-1)
-      expect(partnerLock).toBeGreaterThan(requestLock)
-      expect(commit).toBeGreaterThan(partnerLock)
+      expect(partnerLock).toBeGreaterThan(-1)
+      expect(requestLock).toBeGreaterThan(partnerLock)
+      expect(loginErased).toBeGreaterThan(requestLock)
+      expect(commit).toBeGreaterThan(loginErased)
     })
 
     // Row 296 (review): enabling a restaurant closes its open erasure request as WITHDRAWN (with that admin, that
@@ -1050,11 +1193,11 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
       const enabled = await availability.enable('partner-9', EnumUserRole.ADMIN, OTHER_ADMIN, returnedAt)
       expect(enabled).not.toBe('ERASED')
 
-      // Request lock came before the restaurant's row lock.
-      const requestLock = world.db.log.indexOf(`lock DataRequest ${erasureId}`)
+      // The restaurant's row is the first thing locked, and no request is locked or written before it.
       const partnerLock = world.db.log.indexOf('lock Partner partner-9')
-      expect(requestLock).toBeGreaterThan(-1)
-      expect(partnerLock).toBeGreaterThan(requestLock)
+      expect(partnerLock).toBeGreaterThan(-1)
+      expect(firstOf(world.db.log, 'lock ')).toBe(partnerLock)
+      expect(firstOf(world.db.log, 'lock DataRequest', 'dataRequest.')).toBeGreaterThan(partnerLock)
 
       expect(world.db.get('dataRequest', erasureId)).toMatchObject({
         status: EnumDataRequestStatus.CLOSED,
@@ -1083,6 +1226,116 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
         code: 'DATA_REQUEST_CLOSED',
       })
       expect(world.db.has('savedCustomer', 'saved-partner-9-new')).toBe(true)
+    })
+
+    // Row 296, agy's review: the same as for a rider, while the erase waits for the restaurant's row.
+    test('a request closed while the erase waited for the restaurant answers 409 and erases nobody', async () => {
+      addRestaurant('partner-9', daysAgo(2))
+      const id = await openRequest(world, { partnerId: 'partner-9', confirmed: true })
+      let waited = false
+      world.db.onLock = (table, rowId) => {
+        if (table === 'Partner' && rowId === 'partner-9' && !waited) {
+          waited = true
+          Object.assign(world.db.get('dataRequest', id), {
+            status: EnumDataRequestStatus.CLOSED,
+            outcome: EnumDataRequestOutcome.WITHDRAWN,
+            closedAt: NOW,
+            closedByUserId: OTHER_ADMIN,
+          })
+        }
+      }
+
+      expect(await refusal(world.service.erase(id, true, ADMIN, NOW))).toEqual({
+        status: 409,
+        code: 'DATA_REQUEST_CLOSED',
+      })
+      expect(waited).toBe(true)
+      expect(world.db.has('savedCustomer', 'saved-partner-9')).toBe(true)
+      expect(world.db.has('chatThread', 'thread-partner-9')).toBe(true)
+      expect(world.db.get('user', 'user-partner-9')).toMatchObject({ password: 'hash', apiKeyHash: 'sha256-of-key' })
+      expect(world.db.get('partner', 'partner-9').webhookUrl).toBe('https://souvlaki.example/hook')
+      expect(recordsOf(world, id)).toEqual([])
+      expect(actionsOf(world, id).filter((a) => a.action === 'ERASED')).toEqual([])
+    })
+
+    // Agy's review, finding 2: a request nobody had run yet must not be run on a restaurant that came back.
+    test('a return closes every open erase request never run; the other kinds and other restaurants stay open; none can be run later', async () => {
+      addRestaurant('partner-9', daysAgo(2), {
+        logo: null,
+        usualPrepMinutes: 15,
+        busyExtraMinutes: null,
+        pausedUntil: null,
+        disabledReason: 'Closed',
+        createdAt: daysAgo(10),
+        updatedAt: daysAgo(2),
+      })
+      addRestaurant('partner-8', daysAgo(2))
+      const { erasures, others } = await openEveryKind(world, { partnerId: 'partner-9' })
+      const otherRestaurant = await openRequest(world, { partnerId: 'partner-8', confirmed: true })
+      const returnedAt = new Date(NOW.getTime() + 60 * 60 * 1000)
+      jest.setSystemTime(returnedAt)
+
+      const availability = new PartnerAvailabilityChangeRepository(world.db.prisma)
+      expect(await availability.enable('partner-9', EnumUserRole.ADMIN, OTHER_ADMIN, returnedAt)).not.toBe('ERASED')
+
+      for (const id of erasures) expectWithdrawn(world, id, OTHER_ADMIN, returnedAt)
+      expect(world.db.tables.erasedRecord).toEqual([])
+      for (const id of [...others, otherRestaurant]) {
+        expect(world.db.get('dataRequest', id)).toMatchObject({ status: 'OPEN', outcome: null, closedAt: null })
+        expect(actionsOf(world, id).filter((a) => a.action === 'CLOSED')).toEqual([])
+      }
+
+      // Disabled again later for another reason: neither old request can erase it.
+      world.db.get('partner', 'partner-9').disabledAt = returnedAt
+      for (const id of erasures) {
+        expect(await refusal(world.service.erase(id, true, ADMIN, returnedAt))).toEqual({
+          status: 409,
+          code: 'DATA_REQUEST_CLOSED',
+        })
+      }
+      expect(world.db.has('savedCustomer', 'saved-partner-9')).toBe(true)
+      expect(world.db.get('user', 'user-partner-9').apiKeyHash).toBe('sha256-of-key')
+    })
+
+    // Agy's review, finding 1: as for a rider, nothing about requests is read before the restaurant is locked.
+    test('an erase that finished while the return waited for the restaurant is settled and its request closed', async () => {
+      addRestaurant('partner-9', daysAgo(2), {
+        logo: null,
+        usualPrepMinutes: 15,
+        busyExtraMinutes: null,
+        pausedUntil: null,
+        disabledReason: 'Closed',
+        createdAt: daysAgo(10),
+        updatedAt: daysAgo(2),
+      })
+      const id = await openRequest(world, { partnerId: 'partner-9', confirmed: true })
+      const returnedAt = new Date(NOW.getTime() + 60 * 60 * 1000)
+      jest.setSystemTime(returnedAt)
+      world.db.onLock = (table, rowId) => {
+        if (table !== 'Partner' || rowId !== 'partner-9' || world.db.has('erasedRecord', 'er-meanwhile')) return
+        world.db.add('erasedRecord', {
+          id: 'er-meanwhile',
+          requestId: id,
+          recordType: 'PARTNER',
+          recordId: 'partner-9',
+          erasedAt: null,
+          createdAt: NOW,
+        })
+        world.db.add('dataRequestAction', {
+          id: 'act-meanwhile',
+          requestId: id,
+          adminUserId: ADMIN,
+          action: 'ERASED',
+          counts: null,
+          createdAt: NOW,
+        })
+      }
+
+      const availability = new PartnerAvailabilityChangeRepository(world.db.prisma)
+      await availability.enable('partner-9', EnumUserRole.ADMIN, OTHER_ADMIN, returnedAt)
+
+      expect(world.db.get('erasedRecord', 'er-meanwhile').erasedAt).toEqual(NOW)
+      expectWithdrawn(world, id, OTHER_ADMIN, returnedAt)
     })
 
     // Row 296 (a): when eraseRestaurantNow throws, nothing is recorded.

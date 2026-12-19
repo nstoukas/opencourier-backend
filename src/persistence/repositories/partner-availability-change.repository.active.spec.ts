@@ -1,5 +1,6 @@
 import {
   EnumDataRequestActionKind,
+  EnumDataRequestKind,
   EnumDataRequestOutcome,
   EnumDataRequestStatus,
   EnumErasedRecordType,
@@ -145,16 +146,16 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
     })
   })
 
-  // Spec 0078 (AC-19, AC-20), row 296 (c, d): enabling a restaurant locks any waiting request before locking the
-  // restaurant, refuses a fully erased one without writing anything, enables a disabled one with its name intact,
-  // settles any waiting PARTNER erase record with its last ERASED action date, and closes that open request as WITHDRAWN.
+  // Spec 0078 (AC-19, AC-20), row 296: enabling a restaurant locks the restaurant and no request before it,
+  // refuses a fully erased one without writing anything, enables a disabled one with its name intact, settles any waiting
+  // PARTNER erase record with its last ERASED action date, and closes every open erase request of theirs as WITHDRAWN.
   describe('enable (spec 0078, AC-19, AC-20, row 296)', () => {
     let tx: {
       $queryRaw: jest.Mock
       partner: { findUniqueOrThrow: jest.Mock; update: jest.Mock }
       partnerAvailabilityChange: { create: jest.Mock }
       erasedRecord: { findFirst: jest.Mock; update: jest.Mock; delete: jest.Mock; deleteMany: jest.Mock }
-      dataRequest: { updateMany: jest.Mock }
+      dataRequest: { findMany: jest.Mock; updateMany: jest.Mock }
       dataRequestAction: { create: jest.Mock }
     }
 
@@ -190,30 +191,36 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
           delete: jest.fn(),
           deleteMany: jest.fn(),
         },
-        dataRequest: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        dataRequest: {
+          findMany: jest.fn().mockResolvedValue([]),
+          updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        },
         dataRequestAction: { create: jest.fn().mockResolvedValue({ id: 'act-closed' }) },
       }
       mockPrisma.$transaction.mockImplementation((work: (client: typeof tx) => unknown) => work(tx))
     })
 
-    test('locks the waiting DataRequest BEFORE locking Partner (matches the erase lock order)', async () => {
+    test('locks Partner first, and only then looks for what it asked to erase (matches the erase lock order)', async () => {
       tx.erasedRecord.findFirst.mockResolvedValue(waitingRecord)
+      tx.dataRequest.findMany.mockResolvedValue([{ id: 'req-partner-1' }])
 
       await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1', NOW)
 
-      expect(tx.$queryRaw).toHaveBeenCalledTimes(2)
       const first = Prisma.sql(tx.$queryRaw.mock.calls[0][0], ...tx.$queryRaw.mock.calls[0].slice(1))
-      const second = Prisma.sql(tx.$queryRaw.mock.calls[1][0], ...tx.$queryRaw.mock.calls[1].slice(1))
-      expect(first.sql).toContain('FROM "DataRequest"')
+      expect(first.sql).toContain('FROM "Partner"')
       expect(first.sql).toContain('FOR UPDATE')
-      expect(first.values).toEqual(['req-partner-1'])
-      expect(second.sql).toContain('FROM "Partner"')
-      expect(second.sql).toContain('FOR UPDATE')
-      expect(second.values).toEqual(['partner-1'])
+      expect(first.values).toEqual(['partner-1'])
+      // Read before the lock, a request another admin runs meanwhile would be missed.
+      const partnerLock = tx.$queryRaw.mock.invocationCallOrder[0] ?? Infinity
+      for (const read of [tx.erasedRecord.findFirst, tx.dataRequest.findMany, tx.dataRequest.updateMany]) {
+        expect(read).toHaveBeenCalled()
+        expect(read.mock.invocationCallOrder[0]).toBeGreaterThan(partnerLock)
+      }
     })
 
     test("returns 'ERASED' and writes or closes nothing when the restaurant's name was already erased", async () => {
       tx.erasedRecord.findFirst.mockResolvedValue(waitingRecord)
+      tx.dataRequest.findMany.mockResolvedValue([{ id: 'req-partner-1' }])
       tx.partner.findUniqueOrThrow.mockResolvedValue({
         ...disabledPartnerRow,
         name: 'Πρώην κατάστημα',
@@ -267,6 +274,7 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
 
     test('settles a waiting PARTNER erase record with its last ERASED action date and closes its open request as WITHDRAWN', async () => {
       tx.erasedRecord.findFirst.mockResolvedValue(waitingRecord)
+      tx.dataRequest.findMany.mockResolvedValue([{ id: 'req-partner-1' }])
 
       const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1', NOW)
 
@@ -282,6 +290,13 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
       })
       expect(tx.erasedRecord.delete).not.toHaveBeenCalled()
       expect(tx.erasedRecord.deleteMany).not.toHaveBeenCalled()
+      // This restaurant's open erase requests, whichever they are, and no other kind.
+      expect(tx.dataRequest.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { partnerId: 'partner-1', kind: EnumDataRequestKind.ERASURE, status: EnumDataRequestStatus.OPEN },
+        })
+      )
+      expect(tx.dataRequest.updateMany).toHaveBeenCalledTimes(1)
       expect(tx.dataRequest.updateMany).toHaveBeenCalledWith({
         where: { id: 'req-partner-1', status: EnumDataRequestStatus.OPEN },
         data: {
@@ -302,8 +317,9 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
       })
     })
 
-    test('when the waiting request is already closed, settles the record and writes no CLOSED action', async () => {
+    test('when another admin closes the request meanwhile, settles the record and writes no CLOSED action', async () => {
       tx.erasedRecord.findFirst.mockResolvedValue(waitingRecord)
+      tx.dataRequest.findMany.mockResolvedValue([{ id: 'req-partner-1' }])
       tx.dataRequest.updateMany.mockResolvedValue({ count: 0 })
 
       await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1', NOW)
@@ -312,11 +328,13 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
         where: { id: 'er-partner-1' },
         data: { erasedAt: lastErasedActionAt },
       })
+      expect(tx.dataRequest.updateMany).toHaveBeenCalledTimes(1)
       expect(tx.dataRequestAction.create).not.toHaveBeenCalled()
     })
 
     test('if another admin already enabled it, returns the partner without writing a second change, settling or closing anything', async () => {
       tx.erasedRecord.findFirst.mockResolvedValue(waitingRecord)
+      tx.dataRequest.findMany.mockResolvedValue([{ id: 'req-partner-1' }])
       tx.partner.findUniqueOrThrow.mockResolvedValue({ ...samplePartnerDbRow, disabledAt: null, personalErasedAt: null })
 
       const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1', NOW)

@@ -107,6 +107,8 @@ const DEFAULTS: Record<string, () => Record<string, unknown>> = {
   }),
   dataRequestAction: () => ({ counts: null, createdAt: new Date() }),
   erasedRecord: () => ({ erasedAt: null, createdAt: new Date() }),
+  // Row 296: a rider who came back leaves such rows, and a later erase reads their `field`.
+  courierAccountChange: () => ({ field: null, oldValue: null, newValue: null, reason: null, createdAt: new Date() }),
 }
 
 // The database's own rule (a CHECK): an upheld complaint has a note that is not blank, unless its text was erased.
