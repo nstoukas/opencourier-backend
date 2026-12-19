@@ -91,7 +91,10 @@ export class FormerPeopleErasureRepository extends EntityRepository {
         // Gone with the request already, except for a password or a key an admin made since (row 296). An admin's own login
         // stays, as for a rider.
         if (restaurant.userId && restaurant.user && !restaurant.user.role.includes(EnumUserRole.ADMIN)) {
-          await tx.user.update({ where: { id: restaurant.userId }, data: REQUESTED_RESTAURANT_LOGIN_VALUES })
+          await tx.user.update({
+            where: { id: restaurant.userId },
+            data: { ...REQUESTED_RESTAURANT_LOGIN_VALUES, credentialsChangedAt: now },
+          })
         }
         await this.erasePickups(tx, partnerId)
         await this.markErased(tx, EnumErasedRecordType.PARTNER, partnerId, now)

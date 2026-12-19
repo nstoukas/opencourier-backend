@@ -13,7 +13,7 @@ import { EMERGENCY_CONTACT_FIELDS, NO_EMERGENCY_CONTACT } from 'src/domains/priv
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 import { activeSosCourierSubQuery, heldBoxDeliveriesWhere } from './courier.repository'
-import { lockWaitingErase, settleErasedPerson } from './data-request.repository'
+import { settleErasedPerson } from './data-request.repository'
 
 // One account change to write (spec 0051, AC-5). A password is never passed here, only that it changed.
 export interface AccountChangeInput {
@@ -124,7 +124,6 @@ export class CourierAccountRepository extends EntityRepository {
     newEmail: string | null = null
   ): Promise<ReactivateOutcome> {
     return this.prisma.$transaction(async (tx) => {
-      await lockWaitingErase(tx, EnumErasedRecordType.COURIER, courierId)
       const locked = await tx.$queryRaw<Array<{ userId: string; deactivated: boolean; erased: boolean }>>`
         SELECT "userId", ("deactivatedAt" IS NOT NULL) AS "deactivated", ("personalErasedAt" IS NOT NULL) AS "erased"
         FROM "Courier" WHERE "id" = ${courierId} FOR UPDATE

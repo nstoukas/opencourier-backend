@@ -3,6 +3,7 @@ import {
   DataRequest,
   DataRequestAction,
   EnumDataRequestActionKind,
+  EnumDataRequestKind,
   EnumDataRequestOutcome,
   EnumDataRequestRefusalReason,
   EnumDataRequestStatus,
@@ -152,6 +153,15 @@ export class DataRequestRepository extends EntityRepository {
     return (await this.prisma.dataRequestAction.count({ where })) > 0
   }
 
+  // Row 296: locks the rider or the restaurant a request is about, before the request itself is locked. A return
+  // (reactivate, enable) holds the person and then closes their requests, so every path takes the two in this order; if one
+  // took them the other way round, each could wait for the other for ever. Whom a request is about never changes.
+  async lockPersonOf(id: string, tx: Prisma.TransactionClient): Promise<void> {
+    const request = await tx.dataRequest.findUnique({ where: { id }, select: { courierId: true, partnerId: true } })
+    if (request?.courierId) await tx.$queryRaw`SELECT "id" FROM "Courier" WHERE "id" = ${request.courierId} FOR UPDATE`
+    if (request?.partnerId) await tx.$queryRaw`SELECT "id" FROM "Partner" WHERE "id" = ${request.partnerId} FOR UPDATE`
+  }
+
   async confirmIdentity(id: string, now: Date, tx: Prisma.TransactionClient): Promise<void> {
     await tx.dataRequest.update({ where: { id }, data: { identityConfirmedAt: now } })
   }
@@ -267,44 +277,45 @@ export class DataRequestRepository extends EntityRepository {
   }
 }
 
-// Row 296: locks the request that still waits for this person's name, if there is one. A return calls it before it locks
-// the person, because an erase takes the two locks in that order; the other way round they could wait for each other.
-export async function lockWaitingErase(
-  tx: Prisma.TransactionClient,
-  recordType: EnumErasedRecordType,
-  recordId: string
-): Promise<void> {
-  const waiting = await tx.erasedRecord.findFirst({
-    where: { recordType, recordId, erasedAt: null },
-    select: { requestId: true },
-  })
-  if (waiting) await tx.$queryRaw`SELECT "id" FROM "DataRequest" WHERE "id" = ${waiting.requestId} FOR UPDATE`
-}
-
-// Row 296: a rider or a restaurant came back, so what they asked to erase before is over: the later step that takes the
-// name must not act on it if they leave again without asking (operator, 19 December). The record stays, dated by the run
-// that erased them, because the erased list and erase again read it to know that the erase happened (decisions 46.73,
-// 46.78). Their request, if still open, is closed as withdrawn in the name of the admin who brought them back, so it can't
-// be run again and nobody reads it as done (AC-20). Called with the person's row already locked. Nothing waiting: nothing
-// changes.
+// Row 296: a rider or a restaurant came back, so what they asked to erase before is over (operator, 19 December).
+// The record that waits for their name is settled: the later step must not take the name if they leave again without
+// asking. It stays, dated by the run that erased them, because the erased list and erase again read it to know that the
+// erase happened (decisions 46.73, 46.78).
+// Every erase request of theirs still open is closed as withdrawn, run or not, in the name of the admin who brought them
+// back: none of them can be run later, and nobody reads one as done (AC-20). Other kinds of request stay open.
+// Called with the person's row already locked; a request is only ever locked after it (see `lockPersonOf`).
 export async function settleErasedPerson(
   tx: Prisma.TransactionClient,
-  recordType: EnumErasedRecordType,
+  recordType: 'COURIER' | 'PARTNER',
   recordId: string,
   adminUserId: string,
   now: Date
 ): Promise<void> {
   const waiting = await tx.erasedRecord.findFirst({
     where: { recordType, recordId, erasedAt: null },
-    select: { id: true, requestId: true, createdAt: true, ...ERASE_DATES_SELECT },
+    select: { id: true, createdAt: true, ...ERASE_DATES_SELECT },
   })
-  if (!waiting) return
-  // The run is recorded in the same transaction as the record, so there always is one; `createdAt` only satisfies the type.
-  const erasedAt = lastErasedAt(waiting) ?? waiting.createdAt
-  await tx.erasedRecord.update({ where: { id: waiting.id }, data: { erasedAt } })
-  const { requestId } = waiting
+  if (waiting) {
+    // The run is recorded in the same transaction as the record, so there always is one; `createdAt` only satisfies the type.
+    const erasedAt = lastErasedAt(waiting) ?? waiting.createdAt
+    await tx.erasedRecord.update({ where: { id: waiting.id }, data: { erasedAt } })
+  }
+  const open = await tx.dataRequest.findMany({
+    where: {
+      status: EnumDataRequestStatus.OPEN,
+      kind: EnumDataRequestKind.ERASURE,
+      ...(recordType === 'COURIER' ? { courierId: recordId } : { partnerId: recordId }),
+    },
+    orderBy: { id: 'asc' },
+    select: { id: true },
+  })
+  for (const { id } of open) await withdrawIfOpen(tx, id, adminUserId, now)
+}
+
+// Closes one request as withdrawn, with its act on record. Nothing happens when another admin closed it meanwhile.
+async function withdrawIfOpen(tx: Prisma.TransactionClient, id: string, adminUserId: string, now: Date): Promise<void> {
   const { count } = await tx.dataRequest.updateMany({
-    where: { id: requestId, status: EnumDataRequestStatus.OPEN },
+    where: { id, status: EnumDataRequestStatus.OPEN },
     data: {
       status: EnumDataRequestStatus.CLOSED,
       outcome: EnumDataRequestOutcome.WITHDRAWN,
@@ -314,7 +325,7 @@ export async function settleErasedPerson(
   })
   if (count === 0) return
   await tx.dataRequestAction.create({
-    data: { requestId, adminUserId, action: EnumDataRequestActionKind.CLOSED, counts: { waiting: 0 } },
+    data: { requestId: id, adminUserId, action: EnumDataRequestActionKind.CLOSED, counts: { waiting: 0 } },
   })
 }
 

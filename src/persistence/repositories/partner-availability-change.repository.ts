@@ -4,7 +4,7 @@ import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { displayNameOf } from 'src/domains/user/admin-label'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
-import { lockWaitingErase, settleErasedPerson } from './data-request.repository'
+import { settleErasedPerson } from './data-request.repository'
 
 // The same relations the page's read loads, so an admin's answer keeps the email and the pickup.
 const PAGE_INCLUDE = {
@@ -51,7 +51,6 @@ export class PartnerAvailabilityChangeRepository extends EntityRepository {
     now: Date = new Date()
   ): Promise<PartnerEntity | 'ERASED'> {
     return this.prisma.$transaction(async (tx) => {
-      await lockWaitingErase(tx, EnumErasedRecordType.PARTNER, partnerId)
       await tx.$queryRaw`SELECT "id" FROM "Partner" WHERE "id" = ${partnerId} FOR UPDATE`
       const partner = await tx.partner.findUniqueOrThrow({ where: { id: partnerId }, include: PAGE_INCLUDE })
       if (partner.personalErasedAt) return 'ERASED'

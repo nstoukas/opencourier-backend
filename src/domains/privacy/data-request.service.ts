@@ -207,6 +207,7 @@ export class DataRequestService {
     if (confirm !== true) throw new BadRequestException(DATA_REQUEST_SENTENCES.confirm)
 
     const subjectKind = await this.dataRequestRepository.inTransaction(async (tx) => {
+      await this.dataRequestRepository.lockPersonOf(id, tx)
       const request = await this.lockedOpen(id, tx)
       if (!request.identityConfirmedAt) throw new ConflictException(DATA_REQUEST_SENTENCES.identity)
       if (request.kind !== EnumDataRequestKind.ERASURE) throw new ConflictException(DATA_REQUEST_SENTENCES.notErasure)
