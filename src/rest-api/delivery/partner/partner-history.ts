@@ -41,7 +41,7 @@ export function olderThanHistoryMessage(days: number): string {
 
 // The same sentence with its own code and the days (row 292), so the portal says it in the reader's language. `unit` picks
 // "day" or "days" in each language's file (`server.enum.dayWord`).
-export function olderThanHistorySentence(days: number): CodedSentence {
+function olderThanHistorySentence(days: number): CodedSentence {
   return {
     code: 'ORDER_OLDER_THAN_HISTORY',
     params: { days, unit: days === 1 ? 'ONE' : 'MANY' },
