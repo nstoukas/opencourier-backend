@@ -73,8 +73,11 @@ describe('The code a text becomes (clause C1)', () => {
     expect(textCode('Eleni #12')).not.toBe(textCode('Eleni #13'))
   })
 
-  test('a code already made names nobody, so a second run replaces nothing more', () => {
+  test('a code already made names nobody, so a second run replaces nothing more, also when the customer is called "Test Ref"', () => {
+    const withTestRef = knownCustomers([MARIA, { name: 'Test Ref', phone: null }])
     expect(namesACustomer('Ref 1a2b3c4d', 'Μαρία Παπαδοπούλου', known)).toBe(false)
+    expect(namesACustomer('Ref 1a2b3c4d', 'Test Ref', withTestRef)).toBe(false)
+    expect(namesACustomer(textCode('Ref 12'), 'Test Ref', withTestRef)).toBe(false)
     expect(
       namesACustomer(
         textCode('Eleni Papadaki'),
@@ -82,6 +85,20 @@ describe('The code a text becomes (clause C1)', () => {
         knownCustomers([{ name: 'Eleni Papadaki', phone: null }])
       )
     ).toBe(false)
+  })
+
+  test('"Ref 12" and non-code lookalikes on a "Test Ref" customer order still name the customer', () => {
+    const withTestRef = knownCustomers([{ name: 'Test Ref', phone: null }])
+    for (const text of [
+      'Ref 12',
+      'Ref 1a2b3c4g',
+      'Ref 1a2b3c4',
+      'Ref 1a2b3c4d5',
+      'Ref 1A2B3C4D',
+      'Ref 1a2b3c4d extra',
+    ]) {
+      expect(namesACustomer(text, 'Test Ref', withTestRef)).toBe(true)
+    }
   })
 })
 
@@ -151,6 +168,18 @@ describe('A Greek mobile, nobody known (clause C4)', () => {
     const pattern = new RegExp(GREEK_MOBILE_PATTERN)
     for (const way of WAYS) expect(pattern.test(way)).toBe(true)
     expect(pattern.test('#6912 18/12/26')).toBe(false)
+  })
+
+  test('a Greek mobile right after the raised dot (U+0387) is found, and right after or before an accented capital (such as U+0386) is not', () => {
+    const pattern = new RegExp(GREEK_MOBILE_PATTERN)
+    for (const text of ['\u03876912345678', 'Παραγγελία\u03876912345678', '6912345678\u0387']) {
+      expect(namesACustomer(text, null, nobodyKnown)).toBe(true)
+      expect(pattern.test(text)).toBe(true)
+    }
+    for (const text of ['\u03866912345678', '\u03886912345678', '6912345678\u0386', '6912345678\u038f']) {
+      expect(namesACustomer(text, null, nobodyKnown)).toBe(false)
+      expect(pattern.test(text)).toBe(false)
+    }
   })
 })
 

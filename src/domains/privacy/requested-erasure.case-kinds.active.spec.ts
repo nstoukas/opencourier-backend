@@ -17,13 +17,13 @@ const KINDS = [
   {
     table: 'deliveryRemovalRequest',
     field: 'note',
-    closed: { status: 'ACCEPTED', decidedAt: daysAgo(3), createdAt: daysAgo(6) },
+    closed: { status: 'APPROVED', decidedAt: daysAgo(3), createdAt: daysAgo(6) },
     open: { status: 'OPEN', decidedAt: null, createdAt: daysAgo(1) },
   },
   {
     table: 'splitRequest',
     field: 'adminNote',
-    closed: { status: 'ACCEPTED', answeredAt: daysAgo(3), createdAt: daysAgo(6) },
+    closed: { status: 'CONFIRMED', answeredAt: daysAgo(3), createdAt: daysAgo(6) },
     open: { status: 'OPEN', answeredAt: null, createdAt: daysAgo(1) },
   },
   { table: 'deliveryIssue', field: 'note', closed: { handledAt: daysAgo(3) }, open: { handledAt: null } },

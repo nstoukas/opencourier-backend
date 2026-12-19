@@ -94,10 +94,27 @@ describe('CleanedCopyRepository, the SQL (spec 0078, AC-27)', () => {
       expect(sql).toContain('"isAreaOnly" = true')
     })
 
-    test('makeAreaOnly writes only the rows that still hold something, so a second run writes none', async () => {
+    test('makeAreaOnly writes rows still holding text, unrounded point or isAreaOnly false, keeping pickup addresses excluded inside brackets', async () => {
       await repository.makeAreaOnly(address)
+      // OR NOT "isAreaOnly" sits inside the brackets after AND, so pickup addresses stay excluded and a second run writes none.
       expect(prisma.last.sql).toContain(
-        `AND ("addressLine1" IS DISTINCT FROM '' OR "latitude" IS DISTINCT FROM round("latitude"::numeric, 2)::double precision)`
+        `) AND ("addressLine1" IS DISTINCT FROM '' OR "latitude" IS DISTINCT FROM round("latitude"::numeric, 2)::double precision OR NOT "isAreaOnly")`
+      )
+    })
+
+    test('makeAreaOnly and countAddressesLeft ask the exact same WHERE condition (including nullable addressLine1)', async () => {
+      const nullableAddress = [
+        column('addressLine1', 'text', true, 'Location'),
+        column('latitude', 'double precision', false, 'Location'),
+      ]
+      await repository.makeAreaOnly(nullableAddress)
+      const updateWhere = prisma.last.sql.slice(prisma.last.sql.indexOf(' WHERE '))
+      await repository.countAddressesLeft(nullableAddress)
+      const checkWhere = prisma.last.sql.slice(prisma.last.sql.indexOf(' WHERE '))
+
+      expect(updateWhere).toBe(checkWhere)
+      expect(updateWhere).toContain(
+        `) AND ("addressLine1" IS DISTINCT FROM NULL OR "latitude" IS DISTINCT FROM round("latitude"::numeric, 2)::double precision OR NOT "isAreaOnly")`
       )
     })
 
@@ -331,12 +348,20 @@ describe('CleanedCopyRepository, the SQL (spec 0078, AC-27)', () => {
       '30-698-765-4321',
       'call 698 7654321 now',
       '691-234-5678',
+      '\u03876987654321',
     ])('matches the Greek mobile in "%s"', async (text) => expect((await mobilePattern()).test(text)).toBe(true))
 
-    test.each(['2421012345', '5987654321', '16987654321', '69876543210', '698765432', 'N-1042', '18/12/2026'])(
-      'does not match "%s"',
-      async (text) => expect((await mobilePattern()).test(text)).toBe(false)
-    )
+    test.each([
+      '2421012345',
+      '5987654321',
+      '16987654321',
+      '69876543210',
+      '698765432',
+      'N-1042',
+      '18/12/2026',
+      '\u03866987654321',
+      '6987654321\u0386',
+    ])('does not match "%s"', async (text) => expect((await mobilePattern()).test(text)).toBe(false))
   })
 
   describe('the writes leave updatedAt alone (clause G)', () => {

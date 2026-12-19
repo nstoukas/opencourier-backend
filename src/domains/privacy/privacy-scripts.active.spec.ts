@@ -117,7 +117,7 @@ async function runScript(name: string, args: string[]): Promise<Outcome> {
   }
 }
 
-const { DELIVERY, QUOTE, COURIER } = EnumErasedRecordType
+const { DELIVERY, QUOTE, COURIER, PARTNER } = EnumErasedRecordType
 const NOW = new Date('2026-12-18T10:00:00Z')
 const DAY_MS = 24 * 60 * 60 * 1000
 // The erased list script reads the real clock, so its records are dated from it.
@@ -430,6 +430,7 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
       gone: 0,
       left: [],
       failed: [],
+      restaurantsToAskAgain: [],
       ...changes,
     })
 
@@ -450,6 +451,7 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
       expect(outcome.out).toContain(
         '2 records on the list: 1 erased again, 0 already erased in this backup, 1 not in this database'
       )
+      expect(outcome.out).not.toContain('Restaurants erased again')
       expect(outcome.exit).toBeNull()
       expect(outcome.exitCode).toBeUndefined()
       expect(mockState.disconnects).toBe(1)
@@ -530,6 +532,41 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
 
       const outcome = await runScript('privacyEraseAgain', [listFile()])
 
+      expect(outcome.out).toContain('DELIVERY d-7')
+      expect(outcome.exitCode).toBe(1)
+    })
+
+    test('restaurants erased again: prints the sentence with type, id and date, and keeps exit code 0 (decision 46.77)', async () => {
+      const erasedAt = daysAgo(4)
+      mockState.eraseAgain.mockResolvedValue(
+        result({ erased: 2, restaurantsToAskAgain: [entry(PARTNER, 'partner-9', erasedAt)] })
+      )
+
+      const outcome = await runScript('privacyEraseAgain', [listFile()])
+
+      expect(outcome.out).toContain('Restaurants erased again')
+      expect(outcome.out).toContain('Data requests')
+      expect(outcome.out).toContain('PARTNER partner-9')
+      expect(outcome.out).toContain(`${erasedAt.toISOString().slice(0, 16).replace('T', ' ')} UTC`)
+      expect(outcome.exit).toBeNull()
+      expect(outcome.exitCode).toBeUndefined()
+      expect(mockState.disconnects).toBe(1)
+    })
+
+    test('restaurants erased again alongside a failure still prints the restaurant sentence and exits 1', async () => {
+      const erasedAt = daysAgo(3)
+      mockState.eraseAgain.mockResolvedValue(
+        result({
+          erased: 1,
+          failed: [entry(DELIVERY, 'd-7', erasedAt)],
+          restaurantsToAskAgain: [entry(PARTNER, 'partner-9', erasedAt)],
+        })
+      )
+
+      const outcome = await runScript('privacyEraseAgain', [listFile()])
+
+      expect(outcome.out).toContain('Restaurants erased again')
+      expect(outcome.out).toContain('PARTNER partner-9')
       expect(outcome.out).toContain('DELIVERY d-7')
       expect(outcome.exitCode).toBe(1)
     })

@@ -60,6 +60,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     erasedRecords: { table: 'erasedRecord', many: 'requestId' },
   },
   dataRequestAction: { adminUser: { table: 'user', one: 'adminUserId' } },
+  erasedRecord: { request: { table: 'dataRequest', one: 'requestId' } },
   savedCustomer: { partner: { table: 'partner', one: 'partnerId' } },
 }
 
@@ -288,7 +289,9 @@ export class FakeDatabase {
   private readRelation(table: string, row: Row, relation: Relation, wanted: unknown): unknown {
     const args = wanted === true ? {} : (wanted as Where)
     const ids = this.related(table, row, relation).map((other) => other.id)
-    const rows = this.find(relation.table, args).filter((other) => ids.includes(other.id))
+    // Restrict to this row's related ids before orderBy and take, as Postgres does per parent row.
+    const scopedWhere = args.where ? { AND: [args.where, { id: { in: ids } }] } : { id: { in: ids } }
+    const rows = this.find(relation.table, { ...args, where: scopedWhere })
     const read = rows.map((other) =>
       this.read(relation.table, other, args.select as Where | undefined, args.include as Where | undefined)
     )

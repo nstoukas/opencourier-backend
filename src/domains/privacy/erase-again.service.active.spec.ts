@@ -1,5 +1,5 @@
 import { Logger } from '@nestjs/common'
-import { EnumErasedRecordType } from '@prisma/types'
+import { EnumDataRequestActionKind, EnumErasedRecordType } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { eventText } from 'src/domains/delivery-event/event-text'
 import { CaseTextErasureRepository } from 'src/persistence/repositories/case-text-erasure.repository'
@@ -67,7 +67,14 @@ describe('Erase again (spec 0078, AC-28)', () => {
       const before = ledger()
       const result = await service.eraseAgain([onList(DELIVERY, 'd-way')], NOW)
 
-      expect(result).toEqual({ erased: 1, alreadyErased: 0, gone: 0, left: [], failed: [] })
+      expect(result).toEqual({
+        erased: 1,
+        alreadyErased: 0,
+        gone: 0,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [],
+      })
       expect(world.db.get('delivery', 'd-way')).toMatchObject({
         dropoffName: '',
         dropoffNotes: null,
@@ -170,7 +177,14 @@ describe('Erase again (spec 0078, AC-28)', () => {
 
       const result = await service.eraseAgain([onList(DELIVERY, 'd-ended-2')], NOW)
 
-      expect(result).toEqual({ erased: 1, alreadyErased: 0, gone: 0, left: [], failed: [] })
+      expect(result).toEqual({
+        erased: 1,
+        alreadyErased: 0,
+        gone: 0,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [],
+      })
       expect(world.db.get('complaint', 'c-closed-2')).toMatchObject({ text: '', photoKey: null, textErasedAt: NOW })
       expect(world.db.get('complaint', 'c-open-2')).toMatchObject({
         text: 'Eleni opened this after the backup',
@@ -184,7 +198,14 @@ describe('Erase again (spec 0078, AC-28)', () => {
 
     test('a delivery not in this database counts as gone', async () => {
       const result = await service.eraseAgain([onList(DELIVERY, 'never-existed')], NOW)
-      expect(result).toEqual({ erased: 0, alreadyErased: 0, gone: 1, left: [], failed: [] })
+      expect(result).toEqual({
+        erased: 0,
+        alreadyErased: 0,
+        gone: 1,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [],
+      })
     })
   })
 
@@ -214,7 +235,14 @@ describe('Erase again (spec 0078, AC-28)', () => {
 
     test('a quote or a saved customer already gone is counted as gone', async () => {
       const result = await service.eraseAgain([onList(QUOTE, 'no-quote'), onList(SAVED_CUSTOMER, 'no-saved')], NOW)
-      expect(result).toEqual({ erased: 0, alreadyErased: 0, gone: 2, left: [], failed: [] })
+      expect(result).toEqual({
+        erased: 0,
+        alreadyErased: 0,
+        gone: 2,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [],
+      })
     })
   })
 
@@ -258,7 +286,14 @@ describe('Erase again (spec 0078, AC-28)', () => {
 
       const result = await service.eraseAgain([onList(COURIER, 'rider-gone')], NOW)
 
-      expect(result).toEqual({ erased: 1, alreadyErased: 0, gone: 0, left: [], failed: [] })
+      expect(result).toEqual({
+        erased: 1,
+        alreadyErased: 0,
+        gone: 0,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [],
+      })
       expect(world.db.has('chatThread', 'thread-rider-gone')).toBe(false)
       expect(world.db.get('user', 'user-rider-gone')).toMatchObject({
         email: null,
@@ -280,17 +315,25 @@ describe('Erase again (spec 0078, AC-28)', () => {
         gone: 0,
         left: [onList(COURIER, 'rider-active')],
         failed: [],
+        restaurantsToAskAgain: [],
       })
       expect(world.db.has('chatThread', 'thread-rider-active')).toBe(true)
       expect(world.db.get('user', 'user-rider-active').email).toBe('rider-active@example.gr')
     })
 
-    test('a disabled restaurant is erased', async () => {
+    test('a disabled restaurant is erased and named in restaurantsToAskAgain', async () => {
       addRestaurant('partner-gone', daysAgo(30))
 
       const result = await service.eraseAgain([onList(PARTNER, 'partner-gone')], NOW)
 
-      expect(result).toEqual({ erased: 1, alreadyErased: 0, gone: 0, left: [], failed: [] })
+      expect(result).toEqual({
+        erased: 1,
+        alreadyErased: 0,
+        gone: 0,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [onList(PARTNER, 'partner-gone')],
+      })
       expect(world.db.has('chatThread', 'thread-partner-gone')).toBe(false)
       expect(world.db.get('partner', 'partner-gone')).toMatchObject({ phoneNumber: null, webhookUrl: null })
       expect(world.db.get('user', 'user-partner-gone')).toMatchObject({ email: null, apiKeyHash: null })
@@ -307,14 +350,72 @@ describe('Erase again (spec 0078, AC-28)', () => {
         gone: 0,
         left: [onList(PARTNER, 'partner-open')],
         failed: [],
+        restaurantsToAskAgain: [],
       })
       expect(world.db.has('chatThread', 'thread-partner-open')).toBe(true)
       expect(world.db.get('partner', 'partner-open').webhookUrl).toBe('https://x.example/hook')
     })
 
+    test('restaurantsToAskAgain holds each restaurant erased again, and never a rider, open, gone, failed or already erased restaurant', async () => {
+      addRestaurant('partner-erased-1', daysAgo(30))
+      addRestaurant('partner-erased-2', daysAgo(20))
+      addRestaurant('partner-open', null)
+      addRestaurant('partner-fails', daysAgo(15))
+      addRestaurant('partner-already', daysAgo(10))
+      addRider('rider-gone', daysAgo(30))
+
+      // partner-already was already erased by a real request in this database (ERASED action, erasedAt still null).
+      world.db.add('dataRequest', { id: 'req-already' })
+      world.db.add('erasedRecord', {
+        id: 'er-already',
+        requestId: 'req-already',
+        recordType: PARTNER,
+        recordId: 'partner-already',
+        erasedAt: null,
+      })
+      world.db.add('dataRequestAction', {
+        id: 'act-already',
+        requestId: 'req-already',
+        action: EnumDataRequestActionKind.ERASED,
+        createdAt: ERASED_AT,
+      })
+
+      world.db.failOn = (write, where) =>
+        write === 'partner.update' && (where as { id?: string }).id === 'partner-fails'
+
+      const result = await service.eraseAgain(
+        [
+          onList(PARTNER, 'partner-erased-1'),
+          onList(PARTNER, 'partner-erased-2'),
+          onList(COURIER, 'rider-gone'),
+          onList(PARTNER, 'partner-open'),
+          onList(PARTNER, 'partner-missing'),
+          onList(PARTNER, 'partner-fails'),
+          onList(PARTNER, 'partner-already'),
+        ],
+        NOW
+      )
+
+      expect(result).toEqual({
+        erased: 3,
+        alreadyErased: 1,
+        gone: 1,
+        left: [onList(PARTNER, 'partner-open')],
+        failed: [onList(PARTNER, 'partner-fails')],
+        restaurantsToAskAgain: [onList(PARTNER, 'partner-erased-1'), onList(PARTNER, 'partner-erased-2')],
+      })
+    })
+
     test('a rider or a restaurant not in this database counts as gone', async () => {
       const result = await service.eraseAgain([onList(COURIER, 'no-rider'), onList(PARTNER, 'no-restaurant')], NOW)
-      expect(result).toEqual({ erased: 0, alreadyErased: 0, gone: 2, left: [], failed: [] })
+      expect(result).toEqual({
+        erased: 0,
+        alreadyErased: 0,
+        gone: 2,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [],
+      })
     })
   })
 
@@ -378,8 +479,16 @@ describe('Erase again (spec 0078, AC-28)', () => {
 
   describe('a restored database that already holds the erase (B)', () => {
     // The database's own record of an erase: `erasedAt` null is a record that waits again.
-    const databaseKnows = (recordType: EnumErasedRecordType, recordId: string, erasedAt: Date | null) =>
-      world.db.add('erasedRecord', { id: `known-${recordId}`, requestId: 'request-1', recordType, recordId, erasedAt })
+    const databaseKnows = (recordType: EnumErasedRecordType, recordId: string, erasedAt: Date | null) => {
+      if (!world.db.has('dataRequest', 'request-1')) world.db.add('dataRequest', { id: 'request-1' })
+      return world.db.add('erasedRecord', {
+        id: `known-${recordId}`,
+        requestId: 'request-1',
+        recordType,
+        recordId,
+        erasedAt,
+      })
+    }
     const addRider = (id: string, deactivatedAt: Date | null) => {
       world.db.add('user', {
         id: `user-${id}`,
@@ -401,7 +510,14 @@ describe('Erase again (spec 0078, AC-28)', () => {
 
       const result = await service.eraseAgain([onList(COURIER, 'rider-back')], NOW)
 
-      expect(result).toEqual({ erased: 0, alreadyErased: 1, gone: 0, left: [], failed: [] })
+      expect(result).toEqual({
+        erased: 0,
+        alreadyErased: 1,
+        gone: 0,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [],
+      })
       expect(world.db.get('user', 'user-rider-back').email).toBe('rider-back@example.gr')
       expect(world.db.has('chatThread', 'thread-rider-back')).toBe(true)
     })
@@ -437,7 +553,14 @@ describe('Erase again (spec 0078, AC-28)', () => {
 
       const result = await service.eraseAgain([onList(COURIER, 'rider-again')], NOW)
 
-      expect(result).toEqual({ erased: 1, alreadyErased: 0, gone: 0, left: [], failed: [] })
+      expect(result).toEqual({
+        erased: 1,
+        alreadyErased: 0,
+        gone: 0,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [],
+      })
       expect(world.db.get('user', 'user-rider-again').email).toBeNull()
       expect(world.db.has('chatThread', 'thread-rider-again')).toBe(false)
     })
@@ -476,7 +599,14 @@ describe('Erase again (spec 0078, AC-28)', () => {
         NOW
       )
 
-      expect(result).toEqual({ erased: 3, alreadyErased: 0, gone: 0, left: [], failed: [onList(DELIVERY, 'd-way')] })
+      expect(result).toEqual({
+        erased: 3,
+        alreadyErased: 0,
+        gone: 0,
+        left: [],
+        failed: [onList(DELIVERY, 'd-way')],
+        restaurantsToAskAgain: [],
+      })
       // All or nothing for the one that failed.
       expect(world.db.get('delivery', 'd-way')).toMatchObject({ dropoffName: 'Eleni Papadaki', customerErasedAt: null })
       expect(world.db.get('delivery', 'd-ended').customerErasedAt).toEqual(NOW)
@@ -500,7 +630,14 @@ describe('Erase again (spec 0078, AC-28)', () => {
         if (id === 'd-way') Object.assign(world.db.get('delivery', 'd-way'), { customerErasedAt: daysAgo(1) })
       }
       const result = await service.eraseAgain([onList(DELIVERY, 'd-way')], NOW)
-      expect(result).toEqual({ erased: 0, alreadyErased: 0, gone: 0, left: [], failed: [onList(DELIVERY, 'd-way')] })
+      expect(result).toEqual({
+        erased: 0,
+        alreadyErased: 0,
+        gone: 0,
+        left: [],
+        failed: [onList(DELIVERY, 'd-way')],
+        restaurantsToAskAgain: [],
+      })
     })
 
     test('running it twice changes nothing more the second time', async () => {
@@ -517,12 +654,26 @@ describe('Erase again (spec 0078, AC-28)', () => {
 
       expect(JSON.stringify(world.db.tables)).toBe(afterFirst)
       // Both deliveries are erased already; the quote and the saved customer are gone.
-      expect(second).toEqual({ erased: 2, alreadyErased: 0, gone: 2, left: [], failed: [] })
+      expect(second).toEqual({
+        erased: 2,
+        alreadyErased: 0,
+        gone: 2,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [],
+      })
     })
 
     test('an empty list does nothing and answers zeros', async () => {
       const before = JSON.stringify(world.db.tables)
-      expect(await service.eraseAgain([], NOW)).toEqual({ erased: 0, alreadyErased: 0, gone: 0, left: [], failed: [] })
+      expect(await service.eraseAgain([], NOW)).toEqual({
+        erased: 0,
+        alreadyErased: 0,
+        gone: 0,
+        left: [],
+        failed: [],
+        restaurantsToAskAgain: [],
+      })
       expect(JSON.stringify(world.db.tables)).toBe(before)
     })
   })

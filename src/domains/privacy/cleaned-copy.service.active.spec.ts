@@ -59,7 +59,7 @@ const COLUMN_TYPES: Record<string, { dataType: string; nullable: boolean }> = {
   'DeliveryQuote.dropoffPhoneNumber': { dataType: 'text', nullable: true },
   'DeliveryQuote.pickupName': { dataType: 'text', nullable: true },
   'DeliveryQuote.pickupPhoneNumber': { dataType: 'text', nullable: true },
-  'Location.addressLine1': { dataType: 'text', nullable: false },
+  'Location.addressLine1': { dataType: 'text', nullable: true },
   'Location.addressLine2': { dataType: 'text', nullable: true },
   'Location.street': { dataType: 'text', nullable: true },
   'Location.houseNumber': { dataType: 'text', nullable: true },
@@ -273,11 +273,13 @@ class FakeCleanedCopyRepository {
     let changed = 0
     for (const row of this.rows('Location')) {
       if (pickups.has(row.id)) continue
-      const dirty = columns.some((col) =>
-        col.dataType === 'double precision'
-          ? row[col.column] !== round2(row[col.column])
-          : !sameValue(row[col.column], emptyValue(col))
-      )
+      const dirty =
+        !row.isAreaOnly ||
+        columns.some((col) =>
+          col.dataType === 'double precision'
+            ? row[col.column] !== round2(row[col.column])
+            : !sameValue(row[col.column], emptyValue(col))
+        )
       if (!dirty) continue
       for (const col of columns) {
         row[col.column] = col.dataType === 'double precision' ? round2(row[col.column]) : emptyValue(col)
@@ -809,7 +811,7 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       // Customer address is area-only; restaurant pickup address stays whole.
       expect(repo.get('Location', 'loc-customer')).toMatchObject({
-        addressLine1: '',
+        addressLine1: null,
         addressLine2: null,
         street: null,
         houseNumber: null,
@@ -900,6 +902,38 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       expect(second.changed.every((step) => step.rows === 0)).toBe(true)
       expect(repo.updatedEventIds).toEqual([])
       expect(JSON.stringify(repo.tables)).toBe(afterFirst)
+    })
+
+    test('marks a non-pickup address with no text, an already rounded point and isAreaOnly false, and a second run writes none', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.add('Location', {
+        id: 'loc-pin-only',
+        addressLine1: null,
+        addressLine2: null,
+        street: null,
+        houseNumber: null,
+        zipCode: null,
+        formattedAddress: null,
+        area: 'Άγιος Κωνσταντίνος',
+        city: 'Volos',
+        latitude: 39.36,
+        longitude: 22.94,
+        isAreaOnly: false,
+      })
+      const service = new CleanedCopyService(repo as unknown as CleanedCopyRepository)
+
+      const first = await service.make()
+
+      expect(first.left).toEqual([])
+      expect(repo.get('Location', 'loc-pin-only').isAreaOnly).toBe(true)
+      expect(first.changed).toContainEqual({ step: 'Location: area only', rows: 2 })
+      // Pickup address stays untouched with isAreaOnly false.
+      expect(repo.get('Location', 'loc-pickup').isAreaOnly).toBe(false)
+
+      const second = await service.make()
+      expect(second.left).toEqual([])
+      expect(second.changed).toContainEqual({ step: 'Location: area only', rows: 0 })
     })
 
     test('event cleaning pages past the first batch of 1000 events', async () => {
@@ -1728,6 +1762,20 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
           .map((row) => row.reference)
       ).toEqual(['#6912 18/12/26', 'INV-2026-12', 'Ref 1a2b3c4d'])
       expect(report.left).toEqual([])
+    })
+
+    test('a customer called "Test Ref" has "Ref 12" replaced by a code and still passes the self-check cleanly', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.add('Delivery', { id: 'del-ref', dropoffName: 'Test Ref', orderReference: 'Ref 12', dropoffPhoneNumber: '' })
+
+      const report = await run(repo)
+
+      expect(repo.get('Delivery', 'del-ref').orderReference).toMatch(/^Ref [0-9a-f]{8}$/)
+      expect(report.left).toEqual([])
+      const second = await run(repo)
+      expect(second.left).toEqual([])
+      expect(stepFor(second, 'Delivery.orderReference')?.rows).toBe(0)
     })
 
     test('reads every row of a kept text, past the first batch of 1000', async () => {

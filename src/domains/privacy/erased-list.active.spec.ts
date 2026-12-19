@@ -19,6 +19,8 @@ describe('The erased list (spec 0078, AC-28)', () => {
 
     beforeEach(() => {
       db = new FakeDatabase()
+      // In the real schema every ErasedRecord belongs to a DataRequest row.
+      db.add('dataRequest', { id: 'request-1' })
       repository = new DataRequestRepository(db.prisma)
     })
 

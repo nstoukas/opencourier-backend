@@ -1,11 +1,21 @@
+import { EnumErasedRecordType } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CaseTextErasureRepository } from 'src/persistence/repositories/case-text-erasure.repository'
 import { CustomerErasureRepository } from 'src/persistence/repositories/customer-erasure.repository'
 import { ErasedRecordEntry } from 'src/persistence/repositories/data-request.repository'
 import { DataSubjectRepository } from 'src/persistence/repositories/data-subject.repository'
+import { FormerPeopleErasureRepository } from 'src/persistence/repositories/former-people-erasure.repository'
 import { LocationRepository } from 'src/persistence/repositories/location.repository'
 import { StorageProvider } from 'src/services/storage/models/StorageProvider'
-import { addCustomer, ADMIN, NOW, openRequest, requestWorld, RequestWorld } from './data-request-fixtures.spec'
+import {
+  addCustomer,
+  ADMIN,
+  NOW,
+  openRequest,
+  recordsOf,
+  requestWorld,
+  RequestWorld,
+} from './data-request-fixtures.spec'
 import { EraseAgainService } from './erase-again.service'
 import { erasedListJson, erasedListSince, mergedErasedList, parseErasedList } from './erased-list'
 import { CUSTOMER_SECRETS } from './privacy-fixtures.spec'
@@ -22,6 +32,16 @@ import { CUSTOMER_SECRETS } from './privacy-fixtures.spec'
 const HOUR_MS = 60 * 60 * 1000
 
 describe('A person erased on request stays erased across two restores (AC-28)', () => {
+  // Fake timers pin DataRequestAction.createdAt (which defaults to `new Date()`) to NOW so tests never depend on the wall clock.
+  beforeEach(() => {
+    jest.useFakeTimers('modern')
+    jest.setSystemTime(NOW)
+  })
+
+  afterEach(() => {
+    jest.useRealTimers()
+  })
+
   // What is stored of the customer (their phone, name and address) in the rows of their delivery and its quote.
   const customerLeftIn = (world: RequestWorld, deliveryId: string) => {
     const delivery = world.db.get('delivery', deliveryId)
@@ -144,7 +164,173 @@ describe('A person erased on request stays erased across two restores (AC-28)', 
     )
   })
 
-  test('a rider erased, come back, then backed up is not erased again by the second restore (B)', async () => {
+  test('a rider erased by a real run is listed at once, erased again after restore, and stays on the restored list', async () => {
+    const live = requestWorld()
+    live.db.add('user', {
+      id: 'user-r',
+      role: ['COURIER'],
+      email: 'nikos@example.gr',
+      username: 'nikos',
+      password: 'hash',
+      credentialsChangedAt: null,
+    })
+    live.db.add('courier', {
+      id: 'rider-r',
+      userId: 'user-r',
+      deactivatedAt: new Date(NOW.getTime() - 30 * 24 * HOUR_MS),
+    })
+    live.db.add('chatThread', { id: 'thread-r', courierId: 'rider-r', partnerId: null })
+    live.db.add('locationNote', { id: 'note-r', courierId: 'rider-r', note: 'Side gate' })
+    const backup = structuredClone(live.db.tables)
+
+    // 1. Real erase via DataRequestService.erase: record's own erasedAt stays null, yet it is listed at once.
+    const request = await openRequest(live, { courierId: 'rider-r', confirmed: true })
+    await live.service.erase(request, true, ADMIN, NOW)
+    expect(recordsOf(live, request)).toEqual([
+      expect.objectContaining({ recordType: EnumErasedRecordType.COURIER, recordId: 'rider-r', erasedAt: null }),
+    ])
+
+    const list1 = await writeList(live, null, new Date(NOW.getTime() + HOUR_MS))
+    expect(parseErasedList(list1).records).toEqual([
+      { recordType: EnumErasedRecordType.COURIER, recordId: 'rider-r', erasedAt: NOW },
+    ])
+
+    // 2. Older backup restored: login, chat and address note are back, and the DB knows no request.
+    const restored = restoredFrom(backup)
+    expect(restored.world.db.get('user', 'user-r').email).toBe('nikos@example.gr')
+    expect(restored.world.db.has('chatThread', 'thread-r')).toBe(true)
+    expect(restored.world.db.has('locationNote', 'note-r')).toBe(true)
+    expect(await restored.world.requests.findErasedSince(erasedListSince(NOW))).toEqual([])
+
+    // 3. Erase again clears login, chat and address note, and does not add a rider to restaurantsToAskAgain.
+    const result = await restored.eraseAgain.eraseAgain(
+      parseErasedList(list1).records,
+      new Date(NOW.getTime() + 2 * HOUR_MS)
+    )
+    expect(result).toEqual({
+      erased: 1,
+      alreadyErased: 0,
+      gone: 0,
+      left: [],
+      failed: [],
+      restaurantsToAskAgain: [],
+    })
+    expect(restored.world.db.get('user', 'user-r')).toMatchObject({ email: null, username: null, password: null })
+    expect(restored.world.db.has('chatThread', 'thread-r')).toBe(false)
+    expect(restored.world.db.has('locationNote', 'note-r')).toBe(false)
+
+    // 4. A list written from the restored database still holds the rider, dated by the original run.
+    const list2 = await writeList(restored.world, list1, new Date(NOW.getTime() + 3 * HOUR_MS))
+    expect(parseErasedList(list2).records).toEqual([
+      { recordType: EnumErasedRecordType.COURIER, recordId: 'rider-r', erasedAt: NOW },
+    ])
+  })
+
+  test('a restaurant erased by a real run is listed at once, erased again after restore, stays on the list, and a new request restores its 5-year erase', async () => {
+    const live = requestWorld()
+    const disabledAt = new Date(NOW.getTime() - 30 * 24 * HOUR_MS)
+    live.db.add('user', {
+      id: 'user-p',
+      role: ['PARTNER'],
+      email: 'taverna@example.gr',
+      username: null,
+      password: 'hash',
+      apiKeyHash: 'secret-key-hash',
+      credentialsChangedAt: null,
+    })
+    live.db.add('partner', {
+      id: 'partner-r',
+      name: 'Volos Taverna',
+      userId: 'user-p',
+      disabledAt,
+      personalErasedAt: null,
+      phoneNumber: '+302421099999',
+      webhookUrl: 'https://taverna.example.gr/hook',
+    })
+    live.db.add('chatThread', { id: 'thread-p', courierId: null, partnerId: 'partner-r' })
+    live.db.add('savedCustomer', {
+      id: 'sc-p',
+      partnerId: 'partner-r',
+      name: 'Kostas',
+      phone: '+306900000000',
+    })
+    const backup = structuredClone(live.db.tables)
+
+    // 1. Real erase via DataRequestService.erase: record's own erasedAt stays null, yet it is listed at once.
+    const request = await openRequest(live, { partnerId: 'partner-r', confirmed: true })
+    await live.service.erase(request, true, ADMIN, NOW)
+    expect(recordsOf(live, request)).toEqual([
+      expect.objectContaining({ recordType: EnumErasedRecordType.PARTNER, recordId: 'partner-r', erasedAt: null }),
+    ])
+
+    const list1 = await writeList(live, null, new Date(NOW.getTime() + HOUR_MS))
+    expect(parseErasedList(list1).records).toEqual([
+      { recordType: EnumErasedRecordType.PARTNER, recordId: 'partner-r', erasedAt: NOW },
+    ])
+
+    // 2. Older backup restored: saved customer, chat, phone and login are back.
+    const restored = restoredFrom(backup)
+    expect(restored.world.db.has('savedCustomer', 'sc-p')).toBe(true)
+    expect(restored.world.db.has('chatThread', 'thread-p')).toBe(true)
+    expect(restored.world.db.get('partner', 'partner-r').phoneNumber).toBe('+302421099999')
+    expect(restored.world.db.get('user', 'user-p').email).toBe('taverna@example.gr')
+    expect(await restored.world.requests.findErasedSince(erasedListSince(NOW))).toEqual([])
+
+    // 3. Erase again clears saved customers, chat, phone and login, and names the restaurant in restaurantsToAskAgain.
+    const result = await restored.eraseAgain.eraseAgain(
+      parseErasedList(list1).records,
+      new Date(NOW.getTime() + 2 * HOUR_MS)
+    )
+    expect(result).toEqual({
+      erased: 1,
+      alreadyErased: 0,
+      gone: 0,
+      left: [],
+      failed: [],
+      restaurantsToAskAgain: [{ recordType: EnumErasedRecordType.PARTNER, recordId: 'partner-r', erasedAt: NOW }],
+    })
+    expect(restored.world.db.has('savedCustomer', 'sc-p')).toBe(false)
+    expect(restored.world.db.has('chatThread', 'thread-p')).toBe(false)
+    expect(restored.world.db.get('partner', 'partner-r')).toMatchObject({ phoneNumber: null, webhookUrl: null })
+    expect(restored.world.db.get('user', 'user-p')).toMatchObject({
+      email: null,
+      password: null,
+      apiKeyHash: null,
+    })
+
+    // 4. A list written from the restored database still holds the restaurant.
+    const list2 = await writeList(restored.world, list1, new Date(NOW.getTime() + 3 * HOUR_MS))
+    expect(parseErasedList(list2).records).toEqual([
+      { recordType: EnumErasedRecordType.PARTNER, recordId: 'partner-r', erasedAt: NOW },
+    ])
+
+    // 5. Before a new request is run, the 5-year step does not find the restaurant; after a real new request, erase
+    //    again no longer names it and FormerPeopleErasureRepository.findRestaurantsDue finds it.
+    const formerPeople = new FormerPeopleErasureRepository(restored.world.db.prisma)
+    const futureCutoff = new Date(NOW.getTime() + HOUR_MS)
+    expect(await formerPeople.findRestaurantsDue(futureCutoff)).toEqual([])
+
+    const later = new Date(NOW.getTime() + 4 * HOUR_MS)
+    jest.setSystemTime(later)
+    const newRequest = await openRequest(restored.world, { partnerId: 'partner-r', confirmed: true })
+    await restored.world.service.erase(newRequest, true, ADMIN, later)
+
+    const afterNewRequest = await restored.eraseAgain.eraseAgain(
+      parseErasedList(list2).records,
+      new Date(NOW.getTime() + 5 * HOUR_MS)
+    )
+    expect(afterNewRequest).toEqual({
+      erased: 0,
+      alreadyErased: 1,
+      gone: 0,
+      left: [],
+      failed: [],
+      restaurantsToAskAgain: [],
+    })
+    expect(await formerPeople.findRestaurantsDue(futureCutoff)).toEqual(['partner-r'])
+  })
+
+  test('a rider erased by a real run, come back with a new email, then backed up is alreadyErased and untouched', async () => {
     const live = requestWorld()
     addCustomer(live)
     live.db.add('user', {
@@ -162,20 +348,34 @@ describe('A person erased on request stays erased across two restores (AC-28)', 
     })
     const request = await openRequest(live, { courierId: 'rider-r', confirmed: true })
     await live.service.erase(request, true, ADMIN, NOW)
-    // A rider's record waits until the nightly step that erases the name too has marked it; here that has happened.
-    for (const record of live.db.tables.erasedRecord ?? []) Object.assign(record, { erasedAt: NOW })
+    // The record's own erasedAt stays null until the 5-year step; never set by hand.
+    expect(recordsOf(live, request)).toEqual([
+      expect.objectContaining({ recordType: EnumErasedRecordType.COURIER, recordId: 'rider-r', erasedAt: null }),
+    ])
     const list = await writeList(live, null, new Date(NOW.getTime() + HOUR_MS))
-    expect(keys(parseErasedList(list).records)).toContain('COURIER rider-r')
+    expect(parseErasedList(list).records).toEqual([
+      { recordType: EnumErasedRecordType.COURIER, recordId: 'rider-r', erasedAt: NOW },
+    ])
 
     // The rider comes back after the erase, and then the backup is made: it holds the erase and an active rider.
     Object.assign(live.db.get('courier', 'rider-r'), { deactivatedAt: null })
-    Object.assign(live.db.get('user', 'user-r'), { email: 'nikos-new@example.gr' })
+    Object.assign(live.db.get('user', 'user-r'), { email: 'nikos-new@example.gr', password: 'new-hash' })
+    live.db.add('chatThread', { id: 'thread-r-new', courierId: 'rider-r', partnerId: null })
     const { world, eraseAgain } = restoredFrom(live.db.tables)
+    const before = JSON.stringify(world.db.tables)
 
     const result = await eraseAgain.eraseAgain(parseErasedList(list).records, new Date(NOW.getTime() + 2 * HOUR_MS))
 
-    expect(result.left).toEqual([])
-    expect(result.alreadyErased).toBeGreaterThanOrEqual(1)
+    expect(result).toEqual({
+      erased: 0,
+      alreadyErased: 1,
+      gone: 0,
+      left: [],
+      failed: [],
+      restaurantsToAskAgain: [],
+    })
     expect(world.db.get('user', 'user-r').email).toBe('nikos-new@example.gr')
+    expect(world.db.has('chatThread', 'thread-r-new')).toBe(true)
+    expect(JSON.stringify(world.db.tables)).toBe(before)
   })
 })
