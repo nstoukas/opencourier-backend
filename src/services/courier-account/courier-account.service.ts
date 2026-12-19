@@ -21,6 +21,7 @@ import {
   normalizeEmergencyContactPhone,
 } from 'src/domains/courier/emergency-contact-phone'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
+import { freeLoginEmail, isEmailTakenError } from 'src/domains/user/login-email'
 import { UserDomainService } from 'src/domains/user/user.domain.service'
 import {
   AccountChangeInput,
@@ -116,7 +117,7 @@ export class CourierAccountService {
     email: string | null = null
   ): Promise<CourierEntity> {
     // A rider who still has a login keeps it, so a new email is not even checked (Edit details changes that one).
-    const newEmail = (await this.accounts.hasLogin(courierId)) ? null : await this.freeEmail(email)
+    const newEmail = (await this.accounts.hasLogin(courierId)) ? null : await freeLoginEmail(this.userDomainService, email)
     const result = await this.reactivateWithEmail(courierId, adminUserId, reason, newEmail)
     if (result.outcome === 'MISSING') throw new errors.NotFoundException('Courier not found')
     if (result.outcome === 'NOT_DEACTIVATED') throw new ConflictException(ACCOUNT_SENTENCES.notDeactivated)
@@ -143,15 +144,6 @@ export class CourierAccountService {
     return this.courierDomainService.getByIdOrThrow(courierId)
   }
 
-  // Spec 0078 (AC-18): the same rules as an email changed in Edit details: trimmed, lower cased, free ignoring case.
-  private async freeEmail(email: string | null): Promise<string | null> {
-    const newEmail = typeof email === 'string' && email.trim() !== '' ? email.trim().toLowerCase() : null
-    if (newEmail && (await this.userDomainService.findUserWithEmailIgnoringCase(newEmail))) {
-      throw new errors.CourierEmailTakenException()
-    }
-    return newEmail
-  }
-
   private async reactivateWithEmail(
     courierId: string,
     adminUserId: string,
@@ -161,11 +153,7 @@ export class CourierAccountService {
     try {
       return await this.accounts.reactivate(courierId, adminUserId, reason, new Date(), newEmail)
     } catch (error) {
-      // Two admins giving the same email at once: the unique index stops the second.
-      if (error instanceof Error && error.name === 'PrismaClientKnownRequestError') {
-        const target = String((error as { meta?: { target?: unknown } }).meta?.target ?? '')
-        if (target.includes('email')) throw new errors.CourierEmailTakenException()
-      }
+      if (isEmailTakenError(error)) throw new errors.CourierEmailTakenException()
       throw error
     }
   }

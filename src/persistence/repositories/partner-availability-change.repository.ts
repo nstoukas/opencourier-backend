@@ -12,6 +12,9 @@ const PAGE_INCLUDE = {
   pickupLocation: true,
 } satisfies Prisma.PartnerInclude
 
+// What an enable answers: the restaurant, or why nothing was written.
+export type EnableOutcome = PartnerEntity | 'ERASED' | 'NEEDS_EMAIL'
+
 export type PartnerAvailabilityChangeData = {
   action: EnumPartnerAvailabilityAction
   actorRole: EnumUserRole
@@ -44,17 +47,27 @@ export class PartnerAvailabilityChangeRepository extends EntityRepository {
   // all in one transaction. Takes the lock the erasing steps take (data-subject.repository.ts,
   // former-people-erasure.repository.ts), so none of them can cross it. 'ERASED': its name has gone for good, and nothing
   // is written. Another admin's enable that came first is answered as it is, with no second record.
+  // 'NEEDS_EMAIL' (row 297): its login was erased at its request and no new email came with this, so nothing is written. A
+  // login that is also an admin's was never erased and is never touched.
   async enable(
     partnerId: string,
     actorRole: EnumUserRole,
     actorUserId: string,
-    now: Date = new Date()
-  ): Promise<PartnerEntity | 'ERASED'> {
+    now: Date = new Date(),
+    newEmail: string | null = null
+  ): Promise<EnableOutcome> {
     return this.prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Partner" WHERE "id" = ${partnerId} FOR UPDATE`
       const partner = await tx.partner.findUniqueOrThrow({ where: { id: partnerId }, include: PAGE_INCLUDE })
       if (partner.personalErasedAt) return 'ERASED'
       if (!partner.disabledAt) return new PartnerEntity(partner)
+      const login = partner.userId
+        ? await tx.user.findUnique({ where: { id: partner.userId }, select: { id: true, email: true, role: true } })
+        : null
+      if (login && !login.email && !login.role.includes(EnumUserRole.ADMIN)) {
+        if (!newEmail) return 'NEEDS_EMAIL'
+        await tx.user.update({ where: { id: login.id }, data: { email: newEmail, credentialsChangedAt: now } })
+      }
       const enabled = await tx.partner.update({
         where: { id: partnerId },
         data: { disabledAt: null, disabledReason: null },

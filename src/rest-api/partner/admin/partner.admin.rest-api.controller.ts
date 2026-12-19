@@ -16,6 +16,7 @@ import { PartnerWaitRecordAdminArgs } from './queries/partner-wait-record.admin.
 import { DEFAULT_WAIT_RECORD_DAYS } from 'src/domains/partner/wait-record'
 import { PartnerWaitRecordDomainService } from 'src/domains/partner/partner-wait-record.domain.service'
 import { PartnerDisableAdminInput } from './queries/partner-disable.admin.input'
+import { PartnerEnableAdminInput } from './queries/partner-enable.admin.input'
 import { PartnerPaginatedAdminDto } from './dtos/partner.admin.paginated.dto'
 import { PartnerAdminRestApiService } from './partner.admin.rest-api.service'
 import { PartnerCreateAdminInput } from './queries/partner-create.admin.input'
@@ -151,12 +152,19 @@ export class PartnerAdminRestApiController {
   @common.HttpCode(200)
   @swagger.ApiResponse({ type: PartnerAdminDto })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
-  @swagger.ApiConflictResponse({ description: "The restaurant's details were erased" })
+  @swagger.ApiBody({ type: PartnerEnableAdminInput })
+  @swagger.ApiBadRequestResponse({ description: "The restaurant's login was erased and no new email was given" })
+  @swagger.ApiConflictResponse({ description: "The restaurant's details were erased, or the email is another login's" })
   @swagger.ApiOperation({ summary: 'Enable a restaurant again' })
   @Roles(EnumUserRole.ADMIN)
-  async enablePartner(@common.Param('id') id: string, @CurrentUser() user: UserEntity): Promise<PartnerAdminDto> {
+  async enablePartner(
+    @common.Param('id') id: string,
+    @common.Body() input: PartnerEnableAdminInput,
+    @CurrentUser() user: UserEntity
+  ): Promise<PartnerAdminDto> {
     const partner = await this.partnerDomainService.getByIdOrThrow(id)
-    const updated = await this.partnerAvailabilityDomainService.enable(partner, this.actorOf(user))
+    const newEmail = await this.partnerAdminRestApiService.newLoginEmail(partner, input.email)
+    const updated = await this.partnerAvailabilityDomainService.enable(partner, this.actorOf(user), newEmail)
     return new PartnerAdminDto(updated)
   }
 

@@ -253,6 +253,7 @@ export const en = {
       // Spec 0078 (AC-11, AC-9).
       ACCOUNT_ERASED: "This rider's details were erased, so the account can't be reactivated. Create a new one.",
       RESTAURANT_ERASED: "This restaurant's details were erased, so it can't be enabled or changed. Create a new one.",
+      RESTAURANT_NEEDS_EMAIL: "This restaurant's login was erased. Give a new email to enable it.",
       TIME_WORKED_NOT_KEPT: 'The hours of these days are no longer kept. Choose later days.',
       ACCOUNT_NEEDS_EMAIL: "This rider's login was erased. Give a new email to reactivate the account.",
       DATA_REQUEST_NOT_FOUND: 'This request does not exist.',

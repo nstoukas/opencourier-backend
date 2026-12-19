@@ -10,6 +10,7 @@ import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { IPartnerUpdate } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { PartnerDomainService } from 'src/domains/partner/partner.domain.service'
+import { freeLoginEmail } from 'src/domains/user/login-email'
 import { UserDomainService } from 'src/domains/user/user.domain.service'
 import { PartnerCreateAdminInput } from './queries/partner-create.admin.input'
 import { PartnerUpdateAdminInput } from './queries/partner-update.admin.input'
@@ -56,6 +57,12 @@ export class PartnerAdminRestApiService {
         hashedPassword,
       },
     })
+  }
+
+  // Row 297: the new login email an admin gives with Enable, checked before anything is written. A restaurant that still has
+  // its login keeps it, so an email sent for one is not even checked.
+  async newLoginEmail(partner: PartnerEntity, email: string | undefined): Promise<string | null> {
+    return partner.userEmail ? null : freeLoginEmail(this.userDomainService, email)
   }
 
   async updateRestaurant(partnerId: string, input: PartnerUpdateAdminInput): Promise<PartnerEntity> {

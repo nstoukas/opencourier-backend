@@ -1,9 +1,16 @@
-import { ConflictException, HttpStatus, Injectable } from '@nestjs/common'
+import { BadRequestException, ConflictException, HttpStatus, Injectable } from '@nestjs/common'
 import { EnumPartnerAvailabilityAction, EnumUserRole } from '@prisma/types'
-import { PartnerAvailabilityChangeRepository } from 'src/persistence/repositories/partner-availability-change.repository'
+import { isEmailTakenError } from 'src/domains/user/login-email'
+import * as errors from 'src/errors'
+import { EnableOutcome, PartnerAvailabilityChangeRepository } from 'src/persistence/repositories/partner-availability-change.repository'
 import { PartnerEntity } from './entities/partner.entity'
 import { refusalBody } from 'src/localization/coded-sentence'
-import { disabledCodedSentence, pauseInForce, RESTAURANT_ERASED_SENTENCE } from './partner-availability'
+import {
+  disabledCodedSentence,
+  pauseInForce,
+  RESTAURANT_ERASED_SENTENCE,
+  RESTAURANT_NEEDS_EMAIL_SENTENCE,
+} from './partner-availability'
 
 const CHANGES_SHOWN = 50
 
@@ -70,11 +77,23 @@ export class PartnerAvailabilityDomainService {
 
   // Leaves any busy mode or pause as it was. Refused once the restaurant's name was erased (spec 0078, AC-19). Anything it
   // asked to erase before is settled in the same write (row 296): disabled again later, its name goes only if it asks again.
-  async enable(partner: PartnerEntity, actor: AvailabilityActor): Promise<PartnerEntity> {
+  // `newEmail` is already trimmed, lower cased and checked as free. It is used only when the login was erased, and then it
+  // is needed (row 297).
+  async enable(partner: PartnerEntity, actor: AvailabilityActor, newEmail: string | null = null): Promise<PartnerEntity> {
     if (!partner.disabledAt) return partner
-    const enabled = await this.changeRepository.enable(partner.id, actor.role, actor.userId)
+    const enabled = await this.enableWithEmail(partner.id, actor, newEmail)
     if (enabled === 'ERASED') throw new ConflictException(RESTAURANT_ERASED_SENTENCE)
+    if (enabled === 'NEEDS_EMAIL') throw new BadRequestException(RESTAURANT_NEEDS_EMAIL_SENTENCE)
     return enabled
+  }
+
+  private async enableWithEmail(partnerId: string, actor: AvailabilityActor, newEmail: string | null): Promise<EnableOutcome> {
+    try {
+      return await this.changeRepository.enable(partnerId, actor.role, actor.userId, new Date(), newEmail)
+    } catch (error) {
+      if (isEmailTakenError(error)) throw new errors.CourierEmailTakenException()
+      throw error
+    }
   }
 
   async getChanges(partnerId: string) {
