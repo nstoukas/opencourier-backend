@@ -185,6 +185,7 @@ export const en = {
     // Enum values as words, for the templates above (and for the apps).
     enum: {
       boxSize: { SMALL: 'Small', MEDIUM: 'Medium', LARGE: 'Large' },
+      dayWord: { ONE: 'day', MANY: 'days' },
       cancelledBy: { RESTAURANT: 'the restaurant', CUSTOMER: 'the customer', COOP: 'the co-op' },
       dispatchStopReason: { HEAT: 'heat', STORM: 'storm', OTHER: 'other reasons' },
       acceptGivenBackReason: {
@@ -227,6 +228,9 @@ export const en = {
 
     // Refusals by code (AC-6, src/localization/error-sentences.ts). The English is the server's own sentence.
     error: {
+      // Row 292: a restaurant's own order, past restaurantHistoryDays.
+      ORDER_OLDER_THAN_HISTORY:
+        'This order is older than {{days}} $t(server.enum.dayWord.{{unit}}). The co-op can look it up for you.',
       API_KEY_DOES_NOT_WORK: 'This API key does not work. Ask the co-op for a new one.',
       API_KEY_IN_URL: 'Send the API key in the x-api-key header, not in the address.',
       CREDENTIALS_CHANGED: 'Your password or login email was changed. Log in again.',

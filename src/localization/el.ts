@@ -198,6 +198,7 @@ export const el: Translations = {
 
     enum: {
       boxSize: { SMALL: 'Μικρό', MEDIUM: 'Μεσαίο', LARGE: 'Μεγάλο' },
+      dayWord: { ONE: 'ημέρα', MANY: 'ημέρες' },
       cancelledBy: { RESTAURANT: 'το κατάστημα', CUSTOMER: 'τον πελάτη', COOP: 'τον συνεταιρισμό' },
       dispatchStopReason: { HEAT: 'καύσωνας', STORM: 'καταιγίδα', OTHER: 'άλλοι λόγοι' },
       acceptGivenBackReason: {
@@ -239,6 +240,9 @@ export const el: Translations = {
     },
 
     error: {
+      // Row 292: a restaurant's own order, past restaurantHistoryDays.
+      ORDER_OLDER_THAN_HISTORY:
+        'Η παραγγελία είναι παλαιότερη από {{days}} $t(server.enum.dayWord.{{unit}}). Ο συνεταιρισμός μπορεί να τη βρει για εσάς.',
       API_KEY_DOES_NOT_WORK: 'Αυτό το κλειδί API δεν λειτουργεί. Ζητήστε νέο από τον συνεταιρισμό.',
       API_KEY_IN_URL: 'Στείλτε το κλειδί API στην κεφαλίδα x-api-key, όχι στη διεύθυνση.',
       CREDENTIALS_CHANGED: 'Ο κωδικός πρόσβασης ή το email σύνδεσής σας άλλαξε. Συνδεθείτε ξανά.',

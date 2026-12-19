@@ -224,6 +224,16 @@ export class DeliveryNotFoundException extends ApiException {
   }
 }
 
+// Row 292: a restaurant's own ended order, past the days it may look back (restaurantHistoryDays). Still a 404 and a
+// DeliveryNotFoundException for every caller that checks the class; its answer carries a code of its own and the days.
+export class DeliveryOlderThanHistoryException extends DeliveryNotFoundException {
+  constructor(sentence: CodedSentence) {
+    super(sentence.message)
+    this.sentenceCode = sentence.code
+    this.params = sentence.params
+  }
+}
+
 export class DeliveryCantBeAcceptedException extends ApiException {
   constructor(message: string, options?: HttpExceptionOptions) {
     super(ErrorCode.DELIVERY_CANT_BE_ACCEPTED, message, 404, options)
