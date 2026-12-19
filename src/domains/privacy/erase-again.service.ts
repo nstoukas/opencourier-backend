@@ -87,9 +87,9 @@ export class EraseAgainService {
         // The restaurant was told when it really happened, so no chat line this time.
         return (await this.dataSubjectRepository.deleteSavedCustomer(recordId)) ? 'ERASED' : 'GONE'
       case EnumErasedRecordType.COURIER:
-        return outcomeOf(await this.dataSubjectRepository.eraseRiderNow(recordId, now, nothingMore))
+        return outcomeOf(await this.dataSubjectRepository.eraseRiderNow(recordId, now))
       case EnumErasedRecordType.PARTNER:
-        return outcomeOf(await this.dataSubjectRepository.eraseRestaurantNow(recordId, now, nothingMore))
+        return outcomeOf(await this.dataSubjectRepository.eraseRestaurantNow(recordId, now))
     }
   }
 
@@ -116,9 +116,4 @@ function outcomeOf(answer: 'MISSING' | 'ACTIVE' | 'OPEN' | object): Outcome {
   if (answer === 'MISSING') return 'GONE'
   if (answer === 'ACTIVE' || answer === 'OPEN') return 'LEFT'
   return 'ERASED'
-}
-
-// Erase again records nothing beside the erase itself.
-function nothingMore(): Promise<void> {
-  return Promise.resolve()
 }

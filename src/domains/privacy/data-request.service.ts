@@ -199,13 +199,14 @@ export class DataRequestService {
 
   // ---- Erase (AC-17 to AC-19) ----
 
-  // The list of what to erase is written first, in one transaction with the checks; then each record is erased. A run
-  // that is cut off leaves the rest on the list, and the nightly job finishes it.
+  // A rider or a restaurant is erased in one transaction with the checks, so the request stays locked until it is done:
+  // another admin who closes or refuses it goes either before (and nobody is erased) or after (row 296).
+  // For a customer that transaction writes the list of what to erase; then each record is erased. A run that is cut off
+  // leaves the rest on the list, and the nightly job finishes it.
   async erase(id: string, confirm: unknown, adminUserId: string, now: Date = new Date()): Promise<DataRequestErased> {
     if (confirm !== true) throw new BadRequestException(DATA_REQUEST_SENTENCES.confirm)
 
-    const erased = EnumDataRequestActionKind.ERASED
-    const subject = await this.dataRequestRepository.inTransaction(async (tx) => {
+    const subjectKind = await this.dataRequestRepository.inTransaction(async (tx) => {
       const request = await this.lockedOpen(id, tx)
       if (!request.identityConfirmedAt) throw new ConflictException(DATA_REQUEST_SENTENCES.identity)
       if (request.kind !== EnumDataRequestKind.ERASURE) throw new ConflictException(DATA_REQUEST_SENTENCES.notErasure)
@@ -213,34 +214,62 @@ export class DataRequestService {
         const records = customerRecords(await this.dataSubjectRepository.findCustomer(request.phone))
         await this.dataRequestRepository.addRecords(id, records, tx)
         // The act is on record with the list, before anything is erased.
-        await this.dataRequestRepository.record(id, adminUserId, erased, { listed: records.length }, tx)
+        await this.recordErase(id, adminUserId, { listed: records.length }, tx)
       }
-      return request
+      if (request.courierId) await this.eraseRider(id, request.courierId, adminUserId, now, tx)
+      if (request.partnerId) await this.eraseRestaurant(id, request.partnerId, adminUserId, now, tx)
+      return request.subjectKind
     }, LISTING_TIMEOUT_MS)
 
-    if (subject.courierId) {
-      const courierId = subject.courierId
-      const result = await this.dataSubjectRepository.eraseRiderNow(courierId, now, async (tx, counts) => {
-        // The record the nightly job finishes from (AC-11), and the act, in the erase's own transaction.
-        await this.dataRequestRepository.addRecords(id, [{ recordType: EnumErasedRecordType.COURIER, recordId: courierId }], tx)
-        await this.dataRequestRepository.record(id, adminUserId, erased, { ...counts }, tx)
-      })
-      if (result === 'ACTIVE') throw new ConflictException(DATA_REQUEST_SENTENCES.riderActive)
-      if (result === 'MISSING') throw new NotFoundException(DATA_REQUEST_SENTENCES.notFound)
-    } else if (subject.partnerId) {
-      const partnerId = subject.partnerId
-      const result = await this.dataSubjectRepository.eraseRestaurantNow(partnerId, now, async (tx, counts) => {
-        await this.dataRequestRepository.addRecords(id, [{ recordType: EnumErasedRecordType.PARTNER, recordId: partnerId }], tx)
-        await this.dataRequestRepository.record(id, adminUserId, erased, { ...counts }, tx)
-      })
-      if (result === 'OPEN') throw new ConflictException(DATA_REQUEST_SENTENCES.restaurantOpen)
-      if (result === 'MISSING') throw new NotFoundException(DATA_REQUEST_SENTENCES.notFound)
-    } else {
+    if (subjectKind === EnumDataRequestSubjectKind.CUSTOMER) {
       // A record that fails stays on the list for the nightly job, whose run is then recorded as failed; the answer below
       // counts it as waiting.
       await this.requestedErasureService.eraseWaiting(id, now).catch(() => undefined)
     }
     return this.dataRequestRepository.countRecords(id)
+  }
+
+  // AC-18. A throw here undoes the whole transaction. The record the nightly job finishes from (AC-11) goes on the list,
+  // waiting; when their name had already gone, nothing is left to wait for, so it is there as erased and the request can be
+  // closed as done (row 296).
+  private async eraseRider(
+    requestId: string,
+    courierId: string,
+    adminUserId: string,
+    now: Date,
+    tx: Prisma.TransactionClient
+  ): Promise<void> {
+    const result = await this.dataSubjectRepository.eraseRiderNow(courierId, now, tx)
+    if (result === 'ACTIVE') throw new ConflictException(DATA_REQUEST_SENTENCES.riderActive)
+    if (result === 'MISSING') throw new NotFoundException(DATA_REQUEST_SENTENCES.notFound)
+    const record = { recordType: EnumErasedRecordType.COURIER, recordId: courierId }
+    await this.dataRequestRepository.addRecords(requestId, [record], tx, result.nameGone ? now : null)
+    await this.recordErase(requestId, adminUserId, { ...result.counts }, tx)
+  }
+
+  // AC-19. The same for a restaurant.
+  private async eraseRestaurant(
+    requestId: string,
+    partnerId: string,
+    adminUserId: string,
+    now: Date,
+    tx: Prisma.TransactionClient
+  ): Promise<void> {
+    const result = await this.dataSubjectRepository.eraseRestaurantNow(partnerId, now, tx)
+    if (result === 'OPEN') throw new ConflictException(DATA_REQUEST_SENTENCES.restaurantOpen)
+    if (result === 'MISSING') throw new NotFoundException(DATA_REQUEST_SENTENCES.notFound)
+    const record = { recordType: EnumErasedRecordType.PARTNER, recordId: partnerId }
+    await this.dataRequestRepository.addRecords(requestId, [record], tx, result.nameGone ? now : null)
+    await this.recordErase(requestId, adminUserId, { ...result.counts }, tx)
+  }
+
+  private async recordErase(
+    requestId: string,
+    adminUserId: string,
+    counts: ActionCounts,
+    tx: Prisma.TransactionClient
+  ): Promise<void> {
+    await this.dataRequestRepository.record(requestId, adminUserId, EnumDataRequestActionKind.ERASED, counts, tx)
   }
 
   // ---- The copy (AC-16) ----

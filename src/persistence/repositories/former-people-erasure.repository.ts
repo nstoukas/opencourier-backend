@@ -55,10 +55,11 @@ export class FormerPeopleErasureRepository extends EntityRepository {
     })
   }
 
-  // Only restaurants that asked: an ErasedRecord names them (AC-19). Without a request nothing is erased by itself.
+  // Only restaurants whose request still waits for this step (AC-19). Without a request nothing is erased by itself, and
+  // a restaurant that came back since has nothing waiting: it must ask again (row 296).
   async findRestaurantsDue(cutoff: Date): Promise<string[]> {
     const asked = await this.prisma.erasedRecord.findMany({
-      where: { recordType: EnumErasedRecordType.PARTNER },
+      where: { recordType: EnumErasedRecordType.PARTNER, erasedAt: null },
       select: { recordId: true },
     })
     if (asked.length === 0) return []
@@ -76,6 +77,11 @@ export class FormerPeopleErasureRepository extends EntityRepository {
         await tx.$queryRaw`SELECT "id" FROM "Partner" WHERE "id" = ${partnerId} FOR UPDATE`
         const due = await tx.partner.count({ where: { AND: [{ id: partnerId }, restaurantDue(cutoff)] } })
         if (due === 0) return false
+        // Asked again under the lock an enable takes too: a restaurant enabled and disabled meanwhile waits for nothing.
+        const waiting = await tx.erasedRecord.count({
+          where: { recordType: EnumErasedRecordType.PARTNER, recordId: partnerId, erasedAt: null },
+        })
+        if (waiting === 0) return false
 
         await tx.partner.update({ where: { id: partnerId }, data: { ...ERASED_PARTNER_VALUES, personalErasedAt: now } })
         await this.erasePickups(tx, partnerId)

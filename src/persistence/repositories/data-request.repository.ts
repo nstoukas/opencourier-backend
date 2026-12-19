@@ -176,8 +176,14 @@ export class DataRequestRepository extends EntityRepository {
   // ---- The records a request asked to erase (AC-17) ----
 
   // Puts these records on the request's list, waiting. One that an earlier request already named moves to this one and
-  // waits again: a person who came back and asks once more is erased once more.
-  async addRecords(requestId: string, records: ErasedRecordKey[], tx: Prisma.TransactionClient): Promise<void> {
+  // waits again: a person who came back and asks once more is erased once more. `erasedAt` is given when nothing is left to
+  // wait for; then the records are on the list as erased.
+  async addRecords(
+    requestId: string,
+    records: ErasedRecordKey[],
+    tx: Prisma.TransactionClient,
+    erasedAt: Date | null = null
+  ): Promise<void> {
     // Always in the same order, so two requests listing the same records at once wait for each other, never deadlock.
     const ordered = [...records].sort((a, b) =>
       a.recordType === b.recordType ? a.recordId.localeCompare(b.recordId) : a.recordType.localeCompare(b.recordType)
@@ -185,8 +191,8 @@ export class DataRequestRepository extends EntityRepository {
     for (const { recordType, recordId } of ordered) {
       await tx.erasedRecord.upsert({
         where: { recordType_recordId: { recordType, recordId } },
-        create: { requestId, recordType, recordId },
-        update: { requestId, erasedAt: null },
+        create: { requestId, recordType, recordId, erasedAt },
+        update: { requestId, erasedAt },
       })
     }
   }
@@ -259,6 +265,25 @@ export class DataRequestRepository extends EntityRepository {
       waiting: await tx.erasedRecord.count({ where: { requestId, erasedAt: null } }),
     }
   }
+}
+
+// Row 296: a rider or a restaurant came back, so what they asked to erase before is over: the later step that takes the
+// name must not act on it if they leave again without asking (operator, 19 December). The record stays, dated by the run
+// that erased them, because the erased list and erase again read it to know that the erase happened (decisions 46.73,
+// 46.78). Called with the person's row already locked. Nothing waiting: nothing changes.
+export async function settleErasedPerson(
+  tx: Prisma.TransactionClient,
+  recordType: EnumErasedRecordType,
+  recordId: string
+): Promise<void> {
+  const waiting = await tx.erasedRecord.findFirst({
+    where: { recordType, recordId, erasedAt: null },
+    select: { id: true, createdAt: true, ...ERASE_DATES_SELECT },
+  })
+  if (!waiting) return
+  // The run is recorded in the same transaction as the record, so there always is one; `createdAt` only satisfies the type.
+  const erasedAt = lastErasedAt(waiting) ?? waiting.createdAt
+  await tx.erasedRecord.update({ where: { id: waiting.id }, data: { erasedAt } })
 }
 
 // A delivery, a quote or a saved customer: its own date, empty while it waits. A rider or a restaurant: the later of

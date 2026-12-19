@@ -17,6 +17,11 @@ export function pauseInForce(pausedUntil: Date | null, now: Date): Date | null {
   return pausedUntil && pausedUntil.getTime() > now.getTime() ? pausedUntil : null
 }
 
+// Spec 0078 (AC-19), row 296: an admin's enable, edit, new password or new API key on a restaurant whose name was erased
+// (409). The step that erases never looks at it again, so whatever was typed in now would stay for good.
+export const RESTAURANT_ERASED_SENTENCE =
+  "This restaurant's details were erased, so it can't be enabled or changed. Create a new one."
+
 export function disabledSentence(reason: string | null): string {
   return `The co-op has disabled this restaurant: ${reason ?? 'no reason given'}`
 }

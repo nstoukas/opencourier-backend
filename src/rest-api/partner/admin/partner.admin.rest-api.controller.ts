@@ -151,6 +151,7 @@ export class PartnerAdminRestApiController {
   @common.HttpCode(200)
   @swagger.ApiResponse({ type: PartnerAdminDto })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiConflictResponse({ description: "The restaurant's details were erased" })
   @swagger.ApiOperation({ summary: 'Enable a restaurant again' })
   @Roles(EnumUserRole.ADMIN)
   async enablePartner(@common.Param('id') id: string, @CurrentUser() user: UserEntity): Promise<PartnerAdminDto> {

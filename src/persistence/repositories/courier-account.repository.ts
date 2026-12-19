@@ -3,15 +3,17 @@ import { displayNameOf } from 'src/domains/user/admin-label'
 import {
   CourierAccountChange,
   EnumCourierAccountChangeKind,
+  EnumErasedRecordType,
   EnumShiftBookingEventType,
   EnumShiftBookingStatus,
   EnumUserRole,
   Prisma,
 } from '@prisma/types'
-import { EMERGENCY_CONTACT_FIELDS } from 'src/domains/privacy/former-people'
+import { EMERGENCY_CONTACT_FIELDS, NO_EMERGENCY_CONTACT } from 'src/domains/privacy/former-people'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 import { activeSosCourierSubQuery, heldBoxDeliveriesWhere } from './courier.repository'
+import { settleErasedPerson } from './data-request.repository'
 
 // One account change to write (spec 0051, AC-5). A password is never passed here, only that it changed.
 export interface AccountChangeInput {
@@ -79,11 +81,10 @@ export class CourierAccountRepository extends EntityRepository {
         data: {
           deactivatedAt: now,
           deactivatedByUserId: adminUserId,
-          emergencyContactName: null,
-          emergencyContactPhone: null,
+          ...NO_EMERGENCY_CONTACT,
         },
       })
-      await this.eraseOnLeaving(tx, courierId)
+      await eraseWhatOnlyAMemberNeeds(tx, courierId)
       await tx.user.update({ where: { id: row.userId }, data: { credentialsChangedAt: now } })
       const bookings = await tx.shiftBooking.findMany({
         where: { courierId, status: EnumShiftBookingStatus.BOOKED, endsAt: { gt: now } },
@@ -102,21 +103,6 @@ export class CourierAccountRepository extends EntityRepository {
         data: { courierId, actorUserId: adminUserId, kind: EnumCourierAccountChangeKind.DEACTIVATED, reason },
       })
       return { outcome: 'DONE', userId: row.userId, droppedBookings: bookings.length }
-    })
-  }
-
-  // Spec 0078 (AC-11): what the co-op needed only while the rider worked goes at once, in the deactivation's own
-  // transaction: the push tokens, the app preferences, the live position, and the emergency contacts their past changes
-  // still hold. The change rows stay, with who and when. The emergency contact itself goes in the write above.
-  private async eraseOnLeaving(tx: Prisma.TransactionClient, courierId: string): Promise<void> {
-    await tx.courierDevice.deleteMany({ where: { courierId } })
-    await tx.courierSetting.deleteMany({ where: { courierId } })
-    await tx.$executeRaw`
-      UPDATE "Courier" SET "currentLocation" = NULL, "currentLocationAt" = NULL WHERE "id" = ${courierId}
-    `
-    await tx.courierAccountChange.updateMany({
-      where: { courierId, field: { in: EMERGENCY_CONTACT_FIELDS } },
-      data: { oldValue: null, newValue: null },
     })
   }
 
@@ -152,6 +138,8 @@ export class CourierAccountRepository extends EntityRepository {
       const email = login?.email ? undefined : newEmail
       if (email === null) return { outcome: 'NEEDS_EMAIL' }
       await tx.courier.update({ where: { id: courierId }, data: { deactivatedAt: null, deactivatedByUserId: null } })
+      // Row 296: an erase they asked for earlier is over now, so its request waits for nothing more.
+      await settleErasedPerson(tx, EnumErasedRecordType.COURIER, courierId)
       await tx.user.update({
         where: { id: row.userId },
         data: { password: null, credentialsChangedAt: now, ...(email ? { email } : {}) },
@@ -219,6 +207,21 @@ export class CourierAccountRepository extends EntityRepository {
       return { ...row, actorEmail: admin?.email ?? null, actorName: displayNameOf(admin) }
     })
   }
+}
+
+// Spec 0078 (AC-11): what the co-op needed only while the rider worked goes at once, in the caller's own transaction: the
+// push tokens, the app preferences, the live position, and the emergency contacts their past changes still hold. The
+// change rows stay, with who and when. The emergency contact itself goes in the caller's write (NO_EMERGENCY_CONTACT).
+export async function eraseWhatOnlyAMemberNeeds(tx: Prisma.TransactionClient, courierId: string): Promise<void> {
+  await tx.courierDevice.deleteMany({ where: { courierId } })
+  await tx.courierSetting.deleteMany({ where: { courierId } })
+  await tx.$executeRaw`
+    UPDATE "Courier" SET "currentLocation" = NULL, "currentLocationAt" = NULL WHERE "id" = ${courierId}
+  `
+  await tx.courierAccountChange.updateMany({
+    where: { courierId, field: { in: EMERGENCY_CONTACT_FIELDS } },
+    data: { oldValue: null, newValue: null },
+  })
 }
 
 // At most the 300 characters the record's columns hold.

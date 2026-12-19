@@ -3,7 +3,7 @@ import { EnumPartnerAvailabilityAction, EnumUserRole } from '@prisma/types'
 import { PartnerAvailabilityChangeRepository } from 'src/persistence/repositories/partner-availability-change.repository'
 import { PartnerEntity } from './entities/partner.entity'
 import { refusalBody } from 'src/localization/coded-sentence'
-import { disabledCodedSentence, pauseInForce } from './partner-availability'
+import { disabledCodedSentence, pauseInForce, RESTAURANT_ERASED_SENTENCE } from './partner-availability'
 
 const CHANGES_SHOWN = 50
 
@@ -68,14 +68,13 @@ export class PartnerAvailabilityDomainService {
     )
   }
 
-  // Leaves any busy mode or pause as it was.
+  // Leaves any busy mode or pause as it was. Refused once the restaurant's name was erased (spec 0078, AC-19). Anything it
+  // asked to erase before is settled in the same write (row 296): disabled again later, its name goes only if it asks again.
   async enable(partner: PartnerEntity, actor: AvailabilityActor): Promise<PartnerEntity> {
     if (!partner.disabledAt) return partner
-    return this.changeRepository.applyChange(
-      partner.id,
-      { disabledAt: null, disabledReason: null },
-      { action: EnumPartnerAvailabilityAction.ENABLED, actorRole: actor.role, actorUserId: actor.userId }
-    )
+    const enabled = await this.changeRepository.enable(partner.id, actor.role, actor.userId)
+    if (enabled === 'ERASED') throw new ConflictException(RESTAURANT_ERASED_SENTENCE)
+    return enabled
   }
 
   async getChanges(partnerId: string) {

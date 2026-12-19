@@ -45,6 +45,7 @@ import {
   PICKUP_BUSINESS_NAME_LENGTH_SENTENCE,
   PICKUP_NAME_LENGTH_SENTENCE,
 } from 'src/domains/delivery/order-name-limits'
+import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { PARTNER_EDIT_SENTENCES } from 'src/domains/delivery/partner-edit'
 import {
   LEG_LABELS_LOCKED_SENTENCE,
@@ -150,6 +151,7 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [ACCOUNT_SENTENCES.alreadyDeactivated, 'ACCOUNT_ALREADY_DEACTIVATED'],
   [ACCOUNT_SENTENCES.notDeactivated, 'ACCOUNT_NOT_DEACTIVATED'],
   [ACCOUNT_SENTENCES.erased, 'ACCOUNT_ERASED'],
+  [RESTAURANT_ERASED_SENTENCE, 'RESTAURANT_ERASED'],
   [ACCOUNT_SENTENCES.justOffered, 'ACCOUNT_JUST_OFFERED'],
   [TIME_WORKED_NOT_KEPT_MESSAGE, 'TIME_WORKED_NOT_KEPT'],
   [ACCOUNT_SENTENCES.wrongCurrentPassword, 'ACCOUNT_WRONG_CURRENT_PASSWORD'],

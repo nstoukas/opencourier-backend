@@ -1,9 +1,16 @@
 import { Injectable } from '@nestjs/common'
-import { EnumPartnerAvailabilityAction, EnumUserRole, Prisma } from '@prisma/types'
+import { EnumErasedRecordType, EnumPartnerAvailabilityAction, EnumUserRole, Prisma } from '@prisma/types'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { displayNameOf } from 'src/domains/user/admin-label'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
+import { settleErasedPerson } from './data-request.repository'
+
+// The same relations the page's read loads, so an admin's answer keeps the email and the pickup.
+const PAGE_INCLUDE = {
+  user: { select: { email: true, apiKeyCreatedAt: true, apiKeyRemovedByResetAt: true } },
+  pickupLocation: true,
+} satisfies Prisma.PartnerInclude
 
 export type PartnerAvailabilityChangeData = {
   action: EnumPartnerAvailabilityAction
@@ -27,18 +34,33 @@ export class PartnerAvailabilityChangeRepository extends EntityRepository {
     change: PartnerAvailabilityChangeData
   ): Promise<PartnerEntity> {
     const [partner] = await this.prisma.$transaction([
-      // The same relations the page's read loads, so an admin's answer keeps the email and the pickup.
-      this.prisma.partner.update({
-        where: { id: partnerId },
-        data: partnerData,
-        include: {
-          user: { select: { email: true, apiKeyCreatedAt: true, apiKeyRemovedByResetAt: true } },
-          pickupLocation: true,
-        },
-      }),
+      this.prisma.partner.update({ where: { id: partnerId }, data: partnerData, include: PAGE_INCLUDE }),
       this.prisma.partnerAvailabilityChange.create({ data: { ...change, partnerId } }),
     ])
     return new PartnerEntity(partner)
+  }
+
+  // Row 296. An admin enables a restaurant again: the change, its record, and the end of anything it asked to erase before,
+  // all in one transaction. Takes the lock the erasing steps take (data-subject.repository.ts,
+  // former-people-erasure.repository.ts), so none of them can cross it. 'ERASED': its name has gone for good, and nothing
+  // is written. Another admin's enable that came first is answered as it is, with no second record.
+  async enable(partnerId: string, actorRole: EnumUserRole, actorUserId: string): Promise<PartnerEntity | 'ERASED'> {
+    return this.prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Partner" WHERE "id" = ${partnerId} FOR UPDATE`
+      const partner = await tx.partner.findUniqueOrThrow({ where: { id: partnerId }, include: PAGE_INCLUDE })
+      if (partner.personalErasedAt) return 'ERASED'
+      if (!partner.disabledAt) return new PartnerEntity(partner)
+      const enabled = await tx.partner.update({
+        where: { id: partnerId },
+        data: { disabledAt: null, disabledReason: null },
+        include: PAGE_INCLUDE,
+      })
+      await tx.partnerAvailabilityChange.create({
+        data: { partnerId, action: EnumPartnerAvailabilityAction.ENABLED, actorRole, actorUserId },
+      })
+      await settleErasedPerson(tx, EnumErasedRecordType.PARTNER, partnerId)
+      return new PartnerEntity(enabled)
+    })
   }
 
   // The newest changes, each with the sign in email of who made it (AC-9).

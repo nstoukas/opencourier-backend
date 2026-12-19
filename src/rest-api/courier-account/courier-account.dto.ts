@@ -30,6 +30,7 @@ export class CourierReactivateAdminInput {
   // Spec 0078 (AC-18): a rider whose login was erased at their request comes back only with a new email, in this step.
   // Ignored for a rider who still has their login; Edit details changes that one.
   @ApiProperty({ type: String, required: false, maxLength: 255 })
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsOptional()
   @IsEmail()
   @MaxLength(255)

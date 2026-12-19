@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { EnumComplaintAbout, EnumUserRole, Prisma } from '@prisma/types'
 import { PARTNER_ENDED_STATUSES } from 'src/domains/delivery/ready-signals'
 import { ERASED_QUOTE_VALUES } from 'src/domains/privacy/customer-erasing'
+import { NO_EMERGENCY_CONTACT } from 'src/domains/privacy/former-people'
 import { ERASABLE_NOW, WAITING_ON_A_CASE } from 'src/domains/privacy/erasable-deliveries'
 import {
   REQUESTED_ACCOUNT_CHANGE_VALUES,
@@ -11,9 +12,10 @@ import {
   RestaurantErasedNow,
   RiderErasedNow,
 } from 'src/domains/privacy/requested-erasure'
-import { normalisePhone } from 'src/utils/phone'
+import { nationalDigits, normalisePhone } from 'src/utils/phone'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
+import { eraseWhatOnlyAMemberNeeds } from './courier-account.repository'
 
 // AC-14: everything that holds one customer's phone, by id. "Under way" and "open case" are the deliveries that can't
 // be erased yet, and why.
@@ -30,10 +32,12 @@ export type DeliveryState = 'GONE' | 'ERASED' | 'ERASABLE' | 'WAITING'
 
 type PhoneRow = { id: string; phone: string | null }
 
-// The last 10 digits: a Greek number with or without +30 or 0030, and most foreign ones, end the same way.
-// Sent as `::int`: Prisma sends a number as bigint, and Postgres has no right(text, bigint). Only Postgres can show it;
-// the in-memory test database can't (found by the live check, 17 December).
-const MATCHED_DIGITS = 10
+// What erasing a person answers: how much went, by kind, and whether their name had already gone for good, at the end of
+// the record period (AC-11, AC-19). Then nothing is left for a later step.
+export interface PersonErased<Counts> {
+  counts: Counts
+  nameGone: boolean
+}
 
 // Spec 0078 (AC-14, AC-17 to AC-19): one person's rows, found for a request, and what a request erases at once. No log
 // line here: a Prisma error can repeat a customer's phone.
@@ -45,18 +49,20 @@ export class DataSubjectRepository extends EntityRepository {
 
   // ---- Finding a customer (AC-14) ----
 
-  // `phone` is already in its one stored form (+30…). The database narrows by the last digits, in any spelling a
-  // restaurant typed; then both sides must be the same number, so "+44 …5678" never finds "+30 …5678".
+  // `phone` is already in its one stored form (+30…). The database narrows by the digits every spelling ends with; then
+  // both sides must be the same number, so "+44 …5678" never finds "+30 …5678".
+  // The length is sent as `::int`: Prisma sends a number as bigint, and Postgres has no right(text, bigint). Only Postgres
+  // can show it; the in-memory test database can't (found by the live check, 17 December).
   async findCustomer(phone: string): Promise<CustomerMatch> {
-    const digits = phone.replace(/\D/g, '').slice(-MATCHED_DIGITS)
+    const digits = nationalDigits(phone)
     const deliveryRows = await this.prisma.$queryRaw<PhoneRow[]>`
       SELECT "id", "dropoffPhoneNumber" AS "phone" FROM "Delivery"
-      WHERE "customerErasedAt" IS NULL AND right(oc_search_digits("dropoffPhoneNumber"), ${MATCHED_DIGITS}::int) = ${digits}
+      WHERE "customerErasedAt" IS NULL AND right(oc_search_digits("dropoffPhoneNumber"), ${digits.length}::int) = ${digits}
     `
     // A quote is matched by its own phone: it can hold an older one than the delivery made from it.
     const quoteRows = await this.prisma.$queryRaw<PhoneRow[]>`
       SELECT "id", "dropoffPhoneNumber" AS "phone" FROM "DeliveryQuote"
-      WHERE right(oc_search_digits("dropoffPhoneNumber"), ${MATCHED_DIGITS}::int) = ${digits}
+      WHERE right(oc_search_digits("dropoffPhoneNumber"), ${digits.length}::int) = ${digits}
     `
     const deliveryIds = samePhone(deliveryRows, phone)
     const savedCustomers = await this.prisma.savedCustomer.findMany({
@@ -130,22 +136,26 @@ export class DataSubjectRepository extends EntityRepository {
 
   // 'ACTIVE' while the rider is still a member: the membership ends first. Takes the lock a reactivation takes, so the
   // two can't cross. Name, phone, pay and hours stay for AC-11; case text for AC-7.
-  // `alsoInTransaction` runs inside the same transaction once the erase is written: the request's record of it goes with
-  // it, all or nothing (AC-20).
+  // `outer` is the caller's transaction, so the erase and what the caller writes with it are all or nothing (AC-20); left
+  // out, the erase opens its own.
   async eraseRiderNow(
     courierId: string,
     now: Date,
-    alsoInTransaction: (tx: Prisma.TransactionClient, erased: RiderErasedNow) => Promise<void>
-  ): Promise<'MISSING' | 'ACTIVE' | RiderErasedNow> {
-    return this.prisma.$transaction(async (tx) => {
+    outer?: Prisma.TransactionClient
+  ): Promise<'MISSING' | 'ACTIVE' | PersonErased<RiderErasedNow>> {
+    return this.inOneTransaction(outer, async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Courier" WHERE "id" = ${courierId} FOR UPDATE`
       const rider = await tx.courier.findUnique({
         where: { id: courierId },
-        select: { deactivatedAt: true, userId: true, user: { select: { role: true } } },
+        select: { deactivatedAt: true, personalErasedAt: true, userId: true, user: { select: { role: true } } },
       })
       if (!rider) return 'MISSING'
       if (!rider.deactivatedAt) return 'ACTIVE'
 
+      // Their deactivation erased these already. What is left was typed in by an admin since, or the rider left before
+      // spec 0078 (row 296).
+      await tx.courier.update({ where: { id: courierId }, data: NO_EMERGENCY_CONTACT })
+      await eraseWhatOnlyAMemberNeeds(tx, courierId)
       // Their messages go with the thread. A thread is made again if the rider comes back.
       const chatThreads = (await tx.chatThread.deleteMany({ where: { courierId } })).count
       // The flags on them go too (they cascade from the note).
@@ -165,25 +175,25 @@ export class DataSubjectRepository extends EntityRepository {
         })
         login = 1
       }
-      const erased = { chatThreads, addressNotes, flags, comments, accountChanges, login }
-      await alsoInTransaction(tx, erased)
-      return erased
+      const counts = { chatThreads, addressNotes, flags, comments, accountChanges, login }
+      return { counts, nameGone: rider.personalErasedAt !== null }
     })
   }
 
   // ---- A restaurant that left (AC-19) ----
 
   // 'OPEN' until an admin has disabled it. Name, address, deliveries and bills stay for the record period.
+  // `outer`: as for a rider.
   async eraseRestaurantNow(
     partnerId: string,
     now: Date,
-    alsoInTransaction: (tx: Prisma.TransactionClient, erased: RestaurantErasedNow) => Promise<void>
-  ): Promise<'MISSING' | 'OPEN' | RestaurantErasedNow> {
-    return this.prisma.$transaction(async (tx) => {
+    outer?: Prisma.TransactionClient
+  ): Promise<'MISSING' | 'OPEN' | PersonErased<RestaurantErasedNow>> {
+    return this.inOneTransaction(outer, async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Partner" WHERE "id" = ${partnerId} FOR UPDATE`
       const restaurant = await tx.partner.findUnique({
         where: { id: partnerId },
-        select: { disabledAt: true, userId: true, user: { select: { role: true } } },
+        select: { disabledAt: true, personalErasedAt: true, userId: true, user: { select: { role: true } } },
       })
       if (!restaurant) return 'MISSING'
       if (!restaurant.disabledAt) return 'OPEN'
@@ -199,10 +209,16 @@ export class DataSubjectRepository extends EntityRepository {
         })
         login = 1
       }
-      const erased = { savedCustomers, chatThreads, login }
-      await alsoInTransaction(tx, erased)
-      return erased
+      return { counts: { savedCustomers, chatThreads, login }, nameGone: restaurant.personalErasedAt !== null }
     })
+  }
+
+  // Runs `work` in the caller's transaction when there is one, else in a new one. `<T>` stands for whatever `work` answers.
+  private async inOneTransaction<T>(
+    outer: Prisma.TransactionClient | undefined,
+    work: (tx: Prisma.TransactionClient) => Promise<T>
+  ): Promise<T> {
+    return outer ? work(outer) : this.prisma.$transaction(work)
   }
 }
 

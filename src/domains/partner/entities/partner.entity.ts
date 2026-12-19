@@ -1,7 +1,7 @@
 import { Partner } from '@prisma/types'
 import { LocationColumns, LocationEntity } from 'src/domains/location/entities/location.entity'
 
-// Spec 0078: `personalErasedAt` is left out of the entity; the erasing jobs read it with their own query.
+// Spec 0078: `personalErasedAt` is optional below, so a place that builds a restaurant by hand need not know it.
 export type PartnerColumns = Omit<Partner, 'personalErasedAt'>
 
 export class PartnerEntity implements PartnerColumns {
@@ -19,6 +19,9 @@ export class PartnerEntity implements PartnerColumns {
   disabledAt: Date | null
   disabledReason: string | null
 
+  // Set once this former restaurant's name was erased (spec 0078, AC-19): it is never enabled, edited or given a key again.
+  personalErasedAt: Date | null
+
   userId: string | null
   pickupLocationId: string | null
 
@@ -35,6 +38,7 @@ export class PartnerEntity implements PartnerColumns {
 
   constructor(
     data: PartnerColumns & {
+      personalErasedAt?: Date | null
       // `apiKeyCreatedAt` is required whenever the user is loaded (spec 0037 review): a query that
       // loads the email but forgets the key's date fails typecheck instead of showing "No API key".
       user?: { email: string | null; apiKeyCreatedAt: Date | null; apiKeyRemovedByResetAt: Date | null } | null
@@ -52,6 +56,7 @@ export class PartnerEntity implements PartnerColumns {
     this.pausedUntil = data.pausedUntil
     this.disabledAt = data.disabledAt
     this.disabledReason = data.disabledReason
+    this.personalErasedAt = data.personalErasedAt ?? null
 
     this.userId = data.userId
     this.pickupLocationId = data.pickupLocationId

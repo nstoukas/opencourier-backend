@@ -96,6 +96,9 @@ export class DataRequestAdminDto {
   @ApiProperty({ type: String, nullable: true }) courierId: string | null
   @ApiProperty({ type: String, nullable: true, description: "The rider's name, or the restaurant's" })
   subjectName: string | null
+  // Row 296: so an admin sees that this person asked again after their name had already gone.
+  @ApiProperty({ type: Date, nullable: true, description: "When the rider's or restaurant's name was erased for good" })
+  subjectErasedAt: Date | null
   @ApiProperty({ type: String, nullable: true }) partnerId: string | null
   @ApiProperty() receivedAt: Date
   @ApiProperty() dueAt: Date
@@ -120,6 +123,7 @@ export class DataRequestAdminDto {
       : row.partner
         ? row.partner.name
         : null
+    this.subjectErasedAt = (row.courier ?? row.partner)?.personalErasedAt ?? null
     this.receivedAt = row.receivedAt
     this.dueAt = row.dueAt
     this.identityConfirmedAt = row.identityConfirmedAt

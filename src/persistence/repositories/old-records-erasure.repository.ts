@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { EnumDataRequestStatus, EnumDataRequestSubjectKind, Prisma } from '@prisma/types'
+import { EnumDataRequestStatus, Prisma } from '@prisma/types'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 
@@ -121,17 +121,12 @@ function supersededBefore(cutoff: Date): Prisma.Sql {
   )`
 }
 
-// Two kinds of closed request stay longer, because something still waits on them: one with a record not erased yet,
-// and a restaurant's whose name has not gone yet (the request is what says the restaurant asked, AC-19).
+// A closed request with a record not erased yet stays longer, because something still waits on it: for a restaurant, its
+// name (the request is what says the restaurant asked, AC-19).
 function dataRequestDue(cutoff: Date): Prisma.DataRequestWhereInput {
   return {
     status: EnumDataRequestStatus.CLOSED,
     closedAt: { lt: cutoff },
     erasedRecords: { none: { erasedAt: null } },
-    NOT: {
-      subjectKind: EnumDataRequestSubjectKind.RESTAURANT,
-      partner: { personalErasedAt: null },
-      erasedRecords: { some: {} },
-    },
   }
 }

@@ -1,5 +1,5 @@
 import { EnumUserRole } from '@prisma/types'
-import { Injectable, Logger } from '@nestjs/common'
+import { ConflictException, Injectable, Logger } from '@nestjs/common'
 import * as errors from 'src/errors'
 import { hashApiKey, makeApiKey } from 'src/domains/auth/api-key'
 import { PasswordService } from 'src/domains/auth/password.service'
@@ -7,6 +7,7 @@ import { LocationDomainService } from 'src/domains/location/location.domain.serv
 import { ILocationCreate } from 'src/domains/location/interfaces/ILocationCreate'
 import { LocationEntity } from 'src/domains/location/entities/location.entity'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
+import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { IPartnerUpdate } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { PartnerDomainService } from 'src/domains/partner/partner.domain.service'
 import { UserDomainService } from 'src/domains/user/user.domain.service'
@@ -59,6 +60,7 @@ export class PartnerAdminRestApiService {
 
   async updateRestaurant(partnerId: string, input: PartnerUpdateAdminInput): Promise<PartnerEntity> {
     const partner = await this.partnerDomainService.getByIdOrThrow(partnerId)
+    this.refuseIfErased(partner)
     let pickupLocationId = partner.pickupLocationId
 
     // Row 150: a changed pickup address gets a Location row of its own, and the restaurant points at it. The
@@ -142,11 +144,17 @@ export class PartnerAdminRestApiService {
     }
   }
 
-  // The restaurant's login id, refusing a restaurant with no login (404) and a login that is also an
+  // Spec 0078 (AC-19), row 296: nothing new is written on a restaurant whose name was erased (409), the rider's rule.
+  private refuseIfErased(partner: PartnerEntity): void {
+    if (partner.personalErasedAt) throw new ConflictException(RESTAURANT_ERASED_SENTENCE)
+  }
+
+  // The restaurant's login id, refusing an erased restaurant (409), one with no login (404) and a login that is also an
   // admin (403). A password change ends every older session (spec 0013) and these routes never sign
   // an admin out (AC-10); a key is never made for an admin login either (spec 0037, AC-11).
   private async restaurantLoginNotAdmin(partnerId: string): Promise<string> {
     const partner = await this.partnerDomainService.getByIdOrThrow(partnerId)
+    this.refuseIfErased(partner)
     if (!partner.userId) {
       throw new errors.NotFoundException('This partner has no login user')
     }
