@@ -6,6 +6,7 @@ import {
   ERASED_PARTNER_VALUES,
   ERASED_PICKUP_VALUES,
 } from 'src/domains/privacy/former-people'
+import { REQUESTED_RESTAURANT_LOGIN_VALUES } from 'src/domains/privacy/requested-erasure'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 
@@ -75,8 +76,11 @@ export class FormerPeopleErasureRepository extends EntityRepository {
     return this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRaw`SELECT "id" FROM "Partner" WHERE "id" = ${partnerId} FOR UPDATE`
-        const due = await tx.partner.count({ where: { AND: [{ id: partnerId }, restaurantDue(cutoff)] } })
-        if (due === 0) return false
+        const restaurant = await tx.partner.findFirst({
+          where: { AND: [{ id: partnerId }, restaurantDue(cutoff)] },
+          select: { userId: true, user: { select: { role: true } } },
+        })
+        if (!restaurant) return false
         // Asked again under the lock an enable takes too: a restaurant enabled and disabled meanwhile waits for nothing.
         const waiting = await tx.erasedRecord.count({
           where: { recordType: EnumErasedRecordType.PARTNER, recordId: partnerId, erasedAt: null },
@@ -84,6 +88,11 @@ export class FormerPeopleErasureRepository extends EntityRepository {
         if (waiting === 0) return false
 
         await tx.partner.update({ where: { id: partnerId }, data: { ...ERASED_PARTNER_VALUES, personalErasedAt: now } })
+        // Gone with the request already, except for a password or a key an admin made since (row 296). An admin's own login
+        // stays, as for a rider.
+        if (restaurant.userId && restaurant.user && !restaurant.user.role.includes(EnumUserRole.ADMIN)) {
+          await tx.user.update({ where: { id: restaurant.userId }, data: REQUESTED_RESTAURANT_LOGIN_VALUES })
+        }
         await this.erasePickups(tx, partnerId)
         await this.markErased(tx, EnumErasedRecordType.PARTNER, partnerId, now)
         return true

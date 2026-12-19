@@ -267,23 +267,55 @@ export class DataRequestRepository extends EntityRepository {
   }
 }
 
-// Row 296: a rider or a restaurant came back, so what they asked to erase before is over: the later step that takes the
-// name must not act on it if they leave again without asking (operator, 19 December). The record stays, dated by the run
-// that erased them, because the erased list and erase again read it to know that the erase happened (decisions 46.73,
-// 46.78). Called with the person's row already locked. Nothing waiting: nothing changes.
-export async function settleErasedPerson(
+// Row 296: locks the request that still waits for this person's name, if there is one. A return calls it before it locks
+// the person, because an erase takes the two locks in that order; the other way round they could wait for each other.
+export async function lockWaitingErase(
   tx: Prisma.TransactionClient,
   recordType: EnumErasedRecordType,
   recordId: string
 ): Promise<void> {
   const waiting = await tx.erasedRecord.findFirst({
     where: { recordType, recordId, erasedAt: null },
-    select: { id: true, createdAt: true, ...ERASE_DATES_SELECT },
+    select: { requestId: true },
+  })
+  if (waiting) await tx.$queryRaw`SELECT "id" FROM "DataRequest" WHERE "id" = ${waiting.requestId} FOR UPDATE`
+}
+
+// Row 296: a rider or a restaurant came back, so what they asked to erase before is over: the later step that takes the
+// name must not act on it if they leave again without asking (operator, 19 December). The record stays, dated by the run
+// that erased them, because the erased list and erase again read it to know that the erase happened (decisions 46.73,
+// 46.78). Their request, if still open, is closed as withdrawn in the name of the admin who brought them back, so it can't
+// be run again and nobody reads it as done (AC-20). Called with the person's row already locked. Nothing waiting: nothing
+// changes.
+export async function settleErasedPerson(
+  tx: Prisma.TransactionClient,
+  recordType: EnumErasedRecordType,
+  recordId: string,
+  adminUserId: string,
+  now: Date
+): Promise<void> {
+  const waiting = await tx.erasedRecord.findFirst({
+    where: { recordType, recordId, erasedAt: null },
+    select: { id: true, requestId: true, createdAt: true, ...ERASE_DATES_SELECT },
   })
   if (!waiting) return
   // The run is recorded in the same transaction as the record, so there always is one; `createdAt` only satisfies the type.
   const erasedAt = lastErasedAt(waiting) ?? waiting.createdAt
   await tx.erasedRecord.update({ where: { id: waiting.id }, data: { erasedAt } })
+  const { requestId } = waiting
+  const { count } = await tx.dataRequest.updateMany({
+    where: { id: requestId, status: EnumDataRequestStatus.OPEN },
+    data: {
+      status: EnumDataRequestStatus.CLOSED,
+      outcome: EnumDataRequestOutcome.WITHDRAWN,
+      closedAt: now,
+      closedByUserId: adminUserId,
+    },
+  })
+  if (count === 0) return
+  await tx.dataRequestAction.create({
+    data: { requestId, adminUserId, action: EnumDataRequestActionKind.CLOSED, counts: { waiting: 0 } },
+  })
 }
 
 // A delivery, a quote or a saved customer: its own date, empty while it waits. A rider or a restaurant: the later of
