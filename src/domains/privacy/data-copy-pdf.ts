@@ -93,14 +93,15 @@ function writeMonthlyTotals(doc: PDFKit.PDFDocument, copy: DataCopy, section: Co
   const labels = COPY_LABELS[language]
   const isCount = section.key === 'deliveries'
   const months = [...monthlyTotals(copy).entries()]
-    .filter(([, month]) => (isCount ? month.delivered > 0 : month.forDeliveries !== 0 || month.extraPay !== 0))
+    // A month with a delivery is in both sections, even one that paid nothing.
+    .filter(([, month]) => month.delivered > 0 || (!isCount && (month.forDeliveries !== 0 || month.extraPay !== 0)))
     .sort(([a], [b]) => a.localeCompare(b))
   if (months.length === 0) {
     doc.text(labels.empty)
     return
   }
   const money = (cents: number) => formatMoney(cents, currencyOf(copy), language)
-  doc.text(labels.monthlyTotals)
+  doc.text(isCount ? labels.deliveriesByMonth : labels.payByMonth)
   for (const [month, { delivered, forDeliveries, extraPay }] of months) {
     const figures = isCount
       ? [`${labels.count}: ${delivered}`]

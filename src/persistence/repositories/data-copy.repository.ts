@@ -8,7 +8,7 @@ import {
   Prisma,
 } from '@prisma/types'
 import { CopyRow, CopySection, DataCopy } from 'src/domains/privacy/data-copy'
-import { StoredOfferReason, whyYouFrom } from 'src/domains/matching/why-you'
+import { whyYouFrom } from 'src/domains/matching/why-you'
 import { countedCents } from 'src/domains/time-worked/worked-shifts'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
@@ -214,7 +214,7 @@ export class DataCopyRepository extends EntityRepository {
         this.prisma.offerReason.findMany({
           where,
           orderBy: { createdAt: 'asc' },
-          select: { createdAt: true, kind: true, strategy: true, score: true, weights: true, values: true },
+          select: { createdAt: true, kind: true, strategy: true, weights: true, values: true },
         }),
         this.prisma.complaint.findMany({
           where: { OR: [{ filerCourierId: courierId }, { aboutCourierId: courierId }] },
@@ -301,7 +301,8 @@ export class DataCopyRepository extends EntityRepository {
     const accepts = byDelivery(
       await this.prisma.deliveryEvent.findMany({
         where: { ...where, type: EnumDeliveryEventType.ACCEPTED, transitionSuccessful: true },
-        orderBy: { createdAt: 'asc' },
+        // By id too when two came in the same moment, as Earnings does.
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
         select: { deliveryId: true, occurredAt: true, createdAt: true },
       })
     )
@@ -364,10 +365,19 @@ export class DataCopyRepository extends EntityRepository {
             accepted: acceptedAt(accepts.get(p.deliveryId), p.createdAt),
           }))
         ),
-        // Without `candidates`: the other riders an offer was compared with.
+        // Without `candidates`, the other riders an offer was compared with, and without the score, which is that comparison.
         section(
           'offerReasons',
-          offerReasons.map((o) => jsonRow({ date: o.createdAt, ...o, values: ownFigures(o), createdAt: undefined }))
+          offerReasons.map((o) => {
+            const own = whyYouFrom(o)
+            return jsonRow({
+              date: o.createdAt,
+              kind: o.kind,
+              strategy: o.strategy,
+              weights: orNull(own?.weights),
+              values: orNull(own?.values),
+            })
+          })
         ),
         section(
           'complaints',
@@ -587,12 +597,11 @@ export class DataCopyRepository extends EntityRepository {
   }
 }
 
-// The rider's own figures behind an offer: exactly the ones their app may show (the allow list in why-you.ts). What is
-// stored can also hold an admin's id, or the co-op's mean pay per hour, which is made of other riders' pay. Null when
-// nothing is left.
-function ownFigures(reason: StoredOfferReason): Prisma.JsonValue {
-  const values = whyYouFrom(reason)?.values ?? {}
-  return Object.keys(values).length > 0 ? values : null
+// The figures behind an offer that the rider's app may show (the allow list in why-you.ts); null when there are none. What
+// is stored can also hold an admin's id, the rider's place among the others, or the co-op's mean pay per hour, which is
+// made of other riders' pay.
+function orNull(figures: Record<string, unknown> = {}): Record<string, unknown> | null {
+  return Object.keys(figures).length > 0 ? figures : null
 }
 
 interface Accept {

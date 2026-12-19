@@ -81,7 +81,8 @@ interface CopyLabels {
   yes: string
   no: string
   fullListInFile: string
-  monthlyTotals: string
+  deliveriesByMonth: string
+  payByMonth: string
   month: string
   count: string
   forDeliveries: string
@@ -103,7 +104,8 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
     yes: 'yes',
     no: 'no',
     fullListInFile: 'Every row is in the data file that comes with this copy.',
-    monthlyTotals: 'Deliveries and pay by month',
+    deliveriesByMonth: 'Deliveries by month',
+    payByMonth: 'Pay by month',
     month: 'Month',
     count: 'Delivered',
     forDeliveries: 'For deliveries',
@@ -223,7 +225,6 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       earningGoals: 'Earning goals',
       deliverySpeed: 'Delivery speed',
       strategy: 'How it was chosen',
-      score: 'Score',
       weights: 'Weights',
       values: 'Your figures',
     },
@@ -240,7 +241,8 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
     yes: 'ναι',
     no: 'όχι',
     fullListInFile: 'Όλες οι γραμμές είναι στο αρχείο δεδομένων που συνοδεύει αυτό το αντίγραφο.',
-    monthlyTotals: 'Παραδόσεις και αμοιβή ανά μήνα',
+    deliveriesByMonth: 'Παραδόσεις ανά μήνα',
+    payByMonth: 'Αμοιβή ανά μήνα',
     month: 'Μήνας',
     count: 'Παραδόθηκαν',
     forDeliveries: 'Για παραδόσεις',
@@ -360,7 +362,6 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       earningGoals: 'Στόχοι αμοιβής',
       deliverySpeed: 'Ταχύτητα παράδοσης',
       strategy: 'Πώς επιλέχθηκε',
-      score: 'Βαθμολογία',
       weights: 'Συντελεστές',
       values: 'Τα στοιχεία σας',
     },
