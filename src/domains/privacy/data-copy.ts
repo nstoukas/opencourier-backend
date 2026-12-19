@@ -357,7 +357,7 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       undone: 'Ακυρώθηκε',
       undoReason: 'Ακυρώθηκε γιατί',
       accepted: 'Αποδοχή',
-      ended: 'Τέλος για εσάς',
+      ended: 'Λήξη για εσάς',
       howEnded: 'Πώς τελείωσε για εσάς',
       counted: 'Μετρά στην αμοιβή σας',
       photoHeld: 'Κρατείται φωτογραφία',

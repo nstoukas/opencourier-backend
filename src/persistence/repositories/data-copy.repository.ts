@@ -9,7 +9,7 @@ import {
 } from '@prisma/types'
 import { CopyRow, CopySection, DataCopy } from 'src/domains/privacy/data-copy'
 import { whyYouFrom } from 'src/domains/matching/why-you'
-import { countedCents, endLabelOf, EnumJobEndLabel, pairJobs } from 'src/domains/time-worked/worked-shifts'
+import { countedCents, endLabelOf, EnumJobEndLabel, PairedJob, pairJobs } from 'src/domains/time-worked/worked-shifts'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 
@@ -597,17 +597,17 @@ export class DataCopyRepository extends EntityRepository {
     // Jobs come oldest first, and a later one replaces an earlier one here, so a job taken twice is listed once, as it
     // ended the last time. No deliveries are passed, because none of these is held any more.
     const lastJobs = new Map(pairJobs(courierId, events, [], null).map((job) => [job.deliveryId, job]))
+    // flatMap: each job gives one row, or none when it returns [].
     return [...lastJobs.values()].flatMap((job) => {
       const delivery = byId.get(job.deliveryId)
       if (!delivery) return []
-      const howEnded = endLabelOf(job) ?? EnumJobEndLabel.ENDED
+      const howEnded = howEndedForThem(job)
       return [
         {
           date: delivery.createdAt,
           restaurant: delivery.pickupBusinessName || delivery.pickupName,
           area: delivery.dropoffLocation?.area ?? delivery.dropoffLocation?.city ?? null,
           accepted: new Date(job.start),
-          // With no end of theirs on record, the pairing falls back to the order's last event, which is someone else's.
           ended: howEnded === EnumJobEndLabel.ENDED || job.end === null ? null : new Date(job.end),
           howEnded,
         },
@@ -651,6 +651,15 @@ export class DataCopyRepository extends EntityRepository {
 // made of other riders' pay.
 function orNull(figures: Record<string, unknown> = {}): Record<string, unknown> | null {
   return Object.keys(figures).length > 0 ? figures : null
+}
+
+// How a job the rider no longer holds ended for them, in Earnings' words. ENDED, shown with no time, when no end of theirs
+// is on record. Earnings then closes the job with the order's last event, which says nothing about this rider: their own
+// accept would read as "reassigned", and a drop off is another rider's (endLabelOf answers null for one).
+function howEndedForThem(job: PairedJob): EnumJobEndLabel {
+  const onlyTheirAccept =
+    job.endEventType === EnumDeliveryEventType.ACCEPTED && job.endCreatedAt === job.acceptCreatedAt
+  return onlyTheirAccept ? EnumJobEndLabel.ENDED : (endLabelOf(job) ?? EnumJobEndLabel.ENDED)
 }
 
 interface Accept {
