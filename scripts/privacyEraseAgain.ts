@@ -7,7 +7,8 @@
 // Export MINIO_* first: the photos of complaints are deleted too, and only the database address is read from .env here.
 //
 // Exits 1 when a record failed, when one still needs an admin (a rider the restored copy shows as active, a restaurant it
-// shows as open), or when the list names records and this database holds none of them.
+// shows as open), or when the list names records and this database holds none of them. Restaurants it erased need one more
+// act by an admin once the apps run: it names them, and that alone is no failure.
 import { ConfigService } from '@nestjs/config'
 import { readFileSync } from 'fs'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
@@ -70,6 +71,13 @@ async function main() {
       console.log(
         `Still members in this database, so not erased. If they came back after the moment shown, leave them: this command then keeps exiting 1 for them until the record is 90 days old, and that is no fault. If not, end the membership and run this again:\n  ${listed(
           result.left
+        )}`
+      )
+    }
+    if (result.restaurantsToAskAgain.length > 0) {
+      console.log(
+        `Restaurants erased again. This database does not hold their request, so their name and logo would never be erased. Once the apps run, an admin opens a new erasure request for each on the Data requests page and runs it:\n  ${listed(
+          result.restaurantsToAskAgain
         )}`
       )
     }

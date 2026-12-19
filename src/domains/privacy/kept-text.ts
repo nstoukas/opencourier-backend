@@ -71,11 +71,12 @@ const JOINING_WORDS = new Set(['του', 'τησ', 'των', 'τον', 'την',
 // 6912 345 678, 6912 345678, 69 12345678, 69 12 34 56 78. Not any ten digits in a row of groups: "6912 18-12-26" is an
 // order number and a date. Dots only where there are two or more, since 69.12345678 is a decimal number. Not inside a
 // longer number or word: `(?<!...)` means "not right after this" and `(?!...)` "not right before". Found even when the
-// customer was erased long ago. Kept as text because the database is asked the same pattern (cleaned-copy.repository.ts).
+// customer was erased long ago. The Greek letters are ΆΈ-ώ and not Ά-ώ: between Ά and Έ stands the raised dot (·), which is
+// no letter, and a phone right after it must be found. Kept as text because the database is asked the same pattern (cleaned-copy.repository.ts).
 export const GREEK_MOBILE_PATTERN =
-  '(?<![0-9][.])(?<![0-9A-Za-zΑ-ώ])(?:(?:[+]|00)?30[ .-]?)?' +
+  '(?<![0-9][.])(?<![0-9A-Za-zΆΈ-ώ])(?:(?:[+]|00)?30[ .-]?)?' +
   '(?:69[0-9]{8}|69[0-9][ -][0-9]{7}|69[0-9][ .-][0-9]{3}[ .-][0-9]{4}|69[0-9]{2}[ .-][0-9]{3}[ .-][0-9]{3}' +
-  '|69[0-9]{2}[ -][0-9]{6}|69[ -][0-9]{8}|69(?:[ .-][0-9]{2}){4})(?![0-9A-Za-zΑ-ώ])'
+  '|69[0-9]{2}[ -][0-9]{6}|69[ -][0-9]{8}|69(?:[ .-][0-9]{2}){4})(?![0-9A-Za-zΆΈ-ώ])'
 
 // An address of a person, written the usual ways. Asked of the database too.
 export const EMAIL_PATTERN = '[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}'
@@ -88,6 +89,9 @@ const EMAIL = new RegExp(EMAIL_PATTERN, 'i')
 export function textCode(text: string): string {
   return `Ref ${createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 8)}`
 }
+
+// Already a code: never taken for a customer's text, also when the customer is called "Ref".
+const TEXT_CODE = /^Ref [0-9a-f]{8}$/
 
 export function knownCustomers(rows: readonly CustomerRow[]): KnownCustomers {
   const known: KnownCustomers = { fullNames: new Set(), longestName: 0, phones: new Set() }
@@ -107,6 +111,7 @@ export function knownCustomers(rows: readonly CustomerRow[]): KnownCustomers {
 // Does this text name a customer, or hold a phone or an email address? `ownCustomer` is the name on the text's own
 // delivery, when it has one.
 export function namesACustomer(text: string, ownCustomer: string | null, known: KnownCustomers): boolean {
+  if (TEXT_CODE.test(text)) return false
   const textWords = words(text)
   return (
     GREEK_MOBILE.test(text) ||

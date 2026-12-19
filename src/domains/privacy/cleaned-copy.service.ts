@@ -135,6 +135,7 @@ export class CleanedCopyService {
   private async textsNamingACustomer(kept: KeptText, known: KnownCustomers, stays: Set<string>): Promise<Set<string>> {
     const found = new Set<string>()
     let afterId: string | null = null
+    // "What findKeptText answers, once awaited": the type is read from the method, so it is never written twice.
     let batch: Awaited<ReturnType<CleanedCopyRepository['findKeptText']>>
     do {
       batch = await this.repository.findKeptText(kept, afterId, KEPT_TEXT_BATCH)

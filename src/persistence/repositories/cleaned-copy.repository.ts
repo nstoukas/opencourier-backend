@@ -161,6 +161,7 @@ export class CleanedCopyRepository extends EntityRepository {
   }
 
   // Every address that is not a restaurant's pickup keeps only its neighbourhood: the text goes, the point is rounded.
+  // An address with nothing left to take still gets the mark: countAddressesLeft asks for it too.
   async makeAreaOnly(columns: ColumnInfo[]): Promise<number> {
     const sets = columns.map((column) =>
       isNumber(column)
@@ -169,7 +170,7 @@ export class CleanedCopyRepository extends EntityRepository {
     )
     return this.prisma.$executeRaw`
       UPDATE "Location" SET ${Prisma.join(sets, ', ')}, "isAreaOnly" = true
-      WHERE "id" NOT IN (${pickupAddressIds()}) AND (${this.addressLeft(columns)})
+      WHERE "id" NOT IN (${pickupAddressIds()}) AND (${this.addressLeft(columns)} OR NOT "isAreaOnly")
     `
   }
 

@@ -20,6 +20,9 @@ export interface EraseAgainResult {
   gone: number
   left: ErasedRecordEntry[]
   failed: ErasedRecordEntry[]
+  // Among the erased: the restaurants. Their name and logo go years later, and only for a restaurant whose request the
+  // database holds (AC-19). The restored copy forgot it, so an admin opens and runs a new one (decision 46.77).
+  restaurantsToAskAgain: ErasedRecordEntry[]
 }
 
 type Outcome = 'ERASED' | 'ALREADY_ERASED' | 'GONE' | 'LEFT'
@@ -46,12 +49,21 @@ export class EraseAgainService {
   // One record that fails never stops the others; each is reported by type and id.
   async eraseAgain(records: ErasedRecordEntry[], now: Date = new Date()): Promise<EraseAgainResult> {
     const townName = await this.configDomainService.instanceConfig.getTownName()
-    const result: EraseAgainResult = { erased: 0, alreadyErased: 0, gone: 0, left: [], failed: [] }
+    const result: EraseAgainResult = {
+      erased: 0,
+      alreadyErased: 0,
+      gone: 0,
+      left: [],
+      failed: [],
+      restaurantsToAskAgain: [],
+    }
     for (const record of records) {
       try {
         const outcome = await this.eraseOne(record, townName, now)
-        if (outcome === 'ERASED') result.erased++
-        else if (outcome === 'ALREADY_ERASED') result.alreadyErased++
+        if (outcome === 'ERASED') {
+          result.erased++
+          if (record.recordType === EnumErasedRecordType.PARTNER) result.restaurantsToAskAgain.push(record)
+        } else if (outcome === 'ALREADY_ERASED') result.alreadyErased++
         else if (outcome === 'GONE') result.gone++
         else result.left.push(record)
       } catch (error) {

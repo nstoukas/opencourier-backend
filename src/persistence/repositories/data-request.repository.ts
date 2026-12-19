@@ -31,6 +31,29 @@ export type ErasedRecordKey = { recordType: EnumErasedRecordType; recordId: stri
 // `&` joins two types: a record's key, and the day it was erased.
 export type ErasedRecordEntry = ErasedRecordKey & { erasedAt: Date }
 
+// A rider's login, chat and notes, and a restaurant's login, chat and saved customers, are erased the moment an admin
+// runs the request, but their record gets its `erasedAt` only when the name goes too, years later (AC-11, AC-19).
+const PERSON_RECORDS: EnumErasedRecordType[] = [EnumErasedRecordType.COURIER, EnumErasedRecordType.PARTNER]
+
+// What `lastErasedAt` needs: the record's own date, and the last time an admin ran the erase of its request.
+const ERASE_DATES_SELECT = {
+  recordType: true,
+  recordId: true,
+  erasedAt: true,
+  request: {
+    select: {
+      actions: {
+        where: { action: EnumDataRequestActionKind.ERASED },
+        orderBy: { createdAt: 'desc' },
+        take: 1,
+        select: { createdAt: true },
+      },
+    },
+  },
+} satisfies Prisma.ErasedRecordSelect
+
+type EraseDatesRow = Prisma.ErasedRecordGetPayload<{ select: typeof ERASE_DATES_SELECT }>
+
 // Spec 0078 (AC-13 to AC-20): people's requests about their data, every act on them, and the list of records each one
 // asked to erase. No log line here: a Prisma error can repeat a customer's phone.
 @Injectable()
@@ -187,24 +210,35 @@ export class DataRequestRepository extends EntityRepository {
     })
   }
 
-  // AC-28: every record erased since `since`: its type, its id and when.
+  // AC-28: every record erased since `since`: its type, its id and when. A rider or a restaurant counts from the moment
+  // the admin ran the request, not from the last step years later.
   async findErasedSince(since: Date): Promise<ErasedRecordEntry[]> {
+    const runSince = { action: EnumDataRequestActionKind.ERASED, createdAt: { gte: since } }
     const rows = await this.prisma.erasedRecord.findMany({
-      where: { erasedAt: { gte: since } },
-      select: { recordType: true, recordId: true, erasedAt: true },
+      where: {
+        OR: [
+          { erasedAt: { gte: since } },
+          { recordType: { in: PERSON_RECORDS }, request: { actions: { some: runSince } } },
+        ],
+      },
+      select: ERASE_DATES_SELECT,
       orderBy: [{ recordType: 'asc' }, { recordId: 'asc' }],
     })
-    // The condition leaves no empty date; this only tells TypeScript so.
-    return rows.flatMap(({ erasedAt, ...key }) => (erasedAt ? [{ ...key, erasedAt }] : []))
+    return rows.flatMap((row) => {
+      const erasedAt = lastErasedAt(row)
+      // The condition leaves no empty date; this only tells TypeScript so.
+      return erasedAt ? [{ recordType: row.recordType, recordId: row.recordId, erasedAt }] : []
+    })
   }
 
-  // When this record was last erased on request, as this database knows it. Null: never, or it waits again.
+  // When this record was last erased on request, as this database knows it (the same date as on the list). Null: never,
+  // or it waits again.
   async findErasedAt({ recordType, recordId }: ErasedRecordKey): Promise<Date | null> {
     const row = await this.prisma.erasedRecord.findUnique({
       where: { recordType_recordId: { recordType, recordId } },
-      select: { erasedAt: true },
+      select: ERASE_DATES_SELECT,
     })
-    return row?.erasedAt ?? null
+    return row ? lastErasedAt(row) : null
   }
 
   // Answers false when another run had marked it first.
@@ -225,4 +259,13 @@ export class DataRequestRepository extends EntityRepository {
       waiting: await tx.erasedRecord.count({ where: { requestId, erasedAt: null } }),
     }
   }
+}
+
+// A delivery, a quote or a saved customer: its own date, empty while it waits. A rider or a restaurant: the later of
+// that date and the admin's last run.
+function lastErasedAt({ recordType, erasedAt, request }: EraseDatesRow): Date | null {
+  if (!PERSON_RECORDS.includes(recordType)) return erasedAt
+  const lastRun = request.actions[0]?.createdAt ?? null
+  if (!erasedAt || !lastRun) return erasedAt ?? lastRun
+  return erasedAt > lastRun ? erasedAt : lastRun
 }
