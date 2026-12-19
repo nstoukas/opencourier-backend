@@ -1,5 +1,13 @@
+import {
+  EnumCourierCompensationReason,
+  EnumDeliveryEventType,
+  EnumDeliveryStatus,
+  EnumProductReportKind,
+  EnumProductReportSource,
+} from '@prisma/types'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { copyJson, DataCopy } from 'src/domains/privacy/data-copy'
+import { countedCents } from 'src/domains/time-worked/worked-shifts'
 import { DataCopyRepository } from './data-copy.repository'
 
 // Spec 0078 (AC-16, "What a copy holds"): what goes into a person's copy, and what never does. Written from the spec's
@@ -12,7 +20,9 @@ import { DataCopyRepository } from './data-copy.repository'
 // here exactly as it would in production, and the test fails.
 
 type Row = Record<string, unknown>
-type Args = { where?: Row; select?: Row }
+type OrderBy = Record<string, 'asc' | 'desc'>
+type SelectSpec = Row | { select?: Row; orderBy?: OrderBy }
+type Args = { where?: Row; select?: Row; orderBy?: OrderBy }
 
 function matches(row: Row, where: Row = {}): boolean {
   return Object.entries(where).every(([key, condition]) => {
@@ -21,6 +31,10 @@ function matches(row: Row, where: Row = {}): boolean {
       const test = condition as { in?: unknown[]; is?: unknown }
       if ('in' in test) return (test.in ?? []).includes(row[key])
       if ('is' in test && test.is === null) return row[key] === null || row[key] === undefined
+      // Nested relation filter such as `{ delivery: { partnerId } }`.
+      if (row[key] !== null && typeof row[key] === 'object' && !(row[key] instanceof Date)) {
+        return matches(row[key] as Row, condition as Row)
+      }
       throw new Error(`The stand in does not read ${key}: ${JSON.stringify(condition)}`)
     }
     if (!(key in row)) throw new Error(`The test row has no ${key}`)
@@ -28,7 +42,23 @@ function matches(row: Row, where: Row = {}): boolean {
   })
 }
 
-// Only the columns `select` names, relations read with their own `select`.
+// Sorts a copy of `rows` when the query asked for `orderBy`; leaves stored order alone when it did not.
+function applyOrderBy(rows: Row[], orderBy: OrderBy | undefined): Row[] {
+  if (!orderBy) return rows
+  const entries = Object.entries(orderBy)
+  if (entries.length === 0) return rows
+  return [...rows].sort((a, b) => {
+    for (const [field, direction] of entries) {
+      const av = a[field] instanceof Date ? (a[field] as Date).getTime() : String(a[field] ?? '')
+      const bv = b[field] instanceof Date ? (b[field] as Date).getTime() : String(b[field] ?? '')
+      if (av < bv) return direction === 'asc' ? -1 : 1
+      if (av > bv) return direction === 'asc' ? 1 : -1
+    }
+    return 0
+  })
+}
+
+// Only the columns `select` names, relations read with their own `select` and `orderBy`.
 function project(row: unknown, select: Row | undefined): unknown {
   if (row === null || row === undefined) return null
   if (Array.isArray(row)) return row.map((one) => project(one, select))
@@ -37,7 +67,9 @@ function project(row: unknown, select: Row | undefined): unknown {
     Object.entries(select).map(([key, wanted]) => {
       const value = (row as Row)[key]
       if (wanted === true) return [key, value === undefined ? null : value]
-      return [key, project(value, (wanted as { select?: Row }).select)]
+      const spec = wanted as SelectSpec
+      const ordered = Array.isArray(value) ? applyOrderBy(value as Row[], (spec as { orderBy?: OrderBy }).orderBy) : value
+      return [key, project(ordered, (spec as { select?: Row }).select)]
     })
   )
 }
@@ -45,7 +77,7 @@ function project(row: unknown, select: Row | undefined): unknown {
 function standIn(tables: Record<string, Row[]>): PrismaService {
   const delegate = (table: string) => {
     const rows = () => tables[table] ?? []
-    const found = (args: Args) => rows().filter((row) => matches(row, args.where))
+    const found = (args: Args) => applyOrderBy(rows().filter((row) => matches(row, args.where)), args.orderBy)
     return {
       findMany: async (args: Args) => found(args).map((row) => project(row, args.select)),
       findFirst: async (args: Args) => {
@@ -104,6 +136,7 @@ function world(): Record<string, Row[]> {
     courier: [
       {
         id: 'rider-1',
+        userId: 'user-rider-1',
         firstName: 'Nikos',
         lastName: 'Pappas',
         phoneNumber: '+306900000001',
@@ -438,6 +471,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
     })
 
     test('each delivery holds the date, the restaurant, the area and the pay, and nothing of the customer', () => {
+      // Row 295: total is totalCompensation (450) + tips (100) for a delivered job; accepted is null when none is recorded.
       expect(rowsOf(copy, 'deliveries')[0]).toEqual({
         date: at('2026-11-03'),
         restaurant: 'Nosh',
@@ -445,7 +479,8 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
         status: 'DROPPED_OFF',
         pay: 350,
         tips: 100,
-        total: 450,
+        total: 550,
+        accepted: null,
         currency: 'EUR',
       })
       for (const secret of CUSTOMER) expect(text(copy)).not.toContain(secret)
@@ -464,6 +499,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
     })
 
     test("pay rows come without `message`, which can hold another rider's id", () => {
+      // Row 295: unsettled pay row carries counted = amount and accepted = null when no accept is recorded.
       expect(rowsOf(copy, 'pay')[0]).toEqual({
         date: at('2026-11-05'),
         amount: 307,
@@ -471,6 +507,8 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
         reason: 'REASSIGNED',
         policy: 'FULL_COMPENSATION',
         settled: null,
+        counted: 307,
+        accepted: null,
       })
       expect(text(copy)).not.toContain('Moved from')
     })
@@ -518,6 +556,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
           finding: 'UPHELD',
           outcome: 'Warned the restaurant',
           decided: at('2026-11-09'),
+          photoHeld: false,
         },
       ])
     })
@@ -559,6 +598,522 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       expect(rowsOf(copy, 'complaintsFiled')[0]).toMatchObject({ text: 'The food came late' })
       for (const secret of ['rider-1', 'Nikos', 'Pappas', 'A road was closed', ...ADMIN, ...SECRETS_OF_LOGINS]) {
         expect(text(copy)).not.toContain(secret)
+      }
+    })
+  })
+
+  describe('row 295: true pay, accept dates, photos, SOS order, product reports, flags and no other people', () => {
+    test('clause (a): delivery total includes tips when delivered, is 0 when cancelled/failed/ongoing, and pay rows match countedCents', async () => {
+      const db = world()
+      db.delivery = [
+        // Delivered with tips: total = totalCompensation + tips
+        delivery('d-delivered', {
+          status: EnumDeliveryStatus.DROPPED_OFF,
+          totalCompensation: 420,
+          tips: 80,
+          createdAt: new Date('2026-11-01T10:00:00Z'),
+        }),
+        // Delivered with null totalCompensation and tips: falls back to 0 + tips
+        delivery('d-null-comp', {
+          status: EnumDeliveryStatus.DROPPED_OFF,
+          totalCompensation: null,
+          tips: 50,
+          createdAt: new Date('2026-11-02T10:00:00Z'),
+        }),
+        // Cancelled: must count 0 even though pay/tips/totalCompensation are stored on the row
+        delivery('d-canceled', {
+          status: EnumDeliveryStatus.CANCELED,
+          pay: 350,
+          tips: 100,
+          totalCompensation: 350,
+          createdAt: new Date('2026-11-03T10:00:00Z'),
+        }),
+        // Failed: must count 0
+        delivery('d-failed', {
+          status: EnumDeliveryStatus.FAILED,
+          pay: 300,
+          tips: 40,
+          totalCompensation: 300,
+          createdAt: new Date('2026-11-04T10:00:00Z'),
+        }),
+        // Ongoing (not delivered yet): must count 0
+        delivery('d-ongoing', {
+          status: EnumDeliveryStatus.PICKED_UP,
+          pay: 310,
+          tips: 20,
+          totalCompensation: 310,
+          createdAt: new Date('2026-11-05T10:00:00Z'),
+        }),
+      ]
+      const unsettledComp = {
+        courierId: 'rider-1',
+        deliveryId: 'd-canceled',
+        createdAt: new Date('2026-11-03T11:00:00Z'),
+        amount: 225,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.CANCELLATION,
+        policy: 'PARTIAL',
+        settledAt: null,
+      }
+      const settledComp = {
+        courierId: 'rider-1',
+        deliveryId: 'd-delivered',
+        createdAt: new Date('2026-11-01T10:15:00Z'),
+        amount: 150,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.WAITING,
+        policy: null,
+        settledAt: new Date('2026-11-01T10:30:00Z'),
+      }
+      db.courierCompensation = [unsettledComp, settledComp]
+
+      const copy = await new DataCopyRepository(standIn(db)).riderCopy('rider-1')
+      const deliveries = rowsOf(copy, 'deliveries')
+      expect(deliveries.map((d) => [d.status, d.total])).toEqual([
+        [EnumDeliveryStatus.DROPPED_OFF, 500],
+        [EnumDeliveryStatus.DROPPED_OFF, 50],
+        [EnumDeliveryStatus.CANCELED, 0],
+        [EnumDeliveryStatus.FAILED, 0],
+        [EnumDeliveryStatus.PICKED_UP, 0],
+      ])
+
+      const payRows = rowsOf(copy, 'pay')
+      // Ordered by createdAt ascending (Nov 1 settled row first, Nov 3 unsettled row second); both match countedCents.
+      expect(payRows[0]).toMatchObject({ amount: 150, counted: countedCents(settledComp) })
+      expect(payRows[0]?.counted).toBe(0)
+      expect(payRows[1]).toMatchObject({ amount: 225, counted: countedCents(unsettledComp) })
+      expect(payRows[1]?.counted).toBe(225)
+    })
+
+    test('clause (a): accepted date links deliveries and pay rows to successful ACCEPTED events and leaves null when none exist', async () => {
+      const db = world()
+      db.delivery = [
+        delivery('d-cross-month', {
+          status: EnumDeliveryStatus.DROPPED_OFF,
+          createdAt: new Date('2026-10-31T20:00:00Z'),
+          totalCompensation: 400,
+          tips: 0,
+        }),
+        delivery('d-reaccepted', {
+          status: EnumDeliveryStatus.DROPPED_OFF,
+          createdAt: new Date('2026-11-05T10:00:00Z'),
+          totalCompensation: 300,
+          tips: 0,
+        }),
+        delivery('d-no-accept', {
+          status: EnumDeliveryStatus.DROPPED_OFF,
+          createdAt: new Date('2026-11-10T10:00:00Z'),
+          totalCompensation: 250,
+          tips: 50,
+        }),
+      ]
+      const firstAccept = new Date('2026-11-05T10:05:00Z')
+      const secondAccept = new Date('2026-11-05T11:05:00Z')
+      const crossAccept = new Date('2026-10-31T21:40:00Z')
+      db.deliveryEvent = [
+        // Stored out of order on purpose to verify orderBy createdAt asc.
+        {
+          deliveryId: 'd-reaccepted',
+          courierId: 'rider-1',
+          type: EnumDeliveryEventType.ACCEPTED,
+          transitionSuccessful: true,
+          occurredAt: secondAccept,
+          createdAt: new Date('2026-11-05T11:05:01Z'),
+        },
+        {
+          deliveryId: 'd-reaccepted',
+          courierId: 'rider-1',
+          type: EnumDeliveryEventType.ACCEPTED,
+          transitionSuccessful: true,
+          occurredAt: firstAccept,
+          createdAt: new Date('2026-11-05T10:05:01Z'),
+        },
+        // Failed accept transition must be ignored.
+        {
+          deliveryId: 'd-cross-month',
+          courierId: 'rider-1',
+          type: EnumDeliveryEventType.ACCEPTED,
+          transitionSuccessful: false,
+          occurredAt: new Date('2026-11-02T09:00:00Z'),
+          createdAt: new Date('2026-11-02T09:00:00Z'),
+        },
+        // Another rider's accept must be ignored.
+        {
+          deliveryId: 'd-cross-month',
+          courierId: 'rider-2',
+          type: EnumDeliveryEventType.ACCEPTED,
+          transitionSuccessful: true,
+          occurredAt: new Date('2026-11-02T10:00:00Z'),
+          createdAt: new Date('2026-11-02T10:00:00Z'),
+        },
+        {
+          deliveryId: 'd-cross-month',
+          courierId: 'rider-1',
+          type: EnumDeliveryEventType.ACCEPTED,
+          transitionSuccessful: true,
+          occurredAt: crossAccept,
+          createdAt: new Date('2026-10-31T21:40:01Z'),
+        },
+      ]
+      db.courierCompensation = [
+        // Written between firstAccept and secondAccept: must link to firstAccept (as Earnings does).
+        {
+          courierId: 'rider-1',
+          deliveryId: 'd-reaccepted',
+          createdAt: new Date('2026-11-05T10:30:00Z'),
+          amount: 100,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.REASSIGNMENT,
+          policy: null,
+          settledAt: null,
+        },
+        // Written after secondAccept: must link to secondAccept.
+        {
+          courierId: 'rider-1',
+          deliveryId: 'd-reaccepted',
+          createdAt: new Date('2026-11-05T11:30:00Z'),
+          amount: 75,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.WAITING,
+          policy: null,
+          settledAt: null,
+        },
+        // Delivery with no accept on record: accepted is null.
+        {
+          courierId: 'rider-1',
+          deliveryId: 'd-no-accept',
+          createdAt: new Date('2026-11-10T12:00:00Z'),
+          amount: 50,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.REVIEW,
+          policy: null,
+          settledAt: null,
+        },
+      ]
+
+      const copy = await new DataCopyRepository(standIn(db)).riderCopy('rider-1')
+      const deliveries = rowsOf(copy, 'deliveries')
+      expect(deliveries.map((d) => d.accepted)).toEqual([crossAccept, secondAccept, null])
+      // The delivery with no accept still carries its full total.
+      expect(deliveries[2]?.total).toBe(300)
+
+      const payRows = rowsOf(copy, 'pay')
+      expect(payRows.map((p) => p.accepted)).toEqual([firstAccept, secondAccept, null])
+    })
+
+    test('clause (b): complaints record photoHeld true/false and never leak photoKey in rider or customer copies', async () => {
+      const db = world()
+      const secretKeyRider = 'complaints/secret-rider-photo-key-991.jpg'
+      const secretKeyCustomer = 'complaints/secret-customer-photo-key-992.jpg'
+      db.complaint = [
+        {
+          createdAt: at('2026-11-06'),
+          deliveryId: 'd-1',
+          about: 'RIDER',
+          filerCourierId: 'rider-2',
+          filerPartnerId: null,
+          aboutCourierId: 'rider-1',
+          category: 'OTHER',
+          text: 'Complaint with photo',
+          riderReply: null,
+          finding: null,
+          outcome: null,
+          decidedAt: null,
+          withdrawnReason: null,
+          photoKey: secretKeyRider,
+        },
+        {
+          createdAt: at('2026-11-07'),
+          deliveryId: 'd-1',
+          about: 'CUSTOMER',
+          filerCourierId: 'rider-1',
+          filerPartnerId: null,
+          aboutCourierId: null,
+          category: 'RUDE',
+          text: 'Customer complaint with photo',
+          riderReply: null,
+          finding: 'UPHELD',
+          outcome: 'Warned',
+          decidedAt: at('2026-11-08'),
+          withdrawnReason: null,
+          photoKey: secretKeyCustomer,
+        },
+        {
+          createdAt: at('2026-11-09'),
+          deliveryId: 'd-2',
+          about: 'CUSTOMER',
+          filerCourierId: 'rider-1',
+          filerPartnerId: null,
+          aboutCourierId: null,
+          category: 'OTHER',
+          text: 'Customer complaint without photo',
+          riderReply: null,
+          finding: null,
+          outcome: null,
+          decidedAt: null,
+          withdrawnReason: null,
+          photoKey: null,
+        },
+      ]
+
+      const repo = new DataCopyRepository(standIn(db))
+      const rider = await repo.riderCopy('rider-1')
+      const customer = await repo.customerCopy({ deliveryIds: ['d-1', 'd-2'], quoteIds: [], savedCustomerIds: [] })
+
+      expect(rowsOf(rider, 'complaints').map((c) => [c.text, c.photoHeld])).toEqual([
+        ['Complaint with photo', true],
+        ['Customer complaint with photo', true],
+        ['Customer complaint without photo', false],
+      ])
+      expect(rowsOf(customer, 'complaintsAboutThem').map((c) => [c.text, c.photoHeld])).toEqual([
+        ['Customer complaint with photo', true],
+        ['Customer complaint without photo', false],
+      ])
+      for (const secret of [secretKeyRider, secretKeyCustomer, 'photoKey']) {
+        expect(text(rider)).not.toContain(secret)
+        expect(text(customer)).not.toContain(secret)
+      }
+    })
+
+    test('clause (d): SOS positions carry recordedAt time and come oldest first even when stored out of order', async () => {
+      const db = world()
+      const t1 = new Date('2026-11-12T10:01:00.000Z')
+      const t2 = new Date('2026-11-12T10:03:00.000Z')
+      const t3 = new Date('2026-11-12T10:05:00.000Z')
+      db.sosIncident = [
+        {
+          courierId: 'rider-1',
+          startedAt: new Date('2026-11-12T10:00:00.000Z'),
+          safeAt: new Date('2026-11-12T10:06:00.000Z'),
+          closedAt: new Date('2026-11-12T10:10:00.000Z'),
+          outcome: 'RIDER_SAFE',
+          note: 'Flat tyre on ring road',
+          // Deliberately stored newest/middle/oldest to verify orderBy recordedAt asc is requested.
+          points: [
+            { recordedAt: t3, latitude: 39.363, longitude: 22.943, accuracyMetres: 15 },
+            { recordedAt: t1, latitude: 39.361, longitude: 22.941, accuracyMetres: 8 },
+            { recordedAt: t2, latitude: 39.362, longitude: 22.942, accuracyMetres: 12 },
+          ],
+        },
+      ]
+
+      const copy = await new DataCopyRepository(standIn(db)).riderCopy('rider-1')
+      const sos = rowsOf(copy, 'sos')
+      expect(sos).toHaveLength(1)
+      expect(sos[0]?.pointsHeld).toBe(3)
+      const parsed = JSON.parse(String(sos[0]?.points))
+      expect(parsed).toEqual([
+        [t1.toISOString(), 39.361, 22.941, 8],
+        [t2.toISOString(), 39.362, 22.942, 12],
+        [t3.toISOString(), 39.363, 22.943, 15],
+      ])
+    })
+
+    test('clause (f): product reports appear in rider and restaurant copies (each own only) and rider sees own address note flags without note author', async () => {
+      const db = world()
+      db.productReport = [
+        {
+          createdAt: at('2026-11-11'),
+          kind: EnumProductReportKind.MISSING_ITEM,
+          source: EnumProductReportSource.COURIER,
+          reporterUserId: 'user-rider-1',
+          resolvedByUserId: 'planted-admin-pr-1',
+          itemName: 'Greek salad',
+          note: 'Missing from sealed bag',
+          resolvedAt: at('2026-11-12'),
+          resolution: 'Restaurant refunded customer',
+          delivery: { partnerId: 'partner-1' },
+        },
+        {
+          // Another rider's report: must stay out of rider-1 AND partner-1 copies.
+          createdAt: at('2026-11-13'),
+          kind: EnumProductReportKind.WRONG_ITEM,
+          source: EnumProductReportSource.COURIER,
+          reporterUserId: 'user-rider-2',
+          resolvedByUserId: 'planted-admin-pr-2',
+          itemName: 'Other rider item',
+          note: 'Kostas reported this',
+          resolvedAt: null,
+          resolution: null,
+          delivery: { partnerId: 'partner-1' },
+        },
+        {
+          // Partner-1's own report: in partner-1 copy, never in rider-1 copy.
+          createdAt: at('2026-11-14'),
+          kind: EnumProductReportKind.WRONG_ITEM,
+          source: EnumProductReportSource.PARTNER,
+          reporterUserId: 'user-partner-1',
+          resolvedByUserId: 'planted-admin-pr-3',
+          itemName: 'Pita gyros',
+          note: 'Sent pork instead of chicken',
+          resolvedAt: at('2026-11-15'),
+          resolution: 'Replacement sent',
+          delivery: { partnerId: 'partner-1' },
+        },
+        {
+          // Another restaurant's report: must stay out of partner-1 copy.
+          createdAt: at('2026-11-16'),
+          kind: EnumProductReportKind.MISSING_ITEM,
+          source: EnumProductReportSource.PARTNER,
+          reporterUserId: 'user-partner-2',
+          resolvedByUserId: 'planted-admin-pr-4',
+          itemName: 'Other restaurant item',
+          note: 'Other shop note',
+          resolvedAt: null,
+          resolution: null,
+          delivery: { partnerId: 'partner-2' },
+        },
+      ]
+      db.locationNoteFlag = [
+        {
+          createdAt: at('2026-11-17'),
+          courierId: 'rider-1',
+          reason: 'Old building demolished',
+          locationNoteId: 'note-by-other',
+          locationNote: {
+            id: 'note-by-other',
+            courierId: 'planted-note-author-id',
+            note: 'Author private text that does not belong to flagger',
+            courier: { firstName: 'PlantedNoteAuthorName' },
+          },
+        },
+        {
+          createdAt: at('2026-11-18'),
+          courierId: 'rider-2',
+          reason: 'Other rider flag reason',
+          locationNoteId: 'note-1',
+          locationNote: { id: 'note-1', courierId: 'rider-1', note: 'Gate code' },
+        },
+      ]
+
+      const repo = new DataCopyRepository(standIn(db))
+      const rider = await repo.riderCopy('rider-1')
+      const restaurant = await repo.restaurantCopy('partner-1')
+
+      // Rider gets only their own COURIER product report.
+      expect(rowsOf(rider, 'productReports')).toEqual([
+        {
+          date: at('2026-11-11'),
+          kind: EnumProductReportKind.MISSING_ITEM,
+          item: 'Greek salad',
+          note: 'Missing from sealed bag',
+          answered: at('2026-11-12'),
+          answer: 'Restaurant refunded customer',
+        },
+      ])
+      expect(text(rider)).not.toContain('Other rider item')
+      expect(text(rider)).not.toContain('Pita gyros')
+      expect(text(rider)).not.toContain('planted-admin-pr-1')
+
+      // Restaurant gets only its own PARTNER product report, never rider reports on its deliveries or other shops.
+      expect(rowsOf(restaurant, 'productReports')).toEqual([
+        {
+          date: at('2026-11-14'),
+          kind: EnumProductReportKind.WRONG_ITEM,
+          item: 'Pita gyros',
+          note: 'Sent pork instead of chicken',
+          answered: at('2026-11-15'),
+          answer: 'Replacement sent',
+        },
+      ])
+      expect(text(restaurant)).not.toContain('Greek salad')
+      expect(text(restaurant)).not.toContain('Other rider item')
+      expect(text(restaurant)).not.toContain('Other restaurant item')
+      expect(text(restaurant)).not.toContain('planted-admin-pr-3')
+
+      // Rider gets only their own address note flags (date + reason), without the author or text of the flagged note.
+      expect(rowsOf(rider, 'addressNoteFlags')).toEqual([
+        { date: at('2026-11-17'), reason: 'Old building demolished' },
+      ])
+      for (const secret of [
+        'planted-note-author-id',
+        'PlantedNoteAuthorName',
+        'Author private text',
+        'Other rider flag reason',
+      ]) {
+        expect(text(rider)).not.toContain(secret)
+      }
+    })
+
+    test('clause (g): hand-offer adminUserId, offer candidates, and every planted id of another person stay out of serialized copies', async () => {
+      const db = world()
+      const plantedAdminHandOffer = 'admin-hand-offer-777'
+      const plantedAdminMixed = 'admin-mixed-offer-778'
+      const plantedCandidateId = 'rider-candidate-888'
+      const plantedCandidateName = 'Spyros Candidate'
+      const plantedNoteAuthor = 'rider-note-author-999'
+      const plantedPrAdmin = 'admin-pr-resolver-555'
+
+      db.offerReason = [
+        // Hand offer made by an admin: values only held adminUserId, so values becomes null.
+        {
+          courierId: 'rider-1',
+          createdAt: at('2026-11-03'),
+          kind: 'OFFERED',
+          strategy: 'ADMIN',
+          score: null,
+          weights: null,
+          values: { adminUserId: plantedAdminHandOffer },
+          candidates: null,
+        },
+        // Automatic offer with both rider figures and an adminUserId + candidates: keeps own figure, drops admin & candidates.
+        {
+          courierId: 'rider-1',
+          createdAt: at('2026-11-04'),
+          kind: 'OFFERED',
+          strategy: 'FAIRNESS',
+          score: 0.91,
+          weights: { distance: 1 },
+          values: { distance: 1.4, adminUserId: plantedAdminMixed },
+          candidates: [{ courierId: plantedCandidateId, name: plantedCandidateName, score: 0.72 }],
+        },
+      ]
+      db.productReport = [
+        {
+          createdAt: at('2026-11-11'),
+          kind: EnumProductReportKind.MISSING_ITEM,
+          source: EnumProductReportSource.COURIER,
+          reporterUserId: 'user-rider-1',
+          resolvedByUserId: plantedPrAdmin,
+          itemName: 'Cola',
+          note: 'Missing',
+          resolvedAt: at('2026-11-12'),
+          resolution: 'Done',
+          delivery: { partnerId: 'partner-1' },
+        },
+      ]
+      db.locationNoteFlag = [
+        {
+          createdAt: at('2026-11-17'),
+          courierId: 'rider-1',
+          reason: 'Wrong gate',
+          locationNoteId: 'note-x',
+          locationNote: { courierId: plantedNoteAuthor, note: 'Secret author note' },
+        },
+      ]
+
+      const rider = await new DataCopyRepository(standIn(db)).riderCopy('rider-1')
+      const reasons = rowsOf(rider, 'offerReasons')
+      expect(reasons[0]).toMatchObject({ strategy: 'ADMIN', values: null })
+      expect(reasons[1]).toMatchObject({ strategy: 'FAIRNESS', values: JSON.stringify({ distance: 1.4 }) })
+
+      const serialized = text(rider)
+      const forbidden = [
+        plantedAdminHandOffer,
+        plantedAdminMixed,
+        'adminUserId',
+        plantedCandidateId,
+        plantedCandidateName,
+        'candidates',
+        plantedNoteAuthor,
+        plantedPrAdmin,
+        ...ADMIN,
+        ...OTHER_RIDER,
+        ...CUSTOMER,
+        ...SECRETS_OF_LOGINS,
+      ]
+      for (const id of forbidden) {
+        expect(serialized).not.toContain(id)
       }
     })
   })

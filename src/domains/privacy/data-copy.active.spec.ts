@@ -1,0 +1,1036 @@
+import { execFileSync } from 'child_process'
+import {
+  EnumComplaintAbout,
+  EnumCourierCompensationReason,
+  EnumCourierStatus,
+  EnumCourierStatusChangeCause,
+  EnumDeliveryEventType,
+  EnumDeliveryStatus,
+  EnumProductReportKind,
+  EnumProductReportSource,
+} from '@prisma/types'
+import { INSTANCE_TIMEZONE } from 'src/constants'
+import { dayjs } from 'src/core/utils/time'
+import { formatMoney } from 'src/domains/statement/statement-labels'
+import {
+  buildWorkedShifts,
+  CompensationRow,
+  JobDeliveryRow,
+  JobEventRow,
+  StatusChangeRow,
+} from 'src/domains/time-worked/worked-shifts'
+import { DataCopyRepository } from 'src/persistence/repositories/data-copy.repository'
+import { PrismaService } from 'src/services/prisma/prisma.service'
+import { COPY_LABELS, copyJson, DataCopy } from './data-copy'
+import { dataCopyPdf } from './data-copy-pdf'
+
+// Row 295 & spec 0078 (AC-16): end-to-end checks on the real DataCopyRepository -> real dataCopyPdf / copyJson pipeline.
+// Only Prisma is a stand-in; PDF text is read back out of the real PDF bytes with `pdftotext` (no PDFKit mock).
+
+type Row = Record<string, unknown>
+type OrderBy = Record<string, 'asc' | 'desc'>
+type SelectSpec = Row | { select?: Row; orderBy?: OrderBy }
+type Args = { where?: Row; select?: Row; orderBy?: OrderBy }
+
+function matches(row: Row, where: Row = {}): boolean {
+  return Object.entries(where).every(([key, condition]) => {
+    if (key === 'OR') return (condition as Row[]).some((part) => matches(row, part))
+    if (condition !== null && typeof condition === 'object' && !(condition instanceof Date)) {
+      const test = condition as { in?: unknown[]; is?: unknown }
+      if ('in' in test) return (test.in ?? []).includes(row[key])
+      if ('is' in test && test.is === null) return row[key] === null || row[key] === undefined
+      if (row[key] !== null && typeof row[key] === 'object' && !(row[key] instanceof Date)) {
+        return matches(row[key] as Row, condition as Row)
+      }
+      throw new Error(`Unsupported filter on ${key}: ${JSON.stringify(condition)}`)
+    }
+    if (!(key in row)) throw new Error(`Fixture row is missing column ${key}`)
+    return row[key] === condition
+  })
+}
+
+function applyOrderBy(rows: Row[], orderBy: OrderBy | undefined): Row[] {
+  if (!orderBy) return rows
+  const entries = Object.entries(orderBy)
+  if (entries.length === 0) return rows
+  return [...rows].sort((a, b) => {
+    for (const [field, direction] of entries) {
+      const av = a[field] instanceof Date ? (a[field] as Date).getTime() : String(a[field] ?? '')
+      const bv = b[field] instanceof Date ? (b[field] as Date).getTime() : String(b[field] ?? '')
+      if (av < bv) return direction === 'asc' ? -1 : 1
+      if (av > bv) return direction === 'asc' ? 1 : -1
+    }
+    return 0
+  })
+}
+
+function project(row: unknown, select: Row | undefined): unknown {
+  if (row === null || row === undefined) return null
+  if (Array.isArray(row)) return row.map((one) => project(one, select))
+  if (!select) return row
+  return Object.fromEntries(
+    Object.entries(select).map(([key, wanted]) => {
+      const value = (row as Row)[key]
+      if (wanted === true) return [key, value === undefined ? null : value]
+      const spec = wanted as SelectSpec
+      const ordered = Array.isArray(value)
+        ? applyOrderBy(value as Row[], (spec as { orderBy?: OrderBy }).orderBy)
+        : value
+      return [key, project(ordered, (spec as { select?: Row }).select)]
+    })
+  )
+}
+
+function prismaStandIn(tables: Record<string, Row[]>): PrismaService {
+  const delegate = (table: string) => {
+    const rows = () => tables[table] ?? []
+    const found = (args: Args) => applyOrderBy(rows().filter((row) => matches(row, args.where)), args.orderBy)
+    return {
+      findMany: async (args: Args) => found(args).map((row) => project(row, args.select)),
+      findFirst: async (args: Args) => {
+        const row = found(args)[0]
+        return row ? project(row, args.select) : null
+      },
+      findUniqueOrThrow: async (args: Args) => {
+        const row = found(args)[0]
+        if (!row) throw new Error(`No ${table} row matched`)
+        return project(row, args.select)
+      },
+      count: async (args: Args) => found(args).length,
+    }
+  }
+  return new Proxy({} as PrismaService, { get: (_target, table: string) => delegate(table) })
+}
+
+// Extracts UTF-8 text straight from the real PDF bytes, collapsing line wraps to single spaces for reliable assertions.
+function readPdfText(pdf: Buffer): string {
+  expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-')
+  const raw = execFileSync('pdftotext', ['-enc', 'UTF-8', '-', '-'], { input: pdf, encoding: 'utf8' })
+  return raw.replace(/\s+/g, ' ').trim()
+}
+
+// Runs the real Earnings engine (`buildWorkedShifts`) for one Athens calendar month (YYYY-MM) and sums its money.
+function earningsMonthTotalCents(params: {
+  courierId: string
+  month: string
+  deliveries: JobDeliveryRow[]
+  events: JobEventRow[]
+  compensations: CompensationRow[]
+  statusChanges: StatusChangeRow[]
+}): number {
+  const rangeStart = dayjs.tz(`${params.month}-01`, INSTANCE_TIMEZONE).toDate()
+  const rangeEnd = dayjs.tz(`${params.month}-01`, INSTANCE_TIMEZONE).add(1, 'month').toDate()
+  // Pad the window by 1 day on either side so shifts/jobs crossing midnight stay intact.
+  const windowStart = dayjs(rangeStart).subtract(1, 'day').toDate()
+  const windowEnd = dayjs(rangeEnd).add(1, 'day').toDate()
+  const deliveriesWithAnyJob = new Set(
+    params.events
+      .filter((ev) => ev.type === EnumDeliveryEventType.ACCEPTED && ev.courierId === params.courierId)
+      .map((ev) => ev.deliveryId)
+  )
+  const result = buildWorkedShifts({
+    courierId: params.courierId,
+    now: new Date('2026-12-31T23:59:59Z'),
+    windowStart,
+    windowEnd,
+    rangeStart,
+    rangeEnd,
+    statusAtWindowStart: EnumCourierStatus.OFFLINE,
+    statusChanges: params.statusChanges,
+    events: params.events,
+    deliveries: params.deliveries,
+    compensations: params.compensations,
+    deliveriesWithAnyJob,
+    recordedFrom: new Date('2026-01-01T00:00:00Z'),
+    shiftBreakMinutes: 60,
+    currencyCode: 'EUR',
+    timezone: INSTANCE_TIMEZONE,
+  })
+  return result.days.reduce((sum, day) => sum + day.moneyCents, 0)
+}
+
+// A complete database fixture where EVERY section of customer, rider, and restaurant copies has at least one row.
+function fullWorld(): Record<string, Row[]> {
+  const dt = (iso: string) => new Date(iso)
+  return {
+    courier: [
+      {
+        id: 'rider-1',
+        userId: 'user-rider-1',
+        firstName: 'Nikos',
+        lastName: 'Pappas',
+        phoneNumber: '+306900000001',
+        status: EnumCourierStatus.OFFLINE,
+        emergencyContactName: 'Anna Pappa',
+        emergencyContactPhone: '+306900000011',
+        createdAt: dt('2025-01-01T08:00:00Z'),
+        deactivatedAt: dt('2026-12-15T08:00:00Z'),
+        user: { email: 'nikos@example.gr', username: 'nikos', language: 'el', password: 'secret-password-hash' },
+        settings: {
+          vehicleType: 'MOPED',
+          preferredAreas: ['Κέντρο'],
+          deliveryPreferences: ['NO_STAIRS'],
+          foodPreferences: ['HOT'],
+          earningGoals: { daily: 4000 },
+          deliverySpeed: 'REGULAR',
+        },
+      },
+    ],
+    courierStatusChange: [
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-10-31T20:00:00Z'),
+        fromStatus: EnumCourierStatus.OFFLINE,
+        toStatus: EnumCourierStatus.ONLINE,
+        cause: EnumCourierStatusChangeCause.RIDER,
+        adminUserId: 'planted-admin-status-id',
+      },
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-01T03:00:00Z'),
+        fromStatus: EnumCourierStatus.ONLINE,
+        toStatus: EnumCourierStatus.OFFLINE,
+        cause: EnumCourierStatusChangeCause.RIDER,
+        adminUserId: null,
+      },
+    ],
+    shiftBooking: [
+      {
+        courierId: 'rider-1',
+        date: '2026-11-01',
+        startsAt: dt('2026-11-01T09:00:00Z'),
+        endsAt: dt('2026-11-01T13:00:00Z'),
+        status: 'BOOKED',
+      },
+    ],
+    delivery: [
+      {
+        id: 'd-oct-to-nov',
+        createdAt: dt('2026-10-31T21:20:00Z'),
+        status: EnumDeliveryStatus.DROPPED_OFF,
+        orderReference: 'ORD-1',
+        courierId: 'rider-1',
+        partnerId: 'partner-1',
+        pickupBusinessName: 'Nosh',
+        pickupName: 'Nosh',
+        dropoffName: 'Eleni Customer',
+        dropoffPhoneNumber: '+306912345678',
+        dropoffBusinessName: 'Eleni Office',
+        dropoffFloor: '2',
+        dropoffDoorbell: 'ELENI',
+        dropoffNotes: 'Ring once',
+        dropoffSellerNotes: 'VIP',
+        customerNotes: ['Extra napkins'],
+        pay: 350,
+        tips: 150,
+        totalCompensation: 400,
+        currencyCode: 'EUR',
+        dropoffLocation: { formattedAddress: 'Iasonos 12, Volos', area: 'Κέντρο', city: 'Volos' },
+      },
+      {
+        id: 'd-nov-midnight',
+        createdAt: dt('2026-10-31T21:50:00Z'),
+        status: EnumDeliveryStatus.DROPPED_OFF,
+        orderReference: 'ORD-2',
+        courierId: 'rider-1',
+        partnerId: 'partner-1',
+        pickupBusinessName: 'Nosh',
+        pickupName: 'Nosh',
+        dropoffName: 'Eleni Customer',
+        dropoffPhoneNumber: '+306912345678',
+        dropoffBusinessName: null,
+        dropoffFloor: '1',
+        dropoffDoorbell: 'ELENI',
+        dropoffNotes: null,
+        dropoffSellerNotes: null,
+        customerNotes: [],
+        pay: 350,
+        tips: 50,
+        totalCompensation: 350,
+        currencyCode: 'EUR',
+        dropoffLocation: { formattedAddress: 'Iasonos 12, Volos', area: 'Κέντρο', city: 'Volos' },
+      },
+      {
+        id: 'd-nov-canceled',
+        createdAt: dt('2026-11-05T10:00:00Z'),
+        status: EnumDeliveryStatus.CANCELED,
+        orderReference: 'ORD-3',
+        courierId: 'rider-1',
+        partnerId: 'partner-1',
+        pickupBusinessName: 'Nosh',
+        pickupName: 'Nosh',
+        dropoffName: 'Other Customer',
+        dropoffPhoneNumber: '+306900009999',
+        dropoffBusinessName: null,
+        dropoffFloor: null,
+        dropoffDoorbell: null,
+        dropoffNotes: null,
+        dropoffSellerNotes: null,
+        customerNotes: [],
+        pay: 300,
+        tips: 50,
+        totalCompensation: 300,
+        currencyCode: 'EUR',
+        dropoffLocation: { formattedAddress: 'Analipseos 5, Volos', area: 'Ανάληψη', city: 'Volos' },
+      },
+      {
+        id: 'd-nov-failed',
+        createdAt: dt('2026-11-06T10:00:00Z'),
+        status: EnumDeliveryStatus.FAILED,
+        orderReference: 'ORD-4',
+        courierId: 'rider-1',
+        partnerId: 'partner-1',
+        pickupBusinessName: 'Nosh',
+        pickupName: 'Nosh',
+        dropoffName: 'Other Customer',
+        dropoffPhoneNumber: '+306900009999',
+        dropoffBusinessName: null,
+        dropoffFloor: null,
+        dropoffDoorbell: null,
+        dropoffNotes: null,
+        dropoffSellerNotes: null,
+        customerNotes: [],
+        pay: 280,
+        tips: 0,
+        totalCompensation: 280,
+        currencyCode: 'EUR',
+        dropoffLocation: { formattedAddress: 'Analipseos 5, Volos', area: 'Ανάληψη', city: 'Volos' },
+      },
+      {
+        id: 'd-dec-ok',
+        createdAt: dt('2026-12-03T10:00:00Z'),
+        status: EnumDeliveryStatus.DROPPED_OFF,
+        orderReference: 'ORD-5',
+        courierId: 'rider-1',
+        partnerId: 'partner-1',
+        pickupBusinessName: 'Nosh',
+        pickupName: 'Nosh',
+        dropoffName: 'Other Customer',
+        dropoffPhoneNumber: '+306900009999',
+        dropoffBusinessName: null,
+        dropoffFloor: null,
+        dropoffDoorbell: null,
+        dropoffNotes: null,
+        dropoffSellerNotes: null,
+        customerNotes: [],
+        pay: 500,
+        tips: 0,
+        totalCompensation: 500,
+        currencyCode: 'EUR',
+        dropoffLocation: { formattedAddress: 'Analipseos 5, Volos', area: 'Ανάληψη', city: 'Volos' },
+      },
+    ],
+    deliveryEvent: [
+      // d-oct-to-nov: accepted 23:30 Athens on 31 Oct (21:30 UTC), dropped off 02:15 Athens on 1 Nov (00:15 UTC).
+      {
+        id: 'ev-1a',
+        deliveryId: 'd-oct-to-nov',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.ACCEPTED,
+        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-10-31T21:30:00Z'),
+        createdAt: dt('2026-10-31T21:30:01Z'),
+      },
+      {
+        id: 'ev-1b',
+        deliveryId: 'd-oct-to-nov',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.DROPPED_OFF,
+        oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-11-01T00:15:00Z'),
+        createdAt: dt('2026-11-01T00:15:01Z'),
+      },
+      // d-nov-midnight: created in Oct (21:50 UTC), accepted 00:10 Athens on 1 Nov (22:10 UTC).
+      {
+        id: 'ev-2a',
+        deliveryId: 'd-nov-midnight',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.ACCEPTED,
+        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-10-31T22:10:00Z'),
+        createdAt: dt('2026-10-31T22:10:01Z'),
+      },
+      {
+        id: 'ev-2b',
+        deliveryId: 'd-nov-midnight',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.DROPPED_OFF,
+        oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-11-01T00:35:00Z'),
+        createdAt: dt('2026-11-01T00:35:01Z'),
+      },
+      // d-nov-canceled: accepted 5 Nov, cancelled 5 Nov.
+      {
+        id: 'ev-3a',
+        deliveryId: 'd-nov-canceled',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.ACCEPTED,
+        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-11-05T10:05:00Z'),
+        createdAt: dt('2026-11-05T10:05:01Z'),
+      },
+      {
+        id: 'ev-3b',
+        deliveryId: 'd-nov-canceled',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.CANCELED,
+        oldStatus: EnumDeliveryStatus.ACCEPTED,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-11-05T10:15:00Z'),
+        createdAt: dt('2026-11-05T10:15:01Z'),
+      },
+      // d-nov-failed: accepted 6 Nov, failed 6 Nov.
+      {
+        id: 'ev-4a',
+        deliveryId: 'd-nov-failed',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.ACCEPTED,
+        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-11-06T10:05:00Z'),
+        createdAt: dt('2026-11-06T10:05:01Z'),
+      },
+      {
+        id: 'ev-4b',
+        deliveryId: 'd-nov-failed',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.FAILED,
+        oldStatus: EnumDeliveryStatus.PICKED_UP,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-11-06T10:30:00Z'),
+        createdAt: dt('2026-11-06T10:30:01Z'),
+      },
+      // d-dec-ok: accepted 3 Dec, dropped off 3 Dec.
+      {
+        id: 'ev-5a',
+        deliveryId: 'd-dec-ok',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.ACCEPTED,
+        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-12-03T10:05:00Z'),
+        createdAt: dt('2026-12-03T10:05:01Z'),
+      },
+      {
+        id: 'ev-5b',
+        deliveryId: 'd-dec-ok',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.DROPPED_OFF,
+        oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-12-03T10:25:00Z'),
+        createdAt: dt('2026-12-03T10:25:01Z'),
+      },
+    ],
+    courierCompensation: [
+      // Settled wait pay on d-nov-midnight: already settled into delivery pay, so counts 0.
+      {
+        id: 'comp-settled',
+        courierId: 'rider-1',
+        deliveryId: 'd-nov-midnight',
+        createdAt: dt('2026-11-01T00:20:00Z'),
+        amount: 120,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.WAITING,
+        policy: 'WAIT_PAY',
+        waitMinutes: 10,
+        settledAt: dt('2026-11-01T00:35:00Z'),
+        message: 'Settled from planted-other-rider-comp',
+      },
+      // Unsettled cancellation pay on d-nov-canceled: counts 200 in 2026-11.
+      {
+        id: 'comp-cancel',
+        courierId: 'rider-1',
+        deliveryId: 'd-nov-canceled',
+        createdAt: dt('2026-11-05T10:16:00Z'),
+        amount: 200,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.CANCELLATION,
+        policy: 'HALF_COMPENSATION',
+        waitMinutes: null,
+        settledAt: null,
+        message: 'Cancellation award',
+      },
+      // Unsettled wait pay on d-dec-ok: counts 100 in 2026-12.
+      {
+        id: 'comp-dec-wait',
+        courierId: 'rider-1',
+        deliveryId: 'd-dec-ok',
+        createdAt: dt('2026-12-03T10:15:00Z'),
+        amount: 100,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.WAITING,
+        policy: 'WAIT_PAY',
+        waitMinutes: 8,
+        settledAt: null,
+        message: null,
+      },
+    ],
+    offerReason: [
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-10-31T21:29:00Z'),
+        kind: 'OFFERED',
+        strategy: 'ADMIN',
+        score: null,
+        weights: null,
+        values: { adminUserId: 'planted-admin-hand-offer-id' },
+        candidates: null,
+      },
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-05T10:04:00Z'),
+        kind: 'OFFERED',
+        strategy: 'FAIRNESS',
+        score: 0.88,
+        weights: { distance: 1 },
+        values: { distance: 1.5 },
+        candidates: [{ courierId: 'planted-candidate-rider-id', score: 0.65 }],
+      },
+    ],
+    complaint: [
+      {
+        createdAt: dt('2026-11-06T12:00:00Z'),
+        deliveryId: 'd-oct-to-nov',
+        about: EnumComplaintAbout.CUSTOMER,
+        filerCourierId: 'rider-1',
+        filerPartnerId: null,
+        aboutCourierId: null,
+        category: 'RUDE',
+        text: 'Customer photo complaint',
+        riderReply: 'My reply text',
+        finding: 'UPHELD',
+        outcome: 'Warned',
+        decidedAt: dt('2026-11-07T12:00:00Z'),
+        withdrawnReason: 'None',
+        photoKey: 'complaints/secret-photo-address-909.jpg',
+      },
+      {
+        createdAt: dt('2026-11-08T12:00:00Z'),
+        deliveryId: 'd-nov-midnight',
+        about: EnumComplaintAbout.CUSTOMER,
+        filerCourierId: 'rider-1',
+        filerPartnerId: null,
+        aboutCourierId: null,
+        category: 'OTHER',
+        text: 'Customer plain complaint',
+        riderReply: null,
+        finding: null,
+        outcome: null,
+        decidedAt: null,
+        withdrawnReason: null,
+        photoKey: null,
+      },
+      {
+        createdAt: dt('2026-11-09T12:00:00Z'),
+        deliveryId: 'd-dec-ok',
+        about: EnumComplaintAbout.RIDER,
+        filerCourierId: null,
+        filerPartnerId: 'partner-1',
+        aboutCourierId: 'rider-1',
+        category: 'LATE',
+        text: 'Partner filed complaint',
+        riderReply: 'Traffic jam',
+        finding: 'NO_FAULT',
+        outcome: 'Closed',
+        decidedAt: dt('2026-11-10T12:00:00Z'),
+        withdrawnReason: 'Resolved',
+        photoKey: null,
+      },
+    ],
+    reviewRequest: [
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-07T09:00:00Z'),
+        topic: 'PAY',
+        note: 'Check wait pay',
+        status: 'ANSWERED',
+        outcome: 'STANDS',
+        answer: 'Already included',
+        answeredAt: dt('2026-11-08T09:00:00Z'),
+      },
+    ],
+    deliveryRemovalRequest: [
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-08T09:00:00Z'),
+        label: 'Flat tyre',
+        note: 'Rear wheel flat',
+        status: 'APPROVED',
+        decisionNote: 'Approved by dispatch',
+        payAmount: 150,
+        decidedAt: dt('2026-11-08T09:10:00Z'),
+      },
+    ],
+    deliveryIssue: [
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-09T09:00:00Z'),
+        reason: 'WRONG_ADDRESS',
+        note: 'Pin on wrong street',
+        handledAt: dt('2026-11-09T09:20:00Z'),
+      },
+    ],
+    splitRequest: [
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-10T09:00:00Z'),
+        status: 'APPROVED',
+        proposedLegs: 2,
+        finalLegs: 2,
+        adminNote: 'Too large for one box',
+        answeredAt: dt('2026-11-10T09:05:00Z'),
+      },
+    ],
+    sosIncident: [
+      {
+        courierId: 'rider-1',
+        startedAt: dt('2026-11-11T10:00:00Z'),
+        safeAt: dt('2026-11-11T10:08:00Z'),
+        closedAt: dt('2026-11-11T10:15:00Z'),
+        outcome: 'RIDER_SAFE',
+        note: 'Minor slip',
+        // Stored out of order on purpose: repository must request oldest first.
+        points: [
+          { recordedAt: dt('2026-11-11T10:05:00Z'), latitude: 39.365, longitude: 22.945, accuracyMetres: 10 },
+          { recordedAt: dt('2026-11-11T10:01:00Z'), latitude: 39.361, longitude: 22.941, accuracyMetres: 6 },
+        ],
+      },
+    ],
+    chatThread: [
+      { id: 'thread-rider-1', courierId: 'rider-1', partnerId: null },
+      { id: 'thread-partner-1', courierId: null, partnerId: 'partner-1' },
+    ],
+    chatMessage: [
+      {
+        threadId: 'thread-rider-1',
+        createdAt: dt('2026-11-01T09:00:00Z'),
+        senderKind: 'COURIER',
+        body: 'On my way',
+      },
+      {
+        threadId: 'thread-partner-1',
+        createdAt: dt('2026-11-01T09:05:00Z'),
+        senderKind: 'PARTNER',
+        body: 'Bag ready',
+      },
+    ],
+    comment: [
+      { courierId: 'rider-1', createdAt: dt('2026-11-02T09:00:00Z'), text: 'Easy parking' },
+    ],
+    locationNote: [
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-03T09:00:00Z'),
+        note: 'Side entrance on oak street',
+        latitude: 39.362,
+        longitude: 22.942,
+      },
+    ],
+    locationNoteFlag: [
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-04T09:00:00Z'),
+        reason: 'Building is gone',
+        locationNote: { courierId: 'planted-note-author-id', note: 'Hidden author text' },
+      },
+    ],
+    productReport: [
+      {
+        createdAt: dt('2026-11-12T09:00:00Z'),
+        kind: EnumProductReportKind.MISSING_ITEM,
+        source: EnumProductReportSource.COURIER,
+        reporterUserId: 'user-rider-1',
+        resolvedByUserId: 'planted-admin-pr-resolver',
+        itemName: 'Tzatziki',
+        note: 'Left out of bag',
+        resolvedAt: dt('2026-11-12T10:00:00Z'),
+        resolution: 'Credited',
+        delivery: { partnerId: 'partner-1' },
+      },
+      {
+        createdAt: dt('2026-11-13T09:00:00Z'),
+        kind: EnumProductReportKind.WRONG_ITEM,
+        source: EnumProductReportSource.PARTNER,
+        reporterUserId: 'user-partner-1',
+        resolvedByUserId: 'planted-admin-pr-resolver',
+        itemName: 'Moussaka',
+        note: 'Wrong tray packed',
+        resolvedAt: dt('2026-11-13T10:00:00Z'),
+        resolution: 'Resent',
+        delivery: { partnerId: 'partner-1' },
+      },
+    ],
+    courierAccountChange: [
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-01T08:00:00Z'),
+        kind: 'FIELD_EDITED',
+        field: 'phoneNumber',
+        oldValue: '+306900000000',
+        newValue: '+306900000001',
+        reason: 'New SIM',
+        actorIsRider: false,
+      },
+    ],
+    deliveryQuote: [
+      {
+        id: 'q-unused',
+        createdAt: dt('2026-11-20T10:00:00Z'),
+        dropoffName: 'Eleni Customer',
+        dropoffPhoneNumber: '+306912345678',
+        Delivery: null,
+        partners: { name: 'Nosh' },
+        dropoffLocation: { formattedAddress: 'Iasonos 12, Volos' },
+      },
+    ],
+    savedCustomer: [
+      {
+        id: 'sc-1',
+        partnerId: 'partner-1',
+        name: 'Eleni Customer',
+        phone: '+306912345678',
+        formattedAddress: 'Iasonos 12, Volos',
+        floor: '2',
+        doorbell: 'ELENI',
+        notes: 'Ring once',
+        createdAt: dt('2026-10-01T10:00:00Z'),
+        lastUsedAt: dt('2026-11-01T10:00:00Z'),
+        partner: { name: 'Nosh' },
+      },
+    ],
+    partner: [
+      {
+        id: 'partner-1',
+        name: 'Nosh',
+        phoneNumber: '+302421000000',
+        webhookUrl: 'https://nosh.example/hook',
+        usualPrepMinutes: 15,
+        createdAt: dt('2025-01-01T08:00:00Z'),
+        disabledAt: dt('2026-12-10T08:00:00Z'),
+        user: { email: 'nosh@example.gr', language: 'el' },
+        pickupLocation: { formattedAddress: 'Dimitriados 1, Volos' },
+      },
+    ],
+    partnerAvailabilityChange: [
+      {
+        partnerId: 'partner-1',
+        createdAt: dt('2026-11-01T11:00:00Z'),
+        action: 'PAUSED',
+        actorRole: 'ADMIN',
+        extraMinutes: 10,
+        pausedUntil: dt('2026-11-01T12:00:00Z'),
+        reason: 'Busy kitchen',
+      },
+    ],
+    partnerCharge: [
+      {
+        partnerId: 'partner-1',
+        createdAt: dt('2026-11-02T11:00:00Z'),
+        amount: 120,
+        currencyCode: 'EUR',
+        reason: 'WAITING',
+        invoicedAt: dt('2026-12-01T11:00:00Z'),
+      },
+    ],
+    partnerBill: [
+      {
+        partnerId: 'partner-1',
+        month: '2026-11',
+        reference: 'BILL-2026-11',
+        createdAt: dt('2026-12-01T11:00:00Z'),
+        undoneAt: dt('2026-12-02T11:00:00Z'),
+        undoReason: 'Wrong tax id',
+      },
+    ],
+  }
+}
+
+describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
+  test('clauses (a) & (e): PDF built from real DataCopyRepository matches real Earnings (buildWorkedShifts) for every month in EN and EL', async () => {
+    const db = fullWorld()
+    const repo = new DataCopyRepository(prismaStandIn(db))
+    const copy = await repo.riderCopy('rider-1')
+
+    // Feed the exact same database-shaped deliveries, events and compensations into real Earnings.
+    const earningsDeliveries = (db.delivery ?? []) as unknown as JobDeliveryRow[]
+    const earningsEvents = (db.deliveryEvent ?? []) as unknown as JobEventRow[]
+    const earningsComps = (db.courierCompensation ?? []) as unknown as CompensationRow[]
+    const earningsStatuses = (db.courierStatusChange ?? []) as unknown as StatusChangeRow[]
+
+    const expectedByMonth = {
+      '2026-10': earningsMonthTotalCents({
+        courierId: 'rider-1',
+        month: '2026-10',
+        deliveries: earningsDeliveries,
+        events: earningsEvents,
+        compensations: earningsComps,
+        statusChanges: earningsStatuses,
+      }),
+      '2026-11': earningsMonthTotalCents({
+        courierId: 'rider-1',
+        month: '2026-11',
+        deliveries: earningsDeliveries,
+        events: earningsEvents,
+        compensations: earningsComps,
+        statusChanges: earningsStatuses,
+      }),
+      '2026-12': earningsMonthTotalCents({
+        courierId: 'rider-1',
+        month: '2026-12',
+        deliveries: earningsDeliveries,
+        events: earningsEvents,
+        compensations: earningsComps,
+        statusChanges: earningsStatuses,
+      }),
+    }
+    // Sanity-check that Earnings itself sees the three expected months (550, 600, 600 cents).
+    expect(expectedByMonth).toEqual({ '2026-10': 550, '2026-11': 600, '2026-12': 600 })
+
+    // Build real PDFs in English and Greek and read the text back out of the PDF bytes via pdftotext.
+    const madeAt = new Date('2026-12-19T08:00:00Z')
+    const enText = readPdfText(await dataCopyPdf(copy, 'en', 'Volos Riders Co-op', madeAt))
+    const elText = readPdfText(await dataCopyPdf(copy, 'el', 'Συνεταιρισμός Βόλου', madeAt))
+
+    // Each month's Delivered count (1 in Oct, 1 in Nov — cancelled/failed count 0, 1 in Dec).
+    expect(enText).toContain('Month: 2026-10 · Delivered: 1')
+    expect(enText).toContain('Month: 2026-11 · Delivered: 1')
+    expect(enText).toContain('Month: 2026-12 · Delivered: 1')
+
+    // Each month's Total in the PDF equals what real Earnings computed, with delivery pay & other pay broken out.
+    expect(enText).toContain(
+      `Month: 2026-10 · For deliveries: ${formatMoney(550, 'EUR', 'en')} · Other pay: ${formatMoney(0, 'EUR', 'en')} · Total: ${formatMoney(expectedByMonth['2026-10'], 'EUR', 'en')}`
+    )
+    expect(enText).toContain(
+      `Month: 2026-11 · For deliveries: ${formatMoney(400, 'EUR', 'en')} · Other pay: ${formatMoney(200, 'EUR', 'en')} · Total: ${formatMoney(expectedByMonth['2026-11'], 'EUR', 'en')}`
+    )
+    expect(enText).toContain(
+      `Month: 2026-12 · For deliveries: ${formatMoney(500, 'EUR', 'en')} · Other pay: ${formatMoney(100, 'EUR', 'en')} · Total: ${formatMoney(expectedByMonth['2026-12'], 'EUR', 'en')}`
+    )
+
+    // Same totals verified in Greek PDF text read back out of the PDF bytes.
+    expect(elText).toContain('Μήνας: 2026-10 · Παραδόθηκαν: 1')
+    expect(elText).toContain(
+      `Μήνας: 2026-10 · Για παραδόσεις: ${formatMoney(550, 'EUR', 'el')} · Άλλες πληρωμές: ${formatMoney(0, 'EUR', 'el')} · Σύνολο: ${formatMoney(expectedByMonth['2026-10'], 'EUR', 'el')}`
+    )
+    expect(elText).toContain(
+      `Μήνας: 2026-11 · Για παραδόσεις: ${formatMoney(400, 'EUR', 'el')} · Άλλες πληρωμές: ${formatMoney(200, 'EUR', 'el')} · Σύνολο: ${formatMoney(expectedByMonth['2026-11'], 'EUR', 'el')}`
+    )
+    expect(elText).toContain(
+      `Μήνας: 2026-12 · Για παραδόσεις: ${formatMoney(500, 'EUR', 'el')} · Άλλες πληρωμές: ${formatMoney(100, 'EUR', 'el')} · Σύνολο: ${formatMoney(expectedByMonth['2026-12'], 'EUR', 'el')}`
+    )
+  })
+
+  test('clauses (a) & (e): a delivered job with no accept on record falls back to its own createdAt month in the real PDF', async () => {
+    const db = fullWorld()
+    db.delivery = [
+      ...(db.delivery ?? []),
+      {
+        id: 'd-legacy-no-accept',
+        createdAt: new Date('2026-09-18T10:00:00Z'),
+        status: EnumDeliveryStatus.DROPPED_OFF,
+        orderReference: 'ORD-OLD',
+        courierId: 'rider-1',
+        partnerId: 'partner-1',
+        pickupBusinessName: 'Nosh',
+        pickupName: 'Nosh',
+        pay: 320,
+        tips: 80,
+        totalCompensation: 320,
+        currencyCode: 'EUR',
+        dropoffLocation: { formattedAddress: 'Iasonos 12, Volos', area: 'Κέντρο', city: 'Volos' },
+      },
+    ]
+
+    const copy = await new DataCopyRepository(prismaStandIn(db)).riderCopy('rider-1')
+    const pdfText = readPdfText(await dataCopyPdf(copy, 'en', 'Co-op', new Date('2026-12-19T08:00:00Z')))
+    expect(pdfText).toContain('Month: 2026-09 · Delivered: 1')
+    expect(pdfText).toContain('Month: 2026-09 · For deliveries: €4.00 · Other pay: €0.00 · Total: €4.00')
+  })
+
+  test('clauses (b), (d), (e), (f) & (g): real repository -> real PDF text and JSON hold photos, ordered SOS times, product reports, flags and zero planted secrets', async () => {
+    const db = fullWorld()
+    const repo = new DataCopyRepository(prismaStandIn(db))
+    const madeAt = new Date('2026-12-19T08:00:00Z')
+
+    const rider = await repo.riderCopy('rider-1')
+    const customer = await repo.customerCopy({
+      deliveryIds: ['d-oct-to-nov', 'd-nov-midnight'],
+      quoteIds: ['q-unused'],
+      savedCustomerIds: ['sc-1'],
+    })
+    const restaurant = await repo.restaurantCopy('partner-1')
+
+    const riderPdfEn = readPdfText(await dataCopyPdf(rider, 'en', 'Volos Co-op', madeAt))
+    const riderPdfEl = readPdfText(await dataCopyPdf(rider, 'el', 'Συνεταιρισμός Βόλου', madeAt))
+    const riderJson = copyJson(rider, madeAt).toString('utf8')
+
+    const customerPdfEn = readPdfText(await dataCopyPdf(customer, 'en', 'Volos Co-op', madeAt))
+    const customerJson = copyJson(customer, madeAt).toString('utf8')
+
+    const restaurantPdfEl = readPdfText(await dataCopyPdf(restaurant, 'el', 'Συνεταιρισμός Βόλου', madeAt))
+    const restaurantJson = copyJson(restaurant, madeAt).toString('utf8')
+
+    // Clause (b): complaint with photo says one is held in PDF & JSON; without photo says no; photoKey in neither.
+    expect(riderPdfEn).toContain('Customer photo complaint')
+    expect(riderPdfEn).toContain('A photo is held: yes')
+    expect(riderPdfEn).toContain('A photo is held: no')
+    expect(riderPdfEl).toContain('Κρατείται φωτογραφία: ναι')
+    expect(riderPdfEl).toContain('Κρατείται φωτογραφία: όχι')
+    expect(customerPdfEn).toContain('A photo is held: yes')
+    expect(customerPdfEn).toContain('A photo is held: no')
+    expect(customerJson).toContain('"photoHeld": true')
+    expect(customerJson).toContain('"photoHeld": false')
+    for (const output of [riderPdfEn, riderPdfEl, riderJson, customerPdfEn, customerJson]) {
+      expect(output).not.toContain('secret-photo-address-909.jpg')
+    }
+
+    // Clause (d): SOS positions carry their time and come oldest first (10:01 before 10:05) in both PDF and JSON.
+    const posEarlier = riderPdfEn.indexOf('2026-11-11T10:01:00.000Z')
+    const posLater = riderPdfEn.indexOf('2026-11-11T10:05:00.000Z')
+    expect(posEarlier).toBeGreaterThan(-1)
+    expect(posLater).toBeGreaterThan(posEarlier)
+
+    // Clause (f): product reports (own only) and rider address note flags appear in both PDF and JSON.
+    expect(riderPdfEn).toContain('Wrong or missing items you reported')
+    expect(riderPdfEn).toContain('Tzatziki')
+    expect(riderPdfEn).not.toContain('Moussaka')
+    expect(riderPdfEn).toContain('Address notes you flagged')
+    expect(riderPdfEn).toContain('Building is gone')
+
+    expect(restaurantPdfEl).toContain('Λάθος προϊόντα ή ελλείψεις που αναφέρατε')
+    expect(restaurantPdfEl).toContain('Moussaka')
+    expect(restaurantPdfEl).not.toContain('Tzatziki')
+    expect(restaurantJson).toContain('Moussaka')
+    expect(restaurantJson).not.toContain('Tzatziki')
+
+    // Clause (g): no planted id of another person leaks into either PDF text or JSON.
+    const plantedSecrets = [
+      'planted-admin-hand-offer-id',
+      'planted-admin-status-id',
+      'planted-admin-pr-resolver',
+      'planted-candidate-rider-id',
+      'planted-note-author-id',
+      'planted-other-rider-comp',
+      'Hidden author text',
+      'secret-password-hash',
+      'Eleni Customer',
+    ]
+    for (const secret of plantedSecrets) {
+      expect(riderJson).not.toContain(secret)
+      expect(riderPdfEn).not.toContain(secret)
+      expect(riderPdfEl).not.toContain(secret)
+    }
+  })
+
+  // Clause (c): guard that walks every section and every field of full copies made by the real DataCopyRepository.
+  // Deleting any English or Greek label or adding an unlabelled field to any copy row MUST fail this test.
+  describe('clause (c): every section and field a real copy can hold has both English and Greek labels', () => {
+    let allCopies: DataCopy[]
+
+    beforeAll(async () => {
+      const repo = new DataCopyRepository(prismaStandIn(fullWorld()))
+      allCopies = await Promise.all([
+        repo.customerCopy({ deliveryIds: ['d-oct-to-nov'], quoteIds: ['q-unused'], savedCustomerIds: ['sc-1'] }),
+        repo.riderCopy('rider-1'),
+        repo.restaurantCopy('partner-1'),
+      ])
+    })
+
+    test('walks every field of full customer, rider and restaurant copies and verifies both EN and EL labels exist', () => {
+      const missingSectionLabels: string[] = []
+      const missingFieldLabels: string[] = []
+      const emptySections: string[] = []
+
+      for (const copy of allCopies) {
+        for (const section of copy.sections) {
+          // Guard against a silent gap in the fixture: every section must produce at least one row to inspect.
+          if (section.rows.length === 0) {
+            emptySections.push(`${copy.subjectKind}.${section.key}`)
+          }
+          for (const lang of ['en', 'el'] as const) {
+            const sectionLabel = COPY_LABELS[lang].sections[section.key]
+            if (typeof sectionLabel !== 'string' || sectionLabel.trim() === '') {
+              missingSectionLabels.push(`${lang}.sections.${section.key}`)
+            }
+          }
+          for (const row of section.rows) {
+            for (const field of Object.keys(row)) {
+              for (const lang of ['en', 'el'] as const) {
+                const fieldLabel = COPY_LABELS[lang].fields[field]
+                if (typeof fieldLabel !== 'string' || fieldLabel.trim() === '') {
+                  missingFieldLabels.push(`${lang}.fields.${field} (in ${copy.subjectKind}.${section.key})`)
+                }
+              }
+            }
+          }
+        }
+      }
+
+      expect(emptySections).toEqual([])
+      expect(missingSectionLabels).toEqual([])
+      expect(missingFieldLabels).toEqual([])
+    })
+
+    test('EN and EL label maps have identical section and field keys with no blank entries', () => {
+      expect(Object.keys(COPY_LABELS.el.sections).sort()).toEqual(Object.keys(COPY_LABELS.en.sections).sort())
+      expect(Object.keys(COPY_LABELS.el.fields).sort()).toEqual(Object.keys(COPY_LABELS.en.fields).sort())
+      for (const lang of ['en', 'el'] as const) {
+        for (const [k, v] of Object.entries(COPY_LABELS[lang].sections)) {
+          expect([`${lang}.sections.${k}`, v.trim().length > 0]).toEqual([`${lang}.sections.${k}`, true])
+        }
+        for (const [k, v] of Object.entries(COPY_LABELS[lang].fields)) {
+          expect([`${lang}.fields.${k}`, v.trim().length > 0]).toEqual([`${lang}.fields.${k}`, true])
+        }
+      }
+    })
+
+    test('Greek PDFs of all three full copies render Greek labels for settings, offer reasons, product reports and flags with no raw keys', async () => {
+      const madeAt = new Date('2026-12-19T08:00:00Z')
+      const greekPdfs = await Promise.all(
+        allCopies.map(async (copy) => readPdfText(await dataCopyPdf(copy, 'el', 'Συνεταιρισμός', madeAt)))
+      )
+      const combinedGreek = greekPdfs.join('\n')
+
+      // Settings & offer reason labels that were previously missing in Greek.
+      for (const expectedGreek of [
+        'Όχημα:',
+        'Προτιμώμενες περιοχές:',
+        'Προτιμήσεις παράδοσης:',
+        'Προτιμήσεις φαγητού:',
+        'Στόχοι αμοιβής:',
+        'Ταχύτητα παράδοσης:',
+        'Πώς επιλέχθηκε:',
+        'Βαθμολογία:',
+        'Συντελεστές:',
+        'Τα στοιχεία σας:',
+        'Κρατείται φωτογραφία:',
+        'Προϊόν:',
+      ]) {
+        expect(combinedGreek).toContain(expectedGreek)
+      }
+
+      // None of the raw internal field keys may appear unlabelled on the Greek PDF pages.
+      for (const rawKey of [
+        'vehicleType:',
+        'preferredAreas:',
+        'deliveryPreferences:',
+        'foodPreferences:',
+        'earningGoals:',
+        'deliverySpeed:',
+        'strategy:',
+        'score:',
+        'weights:',
+        'values:',
+        'photoHeld:',
+      ]) {
+        expect(combinedGreek).not.toContain(rawKey)
+      }
+    })
+  })
+})
