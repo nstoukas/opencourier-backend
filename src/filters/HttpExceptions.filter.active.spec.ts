@@ -22,6 +22,7 @@ import {
   ApiException,
   CantUpdateDeliveryStatusError,
   DeliveryNotFoundException,
+  DeliveryOlderThanHistoryException,
   ErrorCode,
   FINISH_ALREADY_MOVED_MESSAGE,
   FINISH_FAILED_MESSAGE,
@@ -77,6 +78,24 @@ class TestFilterController {
   @Get('delivery-not-found')
   throwDeliveryNotFound() {
     throw new DeliveryNotFoundException('Delivery not found')
+  }
+
+  @Get('delivery-older-than-history-30')
+  throwDeliveryOlderThanHistory30() {
+    throw new DeliveryOlderThanHistoryException({
+      code: 'ORDER_OLDER_THAN_HISTORY',
+      params: { days: 30, unit: 'MANY' },
+      message: 'This order is older than 30 days. The co-op can look it up for you.',
+    })
+  }
+
+  @Get('delivery-older-than-history-1')
+  throwDeliveryOlderThanHistory1() {
+    throw new DeliveryOlderThanHistoryException({
+      code: 'ORDER_OLDER_THAN_HISTORY',
+      params: { days: 1, unit: 'ONE' },
+      message: 'This order is older than 1 day. The co-op can look it up for you.',
+    })
   }
 
   @Get('admin-rejected-refused')
@@ -577,6 +596,25 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         })
       })
 
+      // Row 292: DeliveryOlderThanHistoryException is a DeliveryNotFoundException subclass whose HTTP answer
+      // carries ORDER_OLDER_THAN_HISTORY and { days, unit } instead of DELIVERY_NOT_FOUND.
+      it('answers HTTP 404 with ORDER_OLDER_THAN_HISTORY and params for DeliveryOlderThanHistoryException (Row 292)', () => {
+        const error = new DeliveryOlderThanHistoryException({
+          code: 'ORDER_OLDER_THAN_HISTORY',
+          params: { days: 7, unit: 'MANY' },
+          message: 'This order is older than 7 days. The co-op can look it up for you.',
+        })
+        filter.catch(error, mockHost)
+
+        expect(mockResponse.status).toHaveBeenCalledWith(404)
+        expect(mockResponse.json).toHaveBeenCalledWith({
+          code: 'ORDER_OLDER_THAN_HISTORY',
+          message: 'This order is older than 7 days. The co-op can look it up for you.',
+          statusCode: 404,
+          params: { days: 7, unit: 'MANY' },
+        })
+      })
+
       it('ApiException replaces generic code with specific code for known refusal sentence', () => {
         const error = new ApiException(ErrorCode.BAD_REQUEST, OFFER_HAS_ENDED_MESSAGE, 400)
         filter.catch(error, mockHost)
@@ -659,8 +697,32 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
     it('answers HTTP 404 for DeliveryNotFoundException through global filter', async () => {
       const res = await request(app.getHttpServer()).get('/test-errors/delivery-not-found')
       expect(res.status).toBe(404)
-      expect(res.body.statusCode).toBe(404)
-      expect(res.body.code).toBe('DELIVERY_NOT_FOUND')
+      expect(res.body).toEqual({
+        code: 'DELIVERY_NOT_FOUND',
+        message: 'Delivery not found',
+        statusCode: 404,
+      })
+      expect('params' in res.body).toBe(false)
+    })
+
+    it('answers HTTP 404 with ORDER_OLDER_THAN_HISTORY and params for DeliveryOlderThanHistoryException (Row 292)', async () => {
+      const res30 = await request(app.getHttpServer()).get('/test-errors/delivery-older-than-history-30')
+      expect(res30.status).toBe(404)
+      expect(res30.body).toEqual({
+        code: 'ORDER_OLDER_THAN_HISTORY',
+        message: 'This order is older than 30 days. The co-op can look it up for you.',
+        statusCode: 404,
+        params: { days: 30, unit: 'MANY' },
+      })
+
+      const res1 = await request(app.getHttpServer()).get('/test-errors/delivery-older-than-history-1')
+      expect(res1.status).toBe(404)
+      expect(res1.body).toEqual({
+        code: 'ORDER_OLDER_THAN_HISTORY',
+        message: 'This order is older than 1 day. The co-op can look it up for you.',
+        statusCode: 404,
+        params: { days: 1, unit: 'ONE' },
+      })
     })
 
     it('answers HTTP 400 with code ADMIN_REJECTED_REFUSED through global filter (Spec 0056, AC-2, AC-4)', async () => {

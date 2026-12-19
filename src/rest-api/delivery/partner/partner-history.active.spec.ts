@@ -1,5 +1,5 @@
 import { EnumDeliveryStatus } from '@prisma/types'
-import { DeliveryNotFoundException } from 'src/errors'
+import { DeliveryNotFoundException, DeliveryOlderThanHistoryException, ErrorCode } from 'src/errors'
 import {
   PARTNER_ENDED_STATUSES,
   partnerHistoryCutoff,
@@ -213,6 +213,111 @@ describe('partner-history (Spec 0017, AC-2 & AC-3, decisions 28.2 & 28.3)', () =
           now
         )
       ).toThrow(new DeliveryNotFoundException(olderThanHistoryMessage(days)))
+    })
+
+    describe('Row 292: ORDER_OLDER_THAN_HISTORY code, params and class', () => {
+      // Runs refuseIfNotVisibleToPartner and returns the thrown error so we can inspect its class, code and params.
+      function catchRefusal(
+        delivery: { partnerId: string | null; createdAt: Date; status: EnumDeliveryStatus } | null,
+        historyDays: number
+      ): unknown {
+        try {
+          refuseIfNotVisibleToPartner(delivery, partnerId, historyDays, now)
+        } catch (err) {
+          return err
+        }
+        throw new Error('Expected refuseIfNotVisibleToPartner to throw')
+      }
+
+      it.each([
+        [1, 'ONE', 'This order is older than 1 day. The co-op can look it up for you.'],
+        [2, 'MANY', 'This order is older than 2 days. The co-op can look it up for you.'],
+        [7, 'MANY', 'This order is older than 7 days. The co-op can look it up for you.'],
+        [30, 'MANY', 'This order is older than 30 days. The co-op can look it up for you.'],
+      ] as const)(
+        'refuses own ended order past %i day(s) with ORDER_OLDER_THAN_HISTORY, unit %s, status 404, and keeps DeliveryNotFoundException',
+        (historyDays, expectedUnit, expectedMessage) => {
+          const pastCutoff = new Date(partnerHistoryCutoff(historyDays, now).getTime() - 1000)
+          const thrown = catchRefusal(
+            { partnerId, createdAt: pastCutoff, status: EnumDeliveryStatus.DROPPED_OFF },
+            historyDays
+          )
+
+          // Still a DeliveryNotFoundException so callers checking instanceof keep working.
+          expect(thrown).toBeInstanceOf(DeliveryNotFoundException)
+          expect(thrown).toBeInstanceOf(DeliveryOlderThanHistoryException)
+
+          const err = thrown as DeliveryOlderThanHistoryException
+          expect(err.statusCode).toBe(404)
+          expect(err.getStatus()).toBe(404)
+          expect(err.sentenceCode).toBe('ORDER_OLDER_THAN_HISTORY')
+          expect(err.params).toEqual({ days: historyDays, unit: expectedUnit })
+          expect(err.message).toBe(expectedMessage)
+        }
+      )
+
+      it.each([
+        EnumDeliveryStatus.DROPPED_OFF,
+        EnumDeliveryStatus.CANCELED,
+        EnumDeliveryStatus.FAILED,
+      ])('uses ORDER_OLDER_THAN_HISTORY for own old ended order in status %s', (status) => {
+        const ancientDate = new Date(now.getTime() - 40 * 24 * 60 * 60 * 1000)
+        const thrown = catchRefusal({ partnerId, createdAt: ancientDate, status }, 30)
+
+        expect(thrown).toBeInstanceOf(DeliveryOlderThanHistoryException)
+        expect(thrown).toBeInstanceOf(DeliveryNotFoundException)
+        const err = thrown as DeliveryOlderThanHistoryException
+        expect(err.sentenceCode).toBe('ORDER_OLDER_THAN_HISTORY')
+        expect(err.params).toEqual({ days: 30, unit: 'MANY' })
+      })
+
+      it('unknown order throws plain DeliveryNotFoundException with DELIVERY_NOT_FOUND and no params', () => {
+        const thrown = catchRefusal(null, 30)
+
+        expect(thrown).toBeInstanceOf(DeliveryNotFoundException)
+        expect(thrown).not.toBeInstanceOf(DeliveryOlderThanHistoryException)
+        const err = thrown as DeliveryNotFoundException
+        expect(err.statusCode).toBe(404)
+        expect(err.code).toBe(ErrorCode.DELIVERY_NOT_FOUND)
+        expect(err.message).toBe('Delivery not found')
+        expect(err.sentenceCode).toBeUndefined()
+        expect(err.params).toBeUndefined()
+      })
+
+      it("another restaurant's old ended order throws the exact same plain 404 as an unknown order (row 290)", () => {
+        const ancientDate = new Date(now.getTime() - 90 * 24 * 60 * 60 * 1000)
+        const unknown = catchRefusal(null, 30) as DeliveryNotFoundException
+        const otherPartner = catchRefusal(
+          { partnerId: 'other-partner', createdAt: ancientDate, status: EnumDeliveryStatus.DROPPED_OFF },
+          30
+        ) as DeliveryNotFoundException
+        const unowned = catchRefusal(
+          { partnerId: null, createdAt: ancientDate, status: EnumDeliveryStatus.DROPPED_OFF },
+          30
+        ) as DeliveryNotFoundException
+
+        for (const err of [otherPartner, unowned]) {
+          expect(err).toBeInstanceOf(DeliveryNotFoundException)
+          expect(err).not.toBeInstanceOf(DeliveryOlderThanHistoryException)
+          expect(err.statusCode).toBe(unknown.statusCode)
+          expect(err.code).toBe(unknown.code)
+          expect(err.message).toBe(unknown.message)
+          expect(err.sentenceCode).toBeUndefined()
+          expect(err.params).toBeUndefined()
+        }
+      })
+
+      it('does not refuse an own open order even when far older than a 1-day history window', () => {
+        const ancientDate = new Date(now.getTime() - 100 * 24 * 60 * 60 * 1000)
+        expect(() =>
+          refuseIfNotVisibleToPartner(
+            { partnerId, createdAt: ancientDate, status: EnumDeliveryStatus.ACCEPTED },
+            partnerId,
+            1,
+            now
+          )
+        ).not.toThrow()
+      })
     })
   })
 })

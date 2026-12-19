@@ -34,6 +34,8 @@ import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 import { ADDRESS_SEARCH_UNAVAILABLE_MESSAGE } from 'src/services/geocoder/geocoder.service'
 import * as complaintRules from 'src/domains/complaint/complaint-rules'
 import { ADMIN_DISPLAY_NAME_LENGTH_MESSAGE, ADMIN_DISPLAY_NAME_MISSING_MESSAGE } from 'src/domains/user/admin-label'
+import { DeliveryOlderThanHistoryException } from 'src/errors'
+import { olderThanHistoryMessage, refuseIfNotVisibleToPartner } from 'src/rest-api/delivery/partner/partner-history'
 import { el } from './el'
 import { en } from './en'
 import { codeForSentence, ERROR_SENTENCE_CODES } from './error-sentences'
@@ -801,5 +803,61 @@ describe('Server translations (spec 0054, AC-8)', () => {
     }
     // The limit the length sentence names is the one the rule applies.
     expect(el.server.error.ADMIN_DISPLAY_NAME_LENGTH).toContain('60')
+  })
+
+  // Row 292: ORDER_OLDER_THAN_HISTORY and server.enum.dayWord in English and Greek.
+  test('dayWord has ONE and MANY in both languages and ORDER_OLDER_THAN_HISTORY renders matching English and Greek (Row 292)', () => {
+    expect(en.server.enum.dayWord).toEqual({ ONE: 'day', MANY: 'days' })
+    expect(el.server.enum.dayWord).toEqual({ ONE: 'ημέρα', MANY: 'ημέρες' })
+
+    const now = new Date('2026-12-19T10:00:00.000Z')
+    const ancient = new Date('2026-01-01T10:00:00.000Z')
+
+    const cases = [
+      {
+        days: 1,
+        unit: 'ONE',
+        expectedEl: 'Η παραγγελία είναι παλαιότερη από 1 ημέρα. Ο συνεταιρισμός μπορεί να τη βρει για εσάς.',
+      },
+      {
+        days: 7,
+        unit: 'MANY',
+        expectedEl: 'Η παραγγελία είναι παλαιότερη από 7 ημέρες. Ο συνεταιρισμός μπορεί να τη βρει για εσάς.',
+      },
+      {
+        days: 30,
+        unit: 'MANY',
+        expectedEl: 'Η παραγγελία είναι παλαιότερη από 30 ημέρες. Ο συνεταιρισμός μπορεί να τη βρει για εσάς.',
+      },
+    ] as const
+
+    for (const { days, unit, expectedEl } of cases) {
+      // Throw through the real visibility check to pull the exact params the server emits.
+      let thrown: DeliveryOlderThanHistoryException | undefined
+      try {
+        refuseIfNotVisibleToPartner(
+          { partnerId: 'p-1', createdAt: ancient, status: EnumDeliveryStatus.DROPPED_OFF },
+          'p-1',
+          days,
+          now
+        )
+      } catch (err) {
+        thrown = err as DeliveryOlderThanHistoryException
+      }
+
+      expect(thrown).toBeInstanceOf(DeliveryOlderThanHistoryException)
+      expect(thrown!.params).toEqual({ days, unit })
+
+      // English template filled with the server's params equals both olderThanHistoryMessage and the thrown message.
+      const renderedEn = translate('en', 'server.error.ORDER_OLDER_THAN_HISTORY', thrown!.params)
+      expect(renderedEn).toBe(olderThanHistoryMessage(days))
+      expect(renderedEn).toBe(thrown!.message)
+
+      // Greek template filled with the server's params says "1 ημέρα" / "7 ημέρες" / "30 ημέρες" with no raw placeholders.
+      const renderedEl = translate('el', 'server.error.ORDER_OLDER_THAN_HISTORY', thrown!.params)
+      expect(renderedEl).toBe(expectedEl)
+      expect(renderedEl).not.toContain('{{')
+      expect(renderedEl).not.toContain('$t(')
+    }
   })
 })
