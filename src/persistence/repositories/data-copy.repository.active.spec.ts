@@ -1579,7 +1579,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
           area: 'Άγιος Κωνσταντίνος',
           accepted: when('12:05:00'),
           ended: when('12:19:00'),
-          howEnded: 'REASSIGNED',
+          howEnded: 'BACK_TO_WAITING',
         },
         {
           date: when('13:00:00'),
@@ -1587,7 +1587,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
           area: null,
           accepted: when('13:05:00'),
           ended: when('13:20:00'),
-          howEnded: 'REASSIGNED',
+          howEnded: 'BACK_TO_WAITING',
         },
       ])
       for (const row of rowsOf(copy, 'jobsNotHeld')) {
@@ -1742,7 +1742,7 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
     })
 
     test("clause (f): the rider's own accept is the last event of an order no longer theirs: ended, with no time", async () => {
-      // Earnings closes this job at the accept itself and says REASSIGNED, so it is not compared with Earnings here.
+      // Row 299: Earnings also says ENDED for this job, and the copy leaves out the end time.
       const copy = await copyOf(
         [delivery('d-accept-only', { courierId: null, courier: null, status: 'CANCELED' })],
         [event('d-accept-only', ACCEPTED, 'rider-1', '08:05:00')]
@@ -1750,6 +1750,23 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       expect(
         rowsOf(copy, 'jobsNotHeld').map(({ accepted, ended, howEnded }) => ({ accepted, ended, howEnded }))
       ).toEqual([{ accepted: when('08:05:00'), ended: null, howEnded: 'ENDED' }])
+    })
+
+    test('row 299: a job another rider finished with no end of this rider on record reads ENDED with no time, never delivered', async () => {
+      const copy = await copyOf(
+        [lost('d-other-finished', { status: EnumDeliveryStatus.DROPPED_OFF })],
+        [
+          event('d-other-finished', ACCEPTED, 'rider-1', '08:05:00'),
+          event('d-other-finished', DROPPED_OFF, 'rider-2', '08:40:00'),
+        ]
+      )
+      const rows = rowsOf(copy, 'jobsNotHeld')
+      expect(rows).toEqual([
+        expect.objectContaining({ accepted: when('08:05:00'), ended: null, howEnded: 'ENDED' }),
+      ])
+      expect(rows[0]!.howEnded).not.toBe('DELIVERED')
+      expect(rows[0]!.howEnded).not.toBe('DROPPED_OFF')
+      expect(rowsOf(copy, 'deliveries')).toEqual([])
     })
 
     test('a split leg and a stack: each delivery is listed once, in the right section', async () => {

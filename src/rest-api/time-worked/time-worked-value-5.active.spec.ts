@@ -514,11 +514,12 @@ describe('Value 5 Guards (spec 0040, AC-12, AC-14, AC-16)', () => {
       'dropOffCount',
       'dropoffStreet',
       'endLabel',
+      'backToWaiting',
       'jobs',
       'weeks',
     ]
 
-    test('CourierAdminDto never carries any of the 11 forbidden keys on instance or prototype', () => {
+    test('CourierAdminDto never carries any of the 12 forbidden keys on instance or prototype', () => {
       const courier = new CourierEntity({
         id: 'c-admin-test-1',
         node_uri: null,

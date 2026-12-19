@@ -193,6 +193,24 @@ describe('statementPdf (spec 0050 AC-4)', () => {
       // Whatever the column width, the label is drawn starting with its first word.
       expect(cut.some((piece) => piece.startsWith('Ακύρωση'))).toBe(true)
     })
+
+    test('row 299: BACK_TO_WAITING, REASSIGNED and ENDED are drawn whole in both Greek and English PDFs', async () => {
+      const jobs = [
+        statementRow({ deliveryId: 'del-stop', end: EnumJobEndLabel.BACK_TO_WAITING, paidKm: null }),
+        statementRow({ deliveryId: 'del-reassigned', end: EnumJobEndLabel.REASSIGNED, paidKm: null }),
+        statementRow({ deliveryId: 'del-ended', end: EnumJobEndLabel.ENDED, paidKm: null, minutes: 0 }),
+      ]
+
+      const drawnEl = await drawnBy(statementModel({ lang: 'el', jobs }))
+      expect(drawnEl).toContain('Ξανά σε αναμονή')
+      expect(drawnEl).toContain('Ανατέθηκε αλλού')
+      expect(drawnEl).toContain('Τελείωσε')
+
+      const drawnEn = await drawnBy(statementModel({ lang: 'en', jobs }))
+      expect(drawnEn).toContain('Back to waiting')
+      expect(drawnEn).toContain('Reassigned')
+      expect(drawnEn).toContain('Ended')
+    })
   })
 
   test('another currency prints (its code instead of the euro sign)', async () => {

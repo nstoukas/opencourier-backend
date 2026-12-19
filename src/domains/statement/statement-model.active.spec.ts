@@ -159,6 +159,8 @@ describe('jobRow (spec 0050 AC-2, cross checks 7, 8, 13)', () => {
   // job shows none, even though its delivery has a distance.
   test.each([
     ['reassigned', EnumJobEndLabel.REASSIGNED],
+    ['put back to waiting', EnumJobEndLabel.BACK_TO_WAITING],
+    ['ended', EnumJobEndLabel.ENDED],
     ['cancelled before pickup', EnumJobEndLabel.CANCELLED],
     ['cancelled after pickup', EnumJobEndLabel.CANCELLED_AFTER_PICKUP],
     ['removed', EnumJobEndLabel.REMOVED],

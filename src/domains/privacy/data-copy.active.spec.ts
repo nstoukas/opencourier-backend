@@ -1810,10 +1810,12 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
       const shown = [...last.values()]
         .map((job) => ({ accepted: job.acceptedAt, ended: job.endedAt, howEnded: job.endLabel }))
         .sort((a, b) => a.accepted.getTime() - b.accepted.getTime())
-      // Earnings really had every one of them, each ended, in three different ways.
+      // Earnings really had every one of them, each ended, in four different ways (row 299 adds BACK_TO_WAITING).
       expect(shown).toHaveLength(deliveries.length)
       expect(shown.every((job) => job.ended !== null)).toBe(true)
-      expect(new Set(shown.map((job) => job.howEnded))).toEqual(new Set(['HANDED_BACK', 'REMOVED', 'REASSIGNED']))
+      expect(new Set(shown.map((job) => job.howEnded))).toEqual(
+        new Set(['HANDED_BACK', 'REMOVED', 'REASSIGNED', 'BACK_TO_WAITING'])
+      )
 
       expect(jobsIn(copy).map(({ accepted, ended, howEnded }) => ({ accepted, ended, howEnded }))).toEqual(shown)
     })
@@ -1962,6 +1964,91 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
         expect(page.split(`${fields.ended}:`)).toHaveLength(2)
         for (const raw of ['HANDED_BACK', 'howEnded:', 'ended:', 'jobsNotHeld']) expect(page).not.toContain(raw)
       }
+    })
+
+    test('row 299: real PDFs word BACK_TO_WAITING with its time, own-accept-only as ENDED with no time, and another rider finish never as delivered', async () => {
+      const { deliveries, events } = jobsLost()
+      const stopped = deliveries.find((d) => d.id === 'l-stopped')!
+      const ownOnly = {
+        ...deliveries[0],
+        id: 'l-own-only-299',
+        createdAt: new Date('2026-11-12T15:00:00Z'),
+        courierId: null,
+        status: EnumDeliveryStatus.CANCELED,
+      }
+      const otherFinished = {
+        ...deliveries[0],
+        id: 'l-other-done-299',
+        createdAt: new Date('2026-11-12T16:00:00Z'),
+        courierId: FINISHER,
+        status: EnumDeliveryStatus.DROPPED_OFF,
+      }
+      const db: Record<string, Row[]> = {
+        ...fullWorld(),
+        delivery: [stopped, ownOnly, otherFinished],
+        deliveryEvent: [
+          ...events.filter((ev) => ev.deliveryId === 'l-stopped'),
+          // Own accept only: no later event at all.
+          {
+            id: 'ev-299-own',
+            deliveryId: 'l-own-only-299',
+            courierId: 'rider-1',
+            type: EnumDeliveryEventType.ACCEPTED,
+            oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+            transitionSuccessful: true,
+            occurredAt: new Date('2026-11-12T15:05:00Z'),
+            createdAt: new Date('2026-11-12T15:05:00Z'),
+          },
+          // Another rider dropped it off with no end of this rider's on record.
+          {
+            id: 'ev-299-other-acc',
+            deliveryId: 'l-other-done-299',
+            courierId: 'rider-1',
+            type: EnumDeliveryEventType.ACCEPTED,
+            oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+            transitionSuccessful: true,
+            occurredAt: new Date('2026-11-12T16:05:00Z'),
+            createdAt: new Date('2026-11-12T16:05:00Z'),
+          },
+          {
+            id: 'ev-299-other-drop',
+            deliveryId: 'l-other-done-299',
+            courierId: FINISHER,
+            type: EnumDeliveryEventType.DROPPED_OFF,
+            oldStatus: EnumDeliveryStatus.ON_THE_WAY,
+            transitionSuccessful: true,
+            occurredAt: new Date(FINISHER_DROP_OFF),
+            createdAt: new Date(FINISHER_DROP_OFF),
+          },
+        ],
+      }
+
+      const copy = await new DataCopyRepository(prismaStandIn(db)).riderCopy('rider-1')
+      expect(jobsIn(copy).map(({ ended, howEnded }) => ({ ended, howEnded }))).toEqual([
+        { ended: new Date('2026-11-12T10:19:00Z'), howEnded: 'BACK_TO_WAITING' },
+        { ended: null, howEnded: 'ENDED' },
+        { ended: null, howEnded: 'ENDED' },
+      ])
+
+      const pdfEn = readPdfText(await dataCopyPdf(copy, 'en', 'Co-op', madeAt))
+      const pdfEl = readPdfText(await dataCopyPdf(copy, 'el', 'Συνεταιρισμός', madeAt))
+
+      // 10:19 UTC is 12:19 Athens; only the BACK_TO_WAITING job prints an end time (the two ENDED jobs omit it).
+      expect(pdfEn).toContain('Ended for you: 12/11/2026 12:19 · How it ended for you: Back to waiting')
+      expect(pdfEn.split('Ended for you:')).toHaveLength(2)
+      expect(pdfEn).toContain('Accepted: 12/11/2026 17:05 · How it ended for you: Ended')
+      expect(pdfEn).toContain('Accepted: 12/11/2026 18:05 · How it ended for you: Ended')
+      expect(pdfEn).not.toContain('BACK_TO_WAITING')
+      expect(pdfEn).not.toContain('How it ended for you: Delivered')
+
+      expect(pdfEl).toContain(
+        `${COPY_LABELS.el.fields.ended}: 12/11/2026 12:19 · Πώς τελείωσε για εσάς: Ξανά σε αναμονή`
+      )
+      expect(pdfEl.split(`${COPY_LABELS.el.fields.ended}:`)).toHaveLength(2)
+      expect(pdfEl).toContain('Αποδοχή: 12/11/2026 17:05 · Πώς τελείωσε για εσάς: Τελείωσε')
+      expect(pdfEl).toContain('Αποδοχή: 12/11/2026 18:05 · Πώς τελείωσε για εσάς: Τελείωσε')
+      expect(pdfEl).not.toContain('BACK_TO_WAITING')
+      expect(pdfEl).not.toContain('Πώς τελείωσε για εσάς: Παραδόθηκε')
     })
   })
 

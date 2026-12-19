@@ -471,6 +471,59 @@ describe('dataCopyPdf (spec 0078, AC-16)', () => {
       expect(written.join('\n')).toContain('Πώς τελείωσε για εσάς: A_NEW_ENDING')
     })
 
+    test('row 299: PDF words BACK_TO_WAITING, REASSIGNED and ENDED in both languages, and omits end time when ended is null', async () => {
+      const copy: DataCopy = {
+        subjectKind: 'RIDER',
+        sections: [
+          {
+            key: 'jobsNotHeld',
+            rows: [
+              {
+                date: at('2026-11-12T08:00:00Z'),
+                restaurant: 'Stop Cafe',
+                area: 'Κέντρο',
+                accepted: at('2026-11-12T08:05:00Z'),
+                ended: at('2026-11-12T08:15:00Z'),
+                howEnded: EnumJobEndLabel.BACK_TO_WAITING,
+              },
+              {
+                date: at('2026-11-12T09:00:00Z'),
+                restaurant: 'Moved Shop',
+                area: 'Κέντρο',
+                accepted: at('2026-11-12T09:05:00Z'),
+                ended: at('2026-11-12T09:15:00Z'),
+                howEnded: EnumJobEndLabel.REASSIGNED,
+              },
+              {
+                date: at('2026-11-12T10:00:00Z'),
+                restaurant: 'Own Accept Only',
+                area: 'Κέντρο',
+                accepted: at('2026-11-12T10:05:00Z'),
+                ended: null,
+                howEnded: EnumJobEndLabel.ENDED,
+              },
+            ],
+          },
+        ],
+      }
+
+      written = []
+      await dataCopyPdf(copy, 'en', 'Co-op', at('2026-12-19T08:00:00Z'))
+      expect(written.find((l) => l.includes('Stop Cafe'))).toContain('How it ended for you: Back to waiting')
+      expect(written.find((l) => l.includes('Moved Shop'))).toContain('How it ended for you: Reassigned')
+      const enEnded = written.find((l) => l.includes('Own Accept Only')) ?? ''
+      expect(enEnded).toContain('How it ended for you: Ended')
+      expect(enEnded).not.toContain('Ended for you:')
+
+      written = []
+      await dataCopyPdf(copy, 'el', 'Συνεταιρισμός', at('2026-12-19T08:00:00Z'))
+      expect(written.find((l) => l.includes('Stop Cafe'))).toContain('Πώς τελείωσε για εσάς: Ξανά σε αναμονή')
+      expect(written.find((l) => l.includes('Moved Shop'))).toContain('Πώς τελείωσε για εσάς: Ανατέθηκε αλλού')
+      const elEnded = written.find((l) => l.includes('Own Accept Only')) ?? ''
+      expect(elEnded).toContain('Πώς τελείωσε για εσάς: Τελείωσε')
+      expect(elEnded).not.toContain(`${COPY_LABELS.el.fields.ended}:`)
+    })
+
     test('clause (d): such a job adds nothing to the monthly totals, not even a month of its own', async () => {
       const pages: string[][] = []
       const totals = riderCopy()
