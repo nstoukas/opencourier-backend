@@ -1,4 +1,5 @@
 import * as errors from 'src/errors'
+import { isUniqueConstraintError } from 'src/prisma.util'
 
 // What the check below needs of the user service: one method, so a test can hand in a small stand in.
 interface EmailLookup {
@@ -16,6 +17,6 @@ export async function freeLoginEmail(users: EmailLookup, email: string | null | 
 // Two admins giving the same email at once both pass the check above; the unique index in the database stops the second.
 // True for that error, so it is answered in the same words.
 export function isEmailTakenError(error: unknown): boolean {
-  if (!(error instanceof Error) || error.name !== 'PrismaClientKnownRequestError') return false
+  if (!(error instanceof Error) || !isUniqueConstraintError(error)) return false
   return String((error as { meta?: { target?: unknown } }).meta?.target ?? '').includes('email')
 }

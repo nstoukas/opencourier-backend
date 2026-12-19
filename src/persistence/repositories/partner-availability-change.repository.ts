@@ -4,6 +4,7 @@ import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { displayNameOf } from 'src/domains/user/admin-label'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
+import { REQUESTED_RESTAURANT_LOGIN_VALUES } from 'src/domains/privacy/requested-erasure'
 import { settleErasedPerson } from './data-request.repository'
 
 // The same relations the page's read loads, so an admin's answer keeps the email and the pickup.
@@ -66,7 +67,12 @@ export class PartnerAvailabilityChangeRepository extends EntityRepository {
         : null
       if (login && !login.email && !login.role.includes(EnumUserRole.ADMIN)) {
         if (!newEmail) return 'NEEDS_EMAIL'
-        await tx.user.update({ where: { id: login.id }, data: { email: newEmail, credentialsChangedAt: now } })
+        // It starts afresh, as a rider does: a password or key an admin made while there was no email does not go live by
+        // itself now. The login has no lock of its own: whatever writes a restaurant login's email holds the Partner's.
+        await tx.user.update({
+          where: { id: login.id },
+          data: { ...REQUESTED_RESTAURANT_LOGIN_VALUES, email: newEmail, credentialsChangedAt: now },
+        })
       }
       const enabled = await tx.partner.update({
         where: { id: partnerId },

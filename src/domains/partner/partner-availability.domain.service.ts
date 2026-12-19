@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, HttpStatus, Injectable } from '@nestjs/common'
+import { BadRequestException, ConflictException, HttpStatus, Injectable, Logger } from '@nestjs/common'
 import { EnumPartnerAvailabilityAction, EnumUserRole } from '@prisma/types'
 import { isEmailTakenError } from 'src/domains/user/login-email'
 import * as errors from 'src/errors'
@@ -21,6 +21,8 @@ export type AvailabilityActor = { role: EnumUserRole; userId: string }
 // that changes nothing answers the partner as it is and records nothing.
 @Injectable()
 export class PartnerAvailabilityDomainService {
+  private readonly logger = new Logger(PartnerAvailabilityDomainService.name)
+
   constructor(private readonly changeRepository: PartnerAvailabilityChangeRepository) {}
 
   // AC-1. Refused for a disabled restaurant (AC-6).
@@ -84,6 +86,10 @@ export class PartnerAvailabilityDomainService {
     const enabled = await this.enableWithEmail(partner.id, actor, newEmail)
     if (enabled === 'ERASED') throw new ConflictException(RESTAURANT_ERASED_SENTENCE)
     if (enabled === 'NEEDS_EMAIL') throw new BadRequestException(RESTAURANT_NEEDS_EMAIL_SENTENCE)
+    // Who gave the login its email. Ids only, never the address (spec 0013, AC-10).
+    if (newEmail && enabled.userEmail === newEmail) {
+      this.logger.log(`Admin ${actor.userId} gave partner ${partner.id} a new login email`)
+    }
     return enabled
   }
 
