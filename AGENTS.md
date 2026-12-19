@@ -30,6 +30,7 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
 ## Gotchas
 
 - Jest only runs `*.active.spec.ts`; a plain `*.spec.ts` is silently skipped.
+- `data-copy.active.spec.ts` reads a PDF's text back with the system program `pdftotext` (package `poppler-utils`); without it those tests fail.
 - An event with no legal transition from the current status is dropped with only a log warning.
 - A delivery's pay, fee, fee % and total come from its stored `DeliveryQuote`, never from the
   current settings, so changing a pay setting only affects quotes made afterwards.

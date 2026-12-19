@@ -8,6 +8,7 @@ import {
   Prisma,
 } from '@prisma/types'
 import { CopyRow, CopySection, DataCopy } from 'src/domains/privacy/data-copy'
+import { StoredOfferReason, whyYouFrom } from 'src/domains/matching/why-you'
 import { countedCents } from 'src/domains/time-worked/worked-shifts'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
@@ -297,11 +298,13 @@ export class DataCopyRepository extends EntityRepository {
       reporterUserId: rider.userId,
     })
     // When the rider accepted each delivery, in the order the server received the accepts.
-    const accepts = await this.prisma.deliveryEvent.findMany({
-      where: { ...where, type: EnumDeliveryEventType.ACCEPTED, transitionSuccessful: true },
-      orderBy: { createdAt: 'asc' },
-      select: { deliveryId: true, occurredAt: true, createdAt: true },
-    })
+    const accepts = byDelivery(
+      await this.prisma.deliveryEvent.findMany({
+        where: { ...where, type: EnumDeliveryEventType.ACCEPTED, transitionSuccessful: true },
+        orderBy: { createdAt: 'asc' },
+        select: { deliveryId: true, occurredAt: true, createdAt: true },
+      })
+    )
     const changes = await this.prisma.courierAccountChange.findMany({
       where,
       orderBy: { createdAt: 'asc' },
@@ -343,7 +346,7 @@ export class DataCopyRepository extends EntityRepository {
             // What the delivery paid, as Earnings counts it: a cancelled or failed one pays nothing here (what the co-op
             // paid for it is a row of its own, under Pay).
             total: d.status === EnumDeliveryStatus.DROPPED_OFF ? (d.totalCompensation ?? 0) + d.tips : 0,
-            accepted: acceptedAt(accepts, d.id, null),
+            accepted: acceptedAt(accepts.get(d.id)),
             currency: d.currencyCode,
           }))
         ),
@@ -358,13 +361,13 @@ export class DataCopyRepository extends EntityRepository {
             settled: p.settledAt,
             // Spec 0068: 0 once it was settled into the delivery's own pay.
             counted: countedCents(p),
-            accepted: acceptedAt(accepts, p.deliveryId, p.createdAt),
+            accepted: acceptedAt(accepts.get(p.deliveryId), p.createdAt),
           }))
         ),
         // Without `candidates`: the other riders an offer was compared with.
         section(
           'offerReasons',
-          offerReasons.map((o) => jsonRow({ date: o.createdAt, ...o, values: ownFigures(o.values), createdAt: undefined }))
+          offerReasons.map((o) => jsonRow({ date: o.createdAt, ...o, values: ownFigures(o), createdAt: undefined }))
         ),
         section(
           'complaints',
@@ -584,12 +587,12 @@ export class DataCopyRepository extends EntityRepository {
   }
 }
 
-// The rider's own figures behind an offer. A hand offer's hold only which admin made it: someone else's id, so it stays out
-// (the strategy already says ADMIN). Null when nothing is left.
-function ownFigures(values: Prisma.JsonValue): Prisma.JsonValue {
-  if (typeof values !== 'object' || values === null || Array.isArray(values)) return values
-  const own = Object.entries(values).filter(([key]) => key !== 'adminUserId')
-  return own.length > 0 ? Object.fromEntries(own) : null
+// The rider's own figures behind an offer: exactly the ones their app may show (the allow list in why-you.ts). What is
+// stored can also hold an admin's id, or the co-op's mean pay per hour, which is made of other riders' pay. Null when
+// nothing is left.
+function ownFigures(reason: StoredOfferReason): Prisma.JsonValue {
+  const values = whyYouFrom(reason)?.values ?? {}
+  return Object.keys(values).length > 0 ? values : null
 }
 
 interface Accept {
@@ -598,10 +601,18 @@ interface Accept {
   createdAt: Date
 }
 
+// The rider's accepts by delivery, each list oldest first, so a row finds its own without reading them all.
+function byDelivery(accepts: Accept[]): Map<string, Accept[]> {
+  const grouped = new Map<string, Accept[]>()
+  for (const accept of accepts) {
+    grouped.set(accept.deliveryId, [...(grouped.get(accept.deliveryId) ?? []), accept])
+  }
+  return grouped
+}
+
 // The accept a row's money belongs to, the way Earnings links them (worked-shifts.ts): the last one before `written`, else
-// the delivery's first. With no `written`, the last of all. `accepts` come oldest first. Null: none on record.
-function acceptedAt(accepts: Accept[], deliveryId: string, written: Date | null): Date | null {
-  const ofDelivery = accepts.filter((accept) => accept.deliveryId === deliveryId)
+// the delivery's first. With no `written`, the last of all. `ofDelivery` comes oldest first. Null: none on record.
+function acceptedAt(ofDelivery: Accept[] = [], written: Date | null = null): Date | null {
   const before = written ? ofDelivery.filter((accept) => accept.createdAt <= written) : ofDelivery
   return (before[before.length - 1] ?? ofDelivery[0])?.occurredAt ?? null
 }
