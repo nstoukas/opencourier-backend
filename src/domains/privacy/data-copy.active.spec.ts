@@ -11,17 +11,19 @@ import {
 } from '@prisma/types'
 import { INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
-import { formatMoney } from 'src/domains/statement/statement-labels'
+import { formatMoney, STATEMENT_LABELS } from 'src/domains/statement/statement-labels'
 import {
   buildWorkedShifts,
   CompensationRow,
   JobDeliveryRow,
   JobEventRow,
   StatusChangeRow,
+  WorkedJob,
 } from 'src/domains/time-worked/worked-shifts'
+import { translate } from 'src/localization/translate'
 import { DataCopyRepository } from 'src/persistence/repositories/data-copy.repository'
 import { PrismaService } from 'src/services/prisma/prisma.service'
-import { COPY_LABELS, copyJson, DataCopy } from './data-copy'
+import { COPY_LABELS, copyCounts, copyJson, DataCopy } from './data-copy'
 import { dataCopyPdf } from './data-copy-pdf'
 
 // Row 295 & spec 0078 (AC-16): end-to-end checks on the real DataCopyRepository -> real dataCopyPdf / copyJson pipeline.
@@ -167,6 +169,137 @@ function earningsMonthTotalCents(params: {
     timezone: INSTANCE_TIMEZONE,
   })
   return result.days.reduce((sum, day) => sum + day.moneyCents, 0)
+}
+
+// Every job real Earnings shows this rider over the last quarter of 2026, with how and when each ended for them.
+function earningsJobs(courierId: string, db: Record<string, Row[]>): WorkedJob[] {
+  const accepted = new Set(
+    (db.deliveryEvent ?? [])
+      .filter(
+        (ev) => ev.type === EnumDeliveryEventType.ACCEPTED && ev.courierId === courierId && ev.transitionSuccessful
+      )
+      .map((ev) => ev.deliveryId as string)
+  )
+  const start = new Date('2026-10-01T00:00:00Z')
+  const end = new Date('2026-12-31T23:59:59Z')
+  const result = buildWorkedShifts({
+    courierId,
+    now: end,
+    windowStart: start,
+    windowEnd: end,
+    rangeStart: start,
+    rangeEnd: end,
+    statusAtWindowStart: EnumCourierStatus.OFFLINE,
+    statusChanges: [],
+    events: (db.deliveryEvent ?? []).filter(
+      (ev) => ev.transitionSuccessful && accepted.has(ev.deliveryId as string)
+    ) as unknown as JobEventRow[],
+    deliveries: (db.delivery ?? []).filter((d) => accepted.has(d.id as string)) as unknown as JobDeliveryRow[],
+    compensations: [],
+    deliveriesWithAnyJob: accepted,
+    recordedFrom: new Date('2026-01-01T00:00:00Z'),
+    shiftBreakMinutes: 60,
+    currencyCode: 'EUR',
+    timezone: INSTANCE_TIMEZONE,
+  })
+  return [...result.allShifts.flatMap((shift) => shift.jobs), ...result.jobsInNoShift]
+}
+
+// Row 298: deliveries rider-1 took and no longer holds, one per way a job ends, each finished (or not) by someone else.
+// What happened next is planted on every one of them: the other rider, their money, the drop off, the customer.
+const FINISHER = 'planted-finisher-rider'
+const FINISHER_DROP_OFF = '2026-11-12T19:47:13.000Z'
+function jobsLost(): { deliveries: Row[]; events: Row[] } {
+  const {
+    ACCEPTED,
+    HANDED_BACK,
+    REMOVAL_APPROVED,
+    REASSIGNED,
+    RETURNED_TO_WAITING,
+    WAIT_UNDISPATCHED,
+    DROPPED_OFF,
+    CANCELED,
+  } = EnumDeliveryEventType
+  const deliveries: Row[] = []
+  const events: Row[] = []
+  const time = (clock: string) => new Date(`2026-11-12T${clock}Z`)
+  const add = (
+    id: string,
+    hour: string,
+    // The events after the rider's accept at :05, each [type, who, when it happened, when the server got it].
+    after: [EnumDeliveryEventType, string, string, string?][],
+    status: EnumDeliveryStatus = EnumDeliveryStatus.DROPPED_OFF
+  ) => {
+    deliveries.push({
+      id,
+      createdAt: time(`${hour}:00:00`),
+      status,
+      orderReference: `PLANTED-REF-${id}`,
+      courierId: FINISHER,
+      partnerId: 'partner-1',
+      pickupBusinessName: 'Nosh',
+      pickupName: 'Nosh',
+      dropoffName: 'Planted Customer',
+      dropoffPhoneNumber: '+306955555555',
+      dropoffBusinessName: 'Planted Office',
+      dropoffFloor: 'planted-floor',
+      dropoffDoorbell: 'PLANTEDBELL',
+      dropoffNotes: 'Planted door note',
+      dropoffSellerNotes: 'Planted seller note',
+      customerNotes: ['Planted customer note'],
+      pay: 7431,
+      tips: 1291,
+      totalCompensation: 8615,
+      currencyCode: 'EUR',
+      dropoffLocation: { formattedAddress: 'Plantedstreet 77, Volos', area: 'Νέα Ιωνία', city: 'Volos' },
+    })
+    const all: [EnumDeliveryEventType, string, string, string?][] = [[ACCEPTED, 'rider-1', `${hour}:05:00`], ...after]
+    all.forEach(([type, courierId, happened, received], index) =>
+      events.push({
+        id: `ev-${id}-${index}`,
+        deliveryId: id,
+        courierId,
+        type,
+        oldStatus: EnumDeliveryStatus.ACCEPTED,
+        transitionSuccessful: true,
+        occurredAt: time(happened),
+        createdAt: time(received ?? happened),
+      })
+    )
+  }
+  const finish: [EnumDeliveryEventType, string, string][] = [
+    [ACCEPTED, FINISHER, '19:21:37'],
+    [DROPPED_OFF, FINISHER, '19:47:13'],
+  ]
+  // The server got this hand back 40 seconds after the tap: the tap's time is the ending.
+  add('l-back', '06', [[HANDED_BACK, 'rider-1', '06:15:10', '06:15:50'], ...finish])
+  add('l-removed', '07', [[REMOVAL_APPROVED, 'rider-1', '07:16:00'], ...finish])
+  add('l-moved', '08', [[REASSIGNED, 'rider-1', '08:17:00'], ...finish])
+  add('l-taken', '09', [
+    [ACCEPTED, FINISHER, '09:18:00'],
+    [DROPPED_OFF, FINISHER, '19:47:13'],
+  ])
+  add('l-stopped', '10', [[RETURNED_TO_WAITING, 'rider-1', '10:19:00'], ...finish])
+  // An order cancelled in the end, after the rider had left it.
+  add(
+    'l-waited',
+    '11',
+    [
+      [WAIT_UNDISPATCHED, 'rider-1', '11:20:00'],
+      [CANCELED, FINISHER, '19:47:13'],
+    ],
+    EnumDeliveryStatus.CANCELED
+  )
+  // An ending stamped before the accept (two clocks): never before the job began.
+  add('l-clock', '12', [[HANDED_BACK, 'rider-1', '12:04:00', '12:06:00'], ...finish])
+  // Taken twice, lost twice.
+  add('l-twice', '13', [
+    [HANDED_BACK, 'rider-1', '13:10:00'],
+    [ACCEPTED, 'rider-1', '13:30:00'],
+    [REASSIGNED, 'rider-1', '13:41:00'],
+    ...finish,
+  ])
+  return { deliveries, events }
 }
 
 // A complete database fixture where EVERY section of customer, rider, and restaurant copies has at least one row.
@@ -1659,6 +1792,179 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
     }
   })
 
+  describe('row 298: the jobs the rider no longer holds, real repository to real files', () => {
+    const madeAt = new Date('2026-12-19T08:00:00Z')
+    const jobsIn = (copy: DataCopy) => copy.sections.find((section) => section.key === 'jobsNotHeld')?.rows ?? []
+
+    test('clause (b): each ending and its time are what real Earnings shows for the same job', async () => {
+      const { deliveries, events } = jobsLost()
+      const db: Record<string, Row[]> = { ...fullWorld(), delivery: deliveries, deliveryEvent: events }
+      const copy = await new DataCopyRepository(prismaStandIn(db)).riderCopy('rider-1')
+
+      // The last job on each delivery, by when Earnings says it was accepted.
+      const last = new Map<string, WorkedJob>()
+      for (const job of earningsJobs('rider-1', db)) {
+        const seen = last.get(job.deliveryId)
+        if (!seen || job.acceptedAt > seen.acceptedAt) last.set(job.deliveryId, job)
+      }
+      const shown = [...last.values()]
+        .map((job) => ({ accepted: job.acceptedAt, ended: job.endedAt, howEnded: job.endLabel }))
+        .sort((a, b) => a.accepted.getTime() - b.accepted.getTime())
+      // Earnings really had every one of them, each ended, in three different ways.
+      expect(shown).toHaveLength(deliveries.length)
+      expect(shown.every((job) => job.ended !== null)).toBe(true)
+      expect(new Set(shown.map((job) => job.howEnded))).toEqual(new Set(['HANDED_BACK', 'REMOVED', 'REASSIGNED']))
+
+      expect(jobsIn(copy).map(({ accepted, ended, howEnded }) => ({ accepted, ended, howEnded }))).toEqual(shown)
+    })
+
+    test('clause (c): nothing of what happened next is in the data file or in either PDF', async () => {
+      const { deliveries, events } = jobsLost()
+      // One more with no ending of theirs on record: the order's last event is the other rider's drop off.
+      const noEnd = { ...deliveries[0], id: 'l-no-end', createdAt: new Date('2026-11-12T14:00:00Z') }
+      const noEndEvents = [
+        {
+          ...events[0],
+          id: 'ev-no-end-0',
+          deliveryId: 'l-no-end',
+          occurredAt: new Date('2026-11-12T14:05:00Z'),
+          createdAt: new Date('2026-11-12T14:05:00Z'),
+        },
+        {
+          ...events[0],
+          id: 'ev-no-end-1',
+          deliveryId: 'l-no-end',
+          courierId: FINISHER,
+          type: EnumDeliveryEventType.DROPPED_OFF,
+          occurredAt: new Date(FINISHER_DROP_OFF),
+          createdAt: new Date(FINISHER_DROP_OFF),
+        },
+      ]
+      const full = fullWorld()
+      const db: Record<string, Row[]> = {
+        ...full,
+        // Only these deliveries, so an order's final status found anywhere in a file is one of theirs.
+        delivery: [...deliveries, noEnd],
+        deliveryEvent: [...events, ...noEndEvents],
+        courierCompensation: [
+          ...(full.courierCompensation ?? []).map((row) => ({ ...row, courierId: FINISHER, amount: 6173 })),
+        ],
+      }
+      const copy = await new DataCopyRepository(prismaStandIn(db)).riderCopy('rider-1')
+      expect(jobsIn(copy)).toHaveLength(deliveries.length + 1)
+      const json = copyJson(copy, madeAt).toString('utf8')
+      const pdfEn = readPdfText(await dataCopyPdf(copy, 'en', 'Co-op', madeAt))
+      const pdfEl = readPdfText(await dataCopyPdf(copy, 'el', 'Co-op', madeAt))
+      // The jobs are really on both pages.
+      expect(pdfEn.split(`${COPY_LABELS.en.fields.howEnded}:`)).toHaveLength(deliveries.length + 2)
+      expect(pdfEl.split(`${COPY_LABELS.el.fields.howEnded}:`)).toHaveLength(deliveries.length + 2)
+
+      const next = [
+        FINISHER,
+        // Their pay, tips and total, as cents and as money in either language.
+        ...[
+          '7431',
+          '74.31',
+          '74,31',
+          '1291',
+          '12.91',
+          '12,91',
+          '8615',
+          '86.15',
+          '86,15',
+          '9906',
+          '99.06',
+          '99,06',
+          '6173',
+          '61.73',
+          '61,73',
+        ],
+        // When they took it and dropped it off: stored, and as Athens shows it.
+        ...['19:47', '21:47', '19:21', '21:21'],
+        // How the order ended, as a code and in words.
+        'DROPPED_OFF',
+        'CANCELED',
+        ...(['en', 'el'] as const).flatMap((lang) => [
+          translate(lang, 'server.enum.deliveryStatus.DROPPED_OFF'),
+          translate(lang, 'server.enum.deliveryStatus.CANCELED'),
+          STATEMENT_LABELS[lang].ends.DELIVERED,
+          STATEMENT_LABELS[lang].ends.CANCELLED,
+        ]),
+        // The customer, their door, and the order's own ids.
+        ...['Planted', 'planted-floor', 'PLANTED', '6955555555', 'Plantedstreet'],
+        ...deliveries.map((row) => String(row.id)),
+      ]
+      for (const [file, content] of Object.entries({ json, pdfEn, pdfEl })) {
+        expect([file, next.filter((secret) => content.includes(secret))]).toEqual([file, []])
+      }
+    })
+
+    test('clause (d): the monthly totals and the delivered counts are the same with and without these jobs', async () => {
+      const { deliveries, events } = jobsLost()
+      const full = fullWorld()
+      const without = await new DataCopyRepository(prismaStandIn(full)).riderCopy('rider-1')
+      const withJobs = await new DataCopyRepository(
+        prismaStandIn({
+          ...full,
+          delivery: [...(full.delivery ?? []), ...deliveries],
+          deliveryEvent: [...(full.deliveryEvent ?? []), ...events],
+        })
+      ).riderCopy('rider-1')
+      expect(jobsIn(withJobs)).toHaveLength(jobsIn(without).length + deliveries.length)
+
+      const monthLines = async (copy: DataCopy, lang: 'en' | 'el') => {
+        const page = readPdfText(await dataCopyPdf(copy, lang, 'Co-op', madeAt))
+        const counts = page.match(/(Month|Μήνας): \d{4}-\d{2} · (Delivered|Παραδόθηκαν): \d+/g) ?? []
+        return { counts, totals: pdfMonthTotals(page, lang) }
+      }
+      for (const lang of ['en', 'el'] as const) {
+        const before = await monthLines(without, lang)
+        expect(before.counts).toHaveLength(3)
+        expect(Object.keys(before.totals)).toHaveLength(3)
+        expect(await monthLines(withJobs, lang)).toEqual(before)
+      }
+    })
+
+    test('copyCounts, kept in the download record, counts these jobs apart from the deliveries', async () => {
+      const { deliveries, events } = jobsLost()
+      const full = fullWorld()
+      const db: Record<string, Row[]> = {
+        ...full,
+        delivery: [...(full.delivery ?? []).filter((row) => row.id === 'd-dec-ok'), ...deliveries],
+        deliveryEvent: [...(full.deliveryEvent ?? []).filter((row) => row.deliveryId === 'd-dec-ok'), ...events],
+      }
+      const counts = copyCounts(await new DataCopyRepository(prismaStandIn(db)).riderCopy('rider-1'))
+      expect(counts.jobsNotHeld).toBe(deliveries.length)
+      expect(counts.deliveries).toBe(1)
+    })
+
+    test('clause (g): the real PDFs word the section, and a job with no known end has no end line', async () => {
+      const { deliveries, events } = jobsLost()
+      const db: Record<string, Row[]> = {
+        ...fullWorld(),
+        delivery: deliveries.slice(0, 2),
+        // The first job handed back; the second with no ending of theirs, only a later tap by the other rider.
+        deliveryEvent: events
+          .filter((ev) => ev.deliveryId === 'l-back' || ev.id === 'ev-l-removed-0' || ev.id === 'ev-l-removed-3')
+          .map((ev) => (ev.id === 'ev-l-removed-3' ? { ...ev, type: EnumDeliveryEventType.PICKED_UP } : ev)),
+      }
+      const copy = await new DataCopyRepository(prismaStandIn(db)).riderCopy('rider-1')
+      expect(jobsIn(copy).map((job) => job.howEnded)).toEqual(['HANDED_BACK', 'ENDED'])
+
+      for (const lang of ['en', 'el'] as const) {
+        const { sections, fields } = COPY_LABELS[lang]
+        const { ends } = STATEMENT_LABELS[lang]
+        const page = readPdfText(await dataCopyPdf(copy, lang, 'Co-op', madeAt))
+        const part = page.slice(page.indexOf(sections.jobsNotHeld))
+        // 06:15 UTC is 08:15 in Athens.
+        expect(part).toContain(`${fields.ended}: 12/11/2026 08:15 · ${fields.howEnded}: ${ends.HANDED_BACK}`)
+        expect(part).toContain(`${fields.accepted}: 12/11/2026 09:05 · ${fields.howEnded}: ${ends.ENDED}`)
+        expect(page.split(`${fields.ended}:`)).toHaveLength(2)
+        for (const raw of ['HANDED_BACK', 'howEnded:', 'ended:', 'jobsNotHeld']) expect(page).not.toContain(raw)
+      }
+    })
+  })
+
   // Clause (c): guard that walks every section and every field of full copies made by the real DataCopyRepository.
   // Deleting any English or Greek label or adding an unlabelled field to any copy row MUST fail this test.
   describe('clause (c): every section and field a real copy can hold has both English and Greek labels', () => {
@@ -1706,6 +2012,13 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
       expect(emptySections).toEqual([])
       expect(missingSectionLabels).toEqual([])
       expect(missingFieldLabels).toEqual([])
+    })
+
+    test('row 298: the walk above sees a job the rider no longer holds, with all six fields filled', () => {
+      const rows = allCopies[1]?.sections.find((section) => section.key === 'jobsNotHeld')?.rows ?? []
+      expect(rows.length).toBeGreaterThan(0)
+      expect(Object.keys(rows[0] ?? {}).sort()).toEqual(['accepted', 'area', 'date', 'ended', 'howEnded', 'restaurant'])
+      expect(Object.values(rows[0] ?? {}).filter((value) => value === null || value === '')).toEqual([])
     })
 
     test('EN and EL label maps have identical section and field keys with no blank entries and no score label', () => {

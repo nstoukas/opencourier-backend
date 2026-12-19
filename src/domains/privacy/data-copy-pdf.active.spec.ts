@@ -1,5 +1,7 @@
 import PDFDocument from 'pdfkit'
-import { COPY_LABELS, DataCopy } from './data-copy'
+import { STATEMENT_LABELS } from 'src/domains/statement/statement-labels'
+import { EnumJobEndLabel } from 'src/domains/time-worked/worked-shifts'
+import { COPY_LABELS, copyJson, DataCopy } from './data-copy'
 import { dataCopyPdf } from './data-copy-pdf'
 
 // Spec 0078 (AC-16): the copy as a PDF, in Greek or English. "A rider's ... PDF shows monthly totals and the cases; the
@@ -412,6 +414,87 @@ describe('dataCopyPdf (spec 0078, AC-16)', () => {
       expect(elPage).not.toContain('MISSING_ITEM')
       expect(elPage).toContain(COPY_LABELS.el.sections.addressNoteFlags)
       expect(elPage).toContain('Λόγος: Outdated note')
+    })
+  })
+
+  describe('row 298: the jobs the rider no longer holds', () => {
+    const codes = Object.values(EnumJobEndLabel)
+    const jobsCopy = (howEnded: string[]): DataCopy => ({
+      subjectKind: 'RIDER',
+      sections: [
+        {
+          key: 'jobsNotHeld',
+          rows: howEnded.map((code, index) => ({
+            date: at('2026-11-12T08:00:00Z'),
+            restaurant: `Shop ${index}.`,
+            area: 'Κέντρο',
+            accepted: at('2026-11-12T08:05:00Z'),
+            ended: at('2026-11-12T08:15:00Z'),
+            howEnded: code,
+          })),
+        },
+      ],
+    })
+
+    test('clause (g): the heading, both fields and every ending are words in English and Greek, as on the monthly statement', async () => {
+      const headings = {
+        en: { section: 'Jobs you took and no longer hold', ended: 'Ended for you', howEnded: 'How it ended for you' },
+        el: {
+          section: 'Παραγγελίες που αναλάβατε και δεν έχετε πια',
+          ended: COPY_LABELS.el.fields.ended ?? '',
+          howEnded: 'Πώς τελείωσε για εσάς',
+        },
+      }
+      expect(headings.el.ended).toMatch(/^[Α-Ωα-ωά-ώΆ-Ώ ]+$/)
+      for (const lang of ['en', 'el'] as const) {
+        written = []
+        await dataCopyPdf(jobsCopy(codes), lang, 'Co-op', at('2026-12-19T08:00:00Z'))
+        expect(written).toContain(headings[lang].section)
+        codes.forEach((code, index) => {
+          const line = written.find((one) => one.includes(`Shop ${index}.`)) ?? ''
+          // 08:15 UTC is 10:15 in Athens in November.
+          expect(line).toContain(`${headings[lang].ended}: 12/11/2026 10:15`)
+          // The last field of the row, so the whole ending is compared: "Cancelled" is not "Cancelled after pickup".
+          expect(line.split(' · ').pop()).toBe(`${headings[lang].howEnded}: ${STATEMENT_LABELS[lang].ends[code]}`)
+        })
+        const page = written.join('\n')
+        for (const code of codes) expect(page).not.toContain(code)
+        expect(page).not.toContain('howEnded')
+      }
+    })
+
+    test('clause (g): the data file keeps the code, and a code with no words reads as itself in the PDF', async () => {
+      const file = JSON.parse(copyJson(jobsCopy(codes), at('2026-12-19T08:00:00Z')).toString('utf8'))
+      expect(file.sections[0].rows.map((row: { howEnded: string }) => row.howEnded)).toEqual(codes)
+
+      await dataCopyPdf(jobsCopy(['A_NEW_ENDING']), 'el', 'Co-op', at('2026-12-19T08:00:00Z'))
+      expect(written.join('\n')).toContain('Πώς τελείωσε για εσάς: A_NEW_ENDING')
+    })
+
+    test('clause (d): such a job adds nothing to the monthly totals, not even a month of its own', async () => {
+      const pages: string[][] = []
+      const totals = riderCopy()
+      const withJobs: DataCopy = { ...totals, sections: [...totals.sections, ...jobsCopy(codes).sections] }
+      for (const copy of [totals, withJobs]) {
+        written = []
+        await dataCopyPdf(copy, 'en', 'Co-op', at('2026-12-19T08:00:00Z'))
+        pages.push(written.filter((line) => line.startsWith('Month:')))
+      }
+      expect(pages[0]).toHaveLength(2)
+      expect(pages[1]).toEqual(pages[0])
+
+      written = []
+      await dataCopyPdf(
+        {
+          subjectKind: 'RIDER',
+          sections: [{ key: 'deliveries', rows: [] }, { key: 'pay', rows: [] }, ...jobsCopy(codes).sections],
+        },
+        'en',
+        'Co-op',
+        at('2026-12-19T08:00:00Z')
+      )
+      expect(written.filter((line) => line.startsWith('Month:'))).toEqual([])
+      expect(written.filter((line) => line === COPY_LABELS.en.empty)).toHaveLength(2)
     })
   })
 })

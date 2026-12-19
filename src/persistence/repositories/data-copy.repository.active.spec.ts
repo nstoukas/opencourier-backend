@@ -1451,4 +1451,336 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       }
     })
   })
+
+  describe('row 298: the jobs the rider accepted and no longer holds', () => {
+    const when = (time: string) => new Date(`2026-11-12T${time}Z`)
+    // One event as stored: the server received it a second after it happened. `id` follows the order they are written in.
+    let written = 0
+    const event = (
+      deliveryId: string,
+      type: EnumDeliveryEventType,
+      courierId: string,
+      time: string,
+      extra: Row = {}
+    ): Row => ({
+      id: `ev-298-${String(++written).padStart(3, '0')}`,
+      deliveryId,
+      courierId,
+      type,
+      oldStatus: EnumDeliveryStatus.ACCEPTED,
+      transitionSuccessful: true,
+      occurredAt: when(time),
+      createdAt: new Date(when(time).getTime() + 1000),
+      ...extra,
+    })
+    const { ACCEPTED, HANDED_BACK, REMOVAL_APPROVED, REASSIGNED, RETURNED_TO_WAITING, WAIT_UNDISPATCHED, DROPPED_OFF } =
+      EnumDeliveryEventType
+    const copyOf = async (deliveries: Row[], events: Row[]) => {
+      const db = world()
+      db.delivery = deliveries
+      db.deliveryEvent = events
+      return new DataCopyRepository(standIn(db)).riderCopy('rider-1')
+    }
+    // A delivery now with another rider, who finished it.
+    const lost = (id: string, extra: Row = {}): Row =>
+      delivery(id, {
+        courierId: 'rider-2',
+        courier: { id: 'rider-2', firstName: 'Kostas', lastName: 'Rigas' },
+        ...extra,
+      })
+
+    test('clause (a): every way a job ends is listed with its date, restaurant, area, accept, end and how, and nothing else', async () => {
+      const place = (area: string | null, city: string | null = 'Volos') => ({
+        formattedAddress: 'Iasonos 12, Volos 38221',
+        area,
+        city,
+      })
+      const copy = await copyOf(
+        [
+          lost('d-back', { createdAt: when('08:00:00'), dropoffLocation: place('Κέντρο') }),
+          lost('d-removed', {
+            createdAt: when('09:00:00'),
+            pickupBusinessName: 'Grill House',
+            dropoffLocation: place('Ανάληψη'),
+          }),
+          lost('d-moved', { createdAt: when('10:00:00'), dropoffLocation: place('Νέα Ιωνία') }),
+          // No restaurant name typed on the order and no area: the pickup name and the city, as under Deliveries.
+          lost('d-taken', {
+            createdAt: when('11:00:00'),
+            pickupBusinessName: null,
+            pickupName: 'Souvlaki Bar',
+            dropoffLocation: place(null),
+          }),
+          // Nobody has these two.
+          delivery('d-stopped', {
+            createdAt: when('12:00:00'),
+            courierId: null,
+            courier: null,
+            status: 'ASSIGNING_COURIER',
+          }),
+          delivery('d-waited', { createdAt: when('13:00:00'), courierId: null, courier: null, dropoffLocation: null }),
+        ],
+        [
+          event('d-back', ACCEPTED, 'rider-1', '08:05:00'),
+          event('d-back', HANDED_BACK, 'rider-1', '08:15:00'),
+          event('d-back', ACCEPTED, 'rider-2', '08:20:00'),
+          event('d-back', DROPPED_OFF, 'rider-2', '08:50:00'),
+          event('d-removed', ACCEPTED, 'rider-1', '09:05:00'),
+          event('d-removed', REMOVAL_APPROVED, 'rider-1', '09:16:00'),
+          event('d-moved', ACCEPTED, 'rider-1', '10:05:00'),
+          event('d-moved', REASSIGNED, 'rider-1', '10:17:00'),
+          event('d-moved', ACCEPTED, 'rider-2', '10:30:00'),
+          event('d-taken', ACCEPTED, 'rider-1', '11:05:00'),
+          event('d-taken', ACCEPTED, 'rider-2', '11:18:00'),
+          event('d-taken', DROPPED_OFF, 'rider-2', '11:40:00'),
+          event('d-stopped', ACCEPTED, 'rider-1', '12:05:00'),
+          event('d-stopped', RETURNED_TO_WAITING, 'rider-1', '12:19:00'),
+          event('d-waited', ACCEPTED, 'rider-1', '13:05:00'),
+          event('d-waited', WAIT_UNDISPATCHED, 'rider-1', '13:20:00'),
+        ]
+      )
+      // toEqual on whole rows: a seventh field fails here.
+      expect(rowsOf(copy, 'jobsNotHeld')).toEqual([
+        {
+          date: when('08:00:00'),
+          restaurant: 'Nosh',
+          area: 'Κέντρο',
+          accepted: when('08:05:00'),
+          ended: when('08:15:00'),
+          howEnded: 'HANDED_BACK',
+        },
+        {
+          date: when('09:00:00'),
+          restaurant: 'Grill House',
+          area: 'Ανάληψη',
+          accepted: when('09:05:00'),
+          ended: when('09:16:00'),
+          howEnded: 'REMOVED',
+        },
+        {
+          date: when('10:00:00'),
+          restaurant: 'Nosh',
+          area: 'Νέα Ιωνία',
+          accepted: when('10:05:00'),
+          ended: when('10:17:00'),
+          howEnded: 'REASSIGNED',
+        },
+        {
+          date: when('11:00:00'),
+          restaurant: 'Souvlaki Bar',
+          area: 'Volos',
+          accepted: when('11:05:00'),
+          ended: when('11:18:00'),
+          howEnded: 'REASSIGNED',
+        },
+        {
+          date: when('12:00:00'),
+          restaurant: 'Nosh',
+          area: 'Άγιος Κωνσταντίνος',
+          accepted: when('12:05:00'),
+          ended: when('12:19:00'),
+          howEnded: 'REASSIGNED',
+        },
+        {
+          date: when('13:00:00'),
+          restaurant: 'Nosh',
+          area: null,
+          accepted: when('13:05:00'),
+          ended: when('13:20:00'),
+          howEnded: 'REASSIGNED',
+        },
+      ])
+      for (const row of rowsOf(copy, 'jobsNotHeld')) {
+        expect(Object.keys(row).sort()).toEqual(['accepted', 'area', 'date', 'ended', 'howEnded', 'restaurant'])
+      }
+      // None of them is a delivery the rider holds.
+      expect(rowsOf(copy, 'deliveries')).toEqual([])
+      for (const secret of [...CUSTOMER, ...OTHER_RIDER]) expect(text(copy)).not.toContain(secret)
+    })
+
+    test('clause (d): what the rider was paid for such a job stays under Pay, and the job itself has no pay', async () => {
+      const db = world()
+      db.delivery = [lost('d-paid')]
+      db.deliveryEvent = [
+        event('d-paid', ACCEPTED, 'rider-1', '08:05:00'),
+        event('d-paid', REASSIGNED, 'rider-1', '08:15:00'),
+        event('d-paid', ACCEPTED, 'rider-2', '08:20:00'),
+        event('d-paid', DROPPED_OFF, 'rider-2', '08:50:00'),
+      ]
+      const payout = (courierId: string, amount: number): Row => ({
+        courierId,
+        deliveryId: 'd-paid',
+        createdAt: when('08:16:00'),
+        amount,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.REASSIGNMENT,
+        policy: 'FULL_COMPENSATION',
+        settledAt: null,
+      })
+      db.courierCompensation = [payout('rider-1', 263), payout('rider-2', 7431)]
+      const copy = await new DataCopyRepository(standIn(db)).riderCopy('rider-1')
+      expect(rowsOf(copy, 'pay')).toEqual([
+        {
+          date: when('08:16:00'),
+          amount: 263,
+          currency: 'EUR',
+          reason: 'REASSIGNMENT',
+          policy: 'FULL_COMPENSATION',
+          settled: null,
+          counted: 263,
+          accepted: when('08:05:00'),
+        },
+      ])
+      const jobs = rowsOf(copy, 'jobsNotHeld')
+      expect(jobs).toHaveLength(1)
+      // No number at all on the job: no pay, tips, total or amount under any name.
+      expect(Object.values(jobs[0] ?? {}).filter((value) => typeof value === 'number')).toEqual([])
+      expect(text(copy)).not.toContain('7431')
+    })
+
+    test('clause (e): a job taken again and lost again is listed once, with the last accept and the last ending', async () => {
+      const copy = await copyOf(
+        [lost('d-twice', { createdAt: when('08:00:00') }), lost('d-once', { createdAt: when('08:30:00') })],
+        [
+          event('d-twice', ACCEPTED, 'rider-1', '08:05:00'),
+          event('d-twice', HANDED_BACK, 'rider-1', '08:15:00'),
+          // Another job in between, so the last one is not found by its place in the list.
+          event('d-once', ACCEPTED, 'rider-1', '08:35:00'),
+          event('d-once', HANDED_BACK, 'rider-1', '08:45:00'),
+          event('d-twice', ACCEPTED, 'rider-1', '09:05:00'),
+          event('d-twice', REMOVAL_APPROVED, 'rider-1', '09:25:00'),
+        ]
+      )
+      const jobs = rowsOf(copy, 'jobsNotHeld')
+      expect(jobs).toHaveLength(2)
+      expect(jobs.filter((job) => (job.date as Date).getTime() === when('08:00:00').getTime())).toEqual([
+        expect.objectContaining({ accepted: when('09:05:00'), ended: when('09:25:00'), howEnded: 'REMOVED' }),
+      ])
+      expect(jobs).toContainEqual(
+        expect.objectContaining({ accepted: when('08:35:00'), ended: when('08:45:00'), howEnded: 'HANDED_BACK' })
+      )
+    })
+
+    test('clause (e): a job taken again and held now is under Deliveries only', async () => {
+      const copy = await copyOf(
+        [delivery('d-again', { createdAt: when('08:00:00'), status: 'PICKED_UP' })],
+        [
+          event('d-again', ACCEPTED, 'rider-1', '08:05:00'),
+          event('d-again', HANDED_BACK, 'rider-1', '08:15:00'),
+          event('d-again', ACCEPTED, 'rider-1', '09:05:00'),
+          event('d-again', EnumDeliveryEventType.PICKED_UP, 'rider-1', '09:25:00'),
+        ]
+      )
+      expect(rowsOf(copy, 'jobsNotHeld')).toEqual([])
+      expect(rowsOf(copy, 'deliveries')).toEqual([
+        expect.objectContaining({ date: when('08:00:00'), status: 'PICKED_UP', accepted: when('09:05:00') }),
+      ])
+    })
+
+    test("clause (f): a held delivery, a delivered one, a failed accept and another rider's accept are not listed", async () => {
+      const copy = await copyOf(
+        [
+          delivery('d-held', { status: 'DISPATCHED' }),
+          delivery('d-done'),
+          lost('d-failed-accept'),
+          lost('d-of-the-other'),
+          // The one that is listed, so an empty section can't pass.
+          lost('d-back', { createdAt: when('08:00:00') }),
+        ],
+        [
+          event('d-held', ACCEPTED, 'rider-1', '07:05:00'),
+          event('d-done', ACCEPTED, 'rider-1', '07:10:00'),
+          event('d-done', DROPPED_OFF, 'rider-1', '07:40:00'),
+          event('d-failed-accept', ACCEPTED, 'rider-1', '07:45:00', { transitionSuccessful: false }),
+          event('d-failed-accept', ACCEPTED, 'rider-2', '07:46:00'),
+          event('d-of-the-other', ACCEPTED, 'rider-2', '07:50:00'),
+          event('d-of-the-other', HANDED_BACK, 'rider-2', '07:55:00'),
+          event('d-back', ACCEPTED, 'rider-1', '08:05:00'),
+          event('d-back', HANDED_BACK, 'rider-1', '08:15:00'),
+          event('d-back', ACCEPTED, 'rider-2', '08:20:00'),
+        ]
+      )
+      expect(rowsOf(copy, 'jobsNotHeld').map((job) => job.accepted)).toEqual([when('08:05:00')])
+      expect(rowsOf(copy, 'deliveries')).toHaveLength(2)
+    })
+
+    test('clause (f): an ending or a second accept that failed changes nothing', async () => {
+      const copy = await copyOf(
+        [lost('d-failed-end'), lost('d-failed-again')],
+        [
+          event('d-failed-end', ACCEPTED, 'rider-1', '08:05:00'),
+          event('d-failed-end', HANDED_BACK, 'rider-1', '08:10:00', { transitionSuccessful: false }),
+          event('d-failed-end', REMOVAL_APPROVED, 'rider-1', '08:20:00'),
+          event('d-failed-again', ACCEPTED, 'rider-1', '09:05:00'),
+          event('d-failed-again', HANDED_BACK, 'rider-1', '09:10:00'),
+          event('d-failed-again', ACCEPTED, 'rider-1', '09:30:00', { transitionSuccessful: false }),
+        ]
+      )
+      expect(rowsOf(copy, 'jobsNotHeld')).toEqual([
+        expect.objectContaining({ accepted: when('08:05:00'), ended: when('08:20:00'), howEnded: 'REMOVED' }),
+        expect.objectContaining({ accepted: when('09:05:00'), ended: when('09:10:00'), howEnded: 'HANDED_BACK' }),
+      ])
+    })
+
+    test("clause (f): with no ending of theirs on record the time is left out: the order's last event is someone else's", async () => {
+      const copy = await copyOf(
+        [lost('d-no-end'), lost('d-no-end-delivered')],
+        [
+          event('d-no-end', ACCEPTED, 'rider-1', '08:05:00'),
+          event('d-no-end', EnumDeliveryEventType.PICKED_UP, 'rider-2', '19:47:13'),
+          // Its only later event is the other rider's drop off.
+          event('d-no-end-delivered', ACCEPTED, 'rider-1', '09:05:00'),
+          event('d-no-end-delivered', DROPPED_OFF, 'rider-2', '20:53:29'),
+        ]
+      )
+      expect(rowsOf(copy, 'jobsNotHeld')).toEqual([
+        expect.objectContaining({ accepted: when('08:05:00'), ended: null, howEnded: 'ENDED' }),
+        expect.objectContaining({ accepted: when('09:05:00'), ended: null, howEnded: 'ENDED' }),
+      ])
+      expect(text(copy)).not.toContain('19:47')
+      expect(text(copy)).not.toContain('20:53')
+    })
+
+    test("clause (f): the rider's own accept is the last event of an order no longer theirs: ended, with no time", async () => {
+      // Earnings closes this job at the accept itself and says REASSIGNED, so it is not compared with Earnings here.
+      const copy = await copyOf(
+        [delivery('d-accept-only', { courierId: null, courier: null, status: 'CANCELED' })],
+        [event('d-accept-only', ACCEPTED, 'rider-1', '08:05:00')]
+      )
+      expect(
+        rowsOf(copy, 'jobsNotHeld').map(({ accepted, ended, howEnded }) => ({ accepted, ended, howEnded }))
+      ).toEqual([{ accepted: when('08:05:00'), ended: null, howEnded: 'ENDED' }])
+    })
+
+    test('a split leg and a stack: each delivery is listed once, in the right section', async () => {
+      const leg = (legNumber: number) => ({ orderReference: 'N-2000', legNumber, legCount: 2 })
+      const copy = await copyOf(
+        [
+          // Two legs of one order: the first handed back, the second still with the rider.
+          lost('d-leg-1', { createdAt: when('08:00:00'), ...leg(1) }),
+          delivery('d-leg-2', { createdAt: when('08:00:01'), ...leg(2) }),
+          // A stack of three taken with one tap: two lost, one kept.
+          lost('d-stack-1', { createdAt: when('09:00:01') }),
+          lost('d-stack-2', { createdAt: when('09:00:02') }),
+          delivery('d-stack-3', { createdAt: when('09:00:03') }),
+        ],
+        [
+          event('d-leg-1', ACCEPTED, 'rider-1', '08:05:00'),
+          event('d-leg-2', ACCEPTED, 'rider-1', '08:05:00'),
+          event('d-leg-1', HANDED_BACK, 'rider-1', '08:10:00'),
+          event('d-stack-1', ACCEPTED, 'rider-1', '09:05:00'),
+          event('d-stack-2', ACCEPTED, 'rider-1', '09:05:00'),
+          event('d-stack-3', ACCEPTED, 'rider-1', '09:05:00'),
+          event('d-stack-1', HANDED_BACK, 'rider-1', '09:10:00'),
+          event('d-stack-2', REMOVAL_APPROVED, 'rider-1', '09:15:00'),
+        ]
+      )
+      expect(rowsOf(copy, 'jobsNotHeld').map(({ date, ended, howEnded }) => ({ date, ended, howEnded }))).toEqual([
+        { date: when('08:00:00'), ended: when('08:10:00'), howEnded: 'HANDED_BACK' },
+        { date: when('09:00:01'), ended: when('09:10:00'), howEnded: 'HANDED_BACK' },
+        { date: when('09:00:02'), ended: when('09:15:00'), howEnded: 'REMOVED' },
+      ])
+      expect(rowsOf(copy, 'deliveries').map((row) => row.date)).toEqual([when('08:00:01'), when('09:00:03')])
+    })
+  })
 })
