@@ -1189,9 +1189,36 @@ describe('Erasing on request (spec 0078, AC-17 to AC-19)', () => {
       const returnedAt = new Date(NOW.getTime() + 60 * 60 * 1000)
       jest.setSystemTime(returnedAt)
       const availability = new PartnerAvailabilityChangeRepository(world.db.prisma)
+
+      // Row 297 (a): login was erased, so enabling without a new email answers NEEDS_EMAIL and leaves everything untouched.
+      expect(await availability.enable('partner-9', EnumUserRole.ADMIN, OTHER_ADMIN, returnedAt)).toBe('NEEDS_EMAIL')
+      expect(world.db.get('partner', 'partner-9').disabledAt).not.toBeNull()
+      expect(world.db.get('dataRequest', erasureId).status).toBe(EnumDataRequestStatus.OPEN)
+
+      // Row 297 (b): a password or API key created while the login had no email is cleared when the new email is saved.
+      Object.assign(world.db.get('user', 'user-partner-9'), {
+        password: 'made-while-no-email',
+        apiKeyHash: 'key-made-while-no-email',
+        apiKeyCreatedAt: new Date(NOW.getTime() + 30 * 60 * 1000),
+      })
+
       world.db.log = []
-      const enabled = await availability.enable('partner-9', EnumUserRole.ADMIN, OTHER_ADMIN, returnedAt)
+      const enabled = await availability.enable(
+        'partner-9',
+        EnumUserRole.ADMIN,
+        OTHER_ADMIN,
+        returnedAt,
+        'partner-9-back@example.gr'
+      )
       expect(enabled).not.toBe('ERASED')
+      expect(enabled).not.toBe('NEEDS_EMAIL')
+      expect(world.db.get('user', 'user-partner-9')).toMatchObject({
+        email: 'partner-9-back@example.gr',
+        password: null,
+        apiKeyHash: null,
+        apiKeyCreatedAt: null,
+        credentialsChangedAt: returnedAt,
+      })
 
       // The restaurant's row is the first thing locked, and no request is locked or written before it.
       const partnerLock = world.db.log.indexOf('lock Partner partner-9')

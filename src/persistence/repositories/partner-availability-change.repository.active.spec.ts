@@ -149,10 +149,11 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
   // Spec 0078 (AC-19, AC-20), row 296: enabling a restaurant locks the restaurant and no request before it,
   // refuses a fully erased one without writing anything, enables a disabled one with its name intact, settles any waiting
   // PARTNER erase record with its last ERASED action date, and closes every open erase request of theirs as WITHDRAWN.
-  describe('enable (spec 0078, AC-19, AC-20, row 296)', () => {
+  describe('enable (spec 0078, AC-19, AC-20, row 296, row 297)', () => {
     let tx: {
       $queryRaw: jest.Mock
       partner: { findUniqueOrThrow: jest.Mock; update: jest.Mock }
+      user: { findUnique: jest.Mock; update: jest.Mock }
       partnerAvailabilityChange: { create: jest.Mock }
       erasedRecord: { findFirst: jest.Mock; update: jest.Mock; delete: jest.Mock; deleteMany: jest.Mock }
       dataRequest: { findMany: jest.Mock; updateMany: jest.Mock }
@@ -183,6 +184,15 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
         partner: {
           findUniqueOrThrow: jest.fn().mockResolvedValue(disabledPartnerRow),
           update: jest.fn().mockResolvedValue({ ...disabledPartnerRow, disabledAt: null, disabledReason: null }),
+        },
+        // Default login still has an email and is a plain PARTNER user.
+        user: {
+          findUnique: jest.fn().mockResolvedValue({
+            id: 'user-1',
+            email: 'kitchen@volos.gr',
+            role: [EnumUserRole.PARTNER],
+          }),
+          update: jest.fn().mockResolvedValue({ id: 'user-1', email: 'new@volos.gr' }),
         },
         partnerAvailabilityChange: { create: jest.fn().mockResolvedValue({ id: 'ch-enabled' }) },
         erasedRecord: {
@@ -345,6 +355,163 @@ describe('PartnerAvailabilityChangeRepository (spec 0029, AC-9, AC-10)', () => {
       expect(tx.erasedRecord.update).not.toHaveBeenCalled()
       expect(tx.dataRequest.updateMany).not.toHaveBeenCalled()
       expect(tx.dataRequestAction.create).not.toHaveBeenCalled()
+    })
+
+    // Row 297 (a): a restaurant whose login was erased cannot be enabled without a new email.
+    test("returns 'NEEDS_EMAIL' under the Partner lock and writes nothing when login has no email and no newEmail is given", async () => {
+      tx.user.findUnique.mockResolvedValue({ id: 'user-1', email: null, role: [EnumUserRole.PARTNER] })
+      tx.erasedRecord.findFirst.mockResolvedValue(waitingRecord)
+      tx.dataRequest.findMany.mockResolvedValue([{ id: 'req-partner-1' }])
+
+      const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1', NOW, null)
+
+      expect(result).toBe('NEEDS_EMAIL')
+      // Login is checked only after locking the Partner row FOR UPDATE.
+      const partnerLock = tx.$queryRaw.mock.invocationCallOrder[0] ?? Infinity
+      expect(tx.user.findUnique).toHaveBeenCalledWith({
+        where: { id: 'user-1' },
+        select: { id: true, email: true, role: true },
+      })
+      expect(tx.user.findUnique.mock.invocationCallOrder[0]).toBeGreaterThan(partnerLock)
+
+      expect(tx.user.update).not.toHaveBeenCalled()
+      expect(tx.partner.update).not.toHaveBeenCalled()
+      expect(tx.partnerAvailabilityChange.create).not.toHaveBeenCalled()
+      expect(tx.erasedRecord.update).not.toHaveBeenCalled()
+      expect(tx.dataRequest.updateMany).not.toHaveBeenCalled()
+      expect(tx.dataRequestAction.create).not.toHaveBeenCalled()
+    })
+
+    // Row 297 (b): saving the new email, clearing any password or API key made while there was no email, and setting
+    // credentialsChangedAt all happen under the Partner lock in the same transaction as the enable.
+    test('saves newEmail with credentialsChangedAt and clears password, username and API key in the same transaction under the Partner lock', async () => {
+      tx.user.findUnique.mockResolvedValue({ id: 'user-1', email: null, role: [EnumUserRole.PARTNER] })
+      tx.partner.update.mockResolvedValue({
+        ...disabledPartnerRow,
+        disabledAt: null,
+        disabledReason: null,
+        user: { email: 'back@volos.gr', apiKeyCreatedAt: null, apiKeyRemovedByResetAt: null },
+      })
+
+      const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1', NOW, 'back@volos.gr')
+
+      expect(result).toBeInstanceOf(PartnerEntity)
+      expect((result as PartnerEntity).userEmail).toBe('back@volos.gr')
+      expect((result as PartnerEntity).userApiKeyCreatedAt).toBeNull()
+
+      // Lock first, then update user before reading the updated user via partner.update.
+      const partnerLockOrder = tx.$queryRaw.mock.invocationCallOrder[0] ?? Infinity
+      const userUpdateOrder = tx.user.update.mock.invocationCallOrder[0] ?? -1
+      const partnerUpdateOrder = tx.partner.update.mock.invocationCallOrder[0] ?? -1
+      expect(userUpdateOrder).toBeGreaterThan(partnerLockOrder)
+      expect(partnerUpdateOrder).toBeGreaterThan(userUpdateOrder)
+
+      // Exact payload: clears password, username, apiKeyHash and apiKeyCreatedAt, sets email and credentialsChangedAt.
+      expect(tx.user.update).toHaveBeenCalledTimes(1)
+      expect(tx.user.update).toHaveBeenCalledWith({
+        where: { id: 'user-1' },
+        data: {
+          email: 'back@volos.gr',
+          username: null,
+          password: null,
+          apiKeyHash: null,
+          apiKeyCreatedAt: null,
+          credentialsChangedAt: NOW,
+        },
+      })
+      // Availability change record never stores an email.
+      const changeCall = tx.partnerAvailabilityChange.create.mock.calls[0]?.[0]
+      expect(JSON.stringify(changeCall)).not.toContain('back@volos.gr')
+    })
+
+    // Row 297 (d): a restaurant that still has its login is never touched even if a newEmail is passed.
+    test('does not update user when login already has an email, even if newEmail is passed', async () => {
+      tx.user.findUnique.mockResolvedValue({
+        id: 'user-1',
+        email: 'kitchen@volos.gr',
+        role: [EnumUserRole.PARTNER],
+      })
+
+      const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1', NOW, 'ignored@volos.gr')
+
+      expect(result).toBeInstanceOf(PartnerEntity)
+      expect(tx.user.update).not.toHaveBeenCalled()
+      expect(tx.partner.update).toHaveBeenCalledTimes(1)
+    })
+
+    // Row 297 (d): a login that is also an admin's is never touched, with or without a newEmail.
+    test.each([null, 'attempted@volos.gr'])(
+      'leaves a login that also has the ADMIN role untouched and enables the restaurant (newEmail=%p)',
+      async (newEmail) => {
+        tx.user.findUnique.mockResolvedValue({
+          id: 'user-admin-partner',
+          email: null,
+          role: [EnumUserRole.ADMIN, EnumUserRole.PARTNER],
+        })
+
+        const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1', NOW, newEmail)
+
+        expect(result).toBeInstanceOf(PartnerEntity)
+        expect(tx.user.update).not.toHaveBeenCalled()
+        expect(tx.partner.update).toHaveBeenCalledTimes(1)
+      }
+    )
+
+    // Row 297 (d): a restaurant with no login row at all (userId null) is enabled without looking up or updating User.
+    test('enables a restaurant with no login at all (userId null) without touching User', async () => {
+      tx.partner.findUniqueOrThrow.mockResolvedValue({
+        ...disabledPartnerRow,
+        userId: null,
+        user: null,
+      })
+      tx.partner.update.mockResolvedValue({
+        ...disabledPartnerRow,
+        userId: null,
+        user: null,
+        disabledAt: null,
+        disabledReason: null,
+      })
+
+      const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1', NOW, null)
+
+      expect(result).toBeInstanceOf(PartnerEntity)
+      expect(tx.user.findUnique).not.toHaveBeenCalled()
+      expect(tx.user.update).not.toHaveBeenCalled()
+      expect(tx.partner.update).toHaveBeenCalledTimes(1)
+    })
+
+    // Row 297 (e): ERASED still wins even when newEmail is given and login has no email.
+    test("returns 'ERASED' without touching User when personalErasedAt is set, even if newEmail is given", async () => {
+      tx.partner.findUniqueOrThrow.mockResolvedValue({
+        ...disabledPartnerRow,
+        name: 'Πρώην κατάστημα',
+        personalErasedAt: new Date('2026-10-15T02:40:00.000Z'),
+        user: { email: null, apiKeyCreatedAt: null, apiKeyRemovedByResetAt: null },
+      })
+
+      const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1', NOW, 'new@volos.gr')
+
+      expect(result).toBe('ERASED')
+      expect(tx.user.findUnique).not.toHaveBeenCalled()
+      expect(tx.user.update).not.toHaveBeenCalled()
+      expect(tx.partner.update).not.toHaveBeenCalled()
+    })
+
+    // Row 297 (e): already enabled returns as is even when newEmail is passed, without touching User.
+    test('returns an already-enabled restaurant as is without touching User even if newEmail is passed', async () => {
+      tx.partner.findUniqueOrThrow.mockResolvedValue({
+        ...samplePartnerDbRow,
+        disabledAt: null,
+        personalErasedAt: null,
+        user: { email: null, apiKeyCreatedAt: null, apiKeyRemovedByResetAt: null },
+      })
+
+      const result = await repository.enable('partner-1', EnumUserRole.ADMIN, 'admin-1', NOW, 'new@volos.gr')
+
+      expect(result).toBeInstanceOf(PartnerEntity)
+      expect(tx.user.findUnique).not.toHaveBeenCalled()
+      expect(tx.user.update).not.toHaveBeenCalled()
+      expect(tx.partner.update).not.toHaveBeenCalled()
     })
   })
 

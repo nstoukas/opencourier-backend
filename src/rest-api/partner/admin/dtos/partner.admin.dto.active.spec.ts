@@ -362,4 +362,37 @@ describe('PartnerAdminDto', () => {
       )
     })
   })
+
+  // Row 297 (i): admin answer carries personalErasedAt so the page hides actions the server would refuse.
+  describe('personalErasedAt (row 297)', () => {
+    const basePartner = {
+      id: 'partner-297',
+      name: 'Πρώην κατάστημα',
+      logo: null,
+      phoneNumber: null,
+      webhookUrl: null,
+      usualPrepMinutes: 15,
+      busyExtraMinutes: null,
+      pausedUntil: null,
+      disabledAt: new Date('2026-10-01T10:00:00Z'),
+      disabledReason: null,
+      userId: null,
+      pickupLocationId: null,
+      createdAt,
+      updatedAt,
+    }
+
+    test('carries personalErasedAt as a Date when the restaurant name was erased', () => {
+      const erasedAt = new Date('2026-12-01T02:40:00Z')
+      const dto = new PartnerAdminDto(new PartnerEntity({ ...basePartner, personalErasedAt: erasedAt }))
+
+      expect(dto.personalErasedAt).toEqual(erasedAt)
+    })
+
+    test('carries personalErasedAt as null when the restaurant name has not been erased', () => {
+      const dto = new PartnerAdminDto(new PartnerEntity({ ...basePartner, personalErasedAt: null }))
+
+      expect(dto.personalErasedAt).toBeNull()
+    })
+  })
 })

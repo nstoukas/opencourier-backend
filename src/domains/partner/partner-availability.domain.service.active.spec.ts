@@ -1,8 +1,10 @@
-import { ConflictException } from '@nestjs/common'
-import { EnumPartnerAvailabilityAction, EnumUserRole } from '@prisma/types'
+import { BadRequestException, ConflictException } from '@nestjs/common'
+import { EnumPartnerAvailabilityAction, EnumUserRole, Prisma } from '@prisma/types'
+import * as errors from 'src/errors'
 import { codeForSentence } from 'src/localization/error-sentences'
+import { PRISMA_UNIQUE_CONSTRAINT_ERROR } from 'src/prisma.util'
 import { PartnerEntity } from './entities/partner.entity'
-import { RESTAURANT_ERASED_SENTENCE } from './partner-availability'
+import { RESTAURANT_ERASED_SENTENCE, RESTAURANT_NEEDS_EMAIL_SENTENCE } from './partner-availability'
 import { PartnerAvailabilityDomainService } from './partner-availability.domain.service'
 import { PartnerAvailabilityChangeRepository } from 'src/persistence/repositories/partner-availability-change.repository'
 
@@ -15,7 +17,7 @@ describe('PartnerAvailabilityDomainService (spec 0029, AC-1, AC-3, AC-5, AC-6, A
   let service: PartnerAvailabilityDomainService
   let changeRepository: jest.Mocked<PartnerAvailabilityChangeRepository>
 
-  const makePartner = (overrides: Partial<PartnerEntity> = {}): PartnerEntity =>
+  const makePartner = (overrides: Partial<ConstructorParameters<typeof PartnerEntity>[0]> = {}): PartnerEntity =>
     new PartnerEntity({
       id: 'partner-volos-1',
       name: 'To Steki',
@@ -293,7 +295,17 @@ describe('PartnerAvailabilityDomainService (spec 0029, AC-1, AC-3, AC-5, AC-6, A
     })
   })
 
-  describe('enable (AC-5, AC-10, spec 0078 AC-19, row 296)', () => {
+  describe('enable (AC-5, AC-10, spec 0078 AC-19, row 296, row 297)', () => {
+    let loggerLogSpy: jest.SpyInstance
+
+    beforeEach(() => {
+      loggerLogSpy = jest.spyOn((service as any).logger, 'log').mockImplementation(() => {})
+    })
+
+    afterEach(() => {
+      loggerLogSpy.mockRestore()
+    })
+
     test('enables a disabled restaurant that still has its name via repository.enable, leaving busyExtraMinutes and pausedUntil intact', async () => {
       const pauseEnd = new Date(NOW.getTime() + 30 * 60_000)
       const partner = makePartner({
@@ -314,38 +326,161 @@ describe('PartnerAvailabilityDomainService (spec 0029, AC-1, AC-3, AC-5, AC-6, A
 
       const result = await service.enable(partner, adminActor)
 
-      expect(changeRepository.enable).toHaveBeenCalledWith('partner-volos-1', EnumUserRole.ADMIN, 'admin-user-1')
+      expect(changeRepository.enable).toHaveBeenCalledWith(
+        'partner-volos-1',
+        EnumUserRole.ADMIN,
+        'admin-user-1',
+        expect.any(Date),
+        null
+      )
       expect(result).toBe(updated)
+      // No email was given, so no "new login email" log line is written.
+      expect(loggerLogSpy).not.toHaveBeenCalled()
     })
 
-    // Row 296 (c): a restaurant whose name was erased can never be enabled again (409 RESTAURANT_ERASED).
-    test('refuses with 409 ConflictException and RESTAURANT_ERASED sentence when the restaurant was fully erased', async () => {
+    // Row 296 (c) & row 297 (e): a restaurant whose name was erased can never be enabled again (409 RESTAURANT_ERASED),
+    // with or without a new email.
+    test.each([null, 'new@volos.gr'])(
+      'refuses with 409 ConflictException and RESTAURANT_ERASED sentence when the restaurant was fully erased (newEmail=%p)',
+      async (newEmail) => {
+        const partner = makePartner({
+          disabledAt: NOW,
+          disabledReason: null,
+          personalErasedAt: NOW,
+        })
+        changeRepository.enable.mockResolvedValue('ERASED')
+
+        let caught: unknown
+        try {
+          await service.enable(partner, adminActor, newEmail)
+        } catch (err) {
+          caught = err
+        }
+
+        expect(caught).toBeInstanceOf(ConflictException)
+        expect((caught as ConflictException).message).toBe(RESTAURANT_ERASED_SENTENCE)
+        expect(codeForSentence((caught as ConflictException).message)).toBe('RESTAURANT_ERASED')
+        expect(loggerLogSpy).not.toHaveBeenCalled()
+      }
+    )
+
+    // Row 297 (a): a restaurant whose login was erased needs a new email (400 RESTAURANT_NEEDS_EMAIL).
+    test('refuses with 400 BadRequestException and RESTAURANT_NEEDS_EMAIL sentence when repository returns NEEDS_EMAIL', async () => {
       const partner = makePartner({
         disabledAt: NOW,
-        disabledReason: null,
-        personalErasedAt: NOW,
+        disabledReason: 'Closed',
+        personalErasedAt: null,
       })
-      changeRepository.enable.mockResolvedValue('ERASED')
+      changeRepository.enable.mockResolvedValue('NEEDS_EMAIL')
 
       let caught: unknown
       try {
-        await service.enable(partner, adminActor)
+        await service.enable(partner, adminActor, null)
       } catch (err) {
         caught = err
       }
 
-      expect(caught).toBeInstanceOf(ConflictException)
-      expect((caught as ConflictException).message).toBe(RESTAURANT_ERASED_SENTENCE)
-      expect(codeForSentence((caught as ConflictException).message)).toBe('RESTAURANT_ERASED')
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect((caught as BadRequestException).message).toBe(RESTAURANT_NEEDS_EMAIL_SENTENCE)
+      expect(codeForSentence((caught as BadRequestException).message)).toBe('RESTAURANT_NEEDS_EMAIL')
+      expect(loggerLogSpy).not.toHaveBeenCalled()
     })
 
-    test('no-op: enabling when already enabled records nothing and returns partner untouched (AC-5)', async () => {
+    // Row 297 (b), (f): passes newEmail to repository and logs one ids-only line (no email) when the email was saved.
+    test('passes newEmail to repository and logs one ids-only line without the email when it is saved', async () => {
+      const partner = makePartner({
+        disabledAt: NOW,
+        disabledReason: 'Closed',
+        personalErasedAt: null,
+      })
+      const updated = makePartner({
+        disabledAt: null,
+        disabledReason: null,
+        personalErasedAt: null,
+        user: { email: 'back@volos.gr', apiKeyCreatedAt: null, apiKeyRemovedByResetAt: null },
+      })
+      changeRepository.enable.mockResolvedValue(updated)
+
+      const result = await service.enable(partner, adminActor, 'back@volos.gr')
+
+      expect(changeRepository.enable).toHaveBeenCalledWith(
+        'partner-volos-1',
+        EnumUserRole.ADMIN,
+        'admin-user-1',
+        expect.any(Date),
+        'back@volos.gr'
+      )
+      expect(result).toBe(updated)
+      expect(loggerLogSpy).toHaveBeenCalledTimes(1)
+      const logLine = String(loggerLogSpy.mock.calls[0]?.[0] ?? '')
+      expect(logLine).toContain('admin-user-1')
+      expect(logLine).toContain('partner-volos-1')
+      expect(logLine).not.toContain('back@volos.gr')
+      expect(logLine).not.toContain('@')
+    })
+
+    // Row 297 (f): if another admin already gave a different email (or the login kept its own), do not log as if we set it.
+    test('writes no log line when newEmail was passed but the returned partner has a different email', async () => {
+      const partner = makePartner({ disabledAt: NOW, disabledReason: 'Closed' })
+      const updated = makePartner({
+        disabledAt: null,
+        disabledReason: null,
+        user: { email: 'other-admin@volos.gr', apiKeyCreatedAt: null, apiKeyRemovedByResetAt: null },
+      })
+      changeRepository.enable.mockResolvedValue(updated)
+
+      const result = await service.enable(partner, adminActor, 'my-attempt@volos.gr')
+
+      expect(result).toBe(updated)
+      expect(loggerLogSpy).not.toHaveBeenCalled()
+    })
+
+    // Row 297 (c): two admins giving the same email at once hit the unique index (P2002 on email) -> 409 CourierEmailTakenException.
+    test('maps a Prisma P2002 unique error on email from the repository to CourierEmailTakenException (409)', async () => {
+      const partner = makePartner({ disabledAt: NOW, disabledReason: 'Closed' })
+      const raceError = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: PRISMA_UNIQUE_CONSTRAINT_ERROR,
+        clientVersion: '5.3.1',
+        meta: { target: ['email'] },
+      })
+      changeRepository.enable.mockRejectedValue(raceError)
+
+      await expect(service.enable(partner, adminActor, 'taken@volos.gr')).rejects.toBeInstanceOf(
+        errors.CourierEmailTakenException
+      )
+      expect(loggerLogSpy).not.toHaveBeenCalled()
+    })
+
+    // Row 297 (c): any other database error is rethrown unchanged.
+    test('rethrows non-email unique errors, non-P2002 Prisma errors and other database errors as they are', async () => {
+      const partner = makePartner({ disabledAt: NOW, disabledReason: 'Closed' })
+      const otherUnique = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+        code: PRISMA_UNIQUE_CONSTRAINT_ERROR,
+        clientVersion: '5.3.1',
+        meta: { target: ['phoneNumber'] },
+      })
+      const nonUniqueOnEmail = new Prisma.PrismaClientKnownRequestError('Foreign key failed', {
+        code: 'P2003',
+        clientVersion: '5.3.1',
+        meta: { target: ['email'] },
+      })
+      const connectionError = new Error('database connection lost')
+
+      for (const err of [otherUnique, nonUniqueOnEmail, connectionError]) {
+        changeRepository.enable.mockRejectedValueOnce(err)
+        await expect(service.enable(partner, adminActor, 'new@volos.gr')).rejects.toBe(err)
+      }
+      expect(loggerLogSpy).not.toHaveBeenCalled()
+    })
+
+    test('no-op: enabling when already enabled records nothing, logs nothing, and returns partner untouched (AC-5, row 297)', async () => {
       const partner = makePartner({ disabledAt: null, disabledReason: null })
 
-      const result = await service.enable(partner, adminActor)
+      const result = await service.enable(partner, adminActor, 'new@volos.gr')
 
       expect(changeRepository.enable).not.toHaveBeenCalled()
       expect(changeRepository.applyChange).not.toHaveBeenCalled()
+      expect(loggerLogSpy).not.toHaveBeenCalled()
       expect(result).toBe(partner)
     })
   })

@@ -36,7 +36,7 @@ import * as complaintRules from 'src/domains/complaint/complaint-rules'
 import { ADMIN_DISPLAY_NAME_LENGTH_MESSAGE, ADMIN_DISPLAY_NAME_MISSING_MESSAGE } from 'src/domains/user/admin-label'
 import { DeliveryOlderThanHistoryException } from 'src/errors'
 import { olderThanHistoryMessage, refuseIfNotVisibleToPartner } from 'src/rest-api/delivery/partner/partner-history'
-import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
+import { RESTAURANT_ERASED_SENTENCE, RESTAURANT_NEEDS_EMAIL_SENTENCE } from 'src/domains/partner/partner-availability'
 import { el } from './el'
 import { en } from './en'
 import { codeForSentence, ERROR_SENTENCE_CODES } from './error-sentences'
@@ -874,5 +874,21 @@ describe('Server translations (spec 0054, AC-8)', () => {
     expect(greek).not.toBe(RESTAURANT_ERASED_SENTENCE)
     expect(greek).toMatch(/[\u0370-\u03FF\u1F00-\u1FFF]{3,}/)
     expect(greek).not.toMatch(/[A-Za-z]{2,}/)
+  })
+
+  // Row 297 (i): the refusal sentence for enabling a restaurant whose login was erased is mapped under
+  // RESTAURANT_NEEDS_EMAIL in both English and Greek.
+  test('RESTAURANT_NEEDS_EMAIL maps its sentence to code and has English and Greek wording (Row 297)', () => {
+    expect(RESTAURANT_NEEDS_EMAIL_SENTENCE).toBe(
+      "This restaurant's login was erased. Give a new email to enable it."
+    )
+    expect(ERROR_SENTENCE_CODES).toContainEqual([RESTAURANT_NEEDS_EMAIL_SENTENCE, 'RESTAURANT_NEEDS_EMAIL'])
+    expect(codeForSentence(RESTAURANT_NEEDS_EMAIL_SENTENCE)).toBe('RESTAURANT_NEEDS_EMAIL')
+    expect(en.server.error.RESTAURANT_NEEDS_EMAIL).toBe(RESTAURANT_NEEDS_EMAIL_SENTENCE)
+    const greek = el.server.error.RESTAURANT_NEEDS_EMAIL
+    expect(typeof greek).toBe('string')
+    expect(greek.trim().length).toBeGreaterThan(0)
+    expect(greek).not.toBe(RESTAURANT_NEEDS_EMAIL_SENTENCE)
+    expect(greek).toMatch(/[\u0370-\u03FF\u1F00-\u1FFF]{3,}/)
   })
 })

@@ -116,6 +116,7 @@ describe('PartnerAdminRestApiService', () => {
 
     mockUserDomainService = {
       findUserWithEmail: jest.fn(),
+      findUserWithEmailIgnoringCase: jest.fn(),
       update: jest.fn(),
       findById: jest.fn(),
       replaceApiKeyHash: jest.fn(),
@@ -1145,5 +1146,50 @@ describe('PartnerAdminRestApiService', () => {
         name: 'Taverna Volos Renamed',
       })
     })
+  })
+
+  // Row 297: a restaurant with an erased login needs a free email; one that still has its login ignores any email sent.
+  describe('newLoginEmail (spec 0078, AC-19, row 297)', () => {
+    const partnerWithoutLoginEmail = new PartnerEntity({
+      ...mockPartnerEntity,
+      user: { email: null, apiKeyCreatedAt: null, apiKeyRemovedByResetAt: null },
+    })
+
+    test('returns null and never looks up the email when the restaurant still has its login', async () => {
+      mockUserDomainService.findUserWithEmailIgnoringCase.mockResolvedValue({ id: 'other-user' } as UserEntity)
+
+      const result = await service.newLoginEmail(mockPartnerEntity, 'taken@volos.gr')
+
+      expect(result).toBeNull()
+      expect(mockUserDomainService.findUserWithEmailIgnoringCase).not.toHaveBeenCalled()
+    })
+
+    test('trims, lowercases and checks a free email when the restaurant login has no email', async () => {
+      mockUserDomainService.findUserWithEmailIgnoringCase.mockResolvedValue(undefined)
+
+      const result = await service.newLoginEmail(partnerWithoutLoginEmail, '  Back.Again@Volos.GR ')
+
+      expect(mockUserDomainService.findUserWithEmailIgnoringCase).toHaveBeenCalledWith('back.again@volos.gr')
+      expect(result).toBe('back.again@volos.gr')
+    })
+
+    test('throws CourierEmailTakenException (409) when another login has the email in any spelling', async () => {
+      mockUserDomainService.findUserWithEmailIgnoringCase.mockResolvedValue({ id: 'other-user' } as UserEntity)
+
+      await expect(service.newLoginEmail(partnerWithoutLoginEmail, 'TAKEN@volos.gr')).rejects.toBeInstanceOf(
+        errors.CourierEmailTakenException
+      )
+      expect(mockUserDomainService.findUserWithEmailIgnoringCase).toHaveBeenCalledWith('taken@volos.gr')
+    })
+
+    test.each([undefined, '', '   '])(
+      'returns null without looking up when login has no email and %p is sent',
+      async (email) => {
+        const result = await service.newLoginEmail(partnerWithoutLoginEmail, email)
+
+        expect(result).toBeNull()
+        expect(mockUserDomainService.findUserWithEmailIgnoringCase).not.toHaveBeenCalled()
+      }
+    )
   })
 })

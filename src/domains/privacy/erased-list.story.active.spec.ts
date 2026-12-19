@@ -521,13 +521,21 @@ describe('A person erased on request stays erased across two restores (AC-28)', 
     const listBeforeReturn = await writeList(live, null, new Date(NOW.getTime() + HOUR_MS))
     const backupBetween = structuredClone(live.db.tables)
 
-    // 2. Later, an admin enables the restaurant through the REAL PartnerAvailabilityChangeRepository.enable.
+    // 2. Later, an admin enables the restaurant through the REAL PartnerAvailabilityChangeRepository.enable with a new email (row 297).
     const returnAt = new Date(NOW.getTime() + 2 * HOUR_MS)
     jest.setSystemTime(returnAt)
     const availability = new PartnerAvailabilityChangeRepository(live.db.prisma)
-    const enabled = await availability.enable('partner-r', EnumUserRole.ADMIN, ADMIN, returnAt)
+    const enabled = await availability.enable(
+      'partner-r',
+      EnumUserRole.ADMIN,
+      ADMIN,
+      returnAt,
+      'taverna-back@example.gr'
+    )
     expect(enabled).not.toBe('ERASED')
+    expect(enabled).not.toBe('NEEDS_EMAIL')
     expect(live.db.get('partner', 'partner-r').disabledAt).toBeNull()
+    expect(live.db.get('user', 'user-p').email).toBe('taverna-back@example.gr')
 
     // The waiting record is settled with the real erase date (not waiting and not dated today), and the request closed.
     expect(recordsOf(live, request)).toEqual([
@@ -685,10 +693,12 @@ describe('A person erased on request stays erased across two restores (AC-28)', 
       await live.service.erase(firstRequest, true, ADMIN, NOW)
       const list1 = await writeList(live, null, at(1))
 
-      // 2. It is enabled again; the backup is taken while it works.
+      // 2. It is enabled again with a new email (row 297); the backup is taken while it works.
       jest.setSystemTime(at(2))
       const availability = new PartnerAvailabilityChangeRepository(live.db.prisma)
-      expect(await availability.enable('partner-r', EnumUserRole.ADMIN, ADMIN, at(2))).not.toBe('ERASED')
+      const returned = await availability.enable('partner-r', EnumUserRole.ADMIN, ADMIN, at(2), 'taverna-back@example.gr')
+      expect(returned).not.toBe('ERASED')
+      expect(returned).not.toBe('NEEDS_EMAIL')
       live.db.get('partner', 'partner-r').phoneNumber = '+302421088888'
       live.db.add('savedCustomer', { id: 'sc-p-back', partnerId: 'partner-r', name: 'Anna', phone: '+306911111111' })
       const backup = structuredClone(live.db.tables)
