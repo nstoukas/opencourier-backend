@@ -208,11 +208,19 @@ function world(): Record<string, Row[]> {
       {
         courierId: 'rider-1',
         createdAt: at('2026-11-03'),
-        kind: 'OFFERED',
+        kind: 'SINGLE',
         strategy: 'FAIRNESS',
         score: 0.8,
-        weights: { distance: 1 },
-        values: { distance: 1.2 },
+        weights: { roadTime: 50, earnings: 30, waiting: 20 },
+        values: {
+          roadSeconds: 420,
+          roadEstimated: false,
+          centsPerHour: 940,
+          earningsAssumed: false,
+          earningsEqual: false,
+          waitingSeconds: 600,
+          straightMetres: 1200,
+        },
         candidates: [{ courierId: 'rider-2', name: 'Kostas Rigas', score: 0.7 }],
       },
     ],
@@ -1049,22 +1057,31 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
         {
           courierId: 'rider-1',
           createdAt: at('2026-11-03'),
-          kind: 'OFFERED',
+          kind: 'SINGLE',
           strategy: 'ADMIN',
           score: null,
           weights: null,
           values: { adminUserId: plantedAdminHandOffer },
           candidates: null,
         },
-        // Automatic offer with both rider figures and an adminUserId + candidates: keeps own figure, drops admin & candidates.
+        // Automatic offer with real FAIRNESS matcher figures plus adminUserId + candidates: keeps own figures, drops admin & candidates.
         {
           courierId: 'rider-1',
           createdAt: at('2026-11-04'),
-          kind: 'OFFERED',
+          kind: 'SINGLE',
           strategy: 'FAIRNESS',
           score: 0.91,
-          weights: { distance: 1 },
-          values: { distance: 1.4, adminUserId: plantedAdminMixed },
+          weights: { roadTime: 50, earnings: 30, waiting: 20 },
+          values: {
+            roadSeconds: 420,
+            roadEstimated: false,
+            centsPerHour: 940,
+            earningsAssumed: false,
+            earningsEqual: false,
+            waitingSeconds: 900,
+            straightMetres: 1150,
+            adminUserId: plantedAdminMixed,
+          },
           candidates: [{ courierId: plantedCandidateId, name: plantedCandidateName, score: 0.72 }],
         },
       ]
@@ -1095,7 +1112,19 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       const rider = await new DataCopyRepository(standIn(db)).riderCopy('rider-1')
       const reasons = rowsOf(rider, 'offerReasons')
       expect(reasons[0]).toMatchObject({ strategy: 'ADMIN', values: null })
-      expect(reasons[1]).toMatchObject({ strategy: 'FAIRNESS', values: JSON.stringify({ distance: 1.4 }) })
+      expect(reasons[1]).toMatchObject({
+        strategy: 'FAIRNESS',
+        score: 0.91,
+        values: JSON.stringify({
+          roadSeconds: 420,
+          roadEstimated: false,
+          centsPerHour: 940,
+          earningsAssumed: false,
+          earningsEqual: false,
+          waitingSeconds: 900,
+          straightMetres: 1150,
+        }),
+      })
 
       const serialized = text(rider)
       const forbidden = [
@@ -1114,6 +1143,185 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
       ]
       for (const id of forbidden) {
         expect(serialized).not.toContain(id)
+      }
+    })
+
+    test('clause (g): offer figures follow the whyYouFrom allow list — no other riders pay, no scaled, no add-on freeRiderFound, no unlisted keys, while own centsPerHour and score stay', async () => {
+      const db = world()
+      // Planted unusual numbers so any leak into the serialized data copy is unmistakable.
+      const assumedMeanPay = 17347
+      const equalMeanPay = 28459
+      const ownRiderPay = 1389
+
+      db.offerReason = [
+        // 1. FAIRNESS with earningsAssumed true: stored centsPerHour is the co-op average of OTHER riders' pay.
+        {
+          courierId: 'rider-1',
+          createdAt: at('2026-11-01'),
+          kind: 'SINGLE',
+          strategy: 'FAIRNESS',
+          score: 0.371,
+          weights: { roadTime: 50, earnings: 30, waiting: 20 },
+          values: {
+            roadSeconds: 480,
+            roadEstimated: false,
+            centsPerHour: assumedMeanPay,
+            earningsAssumed: true,
+            earningsEqual: false,
+            waitingSeconds: 1320,
+            straightMetres: 1200,
+            scaled: { roadTime: 0.11, earnings: 0.987, waiting: 0.44 },
+            unlistedFutureKey: 'unlisted-secret-42',
+          },
+          candidates: null,
+        },
+        // 2. FAIRNESS with earningsEqual true: centsPerHour is also not this rider's own pay.
+        {
+          courierId: 'rider-1',
+          createdAt: at('2026-11-02'),
+          kind: 'SINGLE',
+          strategy: 'FAIRNESS',
+          score: 0.512,
+          weights: { roadTime: 50, earnings: 30, waiting: 20 },
+          values: {
+            roadSeconds: 360,
+            roadEstimated: true,
+            centsPerHour: equalMeanPay,
+            earningsAssumed: false,
+            earningsEqual: true,
+            waitingSeconds: 600,
+            straightMetres: 900,
+            scaled: { roadTime: 0.22, earnings: 0, waiting: 0.777 },
+          },
+          candidates: null,
+        },
+        // 3. FAIRNESS with both flags false: centsPerHour IS this rider's own pay and must stay, while scaled and unlisted stay out.
+        {
+          courierId: 'rider-1',
+          createdAt: at('2026-11-03'),
+          kind: 'SINGLE',
+          strategy: 'FAIRNESS',
+          score: 0.245,
+          weights: { roadTime: 50, earnings: 30, waiting: 20 },
+          values: {
+            roadSeconds: 300,
+            roadEstimated: false,
+            centsPerHour: ownRiderPay,
+            earningsAssumed: false,
+            earningsEqual: false,
+            waitingSeconds: 1800,
+            straightMetres: 850,
+            scaled: { roadTime: 0.05, earnings: 0.64, waiting: 0.31 },
+            anotherUnlistedKey: 'unlisted-secret-99',
+          },
+          candidates: null,
+        },
+        // 4. ADD_ON offer: keeps only extraKm, extraMinutes and carryingFood; drops freeRiderFound, policy and unlisted keys.
+        {
+          courierId: 'rider-1',
+          createdAt: at('2026-11-04'),
+          kind: 'ADD_ON',
+          strategy: 'FAIRNESS',
+          score: null,
+          weights: null,
+          values: {
+            currentDeliveryId: 'd-1',
+            extraKm: 1.4,
+            extraMinutes: 4,
+            carryingFood: true,
+            roadSecondsToPickup: 185,
+            policy: 'SHORTAGE_ONLY',
+            freeRiderFound: true,
+            unlistedAddOnKey: 'unlisted-addon-77',
+          },
+          candidates: null,
+        },
+        // 5. Unknown strategy: allow list knows no keys for it, so values becomes null.
+        {
+          courierId: 'rider-1',
+          createdAt: at('2026-11-05'),
+          kind: 'SINGLE',
+          strategy: 'FUTURE_STRATEGY',
+          score: null,
+          weights: null,
+          values: { roadSeconds: 200, secretFutureFigure: 99991 },
+          candidates: null,
+        },
+      ]
+
+      const rider = await new DataCopyRepository(standIn(db)).riderCopy('rider-1')
+      const reasons = rowsOf(rider, 'offerReasons')
+      expect(reasons).toHaveLength(5)
+
+      // 1. earningsAssumed: true -> centsPerHour dropped, score and own raw figures stay.
+      expect(reasons[0]?.score).toBe(0.371)
+      expect(JSON.parse(String(reasons[0]?.values))).toEqual({
+        roadSeconds: 480,
+        roadEstimated: false,
+        earningsAssumed: true,
+        earningsEqual: false,
+        waitingSeconds: 1320,
+        straightMetres: 1200,
+      })
+
+      // 2. earningsEqual: true -> centsPerHour dropped, score and own raw figures stay.
+      expect(reasons[1]?.score).toBe(0.512)
+      expect(JSON.parse(String(reasons[1]?.values))).toEqual({
+        roadSeconds: 360,
+        roadEstimated: true,
+        earningsAssumed: false,
+        earningsEqual: true,
+        waitingSeconds: 600,
+        straightMetres: 900,
+      })
+
+      // 3. Both false -> rider's own centsPerHour stays, score stays, scaled and unlisted keys stay out.
+      expect(reasons[2]?.score).toBe(0.245)
+      expect(JSON.parse(String(reasons[2]?.values))).toEqual({
+        roadSeconds: 300,
+        roadEstimated: false,
+        centsPerHour: ownRiderPay,
+        earningsAssumed: false,
+        earningsEqual: false,
+        waitingSeconds: 1800,
+        straightMetres: 850,
+      })
+
+      // 4. ADD_ON -> only extraKm, extraMinutes, carryingFood stay; freeRiderFound and policy stay out.
+      expect(JSON.parse(String(reasons[3]?.values))).toEqual({
+        extraKm: 1.4,
+        extraMinutes: 4,
+        carryingFood: true,
+      })
+
+      // 5. Unknown strategy -> values becomes null.
+      expect(reasons[4]?.values).toBeNull()
+
+      // Verify on the serialized JSON data file as a whole.
+      const serialized = text(rider)
+      expect(serialized).toContain(String(ownRiderPay))
+      expect(serialized).toContain('0.371')
+      expect(serialized).toContain('0.512')
+      expect(serialized).toContain('0.245')
+      for (const forbidden of [
+        String(assumedMeanPay),
+        String(equalMeanPay),
+        'scaled',
+        '0.987',
+        '0.777',
+        'freeRiderFound',
+        'SHORTAGE_ONLY',
+        'roadSecondsToPickup',
+        'unlistedFutureKey',
+        'unlisted-secret-42',
+        'anotherUnlistedKey',
+        'unlisted-secret-99',
+        'unlistedAddOnKey',
+        'unlisted-addon-77',
+        'secretFutureFigure',
+        '99991',
+      ]) {
+        expect(serialized).not.toContain(forbidden)
       }
     })
   })

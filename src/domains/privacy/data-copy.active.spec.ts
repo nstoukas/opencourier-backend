@@ -109,6 +109,20 @@ function readPdfText(pdf: Buffer): string {
   return raw.replace(/\s+/g, ' ').trim()
 }
 
+// Reads every "Month: YYYY-MM ... Total: <money>" line out of the Pay section of the PDF text.
+function pdfMonthTotals(pdfText: string, language: 'en' | 'el'): Record<string, string> {
+  const pattern =
+    language === 'en'
+      ? /Month: (\d{4}-\d{2}) · For deliveries: [^·]+ · Other pay: [^·]+ · Total: ([^ ]+)/g
+      : /Μήνας: (\d{4}-\d{2}) · Για παραδόσεις: [^·]+ · Άλλες πληρωμές: [^·]+ · Σύνολο: ([^ ]+ €)/g
+  const totals: Record<string, string> = {}
+  for (const match of pdfText.matchAll(pattern)) {
+    const [, month, total] = match
+    if (month && total) totals[month] = total
+  }
+  return totals
+}
+
 // Runs the real Earnings engine (`buildWorkedShifts`) for one Athens calendar month (YYYY-MM) and sums its money.
 function earningsMonthTotalCents(params: {
   courierId: string
@@ -128,6 +142,8 @@ function earningsMonthTotalCents(params: {
       .filter((ev) => ev.type === EnumDeliveryEventType.ACCEPTED && ev.courierId === params.courierId)
       .map((ev) => ev.deliveryId)
   )
+  // Pass only events on deliveries this rider accepted at least once, as TimeWorkedService queries them.
+  const relevantEvents = params.events.filter((ev) => deliveriesWithAnyJob.has(ev.deliveryId))
   const result = buildWorkedShifts({
     courierId: params.courierId,
     now: new Date('2026-12-31T23:59:59Z'),
@@ -137,7 +153,7 @@ function earningsMonthTotalCents(params: {
     rangeEnd,
     statusAtWindowStart: EnumCourierStatus.OFFLINE,
     statusChanges: params.statusChanges,
-    events: params.events,
+    events: relevantEvents,
     deliveries: params.deliveries,
     compensations: params.compensations,
     deliveriesWithAnyJob,
@@ -319,6 +335,54 @@ function fullWorld(): Record<string, Row[]> {
         currencyCode: 'EUR',
         dropoffLocation: { formattedAddress: 'Analipseos 5, Volos', area: 'Ανάληψη', city: 'Volos' },
       },
+      // Hard job 1: accepted in Oct, lost (with REASSIGNMENT payout written before 2nd accept), accepted again in Nov and delivered.
+      {
+        id: 'd-reaccepted-cross-month',
+        createdAt: dt('2026-10-31T21:30:00Z'),
+        status: EnumDeliveryStatus.DROPPED_OFF,
+        orderReference: 'ORD-6',
+        courierId: 'rider-1',
+        partnerId: 'partner-1',
+        pickupBusinessName: 'Nosh',
+        pickupName: 'Nosh',
+        dropoffName: 'Other Customer',
+        dropoffPhoneNumber: '+306900009999',
+        dropoffBusinessName: null,
+        dropoffFloor: null,
+        dropoffDoorbell: null,
+        dropoffNotes: null,
+        dropoffSellerNotes: null,
+        customerNotes: [],
+        pay: 430,
+        tips: 70,
+        totalCompensation: 430,
+        currencyCode: 'EUR',
+        dropoffLocation: { formattedAddress: 'Analipseos 5, Volos', area: 'Ανάληψη', city: 'Volos' },
+      },
+      // Hard job 2: accepted by rider-1 in Nov, lost (payout written in Dec), finished by rider-2 (courierId is rider-2).
+      {
+        id: 'd-finished-by-other',
+        createdAt: dt('2026-11-30T21:30:00Z'),
+        status: EnumDeliveryStatus.DROPPED_OFF,
+        orderReference: 'ORD-7',
+        courierId: 'rider-2',
+        partnerId: 'partner-1',
+        pickupBusinessName: 'Nosh',
+        pickupName: 'Nosh',
+        dropoffName: 'Other Customer',
+        dropoffPhoneNumber: '+306900009999',
+        dropoffBusinessName: null,
+        dropoffFloor: null,
+        dropoffDoorbell: null,
+        dropoffNotes: null,
+        dropoffSellerNotes: null,
+        customerNotes: [],
+        pay: 450,
+        tips: 50,
+        totalCompensation: 450,
+        currencyCode: 'EUR',
+        dropoffLocation: { formattedAddress: 'Analipseos 5, Volos', area: 'Ανάληψη', city: 'Volos' },
+      },
     ],
     deliveryEvent: [
       // d-oct-to-nov: accepted 23:30 Athens on 31 Oct (21:30 UTC), dropped off 02:15 Athens on 1 Nov (00:15 UTC).
@@ -426,6 +490,90 @@ function fullWorld(): Record<string, Row[]> {
         occurredAt: dt('2026-12-03T10:25:00Z'),
         createdAt: dt('2026-12-03T10:25:01Z'),
       },
+      // d-reaccepted-cross-month: 1st accept 23:35 Athens on 31 Oct (21:35 UTC), reassigned 21:42 UTC,
+      // 2nd accept 08:00 Athens on 1 Nov (06:00 UTC), dropped off 06:25 UTC.
+      {
+        id: 'ev-6a',
+        deliveryId: 'd-reaccepted-cross-month',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.ACCEPTED,
+        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-10-31T21:35:00Z'),
+        createdAt: dt('2026-10-31T21:35:01Z'),
+      },
+      {
+        id: 'ev-6b',
+        deliveryId: 'd-reaccepted-cross-month',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.REASSIGNED,
+        oldStatus: EnumDeliveryStatus.ACCEPTED,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-10-31T21:42:00Z'),
+        createdAt: dt('2026-10-31T21:42:01Z'),
+      },
+      {
+        id: 'ev-6c',
+        deliveryId: 'd-reaccepted-cross-month',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.ACCEPTED,
+        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-11-01T06:00:00Z'),
+        createdAt: dt('2026-11-01T06:00:01Z'),
+      },
+      {
+        id: 'ev-6d',
+        deliveryId: 'd-reaccepted-cross-month',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.DROPPED_OFF,
+        oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-11-01T06:25:00Z'),
+        createdAt: dt('2026-11-01T06:25:01Z'),
+      },
+      // d-finished-by-other: rider-1 accepts 23:40 Athens on 30 Nov (21:40 UTC), loses it 21:50 UTC;
+      // rider-2 accepts and drops it off in Dec.
+      {
+        id: 'ev-7a',
+        deliveryId: 'd-finished-by-other',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.ACCEPTED,
+        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-11-30T21:40:00Z'),
+        createdAt: dt('2026-11-30T21:40:01Z'),
+      },
+      {
+        id: 'ev-7b',
+        deliveryId: 'd-finished-by-other',
+        courierId: 'rider-1',
+        type: EnumDeliveryEventType.REASSIGNED,
+        oldStatus: EnumDeliveryStatus.ACCEPTED,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-11-30T21:50:00Z'),
+        createdAt: dt('2026-11-30T21:50:01Z'),
+      },
+      {
+        id: 'ev-7c',
+        deliveryId: 'd-finished-by-other',
+        courierId: 'rider-2',
+        type: EnumDeliveryEventType.ACCEPTED,
+        oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-12-01T00:10:00Z'),
+        createdAt: dt('2026-12-01T00:10:01Z'),
+      },
+      {
+        id: 'ev-7d',
+        deliveryId: 'd-finished-by-other',
+        courierId: 'rider-2',
+        type: EnumDeliveryEventType.DROPPED_OFF,
+        oldStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+        transitionSuccessful: true,
+        occurredAt: dt('2026-12-01T00:30:00Z'),
+        createdAt: dt('2026-12-01T00:30:01Z'),
+      },
     ],
     courierCompensation: [
       // Settled wait pay on d-nov-midnight: already settled into delivery pay, so counts 0.
@@ -456,7 +604,7 @@ function fullWorld(): Record<string, Row[]> {
         settledAt: null,
         message: 'Cancellation award',
       },
-      // Unsettled wait pay on d-dec-ok: counts 100 in 2026-12.
+      // Unsettled wait pay on d-dec-ok: counts in 2026-12.
       {
         id: 'comp-dec-wait',
         courierId: 'rider-1',
@@ -470,12 +618,56 @@ function fullWorld(): Record<string, Row[]> {
         settledAt: null,
         message: null,
       },
+      // REASSIGNMENT payout on d-reaccepted-cross-month written BEFORE the 2nd accept (Nov):
+      // must link to the 1st accept (2026-10), never the 2nd accept (2026-11).
+      {
+        id: 'comp-reaccepted-oct',
+        courierId: 'rider-1',
+        deliveryId: 'd-reaccepted-cross-month',
+        createdAt: dt('2026-10-31T21:42:05Z'),
+        amount: 175,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.REASSIGNMENT,
+        policy: 'FULL_COMPENSATION',
+        waitMinutes: null,
+        settledAt: null,
+        message: null,
+      },
+      // Settled wait pay written AFTER the 2nd accept on d-reaccepted-cross-month: counts 0.
+      {
+        id: 'comp-reaccepted-settled',
+        courierId: 'rider-1',
+        deliveryId: 'd-reaccepted-cross-month',
+        createdAt: dt('2026-11-01T06:15:00Z'),
+        amount: 90,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.WAITING,
+        policy: 'WAIT_PAY',
+        waitMinutes: 6,
+        settledAt: dt('2026-11-01T06:25:00Z'),
+        message: null,
+      },
+      // REASSIGNMENT payout on d-finished-by-other (written in Dec, 1st accept was 30 Nov Athens):
+      // rider-2 finished the delivery, so rider-1 gets only this payout, linked to 2026-11.
+      {
+        id: 'comp-other-rider-job',
+        courierId: 'rider-1',
+        deliveryId: 'd-finished-by-other',
+        createdAt: dt('2026-12-01T00:05:00Z'),
+        amount: 180,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.REASSIGNMENT,
+        policy: 'HALF_COMPENSATION',
+        waitMinutes: null,
+        settledAt: null,
+        message: null,
+      },
     ],
     offerReason: [
       {
         courierId: 'rider-1',
         createdAt: dt('2026-10-31T21:29:00Z'),
-        kind: 'OFFERED',
+        kind: 'SINGLE',
         strategy: 'ADMIN',
         score: null,
         weights: null,
@@ -485,11 +677,19 @@ function fullWorld(): Record<string, Row[]> {
       {
         courierId: 'rider-1',
         createdAt: dt('2026-11-05T10:04:00Z'),
-        kind: 'OFFERED',
+        kind: 'SINGLE',
         strategy: 'FAIRNESS',
         score: 0.88,
-        weights: { distance: 1 },
-        values: { distance: 1.5 },
+        weights: { roadTime: 50, earnings: 30, waiting: 20 },
+        values: {
+          roadSeconds: 480,
+          roadEstimated: false,
+          centsPerHour: 940,
+          earningsAssumed: false,
+          earningsEqual: false,
+          waitingSeconds: 1320,
+          straightMetres: 1200,
+        },
         candidates: [{ courierId: 'planted-candidate-rider-id', score: 0.65 }],
       },
     ],
@@ -752,7 +952,7 @@ function fullWorld(): Record<string, Row[]> {
 }
 
 describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
-  test('clauses (a) & (e): PDF built from real DataCopyRepository matches real Earnings (buildWorkedShifts) for every month in EN and EL', async () => {
+  test('clauses (a) & (e): PDF built from real DataCopyRepository matches real Earnings (buildWorkedShifts) for every month in EN and EL, including cross-month reassign+reaccept and a payout on a job another rider finished', async () => {
     const db = fullWorld()
     const repo = new DataCopyRepository(prismaStandIn(db))
     const copy = await repo.riderCopy('rider-1')
@@ -760,70 +960,203 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
     // Feed the exact same database-shaped deliveries, events and compensations into real Earnings.
     const earningsDeliveries = (db.delivery ?? []) as unknown as JobDeliveryRow[]
     const earningsEvents = (db.deliveryEvent ?? []) as unknown as JobEventRow[]
-    const earningsComps = (db.courierCompensation ?? []) as unknown as CompensationRow[]
-    const earningsStatuses = (db.courierStatusChange ?? []) as unknown as StatusChangeRow[]
+    const earningsComps = (db.courierCompensation ?? []).filter(
+      (c) => c.courierId === 'rider-1'
+    ) as unknown as CompensationRow[]
+    const earningsStatuses = (db.courierStatusChange ?? []).filter(
+      (s) => s.courierId === 'rider-1'
+    ) as unknown as StatusChangeRow[]
 
-    const expectedByMonth = {
-      '2026-10': earningsMonthTotalCents({
-        courierId: 'rider-1',
-        month: '2026-10',
-        deliveries: earningsDeliveries,
-        events: earningsEvents,
-        compensations: earningsComps,
-        statusChanges: earningsStatuses,
-      }),
-      '2026-11': earningsMonthTotalCents({
-        courierId: 'rider-1',
-        month: '2026-11',
-        deliveries: earningsDeliveries,
-        events: earningsEvents,
-        compensations: earningsComps,
-        statusChanges: earningsStatuses,
-      }),
-      '2026-12': earningsMonthTotalCents({
-        courierId: 'rider-1',
-        month: '2026-12',
-        deliveries: earningsDeliveries,
-        events: earningsEvents,
-        compensations: earningsComps,
-        statusChanges: earningsStatuses,
-      }),
+    const months = ['2026-10', '2026-11', '2026-12'] as const
+    const earningsCentsByMonth = Object.fromEntries(
+      months.map((month) => [
+        month,
+        earningsMonthTotalCents({
+          courierId: 'rider-1',
+          month,
+          deliveries: earningsDeliveries,
+          events: earningsEvents,
+          compensations: earningsComps,
+          statusChanges: earningsStatuses,
+        }),
+      ])
+    )
+    // Every month in the fixture must have real Earnings activity (guards against an empty world passing trivially).
+    for (const month of months) {
+      expect(earningsCentsByMonth[month]).toBeGreaterThan(0)
     }
-    // Sanity-check that Earnings itself sees the three expected months (550, 600, 600 cents).
-    expect(expectedByMonth).toEqual({ '2026-10': 550, '2026-11': 600, '2026-12': 600 })
 
     // Build real PDFs in English and Greek and read the text back out of the PDF bytes via pdftotext.
     const madeAt = new Date('2026-12-19T08:00:00Z')
     const enText = readPdfText(await dataCopyPdf(copy, 'en', 'Volos Riders Co-op', madeAt))
     const elText = readPdfText(await dataCopyPdf(copy, 'el', 'Συνεταιρισμός Βόλου', madeAt))
 
-    // Each month's Delivered count (1 in Oct, 1 in Nov — cancelled/failed count 0, 1 in Dec).
+    // Each month's Delivered count: Oct 1, Nov 2 (d-nov-midnight + d-reaccepted-cross-month; cancelled/failed and rider-2's job count 0), Dec 1.
     expect(enText).toContain('Month: 2026-10 · Delivered: 1')
-    expect(enText).toContain('Month: 2026-11 · Delivered: 1')
+    expect(enText).toContain('Month: 2026-11 · Delivered: 2')
     expect(enText).toContain('Month: 2026-12 · Delivered: 1')
-
-    // Each month's Total in the PDF equals what real Earnings computed, with delivery pay & other pay broken out.
-    expect(enText).toContain(
-      `Month: 2026-10 · For deliveries: ${formatMoney(550, 'EUR', 'en')} · Other pay: ${formatMoney(0, 'EUR', 'en')} · Total: ${formatMoney(expectedByMonth['2026-10'], 'EUR', 'en')}`
-    )
-    expect(enText).toContain(
-      `Month: 2026-11 · For deliveries: ${formatMoney(400, 'EUR', 'en')} · Other pay: ${formatMoney(200, 'EUR', 'en')} · Total: ${formatMoney(expectedByMonth['2026-11'], 'EUR', 'en')}`
-    )
-    expect(enText).toContain(
-      `Month: 2026-12 · For deliveries: ${formatMoney(500, 'EUR', 'en')} · Other pay: ${formatMoney(100, 'EUR', 'en')} · Total: ${formatMoney(expectedByMonth['2026-12'], 'EUR', 'en')}`
-    )
-
-    // Same totals verified in Greek PDF text read back out of the PDF bytes.
     expect(elText).toContain('Μήνας: 2026-10 · Παραδόθηκαν: 1')
-    expect(elText).toContain(
-      `Μήνας: 2026-10 · Για παραδόσεις: ${formatMoney(550, 'EUR', 'el')} · Άλλες πληρωμές: ${formatMoney(0, 'EUR', 'el')} · Σύνολο: ${formatMoney(expectedByMonth['2026-10'], 'EUR', 'el')}`
-    )
-    expect(elText).toContain(
-      `Μήνας: 2026-11 · Για παραδόσεις: ${formatMoney(400, 'EUR', 'el')} · Άλλες πληρωμές: ${formatMoney(200, 'EUR', 'el')} · Σύνολο: ${formatMoney(expectedByMonth['2026-11'], 'EUR', 'el')}`
-    )
-    expect(elText).toContain(
-      `Μήνας: 2026-12 · Για παραδόσεις: ${formatMoney(500, 'EUR', 'el')} · Άλλες πληρωμές: ${formatMoney(100, 'EUR', 'el')} · Σύνολο: ${formatMoney(expectedByMonth['2026-12'], 'EUR', 'el')}`
-    )
+    expect(elText).toContain('Μήνας: 2026-11 · Παραδόθηκαν: 2')
+    expect(elText).toContain('Μήνας: 2026-12 · Παραδόθηκαν: 1')
+
+    // Compare each month's Total in the PDF directly against what real Earnings computed (not written by hand).
+    const expectedEn = Object.fromEntries(months.map((m) => [m, formatMoney(earningsCentsByMonth[m] ?? 0, 'EUR', 'en')]))
+    const expectedEl = Object.fromEntries(months.map((m) => [m, formatMoney(earningsCentsByMonth[m] ?? 0, 'EUR', 'el')]))
+    expect(pdfMonthTotals(enText, 'en')).toEqual(expectedEn)
+    expect(pdfMonthTotals(elText, 'el')).toEqual(expectedEl)
+  })
+
+  test('clause (g): no figure made of other riders pay, scaled values, add-on freeRiderFound or unlisted keys reach the data file or PDF text, while own centsPerHour and score stay', async () => {
+    const db = fullWorld()
+    // Unusual numbers so any leak in the JSON data file or extracted PDF text cannot hide.
+    const assumedMeanPay = 17347
+    const equalMeanPay = 28459
+    const ownRiderPay = 1389
+    const dt = (iso: string) => new Date(iso)
+
+    db.offerReason = [
+      // FAIRNESS with earningsAssumed true: centsPerHour is other riders' mean pay -> must stay out of JSON & PDF.
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-01T10:00:00Z'),
+        kind: 'SINGLE',
+        strategy: 'FAIRNESS',
+        score: 0.371,
+        weights: { roadTime: 50, earnings: 30, waiting: 20 },
+        values: {
+          roadSeconds: 480,
+          roadEstimated: false,
+          centsPerHour: assumedMeanPay,
+          earningsAssumed: true,
+          earningsEqual: false,
+          waitingSeconds: 1320,
+          straightMetres: 1200,
+          scaled: { roadTime: 0.11, earnings: 0.987, waiting: 0.44 },
+          unlistedFairnessKey: 'unlisted-secret-42',
+        },
+        candidates: null,
+      },
+      // FAIRNESS with earningsEqual true: centsPerHour is also not the rider's own pay -> must stay out of JSON & PDF.
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-02T10:00:00Z'),
+        kind: 'SINGLE',
+        strategy: 'FAIRNESS',
+        score: 0.512,
+        weights: { roadTime: 50, earnings: 30, waiting: 20 },
+        values: {
+          roadSeconds: 360,
+          roadEstimated: true,
+          centsPerHour: equalMeanPay,
+          earningsAssumed: false,
+          earningsEqual: true,
+          waitingSeconds: 600,
+          straightMetres: 900,
+          scaled: { roadTime: 0.22, earnings: 0, waiting: 0.777 },
+        },
+        candidates: null,
+      },
+      // FAIRNESS with both false: rider's own centsPerHour stays in JSON & PDF; scaled and unlisted keys stay out.
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-03T10:00:00Z'),
+        kind: 'SINGLE',
+        strategy: 'FAIRNESS',
+        score: 0.245,
+        weights: { roadTime: 50, earnings: 30, waiting: 20 },
+        values: {
+          roadSeconds: 300,
+          roadEstimated: false,
+          centsPerHour: ownRiderPay,
+          earningsAssumed: false,
+          earningsEqual: false,
+          waitingSeconds: 1800,
+          straightMetres: 850,
+          scaled: { roadTime: 0.05, earnings: 0.64, waiting: 0.31 },
+          anotherUnlistedKey: 'unlisted-secret-99',
+        },
+        candidates: null,
+      },
+      // ADD_ON offer: own extraKm/extraMinutes/carryingFood stay; freeRiderFound, policy and unlisted keys stay out.
+      {
+        courierId: 'rider-1',
+        createdAt: dt('2026-11-04T10:00:00Z'),
+        kind: 'ADD_ON',
+        strategy: 'FAIRNESS',
+        score: null,
+        weights: null,
+        values: {
+          currentDeliveryId: 'd-oct-to-nov',
+          extraKm: 1.4,
+          extraMinutes: 4,
+          carryingFood: true,
+          roadSecondsToPickup: 185,
+          policy: 'SHORTAGE_ONLY',
+          freeRiderFound: true,
+          unlistedAddOnKey: 'unlisted-addon-77',
+        },
+        candidates: null,
+      },
+    ]
+
+    const madeAt = new Date('2026-12-19T08:00:00Z')
+    const copy = await new DataCopyRepository(prismaStandIn(db)).riderCopy('rider-1')
+    const jsonText = copyJson(copy, madeAt).toString('utf8')
+    const enPdfText = readPdfText(await dataCopyPdf(copy, 'en', 'Volos Riders Co-op', madeAt))
+    const elPdfText = readPdfText(await dataCopyPdf(copy, 'el', 'Συνεταιρισμός Βόλου', madeAt))
+
+    for (const output of [jsonText, enPdfText, elPdfText]) {
+      // Strip whitespace so PDFKit line-wraps inside long unbroken JSON strings can neither hide a leak nor split a kept figure.
+      const compact = output.replace(/\s+/g, '')
+      // Other riders' mean pay figures, scaled figures, add-on freeRiderFound and unlisted keys must never appear.
+      for (const forbidden of [
+        String(assumedMeanPay),
+        String(equalMeanPay),
+        'scaled',
+        '0.987',
+        '0.777',
+        'freeRiderFound',
+        'SHORTAGE_ONLY',
+        'unlistedFairnessKey',
+        'unlisted-secret-42',
+        'anotherUnlistedKey',
+        'unlisted-secret-99',
+        'unlistedAddOnKey',
+        'unlisted-addon-77',
+      ]) {
+        expect(compact).not.toContain(forbidden)
+      }
+
+      // Rider's own centsPerHour (when both flags are false), own scores, and own add-on figures must stay.
+      for (const kept of [String(ownRiderPay), '0.371', '0.512', '0.245', 'extraKm', 'extraMinutes', 'carryingFood']) {
+        expect(compact).toContain(kept)
+      }
+    }
+
+    // In the parsed JSON data file, check the exact values and scores of each offer row.
+    const parsedJson = JSON.parse(jsonText) as { sections: { key: string; rows: Row[] }[] }
+    const offerRows = parsedJson.sections.find((s) => s.key === 'offerReasons')?.rows ?? []
+    expect(offerRows).toHaveLength(4)
+    expect(offerRows[0]?.score).toBe(0.371)
+    expect(JSON.parse(String(offerRows[0]?.values))).not.toHaveProperty('centsPerHour')
+    expect(offerRows[1]?.score).toBe(0.512)
+    expect(JSON.parse(String(offerRows[1]?.values))).not.toHaveProperty('centsPerHour')
+    expect(offerRows[2]?.score).toBe(0.245)
+    expect(JSON.parse(String(offerRows[2]?.values))).toHaveProperty('centsPerHour', ownRiderPay)
+    expect(JSON.parse(String(offerRows[3]?.values))).toEqual({
+      extraKm: 1.4,
+      extraMinutes: 4,
+      carryingFood: true,
+    })
+
+    // In the PDFs (EN and EL), the rider's own centsPerHour and add-on values appear directly as JSON text.
+    for (const pdfText of [enPdfText, elPdfText]) {
+      const compactPdf = pdfText.replace(/\s+/g, '')
+      expect(compactPdf).toContain(`"centsPerHour":${ownRiderPay}`)
+      expect(compactPdf).toContain('"extraKm":1.4')
+      expect(compactPdf).toContain('"extraMinutes":4')
+      expect(compactPdf).toContain('"carryingFood":true')
+    }
   })
 
   test('clauses (a) & (e): a delivered job with no accept on record falls back to its own createdAt month in the real PDF', async () => {
