@@ -9,6 +9,7 @@ import {
   IPartnerCreateWithLogin,
   IPartnerRepository,
   IPartnerUpdate,
+  NewWebhookSecret,
   PartnerWebhookTarget,
 } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
@@ -45,6 +46,22 @@ export class PartnerRepository extends EntityRepository implements IPartnerRepos
         webhookPreviousSecretUntil: true,
       },
     })
+  }
+
+  // Spec 0079: written only while the restaurant still has an address and was not erased, checked by the write itself.
+  // An erase or an address removal that lands after the caller's read would otherwise leave a secret behind on a
+  // restaurant that must hold none. `updateMany` takes such conditions and says how many rows it wrote (0 or 1).
+  async saveNewWebhookSecret(partnerId: string, secret: NewWebhookSecret): Promise<boolean> {
+    const { count } = await this.prisma.partner.updateMany({
+      where: { id: partnerId, personalErasedAt: null, webhookUrl: { not: null } },
+      data: {
+        webhookSecretEncrypted: secret.webhookSecretEncrypted,
+        webhookSecretCreatedAt: secret.webhookSecretCreatedAt,
+        webhookPreviousSecretEncrypted: secret.webhookPreviousSecretEncrypted,
+        webhookPreviousSecretUntil: secret.webhookPreviousSecretUntil,
+      },
+    })
+    return count === 1
   }
 
   async findByIdOrThrow(partnerId: string) {

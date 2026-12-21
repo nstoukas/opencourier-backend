@@ -1,7 +1,7 @@
 import { ConflictException, Injectable, Logger, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common'
 import { PartnerWebhookMessage } from '@prisma/types'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
-import { IPartnerUpdate } from 'src/domains/partner/interfaces/IPartnerRepository'
+import { IPartnerUpdate, PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { checkWebhookAddress, WEBHOOK_SENTENCES } from 'src/domains/partner/webhook-address'
 import * as errors from 'src/errors'
@@ -87,28 +87,40 @@ export class PartnerWebhookAdminService {
     adminUserId: string,
     now: Date
   ): Promise<{ secret: string; createdAt: Date; previousValidUntil: Date | null }> {
-    const target = await this.partnerRepository.findWebhookTarget(partnerId)
-    if (!target) throw new errors.NotFoundException('Partner not found')
-    // Row 296's rule: nothing new is written on a restaurant whose name was erased. Before the address, which the erase
-    // took too, so the admin reads the real reason.
-    if (target.personalErasedAt) throw new ConflictException(RESTAURANT_ERASED_SENTENCE)
-    if (!target.webhookUrl) throw new UnprocessableEntityException(WEBHOOK_SENTENCES.addressMissing)
+    const target = await this.targetForNewSecret(partnerId)
     if (!this.secretService.isUsable()) throw new ServiceUnavailableException(WEBHOOK_SENTENCES.signingUnavailable)
 
     const secret = makeWebhookSecret()
     const previousValidUntil = target.webhookSecretEncrypted ? new Date(now.getTime() + PREVIOUS_SECRET_VALID_MS) : null
-    await this.partnerRepository.update(partnerId, {
+    const saved = await this.partnerRepository.saveNewWebhookSecret(partnerId, {
       webhookSecretEncrypted: this.secretService.encrypt(secret),
       webhookSecretCreatedAt: now,
       webhookPreviousSecretEncrypted: target.webhookSecretEncrypted,
       webhookPreviousSecretUntil: previousValidUntil,
     })
+    if (!saved) {
+      // The restaurant was erased, or its address removed, since the read above: read again, so the admin gets the
+      // reason. If both reads were fine (removed and added back in between), the address is named: trying again works.
+      await this.targetForNewSecret(partnerId)
+      throw new UnprocessableEntityException(WEBHOOK_SENTENCES.addressMissing)
+    }
     this.logger.log(
       target.webhookSecretEncrypted
         ? `Admin ${adminUserId} replaced the webhook secret of partner ${partnerId}`
         : `Admin ${adminUserId} made a webhook secret for partner ${partnerId}`
     )
     return { secret, createdAt: now, previousValidUntil }
+  }
+
+  // The restaurant a new secret may be made for, or the reason there is none.
+  private async targetForNewSecret(partnerId: string): Promise<PartnerWebhookTarget> {
+    const target = await this.partnerRepository.findWebhookTarget(partnerId)
+    if (!target) throw new errors.NotFoundException('Partner not found')
+    // Row 296's rule: nothing new is written on a restaurant whose name was erased. Before the address, which the erase
+    // took too, so the admin reads the real reason.
+    if (target.personalErasedAt) throw new ConflictException(RESTAURANT_ERASED_SENTENCE)
+    if (!target.webhookUrl) throw new UnprocessableEntityException(WEBHOOK_SENTENCES.addressMissing)
+    return target
   }
 
   // AC-11.
@@ -125,8 +137,9 @@ export class PartnerWebhookAdminService {
     const resent = await this.messageRepository.resend(messageId, partnerId, adminUserId, now)
     if (!resent) throw new ConflictException(WEBHOOK_SENTENCES.messageNotGivenUp)
     this.logger.log(`Admin ${adminUserId} sent webhook message ${messageId} of partner ${partnerId} again`)
-    this.sender.wake()
+    // Read before the wake: a fast sender could finish the message first, and the answer must show it waiting.
     const updated = await this.messageRepository.findById(messageId)
+    this.sender.wake()
     if (!updated) throw new errors.NotFoundException(WEBHOOK_SENTENCES.messageNotFound)
     return updated
   }

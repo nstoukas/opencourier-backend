@@ -37,6 +37,14 @@ export interface PartnerWebhookTarget {
   webhookPreviousSecretUntil: Date | null
 }
 
+// Spec 0079: the four columns a new secret writes; the previous pair is null when there was no secret before.
+export interface NewWebhookSecret {
+  webhookSecretEncrypted: string
+  webhookSecretCreatedAt: Date
+  webhookPreviousSecretEncrypted: string | null
+  webhookPreviousSecretUntil: Date | null
+}
+
 export interface IPartnerCreateWithLogin {
   name: string
   phoneNumber?: string | null
