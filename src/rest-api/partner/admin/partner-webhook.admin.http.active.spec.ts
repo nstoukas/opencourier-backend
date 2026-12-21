@@ -5,8 +5,9 @@ import { Test } from '@nestjs/testing'
 import { NextFunction, Request, Response } from 'express'
 import request from 'supertest'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
-import { IPartnerUpdate, PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
+import { IPartnerUpdate, NewWebhookSecret, PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
+import { WEBHOOK_SENTENCES } from 'src/domains/partner/webhook-address'
 import { PartnerAvailabilityDomainService } from 'src/domains/partner/partner-availability.domain.service'
 import { PartnerWaitRecordDomainService } from 'src/domains/partner/partner-wait-record.domain.service'
 import { PartnerDomainService } from 'src/domains/partner/partner.domain.service'
@@ -27,6 +28,12 @@ describe('admin webhook routes over HTTP (spec 0079)', () => {
   let target: PartnerWebhookTarget
   let updates: IPartnerUpdate[]
   let logged: string[]
+  let partnerRepository: {
+    findWebhookTarget: jest.Mock
+    update: jest.Mock
+    saveNewWebhookSecret: jest.Mock
+    findByIdOrThrow: jest.Mock
+  }
   let messages: { findById: jest.Mock; resend: jest.Mock; summaryForPartner: jest.Mock }
   const wake = jest.fn()
   const url = '/api/admin/v1/partner/partner-1'
@@ -59,10 +66,17 @@ describe('admin webhook routes over HTTP (spec 0079)', () => {
         return stored
       }),
     }
-    const partnerRepository = {
-      findWebhookTarget: jest.fn(async () => target),
-      update: jest.fn(async (_id: string, data: IPartnerUpdate) => void updates.push(data)),
-      findByIdOrThrow: jest.fn(async () => stored),
+    partnerRepository = {
+      findWebhookTarget: jest.fn(() => Promise.resolve(target)),
+      update: jest.fn((_id: string, data: IPartnerUpdate) => {
+        updates.push(data)
+        return Promise.resolve()
+      }),
+      saveNewWebhookSecret: jest.fn((_id: string, data: NewWebhookSecret) => {
+        updates.push(data)
+        return Promise.resolve(true)
+      }),
+      findByIdOrThrow: jest.fn(() => Promise.resolve(stored)),
     }
     messages = { findById: jest.fn(), resend: jest.fn(), summaryForPartner: jest.fn() }
     // The secret service is read through this getter, so each test can give the server a key or not.
@@ -124,6 +138,15 @@ describe('admin webhook routes over HTTP (spec 0079)', () => {
     }
     updates = []
     logged = []
+    partnerRepository.findWebhookTarget.mockReset().mockImplementation(() => Promise.resolve(target))
+    partnerRepository.update.mockReset().mockImplementation((_id: string, data: IPartnerUpdate) => {
+      updates.push(data)
+      return Promise.resolve()
+    })
+    partnerRepository.saveNewWebhookSecret.mockReset().mockImplementation((_id: string, data: NewWebhookSecret) => {
+      updates.push(data)
+      return Promise.resolve(true)
+    })
     for (const level of ['log', 'warn', 'error'] as const) {
       jest.spyOn(Logger.prototype, level).mockImplementation(((line: unknown) => void logged.push(String(line))) as never)
     }
@@ -214,6 +237,10 @@ describe('admin webhook routes over HTTP (spec 0079)', () => {
         createdAt: expect.any(String),
         previousValidUntil: null,
       })
+      expect(updates).toHaveLength(1)
+      const encrypted = updates[0]?.webhookSecretEncrypted ?? ''
+      expect(secrets.decrypt(encrypted)).toBe(res.body.secret)
+      expect(JSON.stringify(res.body)).not.toContain(encrypted)
     })
 
     test.each([
@@ -281,6 +308,47 @@ describe('admin webhook routes over HTTP (spec 0079)', () => {
         previousValidUntil: null,
       })
       expect(updates).toHaveLength(1)
+      expect(secrets.decrypt(updates[0]?.webhookSecretEncrypted ?? '')).toBe(res.body.secret)
+    })
+
+    // Spec 0079 AC-8 (22 Dec review finding 2): if the conditional write takes 0 rows, HTTP returns the current reason
+    // (409 or 422), never a secret, and logs nothing.
+    test('AC-8: erased between the initial read and the write: 409 RESTAURANT_ERASED, no secret, nothing logged', async () => {
+      partnerRepository.findWebhookTarget
+        .mockResolvedValueOnce(target)
+        .mockResolvedValueOnce({ ...target, personalErasedAt: new Date('2026-12-22T01:00:00Z'), webhookUrl: null })
+      partnerRepository.saveNewWebhookSecret.mockResolvedValueOnce(false)
+
+      const res = await request(app.getHttpServer()).post(`${url}/webhook-secret`)
+
+      expect(res.status).toBe(409)
+      expect(res.body).toMatchObject({
+        code: 'RESTAURANT_ERASED',
+        message: RESTAURANT_ERASED_SENTENCE,
+      })
+      expect(res.body).not.toHaveProperty('secret')
+      expect(JSON.stringify(res.body)).not.toContain('whsec_')
+      expect(updates).toEqual([])
+      expect(logged).toEqual([])
+    })
+
+    test('AC-8: address removed between the initial read and the write: 422 WEBHOOK_ADDRESS_MISSING, no secret, nothing logged', async () => {
+      partnerRepository.findWebhookTarget
+        .mockResolvedValueOnce(target)
+        .mockResolvedValueOnce({ ...target, personalErasedAt: null, webhookUrl: null })
+      partnerRepository.saveNewWebhookSecret.mockResolvedValueOnce(false)
+
+      const res = await request(app.getHttpServer()).post(`${url}/webhook-secret`)
+
+      expect(res.status).toBe(422)
+      expect(res.body).toMatchObject({
+        code: 'WEBHOOK_ADDRESS_MISSING',
+        message: WEBHOOK_SENTENCES.addressMissing,
+      })
+      expect(res.body).not.toHaveProperty('secret')
+      expect(JSON.stringify(res.body)).not.toContain('whsec_')
+      expect(updates).toEqual([])
+      expect(logged).toEqual([])
     })
   })
 
@@ -315,6 +383,30 @@ describe('admin webhook routes over HTTP (spec 0079)', () => {
       const res = await request(app.getHttpServer()).post(`${url}/webhook-messages/msg-9/resend`)
       expect([res.status, res.body.code]).toEqual([409, 'WEBHOOK_MESSAGE_NOT_GIVEN_UP'])
       expect(wake).not.toHaveBeenCalled()
+    })
+
+    // Spec 0079 AC-13 & API table (22 Dec review finding 3): resend reads the row before waking the sender.
+    test.each([
+      ['DELIVERED', { status: 'DELIVERED' as const, tries: 1 }],
+      ['GIVEN_UP', { status: 'GIVEN_UP' as const, tries: 0, lastAnswer: 'no address' }],
+    ])('200 with WAITING even when wake() instantly moves the row to %s', async (afterStatus, afterWake) => {
+      const now = new Date()
+      let row = messageRow({ id: 'msg-9', partnerId: 'partner-1', status: 'GIVEN_UP', tries: 5 })
+      messages.findById.mockImplementation(() => Promise.resolve({ ...row }))
+      messages.resend.mockImplementation(() => {
+        row = { ...row, status: 'WAITING', tries: 0, nextTryAt: now, givenUpAt: null, resentAt: now, resentByUserId: 'admin-7' }
+        return Promise.resolve(true)
+      })
+      wake.mockImplementation(() => {
+        row = { ...row, ...afterWake }
+      })
+
+      const res = await request(app.getHttpServer()).post(`${url}/webhook-messages/msg-9/resend`)
+
+      expect(res.status).toBe(200)
+      expect(res.body).toMatchObject({ id: 'msg-9', status: 'WAITING', tries: 0 })
+      expect(wake).toHaveBeenCalledTimes(1)
+      expect(row.status).toBe(afterStatus)
     })
   })
 })

@@ -2,12 +2,13 @@ import { HttpService } from '@nestjs/axios'
 import { ClassSerializerInterceptor, INestApplication, Logger } from '@nestjs/common'
 import { HttpAdapterHost, Reflector } from '@nestjs/core'
 import { Test } from '@nestjs/testing'
-import { EnumDeliveryEventType, EnumDeliveryStatus, Prisma } from '@prisma/types'
+import { EnumDeliveryEventType, EnumDeliveryStatus, PartnerWebhookMessage, Prisma } from '@prisma/types'
 import { Exclude } from 'class-transformer'
 import request from 'supertest'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { LocationDomainService } from 'src/domains/location/location.domain.service'
+import { ERASED_COURIER_VALUES, NO_EMERGENCY_CONTACT } from 'src/domains/privacy/former-people'
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
@@ -512,6 +513,109 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
       dropoff: { ...answer.dropoff, dropoffName: null, dropoffPhoneNumber: null },
     })
     expectNothingHidden(message, [RIDER_A])
+  })
+
+  // Spec 0079 + spec 0078 (22 Dec review test gap 2): a waiting message whose rider left or was erased before the
+  // sender runs is still built by PartnerWebhookPayloadService and posted, with vehicleType null and never the
+  // erased rider's old name or phone.
+  test('a waiting message whose rider was since deactivated (no courier settings row) is still built and posted with vehicleType null', async () => {
+    waitingRow = plantedRow('PartnerWebhookMessage', 'message', {
+      id: 'PLANT-message-id-deactivated-rider',
+      deliveryId: 'del-1',
+      partnerId: PARTNER_ID,
+      sequence: 1,
+      eventType: EnumDeliveryEventType.DROPPED_OFF,
+      oldStatus: EnumDeliveryStatus.ON_THE_WAY,
+      newStatus: EnumDeliveryStatus.DROPPED_OFF,
+      status: 'WAITING',
+      nextTryAt: new Date(Date.now() - 1000),
+      deliveredAt: null,
+      givenUpAt: null,
+    })
+    outbox.add(waitingRow as PartnerWebhookMessage)
+
+    // Deactivation deletes the CourierSetting row and clears live position and emergency contact, keeping name/phone.
+    const activeRider = tables.courier?.[0]
+    if (!activeRider || !tables.courier) throw new Error('expected seeded rider')
+    tables.courier[0] = {
+      ...activeRider,
+      deactivatedAt: new Date(),
+      personalErasedAt: null,
+      settings: null,
+      currentLocation: null,
+      currentLocationAt: null,
+      ...NO_EMERGENCY_CONTACT,
+    }
+
+    await sender.run()
+
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(outbox.get(waitingRow.id)).toMatchObject({ status: 'DELIVERED', lastAnswer: null })
+    const message = JSON.parse((post.mock.calls[0] as PostCall)[1])
+    expect(message.courier).toEqual({
+      id: RIDER_A,
+      firstName: 'PLANT-rider-a-firstName',
+      lastName: 'PLANT-rider-a-lastName',
+      phoneNumber: 'PLANT-rider-a-phoneNumber',
+      vehicleType: null,
+    })
+    expect(message.delivery.courier).toEqual(message.courier)
+    expectNothingHidden(message, [RIDER_A])
+    await expectSameAsPartnerApi(message)
+  })
+
+  test('a waiting message whose rider was since erased is still built and posted with vehicleType null and never the old name or phone', async () => {
+    const activeRider = tables.courier?.[0]
+    if (!activeRider || !tables.courier) throw new Error('expected seeded rider')
+    const oldFirstName = activeRider.firstName as string
+    const oldLastName = activeRider.lastName as string
+    const oldPhoneNumber = activeRider.phoneNumber as string
+
+    waitingRow = plantedRow('PartnerWebhookMessage', 'message', {
+      id: 'PLANT-message-id-erased-rider',
+      deliveryId: 'del-1',
+      partnerId: PARTNER_ID,
+      sequence: 1,
+      eventType: EnumDeliveryEventType.DROPPED_OFF,
+      oldStatus: EnumDeliveryStatus.ON_THE_WAY,
+      newStatus: EnumDeliveryStatus.DROPPED_OFF,
+      status: 'WAITING',
+      nextTryAt: new Date(Date.now() - 1000),
+      deliveredAt: null,
+      givenUpAt: null,
+    })
+    outbox.add(waitingRow as PartnerWebhookMessage)
+
+    // Erasure replaces the rider's name, nulls phone/emergency contact/settings, and stamps personalErasedAt.
+    tables.courier[0] = {
+      ...activeRider,
+      ...ERASED_COURIER_VALUES,
+      deactivatedAt: new Date(),
+      personalErasedAt: new Date(),
+      settings: null,
+      currentLocation: null,
+      currentLocationAt: null,
+    }
+
+    await sender.run()
+
+    expect(post).toHaveBeenCalledTimes(1)
+    expect(outbox.get(waitingRow.id)).toMatchObject({ status: 'DELIVERED', lastAnswer: null })
+    const rawBody = (post.mock.calls[0] as PostCall)[1]
+    const message = JSON.parse(rawBody)
+    expect(message.courier).toEqual({
+      id: RIDER_A,
+      firstName: ERASED_COURIER_VALUES.firstName,
+      lastName: '',
+      phoneNumber: null,
+      vehicleType: null,
+    })
+    expect(message.delivery.courier).toEqual(message.courier)
+    for (const oldPersonal of [oldFirstName, oldLastName, oldPhoneNumber]) {
+      expect(rawBody).not.toContain(oldPersonal)
+    }
+    expectNothingHidden(message, [RIDER_A])
+    await expectSameAsPartnerApi(message)
   })
 
   describe('an order past the history period', () => {

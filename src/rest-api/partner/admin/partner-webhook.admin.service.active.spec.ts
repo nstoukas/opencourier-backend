@@ -98,7 +98,12 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
   const KEY = makeKey()
   let secrets: WebhookSecretService
   let target: PartnerWebhookTarget | null
-  let partners: { findWebhookTarget: jest.Mock; update: jest.Mock; findByIdOrThrow: jest.Mock }
+  let partners: {
+    findWebhookTarget: jest.Mock
+    update: jest.Mock
+    saveNewWebhookSecret: jest.Mock
+    findByIdOrThrow: jest.Mock
+  }
   let messages: { findById: jest.Mock; resend: jest.Mock; summaryForPartner: jest.Mock; findForDelivery: jest.Mock }
   let sender: { wake: jest.Mock }
   let logged: string[]
@@ -130,6 +135,7 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
     partners = {
       findWebhookTarget: jest.fn(async () => target),
       update: jest.fn(async () => partner()),
+      saveNewWebhookSecret: jest.fn(() => Promise.resolve(true)),
       findByIdOrThrow: jest.fn(async () => partner()),
     }
     messages = {
@@ -242,8 +248,9 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
       const made = await service().makeSecret('partner-1', 'admin-7', NOW)
 
       expect(made).toEqual({ secret: expect.stringMatching(/^whsec_/), createdAt: NOW, previousValidUntil: null })
-      const written = partners.update.mock.calls[0]![1]
-      expect(partners.update.mock.calls[0]![0]).toBe('partner-1')
+      const written = partners.saveNewWebhookSecret.mock.calls[0]![1]
+      expect(partners.saveNewWebhookSecret.mock.calls[0]![0]).toBe('partner-1')
+      expect(partners.update).not.toHaveBeenCalled()
       expect(written).toEqual({
         webhookSecretEncrypted: expect.stringMatching(/^v1:/),
         webhookSecretCreatedAt: NOW,
@@ -261,11 +268,12 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
       const made = await service().makeSecret('partner-1', 'admin-7', NOW)
 
       expect(made.previousValidUntil).toEqual(new Date(NOW.getTime() + DAY))
-      expect(partners.update.mock.calls[0]![1]).toMatchObject({
+      expect(partners.saveNewWebhookSecret.mock.calls[0]![1]).toMatchObject({
         webhookSecretCreatedAt: NOW,
         webhookPreviousSecretEncrypted: current,
         webhookPreviousSecretUntil: new Date(NOW.getTime() + DAY),
       })
+      expect(partners.update).not.toHaveBeenCalled()
       expect(logged.join('\n')).toContain('Admin admin-7 replaced the webhook secret of partner partner-1')
     })
 
@@ -282,10 +290,11 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
 
       await service().makeSecret('partner-1', 'admin-7', NOW)
 
-      const written = partners.update.mock.calls[0]![1]
+      const written = partners.saveNewWebhookSecret.mock.calls[0]![1]
       expect(written.webhookPreviousSecretEncrypted).toBe(second)
       expect(written.webhookPreviousSecretUntil).toEqual(new Date(NOW.getTime() + DAY))
       expect(JSON.stringify(written)).not.toContain(first)
+      expect(partners.update).not.toHaveBeenCalled()
     })
 
     test('an unknown restaurant is 404; one without an address is 422 WEBHOOK_ADDRESS_MISSING', async () => {
@@ -298,6 +307,7 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
         .catch((error) => error)
       expect(refusal).toBeInstanceOf(UnprocessableEntityException)
       expect(codeForSentence(refusal.message)).toBe('WEBHOOK_ADDRESS_MISSING')
+      expect(partners.saveNewWebhookSecret).not.toHaveBeenCalled()
       expect(partners.update).not.toHaveBeenCalled()
     })
 
@@ -312,6 +322,7 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
       expect(refusal).toBeInstanceOf(ServiceUnavailableException)
       expect(refusal.getStatus()).toBe(503)
       expect(codeForSentence(refusal.message)).toBe('WEBHOOK_SIGNING_UNAVAILABLE')
+      expect(partners.saveNewWebhookSecret).not.toHaveBeenCalled()
       expect(partners.update).not.toHaveBeenCalled()
     })
 
@@ -320,7 +331,7 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
       const all = logged.join('\n')
       expect(all).toContain('Admin admin-7 made a webhook secret for partner partner-1')
       expect(all).not.toContain(made.secret)
-      expect(all).not.toContain(partners.update.mock.calls[0]![1].webhookSecretEncrypted)
+      expect(all).not.toContain(partners.saveNewWebhookSecret.mock.calls[0]![1].webhookSecretEncrypted)
     })
 
     // Spec 0079 AC-8, spec 0078 AC-19: a restaurant whose name was erased gets no new secret, even when the erase
@@ -350,6 +361,7 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
         expect(refusal.getStatus()).toBe(409)
         expect(refusal.message).toBe(RESTAURANT_ERASED_SENTENCE)
         expect(codeForSentence(refusal.message)).toBe('RESTAURANT_ERASED')
+        expect(partners.saveNewWebhookSecret).not.toHaveBeenCalled()
         expect(partners.update).not.toHaveBeenCalled()
         expect(logged).toEqual([])
       }
@@ -366,7 +378,83 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
       const made = await service().makeSecret('partner-1', 'admin-7', NOW)
 
       expect(made).toEqual({ secret: expect.stringMatching(/^whsec_/), createdAt: NOW, previousValidUntil: null })
-      expect(partners.update).toHaveBeenCalledTimes(1)
+      expect(partners.saveNewWebhookSecret).toHaveBeenCalledTimes(1)
+      expect(partners.update).not.toHaveBeenCalled()
+    })
+
+    // Spec 0079 AC-8 (22 Dec review finding 2): if the conditional write takes 0 rows because something changed between
+    // the initial read and the write, no secret is returned, nothing is logged, and the restaurant is read again so the
+    // admin receives the real reason.
+    describe('AC-8: conditional write misses (changed between read and write)', () => {
+      test('erased since the read: answers 409 RESTAURANT_ERASED, returns no secret, logs nothing', async () => {
+        partners.findWebhookTarget
+          .mockResolvedValueOnce(target)
+          .mockResolvedValueOnce({ ...partnerTargetWithout(), personalErasedAt: NOW, webhookUrl: null })
+        partners.saveNewWebhookSecret.mockResolvedValueOnce(false)
+
+        const refusal = await service()
+          .makeSecret('partner-1', 'admin-7', NOW)
+          .catch((error) => error)
+
+        expect(refusal).toBeInstanceOf(ConflictException)
+        expect(refusal.getStatus()).toBe(409)
+        expect(refusal.message).toBe(RESTAURANT_ERASED_SENTENCE)
+        expect(codeForSentence(refusal.message)).toBe('RESTAURANT_ERASED')
+        expect(partners.findWebhookTarget).toHaveBeenCalledTimes(2)
+        expect(partners.saveNewWebhookSecret).toHaveBeenCalledTimes(1)
+        expect(logged).toEqual([])
+      })
+
+      test('address removed since the read: answers 422 WEBHOOK_ADDRESS_MISSING, returns no secret, logs nothing', async () => {
+        partners.findWebhookTarget
+          .mockResolvedValueOnce(target)
+          .mockResolvedValueOnce({ ...partnerTargetWithout(), personalErasedAt: null, webhookUrl: null })
+        partners.saveNewWebhookSecret.mockResolvedValueOnce(false)
+
+        const refusal = await service()
+          .makeSecret('partner-1', 'admin-7', NOW)
+          .catch((error) => error)
+
+        expect(refusal).toBeInstanceOf(UnprocessableEntityException)
+        expect(refusal.getStatus()).toBe(422)
+        expect(refusal.message).toBe(WEBHOOK_SENTENCES.addressMissing)
+        expect(codeForSentence(refusal.message)).toBe('WEBHOOK_ADDRESS_MISSING')
+        expect(partners.findWebhookTarget).toHaveBeenCalledTimes(2)
+        expect(partners.saveNewWebhookSecret).toHaveBeenCalledTimes(1)
+        expect(logged).toEqual([])
+      })
+
+      test('restaurant gone since the read: answers 404, returns no secret, logs nothing', async () => {
+        partners.findWebhookTarget.mockResolvedValueOnce(target).mockResolvedValueOnce(null)
+        partners.saveNewWebhookSecret.mockResolvedValueOnce(false)
+
+        const refusal = await service()
+          .makeSecret('partner-1', 'admin-7', NOW)
+          .catch((error) => error)
+
+        expect(refusal).toBeInstanceOf(errors.NotFoundException)
+        expect(refusal.getStatus()).toBe(404)
+        expect(partners.findWebhookTarget).toHaveBeenCalledTimes(2)
+        expect(partners.saveNewWebhookSecret).toHaveBeenCalledTimes(1)
+        expect(logged).toEqual([])
+      })
+
+      test('both reads fine (address removed and added back in between): answers 422 WEBHOOK_ADDRESS_MISSING, logs nothing', async () => {
+        partners.findWebhookTarget.mockResolvedValueOnce(target).mockResolvedValueOnce(target)
+        partners.saveNewWebhookSecret.mockResolvedValueOnce(false)
+
+        const refusal = await service()
+          .makeSecret('partner-1', 'admin-7', NOW)
+          .catch((error) => error)
+
+        expect(refusal).toBeInstanceOf(UnprocessableEntityException)
+        expect(refusal.getStatus()).toBe(422)
+        expect(refusal.message).toBe(WEBHOOK_SENTENCES.addressMissing)
+        expect(codeForSentence(refusal.message)).toBe('WEBHOOK_ADDRESS_MISSING')
+        expect(partners.findWebhookTarget).toHaveBeenCalledTimes(2)
+        expect(partners.saveNewWebhookSecret).toHaveBeenCalledTimes(1)
+        expect(logged).toEqual([])
+      })
     })
   })
 
@@ -431,6 +519,36 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
       expect(refusal.getStatus()).toBe(409)
       expect(codeForSentence(refusal.message)).toBe('WEBHOOK_MESSAGE_NOT_GIVEN_UP')
       expect(sender.wake).not.toHaveBeenCalled()
+    })
+
+    // Spec 0079 AC-13 & API table (22 Dec review finding 3): the updated row is read before waking the sender,
+    // so even an instant sender that finishes the row inside wake() still lets resend answer with WAITING.
+    test.each([
+      ['DELIVERED', { status: 'DELIVERED' as const, tries: 1, deliveredAt: NOW, lastAnswer: null }],
+      ['GIVEN_UP', { status: 'GIVEN_UP' as const, tries: 0, givenUpAt: NOW, lastAnswer: 'no address' }],
+    ])('returns the row as WAITING even when wake() instantly changes the stored row to %s', async (afterStatus, afterWake) => {
+      let stored = givenUp()
+      messages.findById.mockImplementation(() => Promise.resolve({ ...stored }))
+      messages.resend.mockImplementation(() => {
+        stored = { ...stored, status: 'WAITING', tries: 0, nextTryAt: NOW, givenUpAt: null, resentAt: NOW, resentByUserId: 'admin-7' }
+        return Promise.resolve(true)
+      })
+      sender.wake.mockImplementation(() => {
+        // Simulate an instant sender finishing the message synchronously when woken.
+        stored = { ...stored, ...afterWake }
+      })
+
+      const answer = await service().resend('partner-1', 'msg-9', 'admin-7', NOW)
+
+      expect(answer).toMatchObject({
+        id: 'msg-9',
+        status: 'WAITING',
+        tries: 0,
+        resentAt: NOW,
+        resentByUserId: 'admin-7',
+      })
+      expect(sender.wake).toHaveBeenCalledTimes(1)
+      expect(stored.status).toBe(afterStatus)
     })
   })
 })
