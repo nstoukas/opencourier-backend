@@ -17,6 +17,8 @@ import {
 // AC-11: how far back the restaurant page lists given up messages, and how many at most.
 export const GIVEN_UP_SHOWN_DAYS = 7
 export const GIVEN_UP_SHOWN_MAX = 100
+// How often a new secret is tried when another change lands in the same moment.
+const NEW_SECRET_ATTEMPTS = 3
 
 // The address part of an admin's restaurant edit: what to write, and the secret made, if any (shown once).
 export interface WebhookAddressUpdate {
@@ -87,29 +89,33 @@ export class PartnerWebhookAdminService {
     adminUserId: string,
     now: Date
   ): Promise<{ secret: string; createdAt: Date; previousValidUntil: Date | null }> {
-    const target = await this.targetForNewSecret(partnerId)
-    if (!this.secretService.isUsable()) throw new ServiceUnavailableException(WEBHOOK_SENTENCES.signingUnavailable)
+    // The write takes nothing when the restaurant changed since it was read: erased, its address removed, or another
+    // admin's new secret in the same moment. It is then read again, which gives the reason, or a new try: the other
+    // admin's secret becomes the previous one, so both secrets shown really sign.
+    for (let attempt = 1; attempt <= NEW_SECRET_ATTEMPTS; attempt++) {
+      const target = await this.targetForNewSecret(partnerId)
+      if (!this.secretService.isUsable()) throw new ServiceUnavailableException(WEBHOOK_SENTENCES.signingUnavailable)
 
-    const secret = makeWebhookSecret()
-    const previousValidUntil = target.webhookSecretEncrypted ? new Date(now.getTime() + PREVIOUS_SECRET_VALID_MS) : null
-    const saved = await this.partnerRepository.saveNewWebhookSecret(partnerId, {
-      webhookSecretEncrypted: this.secretService.encrypt(secret),
-      webhookSecretCreatedAt: now,
-      webhookPreviousSecretEncrypted: target.webhookSecretEncrypted,
-      webhookPreviousSecretUntil: previousValidUntil,
-    })
-    if (!saved) {
-      // The restaurant was erased, or its address removed, since the read above: read again, so the admin gets the
-      // reason. If both reads were fine (removed and added back in between), the address is named: trying again works.
-      await this.targetForNewSecret(partnerId)
-      throw new UnprocessableEntityException(WEBHOOK_SENTENCES.addressMissing)
+      const secret = makeWebhookSecret()
+      const replaced = target.webhookSecretEncrypted
+      const previousValidUntil = replaced ? new Date(now.getTime() + PREVIOUS_SECRET_VALID_MS) : null
+      const saved = await this.partnerRepository.saveNewWebhookSecret(partnerId, {
+        webhookSecretEncrypted: this.secretService.encrypt(secret),
+        webhookSecretCreatedAt: now,
+        webhookPreviousSecretEncrypted: replaced,
+        webhookPreviousSecretUntil: previousValidUntil,
+      })
+      if (saved) {
+        this.logger.log(
+          replaced
+            ? `Admin ${adminUserId} replaced the webhook secret of partner ${partnerId}`
+            : `Admin ${adminUserId} made a webhook secret for partner ${partnerId}`
+        )
+        return { secret, createdAt: now, previousValidUntil }
+      }
     }
-    this.logger.log(
-      target.webhookSecretEncrypted
-        ? `Admin ${adminUserId} replaced the webhook secret of partner ${partnerId}`
-        : `Admin ${adminUserId} made a webhook secret for partner ${partnerId}`
-    )
-    return { secret, createdAt: now, previousValidUntil }
+    // Changed under every try, which takes several admins pressing at once.
+    throw new ConflictException('The webhook secret was changed at the same moment. Try again.')
   }
 
   // The restaurant a new secret may be made for, or the reason there is none.
@@ -137,7 +143,8 @@ export class PartnerWebhookAdminService {
     const resent = await this.messageRepository.resend(messageId, partnerId, adminUserId, now)
     if (!resent) throw new ConflictException(WEBHOOK_SENTENCES.messageNotGivenUp)
     this.logger.log(`Admin ${adminUserId} sent webhook message ${messageId} of partner ${partnerId} again`)
-    // Read before the wake: a fast sender could finish the message first, and the answer must show it waiting.
+    // Read before the wake, which could finish the message first; the answer should show it waiting. (The sender's own
+    // timer can still get there in between; then the answer shows how it ended, which is as true.)
     const updated = await this.messageRepository.findById(messageId)
     this.sender.wake()
     if (!updated) throw new errors.NotFoundException(WEBHOOK_SENTENCES.messageNotFound)
