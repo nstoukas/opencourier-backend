@@ -569,6 +569,8 @@ function seedCopy(repo: FakeCleanedCopyRepository): void {
     logo: 'nosh.png',
     phoneNumber: '+302421000001',
     webhookUrl: 'https://nosh.example.gr/hook?secret=abc',
+    webhookSecretEncrypted: 'v1:iv1:tag1:cipher1',
+    webhookPreviousSecretEncrypted: 'v1:iv0:tag0:cipher0',
     disabledReason: 'Seasonal break',
     pickupLocationId: 'loc-pickup',
   })
@@ -849,6 +851,8 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
         logo: 'nosh.png',
         phoneNumber: null,
         webhookUrl: null,
+        webhookSecretEncrypted: null,
+        webhookPreviousSecretEncrypted: null,
         disabledReason: null,
       })
 

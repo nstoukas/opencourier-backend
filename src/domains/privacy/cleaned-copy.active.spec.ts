@@ -39,7 +39,7 @@ const EXPECTED_CLEARED_COLUMNS: Partial<Record<Prisma.ModelName, string[]>> = {
     'stripeAccountId',
   ],
   CourierAccountChange: ['newValue', 'oldValue', 'reason'],
-  Partner: ['disabledReason', 'phoneNumber', 'webhookUrl'],
+  Partner: ['disabledReason', 'phoneNumber', 'webhookPreviousSecretEncrypted', 'webhookSecretEncrypted', 'webhookUrl'],
   PartnerAvailabilityChange: ['reason'],
   Delivery: [
     'customerNotes',

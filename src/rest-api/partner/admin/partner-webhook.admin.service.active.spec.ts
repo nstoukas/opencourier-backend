@@ -2,6 +2,7 @@ import { ConflictException, Logger, ServiceUnavailableException, UnprocessableEn
 import { PartnerWebhookMessage } from '@prisma/types'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
+import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { checkWebhookAddress, WEBHOOK_SENTENCES } from 'src/domains/partner/webhook-address'
 import * as errors from 'src/errors'
 import { codeForSentence } from 'src/localization/error-sentences'
@@ -119,6 +120,7 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
     }
     secrets = secretService(KEY)
     target = {
+      personalErasedAt: null,
       webhookUrl: 'https://own.example/hook',
       webhookSecretEncrypted: null,
       webhookSecretCreatedAt: null,
@@ -320,10 +322,57 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
       expect(all).not.toContain(made.secret)
       expect(all).not.toContain(partners.update.mock.calls[0]![1].webhookSecretEncrypted)
     })
+
+    // Spec 0079 AC-8, spec 0078 AC-19: a restaurant whose name was erased gets no new secret, even when the erase
+    // also cleared its webhook address or when the signing key is missing.
+    test.each([
+      ['with an address left on the row', 'https://own.example/hook', KEY],
+      ['with no address (cleared by the erase)', null, KEY],
+      ['with no address and no signing key', null, undefined],
+      ['with an address and no signing key', 'https://own.example/hook', undefined],
+    ])(
+      'AC-8, spec 0078 AC-19: an erased restaurant (%s) answers 409 RESTAURANT_ERASED, writes nothing and logs nothing',
+      async (_case, webhookUrl, key) => {
+        secrets = secretService(key)
+        // Clear any startup warning emitted by constructing secretService(undefined) before the call under test.
+        logged.length = 0
+        target = {
+          ...partnerTargetWithout(),
+          personalErasedAt: new Date('2026-12-01T10:00:00Z'),
+          webhookUrl,
+        }
+
+        const refusal = await service()
+          .makeSecret('partner-1', 'admin-7', NOW)
+          .catch((error) => error)
+
+        expect(refusal).toBeInstanceOf(ConflictException)
+        expect(refusal.getStatus()).toBe(409)
+        expect(refusal.message).toBe(RESTAURANT_ERASED_SENTENCE)
+        expect(codeForSentence(refusal.message)).toBe('RESTAURANT_ERASED')
+        expect(partners.update).not.toHaveBeenCalled()
+        expect(logged).toEqual([])
+      }
+    )
+
+    test('AC-8, spec 0078 AC-19: a disabled restaurant whose name was not erased still gets a secret', async () => {
+      // Only personalErasedAt blocks a secret; a disabled restaurant keeps personalErasedAt as null until erased.
+      target = {
+        ...partnerTargetWithout(),
+        personalErasedAt: null,
+        webhookUrl: 'https://own.example/hook',
+      }
+
+      const made = await service().makeSecret('partner-1', 'admin-7', NOW)
+
+      expect(made).toEqual({ secret: expect.stringMatching(/^whsec_/), createdAt: NOW, previousValidUntil: null })
+      expect(partners.update).toHaveBeenCalledTimes(1)
+    })
   })
 
   function partnerTargetWithout(): PartnerWebhookTarget {
     return {
+      personalErasedAt: null,
       webhookUrl: null,
       webhookSecretEncrypted: null,
       webhookSecretCreatedAt: null,

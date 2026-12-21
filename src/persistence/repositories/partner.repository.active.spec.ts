@@ -380,3 +380,68 @@ describe('PartnerRepository (Spec 0037, AC-5; Row 162)', () => {
     expect(result.userApiKeyRemovedByResetAt).toEqual(resetDate)
   })
 })
+
+// Spec 0079 AC-8, spec 0078 AC-19: makeSecret reads findWebhookTarget to decide whether the restaurant's name was
+// erased (personalErasedAt) before checking the address or key. Without personalErasedAt in the select, that refusal
+// can never trigger.
+describe('PartnerRepository.findWebhookTarget (spec 0079, AC-8; spec 0078, AC-19)', () => {
+  let repository: PartnerRepository
+  let mockPrisma: { partner: { findUnique: jest.Mock } }
+
+  beforeEach(() => {
+    mockPrisma = {
+      partner: {
+        findUnique: jest.fn(),
+      },
+    }
+    repository = new PartnerRepository(mockPrisma as unknown as PrismaService)
+  })
+
+  test('selects personalErasedAt alongside the webhook address and encrypted secret columns', async () => {
+    const erasedAt = new Date('2026-12-01T10:00:00Z')
+    const row = {
+      personalErasedAt: erasedAt,
+      webhookUrl: null,
+      webhookSecretEncrypted: null,
+      webhookSecretCreatedAt: null,
+      webhookPreviousSecretEncrypted: null,
+      webhookPreviousSecretUntil: null,
+    }
+    mockPrisma.partner.findUnique.mockResolvedValueOnce(row)
+
+    const result = await repository.findWebhookTarget('partner-erased')
+
+    expect(mockPrisma.partner.findUnique).toHaveBeenCalledWith({
+      where: { id: 'partner-erased' },
+      select: {
+        personalErasedAt: true,
+        webhookUrl: true,
+        webhookSecretEncrypted: true,
+        webhookSecretCreatedAt: true,
+        webhookPreviousSecretEncrypted: true,
+        webhookPreviousSecretUntil: true,
+      },
+    })
+    expect(result).toEqual(row)
+    expect(result?.personalErasedAt).toEqual(erasedAt)
+  })
+
+  test('returns personalErasedAt as null for a live restaurant, and null for an unknown id', async () => {
+    const row = {
+      personalErasedAt: null,
+      webhookUrl: 'https://own.example/hook',
+      webhookSecretEncrypted: 'v1:iv:tag:cipher',
+      webhookSecretCreatedAt: new Date('2026-12-10T10:00:00Z'),
+      webhookPreviousSecretEncrypted: null,
+      webhookPreviousSecretUntil: null,
+    }
+    mockPrisma.partner.findUnique.mockResolvedValueOnce(row).mockResolvedValueOnce(null)
+
+    const live = await repository.findWebhookTarget('partner-live')
+    expect(live?.personalErasedAt).toBeNull()
+    expect(live?.webhookUrl).toBe('https://own.example/hook')
+
+    const missing = await repository.findWebhookTarget('partner-missing')
+    expect(missing).toBeNull()
+  })
+})

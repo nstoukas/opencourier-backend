@@ -1,11 +1,12 @@
 import 'reflect-metadata'
-import { INestApplication, ValidationPipe } from '@nestjs/common'
+import { INestApplication, Logger, ValidationPipe } from '@nestjs/common'
 import { HttpAdapterHost } from '@nestjs/core'
 import { Test } from '@nestjs/testing'
 import { NextFunction, Request, Response } from 'express'
 import request from 'supertest'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { IPartnerUpdate, PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
+import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { PartnerAvailabilityDomainService } from 'src/domains/partner/partner-availability.domain.service'
 import { PartnerWaitRecordDomainService } from 'src/domains/partner/partner-wait-record.domain.service'
 import { PartnerDomainService } from 'src/domains/partner/partner.domain.service'
@@ -25,6 +26,7 @@ describe('admin webhook routes over HTTP (spec 0079)', () => {
   let stored: PartnerEntity
   let target: PartnerWebhookTarget
   let updates: IPartnerUpdate[]
+  let logged: string[]
   let messages: { findById: jest.Mock; resend: jest.Mock; summaryForPartner: jest.Mock }
   const wake = jest.fn()
   const url = '/api/admin/v1/partner/partner-1'
@@ -113,6 +115,7 @@ describe('admin webhook routes over HTTP (spec 0079)', () => {
     process.env.WEBHOOK_SECRET_KEY = key
     stored = entity()
     target = {
+      personalErasedAt: null,
       webhookUrl: 'https://own.example/hook',
       webhookSecretEncrypted: null,
       webhookSecretCreatedAt: null,
@@ -120,6 +123,10 @@ describe('admin webhook routes over HTTP (spec 0079)', () => {
       webhookPreviousSecretUntil: null,
     }
     updates = []
+    logged = []
+    for (const level of ['log', 'warn', 'error'] as const) {
+      jest.spyOn(Logger.prototype, level).mockImplementation(((line: unknown) => void logged.push(String(line))) as never)
+    }
     wake.mockReset()
     jest.spyOn(console, 'warn').mockImplementation(() => undefined)
   })
@@ -223,6 +230,57 @@ describe('admin webhook routes over HTTP (spec 0079)', () => {
       target = { ...target, webhookUrl: null }
       const res = await request(app.getHttpServer()).post(`${url}/webhook-secret`)
       expect([res.status, res.body.code]).toEqual([422, 'WEBHOOK_ADDRESS_MISSING'])
+    })
+
+    // Spec 0079 AC-8, spec 0078 AC-19: a restaurant whose name was erased gets 409 RESTAURANT_ERASED even when its
+    // webhook address was cleared by the erase or when the signing key is missing.
+    test.each([
+      ['with an address still set', 'https://own.example/hook', true],
+      ['with no address (cleared by the erase)', null, true],
+      ['with no address and no signing key', null, false],
+      ['with an address and no signing key', 'https://own.example/hook', false],
+    ])(
+      'AC-8, spec 0078 AC-19: an erased restaurant (%s): 409 RESTAURANT_ERASED, writes nothing and logs nothing',
+      async (_case, webhookUrl, hasKey) => {
+        if (!hasKey) secrets = secretService(undefined)
+        // Clear any startup warning emitted by constructing secretService(undefined) before the request under test.
+        logged.length = 0
+        target = {
+          ...target,
+          personalErasedAt: new Date('2026-12-01T10:00:00Z'),
+          webhookUrl,
+        }
+
+        const res = await request(app.getHttpServer()).post(`${url}/webhook-secret`)
+
+        expect(res.status).toBe(409)
+        expect(res.body).toMatchObject({
+          code: 'RESTAURANT_ERASED',
+          message: RESTAURANT_ERASED_SENTENCE,
+        })
+        expect(updates).toEqual([])
+        expect(logged).toEqual([])
+      }
+    )
+
+    test('AC-8, spec 0078 AC-19: a disabled restaurant whose name was not erased still gets a secret', async () => {
+      stored = entity({
+        disabledAt: new Date('2026-12-01T10:00:00Z'),
+        disabledReason: 'Winter break',
+        personalErasedAt: null,
+        webhookUrl: 'https://own.example/hook',
+      })
+      target = { ...target, personalErasedAt: null, webhookUrl: 'https://own.example/hook' }
+
+      const res = await request(app.getHttpServer()).post(`${url}/webhook-secret`)
+
+      expect(res.status).toBe(201)
+      expect(res.body).toEqual({
+        secret: expect.stringMatching(/^whsec_/),
+        createdAt: expect.any(String),
+        previousValidUntil: null,
+      })
+      expect(updates).toHaveLength(1)
     })
   })
 
