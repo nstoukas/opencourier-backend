@@ -6,12 +6,21 @@ import { AppVersionCustomerInput } from './queries/app-version.courier.input'
 import { AppVersionCustomerDto } from './dtos/app-version.courier.dto'
 import { ContactCourierDto } from './dtos/contact.courier.dto'
 import { Public } from '../../../decorators/public.decorator'
+import { EnumPrivacyNoticeAudience, EnumUserRole } from '@prisma/types'
+import { CurrentUser } from '../../../decorators/currentUser.decorator'
+import { Roles } from '../../../decorators/roles.decorator'
+import { PrivacyNoticeService } from '../../../domains/privacy/privacy-notice.service'
+import { UserEntity } from '../../../domains/user/entities/user.entity'
+import { PrivacyNoticeReaderDto } from '../../privacy-notice/privacy-notice-reader.dto'
 
 @swagger.ApiBearerAuth()
 @swagger.ApiTags('config')
 @common.Controller(`${COURIER_API_V1_PREFIX}/config`)
 export class ConfigCourierRestApiController {
-  constructor(private readonly configDomainService: ConfigDomainService) {}
+  constructor(
+    private readonly configDomainService: ConfigDomainService,
+    private readonly privacyNoticeService: PrivacyNoticeService
+  ) {}
 
   @Public()
   @common.Post('app-version')
@@ -44,5 +53,16 @@ export class ConfigCourierRestApiController {
       shiftDropNoticeHours,
       addressNoteRetentionDays,
     })
+  }
+
+  // Spec 0078 (AC-22, AC-24, AC-25): the riders' privacy notice, in the rider's own language. The app opens it from
+  // Account and shows it once on its own after an approval (showVersion).
+  @common.Get('privacy-notice')
+  @swagger.ApiOkResponse({ type: PrivacyNoticeReaderDto })
+  @Roles(EnumUserRole.COURIER)
+  async getPrivacyNotice(@CurrentUser() user: UserEntity): Promise<PrivacyNoticeReaderDto> {
+    return new PrivacyNoticeReaderDto(
+      await this.privacyNoticeService.forReader(EnumPrivacyNoticeAudience.RIDER, user.language)
+    )
   }
 }

@@ -480,6 +480,35 @@ export class InstanceConfigSettingsAdminInput implements InstanceConfigSettingsI
   @RefuseIfNotSentAsNumber()
   livePositionRetentionMinutes?: number
 
+  // Spec 0078, AC-23: the co-op's name, as the privacy notices print it. The four details are trimmed and checked in
+  // the domain service; '' clears one, refused while a notice is approved (coded PRIVACY_DETAIL_IN_USE).
+  @ApiProperty({ type: String, required: false })
+  @IsOptional()
+  @IsString()
+  @RefuseIfNotSentAsString()
+  privacyControllerName?: string
+
+  // Spec 0078, AC-23: the co-op's postal address, for the notices.
+  @ApiProperty({ type: String, required: false })
+  @IsOptional()
+  @IsString()
+  @RefuseIfNotSentAsString()
+  privacyControllerAddress?: string
+
+  // Spec 0078, AC-23: where people write about their data.
+  @ApiProperty({ type: String, required: false })
+  @IsOptional()
+  @IsString()
+  @RefuseIfNotSentAsString()
+  privacyEmail?: string
+
+  // Spec 0078, AC-23: the number people call about their data, kept as typed.
+  @ApiProperty({ type: String, required: false })
+  @IsOptional()
+  @IsString()
+  @RefuseIfNotSentAsString()
+  privacyPhone?: string
+
   // The first on/off setting. It needs @RefuseIfNotSentAsBoolean(): without it the text "false" saves as true.
   @ApiProperty({ type: Boolean, required: false })
   @IsOptional()

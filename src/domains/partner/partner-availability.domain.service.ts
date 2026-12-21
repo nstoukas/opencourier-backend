@@ -1,9 +1,16 @@
-import { ConflictException, HttpStatus, Injectable } from '@nestjs/common'
+import { BadRequestException, ConflictException, HttpStatus, Injectable, Logger } from '@nestjs/common'
 import { EnumPartnerAvailabilityAction, EnumUserRole } from '@prisma/types'
-import { PartnerAvailabilityChangeRepository } from 'src/persistence/repositories/partner-availability-change.repository'
+import { isEmailTakenError } from 'src/domains/user/login-email'
+import * as errors from 'src/errors'
+import { EnableOutcome, PartnerAvailabilityChangeRepository } from 'src/persistence/repositories/partner-availability-change.repository'
 import { PartnerEntity } from './entities/partner.entity'
 import { refusalBody } from 'src/localization/coded-sentence'
-import { disabledCodedSentence, pauseInForce } from './partner-availability'
+import {
+  disabledCodedSentence,
+  pauseInForce,
+  RESTAURANT_ERASED_SENTENCE,
+  RESTAURANT_NEEDS_EMAIL_SENTENCE,
+} from './partner-availability'
 
 const CHANGES_SHOWN = 50
 
@@ -14,6 +21,8 @@ export type AvailabilityActor = { role: EnumUserRole; userId: string }
 // that changes nothing answers the partner as it is and records nothing.
 @Injectable()
 export class PartnerAvailabilityDomainService {
+  private readonly logger = new Logger(PartnerAvailabilityDomainService.name)
+
   constructor(private readonly changeRepository: PartnerAvailabilityChangeRepository) {}
 
   // AC-1. Refused for a disabled restaurant (AC-6).
@@ -68,14 +77,29 @@ export class PartnerAvailabilityDomainService {
     )
   }
 
-  // Leaves any busy mode or pause as it was.
-  async enable(partner: PartnerEntity, actor: AvailabilityActor): Promise<PartnerEntity> {
+  // Leaves any busy mode or pause as it was. Refused once the restaurant's name was erased (spec 0078, AC-19). Anything it
+  // asked to erase before is settled in the same write (row 296): disabled again later, its name goes only if it asks again.
+  // `newEmail` is already trimmed, lower cased and checked as free. It is used only when the login was erased, and then it
+  // is needed (row 297).
+  async enable(partner: PartnerEntity, actor: AvailabilityActor, newEmail: string | null = null): Promise<PartnerEntity> {
     if (!partner.disabledAt) return partner
-    return this.changeRepository.applyChange(
-      partner.id,
-      { disabledAt: null, disabledReason: null },
-      { action: EnumPartnerAvailabilityAction.ENABLED, actorRole: actor.role, actorUserId: actor.userId }
-    )
+    const enabled = await this.enableWithEmail(partner.id, actor, newEmail)
+    if (enabled === 'ERASED') throw new ConflictException(RESTAURANT_ERASED_SENTENCE)
+    if (enabled === 'NEEDS_EMAIL') throw new BadRequestException(RESTAURANT_NEEDS_EMAIL_SENTENCE)
+    // Who gave the login its email. Ids only, never the address (spec 0013, AC-10).
+    if (newEmail && enabled.userEmail === newEmail) {
+      this.logger.log(`Admin ${actor.userId} gave partner ${partner.id} a new login email`)
+    }
+    return enabled
+  }
+
+  private async enableWithEmail(partnerId: string, actor: AvailabilityActor, newEmail: string | null): Promise<EnableOutcome> {
+    try {
+      return await this.changeRepository.enable(partnerId, actor.role, actor.userId, new Date(), newEmail)
+    } catch (error) {
+      if (isEmailTakenError(error)) throw new errors.CourierEmailTakenException()
+      throw error
+    }
   }
 
   async getChanges(partnerId: string) {

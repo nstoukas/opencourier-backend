@@ -1,5 +1,5 @@
 import { EnumUserRole } from '@prisma/types'
-import { Injectable, Logger } from '@nestjs/common'
+import { ConflictException, Injectable, Logger } from '@nestjs/common'
 import * as errors from 'src/errors'
 import { hashApiKey, makeApiKey } from 'src/domains/auth/api-key'
 import { PasswordService } from 'src/domains/auth/password.service'
@@ -7,8 +7,10 @@ import { LocationDomainService } from 'src/domains/location/location.domain.serv
 import { ILocationCreate } from 'src/domains/location/interfaces/ILocationCreate'
 import { LocationEntity } from 'src/domains/location/entities/location.entity'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
+import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { IPartnerUpdate } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { PartnerDomainService } from 'src/domains/partner/partner.domain.service'
+import { freeLoginEmail } from 'src/domains/user/login-email'
 import { UserDomainService } from 'src/domains/user/user.domain.service'
 import { PartnerCreateAdminInput } from './queries/partner-create.admin.input'
 import { PartnerUpdateAdminInput } from './queries/partner-update.admin.input'
@@ -59,6 +61,12 @@ export class PartnerAdminRestApiService {
     })
   }
 
+  // Row 297: the new login email an admin gives with Enable, checked before anything is written. A restaurant that still has
+  // its login keeps it, so an email sent for one is not even checked.
+  async newLoginEmail(partner: PartnerEntity, email: string | undefined): Promise<string | null> {
+    return partner.userEmail ? null : freeLoginEmail(this.userDomainService, email)
+  }
+
   // Spec 0079: also answers the webhook secret the edit made, if any (shown once).
   async updateRestaurant(
     partnerId: string,
@@ -66,6 +74,7 @@ export class PartnerAdminRestApiService {
     adminUserId: string,
   ): Promise<{ partner: PartnerEntity; newWebhookSecret: string | null }> {
     const partner = await this.partnerDomainService.getByIdOrThrow(partnerId)
+    this.refuseIfErased(partner)
 
     // Spec 0079 (AC-8, AC-10): the address is checked first, and its secret made or cleared with it. First, so a
     // refused address (422) never leaves behind a pickup Location made below (row 291 review).
@@ -161,11 +170,17 @@ export class PartnerAdminRestApiService {
     }
   }
 
-  // The restaurant's login id, refusing a restaurant with no login (404) and a login that is also an
+  // Spec 0078 (AC-19), row 296: nothing new is written on a restaurant whose name was erased (409), the rider's rule.
+  private refuseIfErased(partner: PartnerEntity): void {
+    if (partner.personalErasedAt) throw new ConflictException(RESTAURANT_ERASED_SENTENCE)
+  }
+
+  // The restaurant's login id, refusing an erased restaurant (409), one with no login (404) and a login that is also an
   // admin (403). A password change ends every older session (spec 0013) and these routes never sign
   // an admin out (AC-10); a key is never made for an admin login either (spec 0037, AC-11).
   private async restaurantLoginNotAdmin(partnerId: string): Promise<string> {
     const partner = await this.partnerDomainService.getByIdOrThrow(partnerId)
+    this.refuseIfErased(partner)
     if (!partner.userId) {
       throw new errors.NotFoundException('This partner has no login user')
     }

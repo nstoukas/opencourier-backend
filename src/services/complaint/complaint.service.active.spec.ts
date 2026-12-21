@@ -6,7 +6,7 @@ import {
   EnumComplaintStatus,
   EnumDeliveryStatus,
 } from '@prisma/types'
-import { NotFoundException } from 'src/errors'
+import { DeliveryNotFoundException, DeliveryOlderThanHistoryException, ErrorCode, NotFoundException } from 'src/errors'
 import {
   ComplaintService,
   COMPLAINT_NO_PHOTO,
@@ -450,6 +450,81 @@ describe('ComplaintService (Spec 0052, AC-1 to AC-7, AC-9, AC-10)', () => {
       await expect(
         service.fileByRestaurant(partnerId, validPartnerInput)
       ).rejects.toThrow(new NotFoundException('Delivery not found'))
+    })
+
+    // Row 292: filing a complaint on an own ended order past restaurantHistoryDays refuses with
+    // ORDER_OLDER_THAN_HISTORY, status 404, { days, unit } and keeps DeliveryNotFoundException.
+    it.each([
+      [1, 'ONE', 'This order is older than 1 day. The co-op can look it up for you.'],
+      [7, 'MANY', 'This order is older than 7 days. The co-op can look it up for you.'],
+      [30, 'MANY', 'This order is older than 30 days. The co-op can look it up for you.'],
+    ] as const)(
+      'rejects own ended order older than %i day(s) with ORDER_OLDER_THAN_HISTORY and unit %s (Row 292)',
+      async (historyDays, expectedUnit, expectedMessage) => {
+        ;(mockConfigDomainService.instanceConfig.getRestaurantHistoryDays as jest.Mock).mockResolvedValueOnce(
+          historyDays
+        )
+        const oldDate = new Date(Date.now() - (historyDays + 5) * 24 * 60 * 60 * 1000)
+        mockComplaintRepository.findDeliveryFacts.mockResolvedValue({
+          id: deliveryId,
+          partnerId,
+          status: EnumDeliveryStatus.DROPPED_OFF,
+          createdAt: oldDate,
+          courierId,
+        })
+
+        let thrown: unknown
+        try {
+          await service.fileByRestaurant(partnerId, validPartnerInput)
+        } catch (err) {
+          thrown = err
+        }
+
+        expect(thrown).toBeInstanceOf(DeliveryOlderThanHistoryException)
+        expect(thrown).toBeInstanceOf(DeliveryNotFoundException)
+        const err = thrown as DeliveryOlderThanHistoryException
+        expect(err.statusCode).toBe(404)
+        expect(err.sentenceCode).toBe('ORDER_OLDER_THAN_HISTORY')
+        expect(err.params).toEqual({ days: historyDays, unit: expectedUnit })
+        expect(err.message).toBe(expectedMessage)
+        expect(mockComplaintRepository.create).not.toHaveBeenCalled()
+      }
+    )
+
+    it("rejects another restaurant's old ended order with plain DELIVERY_NOT_FOUND, identical to an unknown order (Row 290 & Row 292)", async () => {
+      const oldDate = new Date(Date.now() - 90 * 24 * 60 * 60 * 1000)
+
+      const catchFiling = async () => {
+        try {
+          await service.fileByRestaurant(partnerId, validPartnerInput)
+        } catch (err) {
+          return err
+        }
+        throw new Error('Expected fileByRestaurant to throw')
+      }
+
+      mockComplaintRepository.findDeliveryFacts.mockResolvedValueOnce(null)
+      const unknown = (await catchFiling()) as DeliveryNotFoundException
+
+      mockComplaintRepository.findDeliveryFacts.mockResolvedValueOnce({
+        id: deliveryId,
+        partnerId: 'other-partner',
+        status: EnumDeliveryStatus.DROPPED_OFF,
+        createdAt: oldDate,
+        courierId,
+      })
+      const otherOld = (await catchFiling()) as DeliveryNotFoundException
+
+      for (const err of [unknown, otherOld]) {
+        expect(err).toBeInstanceOf(DeliveryNotFoundException)
+        expect(err).not.toBeInstanceOf(DeliveryOlderThanHistoryException)
+        expect(err.statusCode).toBe(404)
+        expect(err.code).toBe(ErrorCode.DELIVERY_NOT_FOUND)
+        expect(err.message).toBe('Delivery not found')
+        expect(err.sentenceCode).toBeUndefined()
+        expect(err.params).toBeUndefined()
+      }
+      expect(mockComplaintRepository.create).not.toHaveBeenCalled()
     })
 
     it('rejects if order had no rider with 409', async () => {

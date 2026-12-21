@@ -336,6 +336,21 @@ describe('statementCsv: the job rows (spec 0050 AC-2, AC-5, cross check 8)', () 
     ])
   })
 
+  test('row 299: BACK_TO_WAITING, REASSIGNED and ENDED print with the right words in both languages', () => {
+    const jobs = [
+      statementRow({ deliveryId: 'del-stop', end: EnumJobEndLabel.BACK_TO_WAITING, paidKm: null }),
+      statementRow({ deliveryId: 'del-reassigned', end: EnumJobEndLabel.REASSIGNED, paidKm: null }),
+      statementRow({ deliveryId: 'del-ended', end: EnumJobEndLabel.ENDED, paidKm: null, minutes: 0 }),
+    ]
+
+    const enRows = parse(statementCsv(en({ jobs })))
+    const elRows = parse(statementCsv(statementModel({ lang: 'el', jobs })))
+
+    // Ended column is index 5.
+    expect(enRows.slice(1, 4).map((row) => row[5])).toEqual(['Back to waiting', 'Reassigned', 'Ended'])
+    expect(elRows.slice(1, 4).map((row) => row[5])).toEqual(['Ξανά σε αναμονή', 'Ανατέθηκε αλλού', 'Τελείωσε'])
+  })
+
   test('no amount in an English file has a comma and none in a Greek file has a point', () => {
     const jobs = [statementRow({ deliveryPayCents: 123456, totalCents: 123636 })]
     const english = parse(statementCsv(en({ jobs })))[1]?.slice(6, 15) ?? []

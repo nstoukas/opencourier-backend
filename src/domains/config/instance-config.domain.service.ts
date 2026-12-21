@@ -1,4 +1,5 @@
 import { Injectable, Logger, BadRequestException, HttpStatus } from '@nestjs/common'
+import { takeSettingsLock } from 'src/persistence/settings-lock'
 import { refusalBody } from 'src/localization/coded-sentence'
 import { ChatPreset } from 'src/shared-types/config'
 import { ConfigRepository } from '../../persistence/repositories/config.repository'
@@ -170,6 +171,8 @@ import { ConfigKey } from 'src/shared-types/index'
 import { InstanceConfigSettingsInput } from 'src/rest-api/config/admin/queries/instance-config-settings.input'
 import { DISPATCH_PHONE_NUMBER_REFUSAL, normalizeDispatchPhoneNumber } from './dispatch-phone-number'
 import { TOWN_NAME_TOO_LONG_MESSAGE, normalizeTownName } from './town-name'
+import { emptiedPrivacyDetail, privacyDetailInUseRefusal, privacyDetailsToSave } from './privacy-details'
+import { DETAIL_MARKERS, DetailMarker } from 'src/domains/privacy/notice-markers'
 import { checkChatQuickReplies, storedChatQuickReplies } from './chat-quick-replies'
 import { writeSettingChange } from 'src/persistence/repositories/setting-change.repository'
 import { BoxSize } from '@prisma/types'
@@ -606,6 +609,21 @@ export function isSameSettingValue(before: unknown, after: unknown): boolean {
   return stableJson(plain(before)) === stableJson(plain(after))
 }
 
+// Spec 0078 (AC-23): where each of the co-op's four details is stored.
+const PRIVACY_DETAIL_KEYS: Record<DetailMarker, ConfigKey> = {
+  privacyControllerName: ConfigKey.PRIVACY_CONTROLLER_NAME,
+  privacyControllerAddress: ConfigKey.PRIVACY_CONTROLLER_ADDRESS,
+  privacyEmail: ConfigKey.PRIVACY_EMAIL,
+  privacyPhone: ConfigKey.PRIVACY_PHONE,
+}
+
+// Spec 0078: the details without the old single privacy text, which the three notices replaced. The rest syntax
+// (`...rest`) copies every field but the one named before it.
+function withoutOldPrivacyText(details: InstanceDetails & { privacyPolicyContent?: unknown }): InstanceDetails {
+  const { privacyPolicyContent: _replaced, ...rest } = details
+  return rest
+}
+
 // Spec 0074: whether a stored or env pricing type is one this server still has (BY_DISTANCE or CUSTOM).
 // `value is ...` is a type guard: where it answers true, TypeScript treats `value` as the enum.
 export function isSupportedQuoteCalculationType(value: unknown): value is EnumQuoteCalculationType {
@@ -701,6 +719,7 @@ export class InstanceConfigDomainService {
     const offerComparisonRetentionMonths = await this.getOfferComparisonRetentionMonths()
     const recordsRetentionYears = await this.getRecordsRetentionYears()
     const livePositionRetentionMinutes = await this.getLivePositionRetentionMinutes()
+    const privacyDetails = await this.getPrivacyDetails()
 
     // Instance courier defaults
     const defaultCourierPayRate = await this.getDefaultCourierPayRate()
@@ -785,6 +804,7 @@ export class InstanceConfigDomainService {
       offerComparisonRetentionMonths,
       recordsRetentionYears,
       livePositionRetentionMinutes,
+      ...privacyDetails,
     }
   }
 
@@ -1025,6 +1045,9 @@ export class InstanceConfigDomainService {
       townName = normalized
     }
 
+    // Spec 0078 (AC-23): the co-op's four details, trimmed and checked here so the save below writes what was checked.
+    const privacyDetails = privacyDetailsToSave(data)
+
     // Chat presets (spec 0034, AC-13), trimmed here so the save below writes what was checked.
     let chatQuickRepliesDispatch: ChatPreset[] | undefined
     if (data.chatQuickRepliesDispatch !== undefined) {
@@ -1119,7 +1142,10 @@ export class InstanceConfigDomainService {
       save(ConfigKey.MAX_DRIFT_DISTANCE, data.maxDriftDistance)
     }
     if (data.details) {
-      save(ConfigKey.DETAILS, JSON.stringify(data.details), data.details)
+      // Spec 0078: the old single privacy text is no longer edited or served (the three notices replaced it), so an
+      // older admin page that still sends it has it dropped here.
+      const details = withoutOldPrivacyText(data.details)
+      save(ConfigKey.DETAILS, JSON.stringify(details), details)
     }
     if (data.registeredRegistries) {
       save(ConfigKey.REGISTERED_REGISTRIES, JSON.stringify(data.registeredRegistries), data.registeredRegistries)
@@ -1277,6 +1303,11 @@ export class InstanceConfigDomainService {
     if (townName !== undefined) {
       save(ConfigKey.TOWN_NAME, townName)
     }
+    // Spec 0078 (AC-23). '' is how a representative clears a detail, so !== undefined.
+    for (const setting of DETAIL_MARKERS) {
+      const value = privacyDetails[setting]
+      if (value !== undefined) save(PRIVACY_DETAIL_KEYS[setting], value)
+    }
 
     // Chat (spec 0034). An empty list is a real choice (no presets), so !== undefined.
     if (chatQuickRepliesDispatch !== undefined) {
@@ -1328,7 +1359,7 @@ export class InstanceConfigDomainService {
     await this.configRepository.inTransaction(async (tx) => {
       // One save at a time: a second admin's save waits here until this one commits, then reads the
       // values this one wrote, so its "before" is never stale and no change is recorded twice.
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('instance-config-save'))`
+      await takeSettingsLock(tx)
       const before: Record<string, unknown> = { ...(await this.getInstanceConfigSettings()) }
       // Spec 0074 (AC-3b): the reader answers BY_DISTANCE for a stored SURGE, which would make the
       // startup replacement look like no change and leave no history row. Record what is really stored.
@@ -1391,6 +1422,13 @@ export class InstanceConfigDomainService {
           data.restaurantHistoryDays ?? (before.restaurantHistoryDays as number),
           data.customerDetailsRetentionMonths ?? (before.customerDetailsRetentionMonths as number)
         )
+      }
+      // Spec 0078 (AC-23): an approved notice prints the co-op's details, so none may be emptied while one exists. Only
+      // a detail this save empties is checked, so a full form that resends an empty one unchanged still saves. Any
+      // approved version counts, of any notice, ever (AC-23 as written): once a notice is approved, the details stay.
+      const emptied = emptiedPrivacyDetail(privacyDetails, before)
+      if (emptied && (await tx.privacyNoticeVersion.count({ where: { approvedAt: { not: null } } })) > 0) {
+        throw new BadRequestException(refusalBody(HttpStatus.BAD_REQUEST, privacyDetailInUseRefusal(emptied)))
       }
       for (const write of writes) {
         await this.configRepository.saveByKey(write.key, write.stored, tx)
@@ -1652,13 +1690,12 @@ export class InstanceConfigDomainService {
         termsOfServiceUrl: '',
         termsOfServiceContent: '',
         privacyPolicyUrl: '',
-        privacyPolicyContent: '',
       }
     }
 
     const parsedDetails = typeof details.value === 'string' ? JSON.parse(details.value) : details.value
 
-    return parsedDetails as InstanceDetails
+    return withoutOldPrivacyText(parsedDetails as InstanceDetails)
   }
 
   async getUpdatedAt(): Promise<string | null> {
@@ -2340,6 +2377,25 @@ export class InstanceConfigDomainService {
       LIVE_POSITION_RETENTION_MINUTES_MIN,
       LIVE_POSITION_RETENTION_MINUTES_MAX
     )
+  }
+
+  // Spec 0078 (AC-23): the co-op's four details, '' for one not typed yet. Read on every notice a reader opens, and a
+  // missing row is the normal state until a representative types them, so they are read quietly, like the town name.
+  async getPrivacyDetails(): Promise<Record<DetailMarker, string>> {
+    const values = await Promise.all(DETAIL_MARKERS.map((setting) => this.getQuietText(PRIVACY_DETAIL_KEYS[setting])))
+    // Object.fromEntries turns [[key, value], ...] back into an object; the cast restores the four names it lost.
+    return Object.fromEntries(DETAIL_MARKERS.map((setting, i) => [setting, values[i]])) as Record<DetailMarker, string>
+  }
+
+  // A stored text, or '' when there is no row or the row holds something else (a hand edit of the table).
+  private async getQuietText(key: ConfigKey): Promise<string> {
+    try {
+      const value = (await this.configRepository.getByKey(key)).normalizedValue
+      return typeof value === 'string' ? value : ''
+    } catch (error) {
+      if (error instanceof Error && isRecordNotFoundError(error)) return ''
+      throw error
+    }
   }
 
   // Chat (spec 0034, AC-13): the presets dispatch sees above its message box.

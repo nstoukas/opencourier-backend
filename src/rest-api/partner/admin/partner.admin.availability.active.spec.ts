@@ -1,4 +1,4 @@
-import { NotFoundException } from 'src/errors'
+import { CourierEmailTakenException, NotFoundException } from 'src/errors'
 import { EnumPartnerAvailabilityAction, EnumUserRole } from '@prisma/types'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
@@ -26,7 +26,7 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
     updatedAt: new Date('2026-01-01'),
   } as any)
 
-  const makePartner = (overrides: Partial<PartnerEntity> = {}): PartnerEntity =>
+  const makePartner = (overrides: Partial<ConstructorParameters<typeof PartnerEntity>[0]> = {}): PartnerEntity =>
     new PartnerEntity({
       id: 'partner-100',
       name: 'Taverna Volos',
@@ -55,7 +55,9 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
       getByIdOrThrow: jest.fn(),
     } as any
 
-    mockPartnerAdminRestApiService = {} as any
+    mockPartnerAdminRestApiService = {
+      newLoginEmail: jest.fn().mockResolvedValue(null),
+    } as any
 
     mockPartnerAvailabilityDomainService = {
       disable: jest.fn(),
@@ -116,34 +118,81 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
     })
   })
 
-  describe('POST :id/enable (AC-5, AC-7)', () => {
+  describe('POST :id/enable (AC-5, AC-7, row 297)', () => {
     test('enables restaurant and returns PartnerAdminDto with availability cleared', async () => {
       const partner = makePartner({ disabledAt: NOW, disabledReason: 'Resolved' })
       const updated = makePartner({ disabledAt: null, disabledReason: null })
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(partner)
       mockPartnerAvailabilityDomainService.enable.mockResolvedValue(updated)
 
-      const result = await controller.enablePartner('partner-100', adminUser)
+      const result = await controller.enablePartner('partner-100', {}, adminUser)
 
       expect(mockPartnerDomainService.getByIdOrThrow).toHaveBeenCalledWith('partner-100')
-      expect(mockPartnerAvailabilityDomainService.enable).toHaveBeenCalledWith(partner, {
-        role: EnumUserRole.ADMIN,
-        userId: 'admin-user-42',
-      })
+      expect(mockPartnerAdminRestApiService.newLoginEmail).toHaveBeenCalledWith(partner, undefined)
+      expect(mockPartnerAvailabilityDomainService.enable).toHaveBeenCalledWith(
+        partner,
+        {
+          role: EnumUserRole.ADMIN,
+          userId: 'admin-user-42',
+        },
+        null
+      )
       expect(result).toBeInstanceOf(PartnerAdminDto)
       expect(result.email).toBe('taverna@volos.gr')
+      expect(result.personalErasedAt).toBeNull()
       expect(result.availability.disabledAt).toBeNull()
       expect(result.availability.disabledReason).toBeNull()
       expect(result.availability.acceptingOrders).toBe(true)
       expect(result.availability.notAcceptingReason).toBeNull()
     })
 
+    test('passes the checked new email from newLoginEmail into enable and returns it on the DTO (row 297)', async () => {
+      const partner = makePartner({
+        disabledAt: NOW,
+        disabledReason: 'Closed',
+        user: { email: null, apiKeyCreatedAt: null, apiKeyRemovedByResetAt: null },
+      })
+      const updated = makePartner({
+        disabledAt: null,
+        disabledReason: null,
+        user: { email: 'back@volos.gr', apiKeyCreatedAt: null, apiKeyRemovedByResetAt: null },
+      })
+      mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(partner)
+      mockPartnerAdminRestApiService.newLoginEmail.mockResolvedValue('back@volos.gr')
+      mockPartnerAvailabilityDomainService.enable.mockResolvedValue(updated)
+
+      const result = await controller.enablePartner('partner-100', { email: 'Back@Volos.GR' }, adminUser)
+
+      expect(mockPartnerAdminRestApiService.newLoginEmail).toHaveBeenCalledWith(partner, 'Back@Volos.GR')
+      expect(mockPartnerAvailabilityDomainService.enable).toHaveBeenCalledWith(
+        partner,
+        { role: EnumUserRole.ADMIN, userId: 'admin-user-42' },
+        'back@volos.gr'
+      )
+      expect(result).toBeInstanceOf(PartnerAdminDto)
+      expect(result.email).toBe('back@volos.gr')
+    })
+
+    test('stops before enable when newLoginEmail rejects a taken email (row 297)', async () => {
+      const partner = makePartner({
+        disabledAt: NOW,
+        disabledReason: 'Closed',
+        user: { email: null, apiKeyCreatedAt: null, apiKeyRemovedByResetAt: null },
+      })
+      mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(partner)
+      mockPartnerAdminRestApiService.newLoginEmail.mockRejectedValue(new CourierEmailTakenException())
+
+      await expect(controller.enablePartner('partner-100', { email: 'taken@volos.gr' }, adminUser)).rejects.toThrow(
+        CourierEmailTakenException
+      )
+      expect(mockPartnerAvailabilityDomainService.enable).not.toHaveBeenCalled()
+    })
+
     test('throws 404 NotFoundException when partner id is unknown (AC-5)', async () => {
       mockPartnerDomainService.getByIdOrThrow.mockRejectedValue(new NotFoundException('Partner not found'))
 
-      await expect(controller.enablePartner('unknown-id', adminUser)).rejects.toThrow(
-        NotFoundException
-      )
+      await expect(controller.enablePartner('unknown-id', {}, adminUser)).rejects.toThrow(NotFoundException)
+      expect(mockPartnerAdminRestApiService.newLoginEmail).not.toHaveBeenCalled()
       expect(mockPartnerAvailabilityDomainService.enable).not.toHaveBeenCalled()
     })
   })

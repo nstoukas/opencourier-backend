@@ -198,6 +198,7 @@ export const el: Translations = {
 
     enum: {
       boxSize: { SMALL: 'Μικρό', MEDIUM: 'Μεσαίο', LARGE: 'Μεγάλο' },
+      dayWord: { ONE: 'ημέρα', MANY: 'ημέρες' },
       cancelledBy: { RESTAURANT: 'το κατάστημα', CUSTOMER: 'τον πελάτη', COOP: 'τον συνεταιρισμό' },
       dispatchStopReason: { HEAT: 'καύσωνας', STORM: 'καταιγίδα', OTHER: 'άλλοι λόγοι' },
       acceptGivenBackReason: {
@@ -239,6 +240,9 @@ export const el: Translations = {
     },
 
     error: {
+      // Row 292: a restaurant's own order, past restaurantHistoryDays.
+      ORDER_OLDER_THAN_HISTORY:
+        'Η παραγγελία είναι παλαιότερη από {{days}} $t(server.enum.dayWord.{{unit}}). Ο συνεταιρισμός μπορεί να τη βρει για εσάς.',
       API_KEY_DOES_NOT_WORK: 'Αυτό το κλειδί API δεν λειτουργεί. Ζητήστε νέο από τον συνεταιρισμό.',
       API_KEY_IN_URL: 'Στείλτε το κλειδί API στην κεφαλίδα x-api-key, όχι στη διεύθυνση.',
       CREDENTIALS_CHANGED: 'Ο κωδικός πρόσβασης ή το email σύνδεσής σας άλλαξε. Συνδεθείτε ξανά.',
@@ -262,6 +266,8 @@ export const el: Translations = {
       // Spec 0078 (AC-11, AC-9).
       ACCOUNT_ERASED:
         'Τα στοιχεία του διανομέα διαγράφηκαν, οπότε ο λογαριασμός δεν ενεργοποιείται ξανά. Φτιάξτε νέο.',
+      RESTAURANT_ERASED: 'Τα στοιχεία του καταστήματος διαγράφηκαν, οπότε δεν ενεργοποιείται ούτε αλλάζει. Φτιάξτε νέο.',
+      RESTAURANT_NEEDS_EMAIL: 'Τα στοιχεία σύνδεσης του καταστήματος διαγράφηκαν. Δώστε νέο email για να ενεργοποιηθεί ξανά.',
       TIME_WORKED_NOT_KEPT: 'Οι ώρες αυτών των ημερών δεν κρατιούνται πια. Διαλέξτε μεταγενέστερες ημέρες.',
       ACCOUNT_NEEDS_EMAIL: 'Τα στοιχεία σύνδεσης του διανομέα διαγράφηκαν. Δώστε νέο email για να ενεργοποιηθεί ξανά ο λογαριασμός.',
       DATA_REQUEST_NOT_FOUND: 'Αυτό το αίτημα δεν υπάρχει.',
@@ -283,6 +289,16 @@ export const el: Translations = {
       WEBHOOK_SIGNING_UNAVAILABLE: 'Τα μηνύματα δεν μπορούν να υπογραφούν: το κλειδί WEBHOOK_SECRET_KEY του διακομιστή λείπει ή είναι λάθος.',
       WEBHOOK_MESSAGE_NOT_FOUND: 'Αυτό το μήνυμα δεν υπάρχει.',
       WEBHOOK_MESSAGE_NOT_GIVEN_UP: 'Μόνο ένα μήνυμα που εγκαταλείφθηκε μπορεί να σταλεί ξανά.',
+      // Spec 0078 (AC-22, AC-23): οι ενημερώσεις απορρήτου και τα στοιχεία του συνεταιρισμού που τυπώνουν.
+      NOTICE_CHANGED: 'Κάποιος άλλος άλλαξε ή ενέκρινε αυτή την ενημέρωση στο μεταξύ. Ανοίξτε την ξανά για να δείτε το τελευταίο κείμενο.',
+      NOTICE_GREEK_BLANK: 'Το ελληνικό κείμενο είναι κενό. Γράψτε και τα δύο πριν την έγκριση.',
+      NOTICE_ENGLISH_BLANK: 'Το αγγλικό κείμενο είναι κενό. Γράψτε και τα δύο πριν την έγκριση.',
+      NOTICE_MARKER_UNKNOWN: 'Το πεδίο {{marker}} δεν υπάρχει. Διορθώστε το ή αφαιρέστε το.',
+      NOTICE_MARKER_EMPTY: 'Το πεδίο {{marker}} δεν έχει ακόμη τιμή. Συμπληρώστε το πρώτα στις Ρυθμίσεις εγκατάστασης.',
+      PRIVACY_DETAIL_TOO_LONG: 'Η ρύθμιση {{setting}} μπορεί να έχει έως {{max}} χαρακτήρες.',
+      PRIVACY_EMAIL_INVALID: 'Η ρύθμιση privacyEmail πρέπει να είναι διεύθυνση email, για παράδειγμα privacy@example.coop',
+      PRIVACY_PHONE_INVALID: 'Η ρύθμιση privacyPhone πρέπει να είναι αριθμός τηλεφώνου: ψηφία, προαιρετικά με + μπροστά, για παράδειγμα +30 24210 12345',
+      PRIVACY_DETAIL_IN_USE: 'Η ρύθμιση {{setting}} δεν μπορεί να αδειάσει όσο υπάρχει εγκεκριμένη ενημέρωση απορρήτου: οι ενημερώσεις την τυπώνουν.',
       ACCOUNT_JUST_OFFERED: 'Μόλις προτάθηκε δουλειά σε αυτόν τον διανομέα. Δοκιμάστε ξανά σε λίγο.',
       ACCOUNT_WRONG_CURRENT_PASSWORD: 'Ο τρέχων κωδικός πρόσβασης δεν είναι σωστός.',
       ACCOUNT_SAME_PASSWORD: 'Ο νέος κωδικός πρόσβασης πρέπει να διαφέρει από τον τρέχοντα.',

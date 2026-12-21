@@ -1,6 +1,11 @@
 import {
   EnumCourierAccountChangeKind,
+  EnumDataRequestActionKind,
+  EnumDataRequestKind,
+  EnumDataRequestOutcome,
+  EnumDataRequestStatus,
   EnumDeliveryStatus,
+  EnumErasedRecordType,
   EnumShiftBookingEventType,
   EnumShiftBookingStatus,
   EnumUserRole,
@@ -29,6 +34,9 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
     $executeRaw: jest.Mock
     courierDevice: { deleteMany: jest.Mock }
     courierSetting: { deleteMany: jest.Mock; upsert: jest.Mock }
+    erasedRecord: { findFirst: jest.Mock; update: jest.Mock; delete: jest.Mock; deleteMany: jest.Mock }
+    dataRequest: { findMany: jest.Mock; updateMany: jest.Mock }
+    dataRequestAction: { create: jest.Mock }
   }
   let prisma: {
     $transaction: jest.Mock
@@ -57,6 +65,11 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
     expect(tx.shiftBookingEvent.create).not.toHaveBeenCalled()
     expect(tx.courierAccountChange.create).not.toHaveBeenCalled()
     expect(tx.courierAccountChange.createMany).not.toHaveBeenCalled()
+    expect(tx.erasedRecord.update).not.toHaveBeenCalled()
+    expect(tx.erasedRecord.delete).not.toHaveBeenCalled()
+    expect(tx.erasedRecord.deleteMany).not.toHaveBeenCalled()
+    expect(tx.dataRequest.updateMany).not.toHaveBeenCalled()
+    expect(tx.dataRequestAction.create).not.toHaveBeenCalled()
   }
 
   beforeEach(() => {
@@ -81,6 +94,21 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
       $executeRaw: noting('position'),
       courierDevice: { deleteMany: noting('courierDevice.deleteMany') },
       courierSetting: { deleteMany: noting('courierSetting.deleteMany'), upsert: noting('courierSetting.upsert') },
+      // Row 296: reactivating settles any waiting COURIER erase record and closes every open erase request as withdrawn.
+      erasedRecord: {
+        findFirst: jest.fn().mockResolvedValue(null),
+        update: noting('erasedRecord.update'),
+        delete: noting('erasedRecord.delete'),
+        deleteMany: noting('erasedRecord.deleteMany'),
+      },
+      dataRequest: {
+        findMany: jest.fn().mockResolvedValue([]),
+        updateMany: jest.fn().mockImplementation(async () => {
+          writes.push('dataRequest.updateMany')
+          return { count: 1 }
+        }),
+      },
+      dataRequestAction: { create: noting('dataRequestAction.create') },
     }
     prisma = {
       $transaction: jest.fn().mockImplementation((work: (client: typeof tx) => unknown) => work(tx)),
@@ -426,6 +454,139 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
       expect(tx.courierAccountChange.create.mock.calls.map(([args]) => args.data.kind)).toEqual([
         EnumCourierAccountChangeKind.REACTIVATED,
       ])
+    })
+
+    // Row 296: reactivating locks the rider and no request before them, settles the waiting COURIER erase record with
+    // the request's last ERASED action date (keeping the row), and closes every open erase request of theirs as
+    // WITHDRAWN with the acting admin, the moment and one CLOSED action.
+    describe('settling an old erase record on reactivation (row 296)', () => {
+      const lastErasedActionAt = new Date('2026-10-01T08:00:00.000Z')
+      const waitingRecord = {
+        id: 'er-courier-1',
+        requestId: 'req-courier-1',
+        createdAt: new Date('2026-09-25T08:00:00.000Z'),
+        recordType: EnumErasedRecordType.COURIER,
+        recordId: COURIER_ID,
+        erasedAt: null,
+        request: { actions: [{ createdAt: lastErasedActionAt }] },
+      }
+
+      // The rider's row is the only one the first lock reads, so every test gives the row it finds there.
+      const mockLockedRows = (courierRows: unknown[]) => tx.$queryRaw.mockResolvedValue(courierRows)
+
+      test('locks Courier first, and only then looks for what they asked to erase (matches the erase lock order)', async () => {
+        tx.erasedRecord.findFirst.mockResolvedValue(waitingRecord)
+        tx.dataRequest.findMany.mockResolvedValue([{ id: 'req-courier-1' }])
+        mockLockedRows([{ userId: USER_ID, deactivated: true, erased: false }])
+
+        await repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW)
+
+        expect(lockedQuery().sql).toContain('FROM "Courier"')
+        expect(lockedQuery().sql).toContain('FOR UPDATE')
+        expect(lockedQuery().values).toEqual([COURIER_ID])
+        // Read before the lock, a request another admin runs meanwhile would be missed.
+        const riderLock = tx.$queryRaw.mock.invocationCallOrder[0] ?? Infinity
+        for (const read of [tx.erasedRecord.findFirst, tx.dataRequest.findMany, tx.dataRequest.updateMany]) {
+          expect(read).toHaveBeenCalled()
+          expect(read.mock.invocationCallOrder[0]).toBeGreaterThan(riderLock)
+        }
+      })
+
+      test('dates a waiting COURIER erase record with its last ERASED action, keeps the row, and closes the open request as WITHDRAWN', async () => {
+        tx.erasedRecord.findFirst.mockResolvedValue(waitingRecord)
+        tx.dataRequest.findMany.mockResolvedValue([{ id: 'req-courier-1' }])
+        mockLockedRows([{ userId: USER_ID, deactivated: true, erased: false }])
+
+        const done = await repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW)
+
+        expect(done).toEqual({ outcome: 'DONE', userId: USER_ID })
+        expect(tx.erasedRecord.findFirst).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { recordType: EnumErasedRecordType.COURIER, recordId: COURIER_ID, erasedAt: null },
+          })
+        )
+        expect(tx.erasedRecord.update).toHaveBeenCalledWith({
+          where: { id: 'er-courier-1' },
+          data: { erasedAt: lastErasedActionAt },
+        })
+        expect(tx.erasedRecord.delete).not.toHaveBeenCalled()
+        expect(tx.erasedRecord.deleteMany).not.toHaveBeenCalled()
+        // This rider's open erase requests, whichever they are, and no other kind.
+        expect(tx.dataRequest.findMany).toHaveBeenCalledWith(
+          expect.objectContaining({
+            where: { courierId: COURIER_ID, kind: EnumDataRequestKind.ERASURE, status: EnumDataRequestStatus.OPEN },
+          })
+        )
+        expect(tx.dataRequest.updateMany).toHaveBeenCalledTimes(1)
+        expect(tx.dataRequest.updateMany).toHaveBeenCalledWith({
+          where: { id: 'req-courier-1', status: EnumDataRequestStatus.OPEN },
+          data: {
+            status: EnumDataRequestStatus.CLOSED,
+            outcome: EnumDataRequestOutcome.WITHDRAWN,
+            closedAt: NOW,
+            closedByUserId: ADMIN_ID,
+          },
+        })
+        expect(tx.dataRequestAction.create).toHaveBeenCalledTimes(1)
+        expect(tx.dataRequestAction.create).toHaveBeenCalledWith({
+          data: {
+            requestId: 'req-courier-1',
+            adminUserId: ADMIN_ID,
+            action: EnumDataRequestActionKind.CLOSED,
+            counts: { waiting: 0 },
+          },
+        })
+      })
+
+      test('when another admin closes the request meanwhile, settles the record and writes no CLOSED action', async () => {
+        tx.erasedRecord.findFirst.mockResolvedValue(waitingRecord)
+        tx.dataRequest.findMany.mockResolvedValue([{ id: 'req-courier-1' }])
+        mockLockedRows([{ userId: USER_ID, deactivated: true, erased: false }])
+        tx.dataRequest.updateMany.mockResolvedValue({ count: 0 })
+
+        await repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW)
+
+        expect(tx.erasedRecord.update).toHaveBeenCalledWith({
+          where: { id: 'er-courier-1' },
+          data: { erasedAt: lastErasedActionAt },
+        })
+        expect(tx.dataRequest.updateMany).toHaveBeenCalledTimes(1)
+        expect(tx.dataRequestAction.create).not.toHaveBeenCalled()
+      })
+
+      test('when no erase record waits and no erase request is open, locks no request and writes nothing to requests', async () => {
+        tx.erasedRecord.findFirst.mockResolvedValue(null)
+
+        await repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW)
+
+        expect(tx.$queryRaw).toHaveBeenCalledTimes(1)
+        expect(lockedQuery().sql).toContain('FROM "Courier"')
+        expect(tx.erasedRecord.update).not.toHaveBeenCalled()
+        expect(tx.erasedRecord.delete).not.toHaveBeenCalled()
+        expect(tx.dataRequest.updateMany).not.toHaveBeenCalled()
+        expect(tx.dataRequestAction.create).not.toHaveBeenCalled()
+      })
+
+      test.each([
+        ['no email given (NEEDS_EMAIL)', [{ userId: USER_ID, deactivated: true, erased: false }], null, 'NEEDS_EMAIL'],
+        ['name already gone (ERASED)', [{ userId: USER_ID, deactivated: true, erased: true }], 'nikos@coop.gr', 'ERASED'],
+        ['not deactivated (NOT_DEACTIVATED)', [{ userId: USER_ID, deactivated: false, erased: false }], 'nikos@coop.gr', 'NOT_DEACTIVATED'],
+        ['missing rider (MISSING)', [], 'nikos@coop.gr', 'MISSING'],
+      ])(
+        'a refused return (%s) settles and closes nothing even when a waiting erase record and an open request exist',
+        async (_why, courierRows, storedEmail, expectedOutcome) => {
+          tx.erasedRecord.findFirst.mockResolvedValue(waitingRecord)
+          tx.dataRequest.findMany.mockResolvedValue([{ id: 'req-courier-1' }])
+          mockLockedRows(courierRows)
+          tx.user.findUnique.mockResolvedValue({ email: storedEmail, role: [EnumUserRole.COURIER] })
+
+          await expect(repository.reactivate(COURIER_ID, ADMIN_ID, null, NOW, null)).resolves.toEqual({
+            outcome: expectedOutcome,
+          })
+
+          expectNothingWritten()
+        }
+      )
     })
   })
 

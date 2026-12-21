@@ -50,6 +50,8 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     deliveries: { table: 'delivery', many: 'partnerId' },
     // Slice 3 (AC-17, AC-19): the restaurant's login, for its language and its roles.
     user: { table: 'user', one: 'userId' },
+    // Row 296: PartnerAvailabilityChangeRepository.enable loads PAGE_INCLUDE (user and pickupLocation).
+    pickupLocation: { table: 'location', one: 'pickupLocationId' },
   },
   shiftBooking: { events: { table: 'shiftBookingEvent', many: 'shiftBookingId' } },
   dataRequest: {
@@ -60,6 +62,7 @@ const RELATIONS: Record<string, Record<string, Relation>> = {
     erasedRecords: { table: 'erasedRecord', many: 'requestId' },
   },
   dataRequestAction: { adminUser: { table: 'user', one: 'adminUserId' } },
+  erasedRecord: { request: { table: 'dataRequest', one: 'requestId' } },
   savedCustomer: { partner: { table: 'partner', one: 'partnerId' } },
 }
 
@@ -104,6 +107,8 @@ const DEFAULTS: Record<string, () => Record<string, unknown>> = {
   }),
   dataRequestAction: () => ({ counts: null, createdAt: new Date() }),
   erasedRecord: () => ({ erasedAt: null, createdAt: new Date() }),
+  // Row 296: a rider who came back leaves such rows, and a later erase reads their `field`.
+  courierAccountChange: () => ({ field: null, oldValue: null, newValue: null, reason: null, createdAt: new Date() }),
 }
 
 // The database's own rule (a CHECK): an upheld complaint has a note that is not blank, unless its text was erased.
@@ -288,7 +293,9 @@ export class FakeDatabase {
   private readRelation(table: string, row: Row, relation: Relation, wanted: unknown): unknown {
     const args = wanted === true ? {} : (wanted as Where)
     const ids = this.related(table, row, relation).map((other) => other.id)
-    const rows = this.find(relation.table, args).filter((other) => ids.includes(other.id))
+    // Restrict to this row's related ids before orderBy and take, as Postgres does per parent row.
+    const scopedWhere = args.where ? { AND: [args.where, { id: { in: ids } }] } : { id: { in: ids } }
+    const rows = this.find(relation.table, { ...args, where: scopedWhere })
     const read = rows.map((other) =>
       this.read(relation.table, other, args.select as Where | undefined, args.include as Where | undefined)
     )
@@ -359,6 +366,11 @@ export class FakeDatabase {
         const row = this.find(table, args)[0]
         return row ? this.readAs(table, row, args) : null
       },
+      findUniqueOrThrow: async (args: Where) => {
+        const row = this.find(table, args)[0]
+        if (!row) throw new Error(`${table} not found`)
+        return this.readAs(table, row, args)
+      },
       // Only what the code asks of it: the smallest value of one column.
       aggregate: async (args: { _min: Where }) => {
         const column = Object.keys(args._min)[0] ?? ''
@@ -396,7 +408,7 @@ export class FakeDatabase {
         const row = this.find(table, args)[0]
         if (!row) throw new Error(`Nothing to update in ${table}`)
         this.assign(row, args.data as Where)
-        return { ...row }
+        return this.readAs(table, row, args)
       },
       upsert: async (args: Where) => {
         const row = this.find(table, args)[0]

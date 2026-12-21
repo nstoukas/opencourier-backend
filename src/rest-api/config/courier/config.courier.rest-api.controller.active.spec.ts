@@ -3,6 +3,7 @@ import { ConfigCourierRestApiController } from './config.courier.rest-api.contro
 import { ConfigDomainService } from '../../../domains/config/config.domain.service'
 import { ContactCourierDto } from './dtos/contact.courier.dto'
 import { IS_PUBLIC_KEY } from '../../../decorators/public.decorator'
+import { PrivacyNoticeService } from '../../../domains/privacy/privacy-notice.service'
 
 describe('ConfigCourierRestApiController (row 72, spec 0021 AC-2/AC-11)', () => {
   let controller: ConfigCourierRestApiController
@@ -30,7 +31,7 @@ describe('ConfigCourierRestApiController (row 72, spec 0021 AC-2/AC-11)', () => 
       instanceConfig: mockInstanceConfig,
     } as unknown as ConfigDomainService
 
-    controller = new ConfigCourierRestApiController(mockConfigDomainService)
+    controller = new ConfigCourierRestApiController(mockConfigDomainService, {} as PrivacyNoticeService)
   })
 
   describe('GET /config/contact (getContact)', () => {

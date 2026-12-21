@@ -371,7 +371,7 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
     })
   })
 
-  describe('Item 3: AC-8, decision 75.23 - endLabelOf for every label', () => {
+  describe('Item 3: AC-8, decision 75.23, row 299 - endLabelOf for every label', () => {
     test('returns null for this rider drop off', () => {
       expect(
         endLabelOf({
@@ -379,6 +379,8 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           endEventType: EnumDeliveryEventType.DROPPED_OFF,
           droppedOff: true,
           cancelledAfterPickup: false,
+          acceptCreatedAt: 500,
+          endCreatedAt: 1000,
         })
       ).toBeNull()
     })
@@ -390,11 +392,13 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           endEventType: null,
           droppedOff: false,
           cancelledAfterPickup: false,
+          acceptCreatedAt: 500,
+          endCreatedAt: null,
         })
       ).toBe(EnumJobEndLabel.IN_PROGRESS)
     })
 
-    test('returns CANCELLED_AFTER_PICKUP when cancelledAfterPickup is true (CANCELED from PICKED_UP or later)', () => {
+    test('returns CANCELLED_AFTER_PICKUP when cancelledAfterPickup is true (even over a closing ACCEPTED) or on FOOD_RETURNED / FOOD_NOT_RETURNED', () => {
       // 1. CANCELED from PICKED_UP
       expect(
         endLabelOf({
@@ -402,16 +406,43 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           endEventType: EnumDeliveryEventType.CANCELED,
           droppedOff: false,
           cancelledAfterPickup: true,
+          acceptCreatedAt: 500,
+          endCreatedAt: 1000,
         })
       ).toBe(EnumJobEndLabel.CANCELLED_AFTER_PICKUP)
 
-      // 2. FOOD_RETURNED / FOOD_NOT_RETURNED
+      // 2. cancelledAfterPickup wins over a closing ACCEPTED (both later accept and own accept timestamp)
+      expect(
+        endLabelOf({
+          end: 1000,
+          endEventType: EnumDeliveryEventType.ACCEPTED,
+          droppedOff: false,
+          cancelledAfterPickup: true,
+          acceptCreatedAt: 500,
+          endCreatedAt: 1000,
+        })
+      ).toBe(EnumJobEndLabel.CANCELLED_AFTER_PICKUP)
+
+      expect(
+        endLabelOf({
+          end: 500,
+          endEventType: EnumDeliveryEventType.ACCEPTED,
+          droppedOff: false,
+          cancelledAfterPickup: true,
+          acceptCreatedAt: 500,
+          endCreatedAt: 500,
+        })
+      ).toBe(EnumJobEndLabel.CANCELLED_AFTER_PICKUP)
+
+      // 3. FOOD_RETURNED / FOOD_NOT_RETURNED
       expect(
         endLabelOf({
           end: 1000,
           endEventType: EnumDeliveryEventType.FOOD_RETURNED,
           droppedOff: false,
           cancelledAfterPickup: false,
+          acceptCreatedAt: 500,
+          endCreatedAt: 1000,
         })
       ).toBe(EnumJobEndLabel.CANCELLED_AFTER_PICKUP)
 
@@ -421,6 +452,8 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           endEventType: EnumDeliveryEventType.FOOD_NOT_RETURNED,
           droppedOff: false,
           cancelledAfterPickup: false,
+          acceptCreatedAt: 500,
+          endCreatedAt: 1000,
         })
       ).toBe(EnumJobEndLabel.CANCELLED_AFTER_PICKUP)
     })
@@ -432,6 +465,8 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           endEventType: EnumDeliveryEventType.CANCELED,
           droppedOff: false,
           cancelledAfterPickup: false,
+          acceptCreatedAt: 500,
+          endCreatedAt: 1000,
         })
       ).toBe(EnumJobEndLabel.CANCELLED)
     })
@@ -443,6 +478,8 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           endEventType: EnumDeliveryEventType.REMOVAL_APPROVED,
           droppedOff: false,
           cancelledAfterPickup: false,
+          acceptCreatedAt: 500,
+          endCreatedAt: 1000,
         })
       ).toBe(EnumJobEndLabel.REMOVED)
     })
@@ -454,28 +491,53 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           endEventType: EnumDeliveryEventType.HANDED_BACK,
           droppedOff: false,
           cancelledAfterPickup: false,
+          acceptCreatedAt: 500,
+          endCreatedAt: 1000,
         })
       ).toBe(EnumJobEndLabel.HANDED_BACK)
     })
 
-    test('returns REASSIGNED for REASSIGNED, RETURNED_TO_WAITING, WAIT_UNDISPATCHED, and another rider ACCEPTED', () => {
-      const reassignedEvents = [
-        EnumDeliveryEventType.REASSIGNED,
-        EnumDeliveryEventType.RETURNED_TO_WAITING,
-        EnumDeliveryEventType.WAIT_UNDISPATCHED,
-        EnumDeliveryEventType.ACCEPTED, // another rider took it
-      ]
-
-      for (const endEventType of reassignedEvents) {
+    test('returns BACK_TO_WAITING for RETURNED_TO_WAITING (dispatch stop) and WAIT_UNDISPATCHED (long wait)', () => {
+      for (const endEventType of [EnumDeliveryEventType.RETURNED_TO_WAITING, EnumDeliveryEventType.WAIT_UNDISPATCHED]) {
         expect(
           endLabelOf({
             end: 1000,
             endEventType,
             droppedOff: false,
             cancelledAfterPickup: false,
+            acceptCreatedAt: 500,
+            endCreatedAt: 1000,
+          })
+        ).toBe(EnumJobEndLabel.BACK_TO_WAITING)
+      }
+    })
+
+    test('returns REASSIGNED only for admin REASSIGNED or another rider ACCEPTED (endCreatedAt !== acceptCreatedAt)', () => {
+      for (const endEventType of [EnumDeliveryEventType.REASSIGNED, EnumDeliveryEventType.ACCEPTED]) {
+        expect(
+          endLabelOf({
+            end: 1000,
+            endEventType,
+            droppedOff: false,
+            cancelledAfterPickup: false,
+            acceptCreatedAt: 500,
+            endCreatedAt: 1000,
           })
         ).toBe(EnumJobEndLabel.REASSIGNED)
       }
+    })
+
+    test('returns ENDED when the closing ACCEPTED is the job own accept (endCreatedAt === acceptCreatedAt)', () => {
+      expect(
+        endLabelOf({
+          end: 500,
+          endEventType: EnumDeliveryEventType.ACCEPTED,
+          droppedOff: false,
+          cancelledAfterPickup: false,
+          acceptCreatedAt: 500,
+          endCreatedAt: 500,
+        })
+      ).toBe(EnumJobEndLabel.ENDED)
     })
 
     test('returns FAILED for FAILED', () => {
@@ -485,19 +547,29 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
           endEventType: EnumDeliveryEventType.FAILED,
           droppedOff: false,
           cancelledAfterPickup: false,
+          acceptCreatedAt: 500,
+          endCreatedAt: 1000,
         })
       ).toBe(EnumJobEndLabel.FAILED)
     })
 
-    test('returns ENDED for any other end event', () => {
-      expect(
-        endLabelOf({
-          end: 1000,
-          endEventType: EnumDeliveryEventType.CREATED,
-          droppedOff: false,
-          cancelledAfterPickup: false,
-        })
-      ).toBe(EnumJobEndLabel.ENDED)
+    test('returns ENDED for any non-end last event (pay event, arrival, review, CREATED)', () => {
+      for (const endEventType of [
+        EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
+        EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION,
+        EnumDeliveryEventType.CREATED,
+      ]) {
+        expect(
+          endLabelOf({
+            end: 1000,
+            endEventType,
+            droppedOff: false,
+            cancelledAfterPickup: false,
+            acceptCreatedAt: 500,
+            endCreatedAt: 1000,
+          })
+        ).toBe(EnumJobEndLabel.ENDED)
+      }
     })
 
     test('pairJobs correctly marks cancelledAfterPickup when CANCELED occurs after PICKED_UP, and when a new ACCEPTED ends the return trip', () => {
@@ -1177,6 +1249,413 @@ describe('Worked Shifts - Earnings & History (Spec 0042 AC-2, AC-4, AC-8, decisi
       expect(adminSummary.moneyCents).toBe(800)
       expect(adminSummary.jobSeconds).toBe(1800)
       expect(adminSummary.dropOffCount).toBe(1)
+    })
+  })
+
+  describe('Row 299: endLabelOf through pairJobs, recordedFrom clamp, and unchanged figures', () => {
+    const ev = (
+      id: string,
+      deliveryId: string,
+      type: EnumDeliveryEventType,
+      iso: string,
+      extra: {
+        courierId?: string | null
+        oldStatus?: EnumDeliveryStatus
+        createdAt?: Date
+      } = {}
+    ) => ({
+      id,
+      deliveryId,
+      type,
+      oldStatus: extra.oldStatus ?? EnumDeliveryStatus.ACCEPTED,
+      courierId: extra.courierId === undefined ? courierId : extra.courierId,
+      occurredAt: makeDate(iso),
+      createdAt: extra.createdAt ?? makeDate(iso),
+    })
+
+    const del = (id: string, status: EnumDeliveryStatus, holder: string | null = null) => ({
+      id,
+      status,
+      courierId: holder,
+      totalCompensation: 500,
+      tips: 0,
+      pickupName: `Shop ${id}`,
+    })
+
+    test('pairJobs + endLabelOf: every row of the closing-events table from real event rows', () => {
+      const deliveries = [
+        del('d-drop', EnumDeliveryStatus.DROPPED_OFF, courierId),
+        del('d-cancel-before', EnumDeliveryStatus.CANCELED, courierId),
+        del('d-cancel-food-ret', EnumDeliveryStatus.CANCELED, courierId),
+        del('d-cancel-food-not-ret', EnumDeliveryStatus.CANCELED, courierId),
+        del('d-cancel-then-accept', EnumDeliveryStatus.ACCEPTED, 'courier-other'),
+        del('d-cancel-no-return', EnumDeliveryStatus.CANCELED, null),
+        del('d-removed', EnumDeliveryStatus.ASSIGNING_COURIER, null),
+        del('d-handed-back', EnumDeliveryStatus.ASSIGNING_COURIER, null),
+        del('d-reassigned', EnumDeliveryStatus.ACCEPTED, 'courier-other'),
+        del('d-stop', EnumDeliveryStatus.ASSIGNING_COURIER, null),
+        del('d-long-wait', EnumDeliveryStatus.ASSIGNING_COURIER, null),
+        del('d-other-accept', EnumDeliveryStatus.ACCEPTED, 'courier-other'),
+        del('d-failed', EnumDeliveryStatus.FAILED, courierId),
+        del('d-own-accept-only', EnumDeliveryStatus.CANCELED, null),
+        del('d-non-end-last', EnumDeliveryStatus.CANCELED, null),
+        del('d-still-held', EnumDeliveryStatus.DISPATCHED, courierId),
+      ]
+
+      const events = [
+        // 1. DROPPED_OFF -> null
+        ev('e1a', 'd-drop', EnumDeliveryEventType.ACCEPTED, '2026-11-20T08:00:00Z'),
+        ev('e1b', 'd-drop', EnumDeliveryEventType.DROPPED_OFF, '2026-11-20T08:20:00Z', { courierId: null }),
+        // 2. CANCELED before pickup -> CANCELLED
+        ev('e2a', 'd-cancel-before', EnumDeliveryEventType.ACCEPTED, '2026-11-20T08:30:00Z'),
+        ev('e2b', 'd-cancel-before', EnumDeliveryEventType.CANCELED, '2026-11-20T08:35:00Z', {
+          courierId: null,
+          oldStatus: EnumDeliveryStatus.ACCEPTED,
+        }),
+        // 3a. CANCELED after pickup + FOOD_RETURNED -> CANCELLED_AFTER_PICKUP
+        ev('e3a', 'd-cancel-food-ret', EnumDeliveryEventType.ACCEPTED, '2026-11-20T08:40:00Z'),
+        ev('e3b', 'd-cancel-food-ret', EnumDeliveryEventType.CANCELED, '2026-11-20T08:45:00Z', {
+          courierId: null,
+          oldStatus: EnumDeliveryStatus.PICKED_UP,
+        }),
+        ev('e3c', 'd-cancel-food-ret', EnumDeliveryEventType.FOOD_RETURNED, '2026-11-20T08:50:00Z', {
+          courierId: null,
+        }),
+        // 3b. CANCELED after pickup + FOOD_NOT_RETURNED -> CANCELLED_AFTER_PICKUP
+        ev('e4a', 'd-cancel-food-not-ret', EnumDeliveryEventType.ACCEPTED, '2026-11-20T08:55:00Z'),
+        ev('e4b', 'd-cancel-food-not-ret', EnumDeliveryEventType.CANCELED, '2026-11-20T09:00:00Z', {
+          courierId: null,
+          oldStatus: EnumDeliveryStatus.ON_THE_WAY,
+        }),
+        ev('e4c', 'd-cancel-food-not-ret', EnumDeliveryEventType.FOOD_NOT_RETURNED, '2026-11-20T09:05:00Z', {
+          courierId: null,
+        }),
+        // 3c. CANCELED after pickup + another ACCEPTED -> CANCELLED_AFTER_PICKUP wins over ACCEPTED
+        ev('e5a', 'd-cancel-then-accept', EnumDeliveryEventType.ACCEPTED, '2026-11-20T09:10:00Z'),
+        ev('e5b', 'd-cancel-then-accept', EnumDeliveryEventType.CANCELED, '2026-11-20T09:15:00Z', {
+          courierId: null,
+          oldStatus: EnumDeliveryStatus.PICKED_UP,
+        }),
+        ev('e5c', 'd-cancel-then-accept', EnumDeliveryEventType.ACCEPTED, '2026-11-20T09:20:00Z', {
+          courierId: 'courier-other',
+        }),
+        // 3d. CANCELED after pickup + no return answer -> CANCELLED_AFTER_PICKUP
+        ev('e6a', 'd-cancel-no-return', EnumDeliveryEventType.ACCEPTED, '2026-11-20T09:25:00Z'),
+        ev('e6b', 'd-cancel-no-return', EnumDeliveryEventType.CANCELED, '2026-11-20T09:30:00Z', {
+          courierId: null,
+          oldStatus: EnumDeliveryStatus.PICKED_UP,
+        }),
+        // 4. REMOVAL_APPROVED -> REMOVED
+        ev('e7a', 'd-removed', EnumDeliveryEventType.ACCEPTED, '2026-11-20T09:35:00Z'),
+        ev('e7b', 'd-removed', EnumDeliveryEventType.REMOVAL_APPROVED, '2026-11-20T09:40:00Z'),
+        // 5. HANDED_BACK -> HANDED_BACK
+        ev('e8a', 'd-handed-back', EnumDeliveryEventType.ACCEPTED, '2026-11-20T09:45:00Z'),
+        ev('e8b', 'd-handed-back', EnumDeliveryEventType.HANDED_BACK, '2026-11-20T09:50:00Z'),
+        // 6. REASSIGNED -> REASSIGNED
+        ev('e9a', 'd-reassigned', EnumDeliveryEventType.ACCEPTED, '2026-11-20T09:55:00Z'),
+        ev('e9b', 'd-reassigned', EnumDeliveryEventType.REASSIGNED, '2026-11-20T10:00:00Z'),
+        // 7. RETURNED_TO_WAITING -> BACK_TO_WAITING
+        ev('e10a', 'd-stop', EnumDeliveryEventType.ACCEPTED, '2026-11-20T10:05:00Z'),
+        ev('e10b', 'd-stop', EnumDeliveryEventType.RETURNED_TO_WAITING, '2026-11-20T10:15:00Z'),
+        // 8. WAIT_UNDISPATCHED -> BACK_TO_WAITING
+        ev('e11a', 'd-long-wait', EnumDeliveryEventType.ACCEPTED, '2026-11-20T10:20:00Z'),
+        ev('e11b', 'd-long-wait', EnumDeliveryEventType.WAIT_UNDISPATCHED, '2026-11-20T10:35:00Z'),
+        // 9. Another rider ACCEPTED -> REASSIGNED
+        ev('e12a', 'd-other-accept', EnumDeliveryEventType.ACCEPTED, '2026-11-20T10:40:00Z'),
+        ev('e12b', 'd-other-accept', EnumDeliveryEventType.ACCEPTED, '2026-11-20T10:50:00Z', {
+          courierId: 'courier-other',
+        }),
+        // 10. FAILED -> FAILED
+        ev('e13a', 'd-failed', EnumDeliveryEventType.ACCEPTED, '2026-11-20T10:55:00Z'),
+        ev('e13b', 'd-failed', EnumDeliveryEventType.FAILED, '2026-11-20T11:05:00Z', { courierId: null }),
+        // 11. No end on record, last event is the job's own accept -> ENDED (and endCreatedAt === acceptCreatedAt)
+        ev('e14a', 'd-own-accept-only', EnumDeliveryEventType.ACCEPTED, '2026-11-20T11:10:00Z'),
+        // 12. No end on record, last event is a non-end event (a pay event) -> ENDED
+        ev('e15a', 'd-non-end-last', EnumDeliveryEventType.ACCEPTED, '2026-11-20T11:15:00Z'),
+        ev('e15b', 'd-non-end-last', EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION, '2026-11-20T11:25:00Z'),
+        // 13. Still held -> IN_PROGRESS
+        ev('e16a', 'd-still-held', EnumDeliveryEventType.ACCEPTED, '2026-11-20T11:30:00Z'),
+      ]
+
+      const paired = pairJobs(courierId, events, deliveries, null)
+      const labelById = Object.fromEntries(paired.map((job) => [job.deliveryId, endLabelOf(job)]))
+
+      expect(labelById).toEqual({
+        'd-drop': null,
+        'd-cancel-before': EnumJobEndLabel.CANCELLED,
+        'd-cancel-food-ret': EnumJobEndLabel.CANCELLED_AFTER_PICKUP,
+        'd-cancel-food-not-ret': EnumJobEndLabel.CANCELLED_AFTER_PICKUP,
+        'd-cancel-then-accept': EnumJobEndLabel.CANCELLED_AFTER_PICKUP,
+        'd-cancel-no-return': EnumJobEndLabel.CANCELLED_AFTER_PICKUP,
+        'd-removed': EnumJobEndLabel.REMOVED,
+        'd-handed-back': EnumJobEndLabel.HANDED_BACK,
+        'd-reassigned': EnumJobEndLabel.REASSIGNED,
+        'd-stop': EnumJobEndLabel.BACK_TO_WAITING,
+        'd-long-wait': EnumJobEndLabel.BACK_TO_WAITING,
+        'd-other-accept': EnumJobEndLabel.REASSIGNED,
+        'd-failed': EnumJobEndLabel.FAILED,
+        'd-own-accept-only': EnumJobEndLabel.ENDED,
+        'd-non-end-last': EnumJobEndLabel.ENDED,
+        'd-still-held': EnumJobEndLabel.IN_PROGRESS,
+      })
+
+      // Own-accept-only job closes on its own accept event (same start and end, same createdAt).
+      const ownOnly = paired.find((j) => j.deliveryId === 'd-own-accept-only')!
+      expect(ownOnly.endEventType).toBe(EnumDeliveryEventType.ACCEPTED)
+      expect(ownOnly.endCreatedAt).toBe(ownOnly.acceptCreatedAt)
+      expect(ownOnly.end).toBe(ownOnly.start)
+    })
+
+    test('recordedFrom clamp does not turn ENDED into REASSIGNED, nor another rider accept into ENDED', () => {
+      const recordedFrom = makeDate('2026-11-20T10:00:00Z')
+      const deliveries = [
+        // Own accept received before recordedFrom (clock skew: occurredAt at floor): still ENDED, never REASSIGNED.
+        del('d-clamped-own', EnumDeliveryStatus.CANCELED, null),
+        // Accept before recordedFrom, closed by a non-end event after recordedFrom: clamped start, still ENDED.
+        del('d-clamped-non-end', EnumDeliveryStatus.CANCELED, null),
+        // Accept before recordedFrom, closed by another rider's accept after recordedFrom: clamped start, still REASSIGNED.
+        del('d-clamped-other', EnumDeliveryStatus.ACCEPTED, 'courier-other'),
+        // Another rider accepted with occurredAt earlier than this rider's accept (clock skew): end === start, but
+        // different createdAt, so it must still read REASSIGNED rather than ENDED.
+        del('d-skew-other', EnumDeliveryStatus.ACCEPTED, 'courier-other'),
+      ]
+
+      const events = [
+        ev('c1', 'd-clamped-own', EnumDeliveryEventType.ACCEPTED, '2026-11-20T10:00:00Z', {
+          createdAt: makeDate('2026-11-20T09:55:00Z'),
+        }),
+        ev('c2a', 'd-clamped-non-end', EnumDeliveryEventType.ACCEPTED, '2026-11-20T09:50:00Z'),
+        ev('c2b', 'd-clamped-non-end', EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION, '2026-11-20T10:10:00Z'),
+        ev('c3a', 'd-clamped-other', EnumDeliveryEventType.ACCEPTED, '2026-11-20T09:50:00Z'),
+        ev('c3b', 'd-clamped-other', EnumDeliveryEventType.ACCEPTED, '2026-11-20T10:10:00Z', {
+          courierId: 'courier-other',
+        }),
+        ev('c4a', 'd-skew-other', EnumDeliveryEventType.ACCEPTED, '2026-11-20T10:20:00Z'),
+        ev('c4b', 'd-skew-other', EnumDeliveryEventType.ACCEPTED, '2026-11-20T10:15:00Z', {
+          courierId: 'courier-other',
+          createdAt: makeDate('2026-11-20T10:25:00Z'),
+        }),
+      ]
+
+      const paired = pairJobs(courierId, events, deliveries, recordedFrom)
+      const byId = new Map(paired.map((job) => [job.deliveryId, job]))
+
+      expect(endLabelOf(byId.get('d-clamped-own')!)).toBe(EnumJobEndLabel.ENDED)
+      expect(endLabelOf(byId.get('d-clamped-non-end')!)).toBe(EnumJobEndLabel.ENDED)
+      expect(byId.get('d-clamped-non-end')!.start).toBe(recordedFrom.getTime())
+      expect(endLabelOf(byId.get('d-clamped-other')!)).toBe(EnumJobEndLabel.REASSIGNED)
+      expect(byId.get('d-clamped-other')!.start).toBe(recordedFrom.getTime())
+      expect(endLabelOf(byId.get('d-skew-other')!)).toBe(EnumJobEndLabel.REASSIGNED)
+      expect(byId.get('d-skew-other')!.end).toBe(byId.get('d-skew-other')!.start)
+    })
+
+    test('figures are unchanged for a day with a drop off, a stop return, a long wait and an own-accept-only job', () => {
+      // One 4-hour shift (10:00 to 14:00 Athens = 08:00 to 12:00 UTC) holding four jobs:
+      //  - del-delivered: 30 min (1800s), 5 min pickup wait (300s), 3.0 km, pay 500 + tips 100 = 600c
+      //  - del-stop: 15 min (900s), RETURNED_TO_WAITING -> BACK_TO_WAITING, dispatch stop pay 150c
+      //  - del-long-wait: 20 min (1200s), WAIT_UNDISPATCHED -> BACK_TO_WAITING, 10 min paid wait (600s) + 200c
+      //  - del-own-accept-only: 0 min (0s), only event is own accept -> ENDED, 0c
+      const statusChanges = [
+        {
+          id: 'sc-fig-1',
+          courierId,
+          createdAt: makeDate('2026-11-20T08:00:00Z'),
+          fromStatus: EnumCourierStatus.OFFLINE,
+          toStatus: EnumCourierStatus.ONLINE,
+          cause: EnumCourierStatusChangeCause.RIDER,
+          adminUserId: null,
+        },
+        {
+          id: 'sc-fig-2',
+          courierId,
+          createdAt: makeDate('2026-11-20T12:00:00Z'),
+          fromStatus: EnumCourierStatus.ONLINE,
+          toStatus: EnumCourierStatus.OFFLINE,
+          cause: EnumCourierStatusChangeCause.RIDER,
+          adminUserId: null,
+        },
+      ]
+
+      const events = [
+        ev('f1a', 'del-delivered', EnumDeliveryEventType.ACCEPTED, '2026-11-20T08:10:00Z'),
+        ev('f1b', 'del-delivered', EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, '2026-11-20T08:15:00Z', {
+          courierId: null,
+        }),
+        ev('f1c', 'del-delivered', EnumDeliveryEventType.PICKED_UP, '2026-11-20T08:20:00Z', { courierId: null }),
+        ev('f1d', 'del-delivered', EnumDeliveryEventType.DROPPED_OFF, '2026-11-20T08:40:00Z', { courierId: null }),
+        ev('f2a', 'del-stop', EnumDeliveryEventType.ACCEPTED, '2026-11-20T09:00:00Z'),
+        ev('f2b', 'del-stop', EnumDeliveryEventType.RETURNED_TO_WAITING, '2026-11-20T09:15:00Z'),
+        ev('f3a', 'del-long-wait', EnumDeliveryEventType.ACCEPTED, '2026-11-20T09:30:00Z'),
+        ev('f3b', 'del-long-wait', EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION, '2026-11-20T09:35:00Z', {
+          courierId: null,
+        }),
+        ev('f3c', 'del-long-wait', EnumDeliveryEventType.WAIT_UNDISPATCHED, '2026-11-20T09:50:00Z'),
+        ev('f4a', 'del-own-accept-only', EnumDeliveryEventType.ACCEPTED, '2026-11-20T10:30:00Z'),
+      ]
+
+      const deliveries = [
+        {
+          id: 'del-delivered',
+          status: EnumDeliveryStatus.DROPPED_OFF,
+          courierId,
+          totalCompensation: 500,
+          tips: 100,
+          pickupName: 'Taverna',
+          paidKm: 3.0,
+        },
+        {
+          id: 'del-stop',
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          courierId: null,
+          totalCompensation: 400,
+          tips: 0,
+          pickupName: 'Stop Shop',
+          paidKm: 2.0,
+        },
+        {
+          id: 'del-long-wait',
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          courierId: null,
+          totalCompensation: 450,
+          tips: 0,
+          pickupName: 'Slow Kitchen',
+          paidKm: 1.5,
+        },
+        {
+          id: 'del-own-accept-only',
+          status: EnumDeliveryStatus.CANCELED,
+          courierId: null,
+          totalCompensation: 300,
+          tips: 0,
+          pickupName: 'Quiet Cafe',
+          paidKm: 4.0,
+        },
+      ]
+
+      const compensations = [
+        {
+          id: 'comp-stop',
+          courierId,
+          deliveryId: 'del-stop',
+          amount: 150,
+          currencyCode,
+          reason: EnumCourierCompensationReason.DISPATCH_STOP,
+          waitMinutes: null,
+          settledAt: null,
+          createdAt: makeDate('2026-11-20T09:15:05Z'),
+        },
+        {
+          id: 'comp-wait',
+          courierId,
+          deliveryId: 'del-long-wait',
+          amount: 200,
+          currencyCode,
+          reason: EnumCourierCompensationReason.WAITING,
+          waitMinutes: 10,
+          settledAt: null,
+          createdAt: makeDate('2026-11-20T09:50:05Z'),
+        },
+      ]
+
+      const result = buildWorkedShifts({
+        courierId,
+        now: makeDate('2026-11-20T15:00:00Z'),
+        windowStart: makeDate('2026-11-19T22:00:00Z'),
+        windowEnd: makeDate('2026-11-20T22:00:00Z'),
+        rangeStart: makeDate('2026-11-19T22:00:00Z'),
+        rangeEnd: makeDate('2026-11-20T22:00:00Z'),
+        statusAtWindowStart: EnumCourierStatus.OFFLINE,
+        statusChanges,
+        events,
+        deliveries,
+        compensations,
+        deliveriesWithAnyJob: new Set(deliveries.map((d) => d.id)),
+        recordedFrom: makeDate('2026-01-01T00:00:00Z'),
+        shiftBreakMinutes: 30,
+        currencyCode,
+        timezone,
+      })
+
+      expect(result.shifts).toHaveLength(1)
+      const jobs = result.shifts[0]!.jobs
+      expect(jobs).toHaveLength(4)
+
+      const minutesOf = (j: (typeof jobs)[number]) =>
+        Math.round(((j.endedAt?.getTime() ?? 0) - j.acceptedAt.getTime()) / 60000)
+
+      expect(
+        jobs.map((j) => ({
+          id: j.deliveryId,
+          endLabel: j.endLabel,
+          minutes: minutesOf(j),
+          money: jobMoneyCents(j),
+          pickupWaitSeconds: j.pickupWaitSeconds,
+          paidWaitSeconds: j.paidWaitSeconds,
+        }))
+      ).toEqual([
+        {
+          id: 'del-delivered',
+          endLabel: null,
+          minutes: 30,
+          money: 600,
+          pickupWaitSeconds: 300,
+          paidWaitSeconds: 0,
+        },
+        {
+          id: 'del-stop',
+          endLabel: EnumJobEndLabel.BACK_TO_WAITING,
+          minutes: 15,
+          money: 150,
+          pickupWaitSeconds: null,
+          paidWaitSeconds: 0,
+        },
+        {
+          id: 'del-long-wait',
+          endLabel: EnumJobEndLabel.BACK_TO_WAITING,
+          minutes: 20,
+          money: 200,
+          pickupWaitSeconds: null,
+          paidWaitSeconds: 600,
+        },
+        {
+          id: 'del-own-accept-only',
+          endLabel: EnumJobEndLabel.ENDED,
+          minutes: 0,
+          money: 0,
+          pickupWaitSeconds: null,
+          paidWaitSeconds: 0,
+        },
+      ])
+
+      // Pin the day's sums and period figures: changing the labels must not move any number.
+      expect(result.days).toHaveLength(1)
+      const day = result.days[0]!
+      expect(day.workSeconds).toBe(14400)
+      expect(day.jobSeconds).toBe(3300)
+      expect(day.paidWaitSeconds).toBe(600)
+      expect(day.unpaidSeconds).toBe(10500)
+      expect(day.moneyCents).toBe(950)
+      expect(day.unlinkedMoneyCents).toBe(0)
+      expect(day.noJobMoneyCents).toBe(0)
+      expect(day.centsPerHour).toBe(238)
+
+      const summary = summarisePeriod(jobs, result.days)
+      expect(summary).toEqual({
+        workSeconds: 14400,
+        jobSeconds: 3300,
+        paidWaitSeconds: 600,
+        unpaidSeconds: 10500,
+        moneyCents: 950,
+        unlinkedMoneyCents: 0,
+        noJobMoneyCents: 0,
+        centsPerHour: 238,
+        activeCentsPerHour: 877,
+        paidKm: 3.0,
+        centsPerPaidKm: 200,
+        medianPickupWaitSeconds: 300,
+        pickupWaitCount: 1,
+        dropOffCount: 1,
+      })
     })
   })
 })

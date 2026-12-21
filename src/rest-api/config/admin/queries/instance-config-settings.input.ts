@@ -91,4 +91,8 @@ export class InstanceConfigSettingsInput {
   offerComparisonRetentionMonths?: number
   recordsRetentionYears?: number
   livePositionRetentionMinutes?: number
+  privacyControllerName?: string
+  privacyControllerAddress?: string
+  privacyEmail?: string
+  privacyPhone?: string
 }

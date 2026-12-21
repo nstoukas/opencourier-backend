@@ -8,13 +8,18 @@ const FORMER_RESTAURANT_NAME = 'Πρώην κατάστημα'
 // The rider's fields an admin's edit records with the value before and after.
 export const EMERGENCY_CONTACT_FIELDS = ['emergencyContactName', 'emergencyContactPhone']
 
+// AC-11: at once when a rider leaves, and again whenever they are erased.
+export const NO_EMERGENCY_CONTACT = {
+  emergencyContactName: null,
+  emergencyContactPhone: null,
+} satisfies Prisma.CourierUncheckedUpdateInput
+
 // AC-11, the last step. Pay, deliveries and every other row of the rider stay, and their id with them.
 export const ERASED_COURIER_VALUES = {
   firstName: FORMER_RIDER_NAME,
   lastName: '',
   phoneNumber: null,
-  emergencyContactName: null,
-  emergencyContactPhone: null,
+  ...NO_EMERGENCY_CONTACT,
   stripeAccountId: null,
 } satisfies Prisma.CourierUncheckedUpdateInput
 

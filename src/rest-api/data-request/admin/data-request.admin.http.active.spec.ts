@@ -209,4 +209,82 @@ describe('admin/v1/data-requests over HTTP (spec 0078)', () => {
       expect(res.body.code).toBe('DATA_REQUEST_OUTCOME')
     })
   })
+
+  // Row 296 (b): the answer to the admin carries subjectErasedAt when the rider's or restaurant's name was already erased.
+  describe('subjectErasedAt in details response (row 296)', () => {
+    const baseRequest = {
+      id: 'req-1',
+      kind: 'ERASURE',
+      phone: null,
+      receivedAt: new Date('2026-12-10T00:00:00.000Z'),
+      dueAt: new Date('2027-01-10T00:00:00.000Z'),
+      identityConfirmedAt: new Date('2026-12-11T00:00:00.000Z'),
+      status: 'OPEN',
+      outcome: null,
+      refusalReason: null,
+      closedAt: null,
+      closedByUserId: null,
+      closedBy: null,
+      createdAt: new Date('2026-12-10T00:00:00.000Z'),
+    }
+
+    test('returns subjectErasedAt for a rider or restaurant whose name was already erased, and null otherwise', async () => {
+      const erasedAt = new Date('2026-06-01T02:40:00.000Z')
+      const detailsSpy = jest.spyOn(service, 'details')
+
+      detailsSpy.mockResolvedValueOnce({
+        request: {
+          ...baseRequest,
+          subjectKind: 'RIDER',
+          courierId: 'c-1',
+          partnerId: null,
+          courier: { id: 'c-1', firstName: 'Πρώην διανομέας', lastName: '', deactivatedAt: erasedAt, personalErasedAt: erasedAt },
+          partner: null,
+        } as never,
+        actions: [],
+        matches: null,
+        blocked: [],
+        records: { erased: 0, waiting: 0 },
+      })
+      const riderRes = await call('get', '/api/admin/v1/data-requests/req-1', EnumUserRole.ADMIN)
+      expect(riderRes.status).toBe(200)
+      expect(riderRes.body.request.subjectErasedAt).toBe(erasedAt.toISOString())
+
+      detailsSpy.mockResolvedValueOnce({
+        request: {
+          ...baseRequest,
+          subjectKind: 'RESTAURANT',
+          courierId: null,
+          partnerId: 'p-1',
+          courier: null,
+          partner: { id: 'p-1', name: 'Πρώην κατάστημα', disabledAt: erasedAt, personalErasedAt: erasedAt },
+        } as never,
+        actions: [],
+        matches: null,
+        blocked: [],
+        records: { erased: 0, waiting: 0 },
+      })
+      const partnerRes = await call('get', '/api/admin/v1/data-requests/req-1', EnumUserRole.ADMIN)
+      expect(partnerRes.status).toBe(200)
+      expect(partnerRes.body.request.subjectErasedAt).toBe(erasedAt.toISOString())
+
+      detailsSpy.mockResolvedValueOnce({
+        request: {
+          ...baseRequest,
+          subjectKind: 'RESTAURANT',
+          courierId: null,
+          partnerId: 'p-2',
+          courier: null,
+          partner: { id: 'p-2', name: 'Nosh', disabledAt: erasedAt, personalErasedAt: null },
+        } as never,
+        actions: [],
+        matches: null,
+        blocked: [],
+        records: { erased: 0, waiting: 0 },
+      })
+      const activeNameRes = await call('get', '/api/admin/v1/data-requests/req-1', EnumUserRole.ADMIN)
+      expect(activeNameRes.status).toBe(200)
+      expect(activeNameRes.body.request.subjectErasedAt).toBeNull()
+    })
+  })
 })

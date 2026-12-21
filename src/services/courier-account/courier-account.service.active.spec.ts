@@ -338,6 +338,25 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
         )
       })
 
+      // Row 297 (g), review ruling 6: shared isEmailTakenError only maps P2002 on email; other DB errors pass through.
+      test('a non-P2002 Prisma error naming email, or a P2002 on another column, is rethrown as it is', async () => {
+        const nonUniqueOnEmail = Object.assign(new Error('Foreign key failed'), {
+          name: 'PrismaClientKnownRequestError',
+          code: 'P2003',
+          meta: { target: ['email'] },
+        })
+        accounts.reactivate.mockRejectedValueOnce(nonUniqueOnEmail)
+        await expect(service.reactivate(COURIER_ID, ADMIN_ID, null, 'new@coop.gr')).rejects.toBe(nonUniqueOnEmail)
+
+        const uniqueOnPhone = Object.assign(new Error('Unique constraint failed'), {
+          name: 'PrismaClientKnownRequestError',
+          code: 'P2002',
+          meta: { target: ['phoneNumber'] },
+        })
+        accounts.reactivate.mockRejectedValueOnce(uniqueOnPhone)
+        await expect(service.reactivate(COURIER_ID, ADMIN_ID, null, 'new@coop.gr')).rejects.toBe(uniqueOnPhone)
+      })
+
       test('an empty email is no email', async () => {
         await service.reactivate(COURIER_ID, ADMIN_ID, null, '   ')
         expect(userDomainService.findUserWithEmailIgnoringCase).not.toHaveBeenCalled()

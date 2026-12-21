@@ -33,6 +33,7 @@ import {
 import { TIME_WORKED_NOT_KEPT_MESSAGE } from 'src/domains/time-worked/time-worked-kept'
 import { DATA_REQUEST_SENTENCES } from 'src/domains/privacy/data-request-rules'
 import { WEBHOOK_SENTENCES } from 'src/domains/partner/webhook-address'
+import { NOTICE_CHANGED_MESSAGE } from 'src/domains/privacy/privacy-notice.service'
 import { EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE } from 'src/domains/courier/emergency-contact-phone'
 import { DISPATCH_PHONE_NUMBER_REFUSAL } from 'src/domains/config/dispatch-phone-number'
 import { OFFLINE_POSITION_REFUSED_MESSAGE } from 'src/domains/courier/courier.domain.service'
@@ -45,6 +46,7 @@ import {
   PICKUP_BUSINESS_NAME_LENGTH_SENTENCE,
   PICKUP_NAME_LENGTH_SENTENCE,
 } from 'src/domains/delivery/order-name-limits'
+import { RESTAURANT_ERASED_SENTENCE, RESTAURANT_NEEDS_EMAIL_SENTENCE } from 'src/domains/partner/partner-availability'
 import { PARTNER_EDIT_SENTENCES } from 'src/domains/delivery/partner-edit'
 import {
   LEG_LABELS_LOCKED_SENTENCE,
@@ -150,11 +152,14 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [WEBHOOK_SENTENCES.signingUnavailable, 'WEBHOOK_SIGNING_UNAVAILABLE'],
   [WEBHOOK_SENTENCES.messageNotFound, 'WEBHOOK_MESSAGE_NOT_FOUND'],
   [WEBHOOK_SENTENCES.messageNotGivenUp, 'WEBHOOK_MESSAGE_NOT_GIVEN_UP'],
+  [NOTICE_CHANGED_MESSAGE, 'NOTICE_CHANGED'],
   [ACCOUNT_SENTENCES.inSos, 'ACCOUNT_IN_SOS'],
   [ACCOUNT_SENTENCES.isAdmin, 'ACCOUNT_IS_ADMIN'],
   [ACCOUNT_SENTENCES.alreadyDeactivated, 'ACCOUNT_ALREADY_DEACTIVATED'],
   [ACCOUNT_SENTENCES.notDeactivated, 'ACCOUNT_NOT_DEACTIVATED'],
   [ACCOUNT_SENTENCES.erased, 'ACCOUNT_ERASED'],
+  [RESTAURANT_ERASED_SENTENCE, 'RESTAURANT_ERASED'],
+  [RESTAURANT_NEEDS_EMAIL_SENTENCE, 'RESTAURANT_NEEDS_EMAIL'],
   [ACCOUNT_SENTENCES.justOffered, 'ACCOUNT_JUST_OFFERED'],
   [TIME_WORKED_NOT_KEPT_MESSAGE, 'TIME_WORKED_NOT_KEPT'],
   [ACCOUNT_SENTENCES.wrongCurrentPassword, 'ACCOUNT_WRONG_CURRENT_PASSWORD'],

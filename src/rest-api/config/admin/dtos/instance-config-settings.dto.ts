@@ -261,6 +261,19 @@ export class InstanceConfigSettingsDto {
   @ApiProperty({ type: Number })
   livePositionRetentionMinutes: number
 
+  // Spec 0078 (AC-23): the co-op's four details for the privacy notices; '' until typed.
+  @ApiProperty({ type: String })
+  privacyControllerName: string
+
+  @ApiProperty({ type: String })
+  privacyControllerAddress: string
+
+  @ApiProperty({ type: String })
+  privacyEmail: string
+
+  @ApiProperty({ type: String })
+  privacyPhone: string
+
   constructor(data: InstanceConfigSettings) {
     this.courierMatcherType = data.courierMatcherType as EnumCourierMatcherType
     this.quoteCalculationType = data.quoteCalculationType as EnumQuoteCalculationType
@@ -343,5 +356,9 @@ export class InstanceConfigSettingsDto {
     this.offerComparisonRetentionMonths = data.offerComparisonRetentionMonths
     this.recordsRetentionYears = data.recordsRetentionYears
     this.livePositionRetentionMinutes = data.livePositionRetentionMinutes
+    this.privacyControllerName = data.privacyControllerName
+    this.privacyControllerAddress = data.privacyControllerAddress
+    this.privacyEmail = data.privacyEmail
+    this.privacyPhone = data.privacyPhone
   }
 }

@@ -13,3 +13,11 @@ export function normalisePhone(input: string): string | null {
   }
   return parsed.number
 }
+
+// The digits every spelling of this phone ends with, for a first search in the database. The country code and a "0"
+// written before the number ("+33 (0)6 12 34 56 78") are left out, because people write those in different ways, and
+// what is left is as long as the country's numbers are: 10 digits in Greece, 9 in France, 7 for some German ones.
+// `phone` is in the stored form (+30…), as normalisePhone answers it.
+export function nationalDigits(phone: string): string {
+  return parsePhoneNumberFromString(phone)?.nationalNumber ?? phone.replace(/\D/g, '')
+}

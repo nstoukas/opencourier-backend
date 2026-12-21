@@ -130,6 +130,12 @@ export type InstanceConfigSettings = {
   recordsRetentionYears: number
   // AC-10: minutes a rider's live position is kept when their phone stops refreshing it.
   livePositionRetentionMinutes: number
+  // AC-23: the co-op's four details, printed in the privacy notices through their markers; '' until a representative
+  // types them.
+  privacyControllerName: string
+  privacyControllerAddress: string
+  privacyEmail: string
+  privacyPhone: string
 }
 
 export type InstanceDetails = {
@@ -145,7 +151,6 @@ export type InstanceDetails = {
   termsOfServiceUrl: string
   termsOfServiceContent: string
   privacyPolicyUrl: string
-  privacyPolicyContent: string
 }
 
 export type InstanceCourierDefaults = {
@@ -246,6 +251,10 @@ export enum ConfigKey {
   OFFER_COMPARISON_RETENTION_MONTHS = 'offerComparisonRetentionMonths',
   RECORDS_RETENTION_YEARS = 'recordsRetentionYears',
   LIVE_POSITION_RETENTION_MINUTES = 'livePositionRetentionMinutes',
+  PRIVACY_CONTROLLER_NAME = 'privacyControllerName',
+  PRIVACY_CONTROLLER_ADDRESS = 'privacyControllerAddress',
+  PRIVACY_EMAIL = 'privacyEmail',
+  PRIVACY_PHONE = 'privacyPhone',
   // Spec 0078 (AC-9): not a setting. The latest moment the nightly job deleted work records up to; only it writes this.
   RECORDS_ERASED_BEFORE = 'recordsErasedBefore',
 }

@@ -26,6 +26,18 @@ export class EarningsMonthArgs {
   month?: string
 }
 
+// How a job ended, as the apps get it (row 299). An app already on a phone looks the word up in a list of its own and would
+// show "undefined" for one it does not know. So a job put back to waiting goes out as ENDED, a word every app has, and
+// `backToWaiting` tells a newer app which words to use instead.
+type AppEndLabel = Exclude<EnumJobEndLabel, EnumJobEndLabel.BACK_TO_WAITING>
+const APP_END_LABELS = Object.values(EnumJobEndLabel).filter((label) => label !== EnumJobEndLabel.BACK_TO_WAITING)
+const BACK_TO_WAITING_NOTE = 'A dispatch stop or a long wait put the order back to waiting; endLabel is then ENDED'
+
+function endForApps(label: EnumJobEndLabel | null): { endLabel: AppEndLabel | null; backToWaiting: boolean } {
+  if (label === EnumJobEndLabel.BACK_TO_WAITING) return { endLabel: EnumJobEndLabel.ENDED, backToWaiting: true }
+  return { endLabel: label, backToWaiting: false }
+}
+
 export class EarningsFiguresDto {
   @ApiProperty({ type: Number }) workSeconds: number
   @ApiProperty({ type: Number }) jobSeconds: number
@@ -61,7 +73,8 @@ export class EarningsJobDto extends WorkedJobDto {
   @ApiProperty({ type: Date, nullable: true }) customerErasedAt: Date | null
   @ApiProperty({ type: Number, nullable: true }) pickupWaitSeconds: number | null
   @ApiProperty({ type: Boolean }) cancelledAfterPickup: boolean
-  @ApiProperty({ enum: EnumJobEndLabel, nullable: true }) endLabel: EnumJobEndLabel | null
+  @ApiProperty({ enum: APP_END_LABELS, nullable: true }) endLabel: AppEndLabel | null
+  @ApiProperty({ type: Boolean, description: BACK_TO_WAITING_NOTE }) backToWaiting: boolean
 }
 
 export class EarningsShiftDto extends WorkedShiftDto {
@@ -94,7 +107,8 @@ export class EarningsMonthDto extends EarningsViewDto {
 export class EarningsJobOnDeliveryDto {
   @ApiProperty({ type: Date }) acceptedAt: Date
   @ApiProperty({ type: Date, nullable: true }) endedAt: Date | null
-  @ApiProperty({ enum: EnumJobEndLabel, nullable: true }) endLabel: EnumJobEndLabel | null
+  @ApiProperty({ enum: APP_END_LABELS, nullable: true }) endLabel: AppEndLabel | null
+  @ApiProperty({ type: Boolean, description: BACK_TO_WAITING_NOTE }) backToWaiting: boolean
   @ApiProperty({ type: Number }) minutes: number
   @ApiProperty({ type: Number, nullable: true }) pickupWaitSeconds: number | null
 }
@@ -203,7 +217,7 @@ export function toEarningsJobDto(job: WorkedJob): EarningsJobDto {
     customerErasedAt: job.customerErasedAt,
     pickupWaitSeconds: job.pickupWaitSeconds,
     cancelledAfterPickup: job.cancelledAfterPickup,
-    endLabel: job.endLabel,
+    ...endForApps(job.endLabel),
   }
 }
 
@@ -254,7 +268,7 @@ export function toEarningsDeliveryDto(detail: EarningsDeliveryDetail): EarningsD
     jobs: detail.jobs.map((j) => ({
       acceptedAt: j.acceptedAt,
       endedAt: j.endedAt,
-      endLabel: j.endLabel,
+      ...endForApps(j.endLabel),
       minutes: j.minutes,
       pickupWaitSeconds: j.pickupWaitSeconds,
     })),

@@ -185,6 +185,7 @@ export const en = {
     // Enum values as words, for the templates above (and for the apps).
     enum: {
       boxSize: { SMALL: 'Small', MEDIUM: 'Medium', LARGE: 'Large' },
+      dayWord: { ONE: 'day', MANY: 'days' },
       cancelledBy: { RESTAURANT: 'the restaurant', CUSTOMER: 'the customer', COOP: 'the co-op' },
       dispatchStopReason: { HEAT: 'heat', STORM: 'storm', OTHER: 'other reasons' },
       acceptGivenBackReason: {
@@ -227,6 +228,9 @@ export const en = {
 
     // Refusals by code (AC-6, src/localization/error-sentences.ts). The English is the server's own sentence.
     error: {
+      // Row 292: a restaurant's own order, past restaurantHistoryDays.
+      ORDER_OLDER_THAN_HISTORY:
+        'This order is older than {{days}} $t(server.enum.dayWord.{{unit}}). The co-op can look it up for you.',
       API_KEY_DOES_NOT_WORK: 'This API key does not work. Ask the co-op for a new one.',
       API_KEY_IN_URL: 'Send the API key in the x-api-key header, not in the address.',
       CREDENTIALS_CHANGED: 'Your password or login email was changed. Log in again.',
@@ -248,6 +252,8 @@ export const en = {
       ACCOUNT_NOT_DEACTIVATED: "This rider's account is not deactivated.",
       // Spec 0078 (AC-11, AC-9).
       ACCOUNT_ERASED: "This rider's details were erased, so the account can't be reactivated. Create a new one.",
+      RESTAURANT_ERASED: "This restaurant's details were erased, so it can't be enabled or changed. Create a new one.",
+      RESTAURANT_NEEDS_EMAIL: "This restaurant's login was erased. Give a new email to enable it.",
       TIME_WORKED_NOT_KEPT: 'The hours of these days are no longer kept. Choose later days.',
       ACCOUNT_NEEDS_EMAIL: "This rider's login was erased. Give a new email to reactivate the account.",
       DATA_REQUEST_NOT_FOUND: 'This request does not exist.',
@@ -269,6 +275,16 @@ export const en = {
       WEBHOOK_SIGNING_UNAVAILABLE: "Messages can't be signed: the server's WEBHOOK_SECRET_KEY is missing or wrong.",
       WEBHOOK_MESSAGE_NOT_FOUND: 'This message does not exist.',
       WEBHOOK_MESSAGE_NOT_GIVEN_UP: 'Only a message that was given up can be sent again.',
+      // Spec 0078 (AC-22, AC-23): the privacy notices and the co-op's details they print.
+      NOTICE_CHANGED: 'Someone else changed or approved this notice meanwhile. Open it again to see the latest text.',
+      NOTICE_GREEK_BLANK: 'The Greek text is empty. Write both before approving.',
+      NOTICE_ENGLISH_BLANK: 'The English text is empty. Write both before approving.',
+      NOTICE_MARKER_UNKNOWN: 'The marker {{marker}} does not exist. Correct it or remove it.',
+      NOTICE_MARKER_EMPTY: 'The marker {{marker}} has no value yet. Fill it in on Instance configuration first.',
+      PRIVACY_DETAIL_TOO_LONG: '{{setting}} can be at most {{max}} characters.',
+      PRIVACY_EMAIL_INVALID: 'privacyEmail must be an email address, for example privacy@example.coop',
+      PRIVACY_PHONE_INVALID: 'privacyPhone must be a phone number: digits, optionally starting with +, for example +30 24210 12345',
+      PRIVACY_DETAIL_IN_USE: "{{setting}} can't be emptied while a privacy notice is approved: the notices print it.",
       ACCOUNT_JUST_OFFERED: 'This rider was just offered a job. Try again in a moment.',
       ACCOUNT_WRONG_CURRENT_PASSWORD: 'Your current password is not right.',
       ACCOUNT_SAME_PASSWORD: 'Your new password must be different from the current one.',

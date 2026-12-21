@@ -22,6 +22,8 @@ const GENERIC_CODES: ReadonlySet<string> = new Set([
   ErrorCode.NOT_FOUND,
   ErrorCode.NOT_ALLOWED,
   ErrorCode.UNKNOWN,
+  // "That email is already used by another account." and the same for a rider's phone (row 297).
+  ErrorCode.UNIQUE_CONSTRAINT,
 ])
 
 // `@Catch(...)` tells Nest which thrown classes this filter answers; anything else goes to Nest's default.

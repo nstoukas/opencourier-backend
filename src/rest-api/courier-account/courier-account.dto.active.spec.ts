@@ -76,6 +76,17 @@ describe('Rider account upkeep inputs and answers (spec 0051)', () => {
       expect(await refusedFields(CourierReactivateAdminInput, { reason: 'Came back' })).toEqual([])
     })
 
+    // Row 296 (h): a new email with spaces around it is accepted and trimmed before saving; a wrong one is still refused.
+    test('an email with spaces around it is accepted and trimmed (row 296)', async () => {
+      const input = plainToInstance(CourierReactivateAdminInput, { email: '  nikos.back@coop.gr  ' })
+      expect(await validate(input)).toHaveLength(0)
+      expect(input.email).toBe('nikos.back@coop.gr')
+    })
+
+    test.each(['  not an email  ', '   ', '  nikos@  '])('a wrong email with spaces %j is still refused (row 296)', async (email) => {
+      expect(await refusedFields(CourierReactivateAdminInput, { email })).toEqual(['email'])
+    })
+
     test('an email longer than 255 characters is refused', async () => {
       expect(await refusedFields(CourierReactivateAdminInput, { email: `${'a'.repeat(250)}@coop.gr` })).toEqual([
         'email',

@@ -40,6 +40,10 @@ export const ERASABLE_NOW: Prisma.DeliveryWhereInput = {
   NOT: OPEN_CASE,
 }
 
+// Erase again after a restore (AC-28): any delivery whose customer is still there, whatever the restored copy says
+// about its status or cases. The list it reads names only deliveries that were really erased after the backup.
+export const NOT_ERASED_YET: Prisma.DeliveryWhereInput = { customerErasedAt: null }
+
 // The same deliveries held back by an open case (AC-3).
 export const WAITING_ON_A_CASE: Prisma.DeliveryWhereInput = {
   customerErasedAt: null,

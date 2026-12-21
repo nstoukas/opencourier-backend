@@ -227,12 +227,21 @@ describe('OldRecordsEraserService (spec 0078, AC-8, AC-9)', () => {
         expect(await service.eraseOldRecords(NOW)).toBe(1)
       })
 
-      test('a restaurant’s stays until its name has gone', async () => {
+      // Row 296 (e): a restaurant's closed request stays while its record is still waiting (erasedAt null);
+      // once settled (either because the name went or because the restaurant came back), the 5-year rule deletes it.
+      test("a restaurant's closed request stays while its record still waits, and goes once settled even if its name stays", async () => {
         db.add('partner', { id: 'partner-1', name: 'Nosh', personalErasedAt: null })
         request('shop', { subjectKind: 'RESTAURANT', partnerId: 'partner-1' })
-        erased('shop', before(CUTOFF))
+        db.add('erasedRecord', {
+          id: 'shop-record',
+          requestId: 'shop',
+          recordType: 'PARTNER',
+          recordId: 'partner-1',
+          erasedAt: null,
+        })
         expect(await service.eraseOldRecords(NOW)).toBe(0)
-        db.get('partner', 'partner-1').personalErasedAt = NOW
+        // Restaurant returned and settled its erase record (name still kept: personalErasedAt stays null).
+        db.get('erasedRecord', 'shop-record').erasedAt = before(CUTOFF)
         expect(await service.eraseOldRecords(NOW)).toBe(1)
       })
     })

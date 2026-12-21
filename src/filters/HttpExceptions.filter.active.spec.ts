@@ -21,7 +21,12 @@ import {
   ADMIN_STEP_NEEDS_RIDER_MESSAGE,
   ApiException,
   CantUpdateDeliveryStatusError,
+  COURIER_EMAIL_TAKEN_MESSAGE,
+  COURIER_PHONE_TAKEN_MESSAGE,
+  CourierEmailTakenException,
+  CourierPhoneTakenException,
   DeliveryNotFoundException,
+  DeliveryOlderThanHistoryException,
   ErrorCode,
   FINISH_ALREADY_MOVED_MESSAGE,
   FINISH_FAILED_MESSAGE,
@@ -32,10 +37,14 @@ import {
   NotFoundException,
   OFFER_HAS_ENDED_MESSAGE,
   OFFER_NOT_OPEN_SENTENCE,
+  PartnerChargesAlreadyBilledException,
+  SAVED_CUSTOMER_PHONE_CLASH_MESSAGE,
+  SavedCustomerPhoneClashException,
 } from '../errors'
 import { Prisma } from '@prisma/types'
 import { refusalBody } from 'src/localization/coded-sentence'
 import { RIDER_DEACTIVATED_SENTENCE, RIDER_OFFLINE_SENTENCE } from 'src/domains/courier/account-upkeep'
+import { RESTAURANT_NEEDS_EMAIL_SENTENCE } from 'src/domains/partner/partner-availability'
 import { CUSTOMER_NAME_LENGTH_SENTENCE } from 'src/domains/delivery/customer-name'
 import {
   DROPOFF_BUSINESS_NAME_LENGTH_SENTENCE,
@@ -77,6 +86,24 @@ class TestFilterController {
   @Get('delivery-not-found')
   throwDeliveryNotFound() {
     throw new DeliveryNotFoundException('Delivery not found')
+  }
+
+  @Get('delivery-older-than-history-30')
+  throwDeliveryOlderThanHistory30() {
+    throw new DeliveryOlderThanHistoryException({
+      code: 'ORDER_OLDER_THAN_HISTORY',
+      params: { days: 30, unit: 'MANY' },
+      message: 'This order is older than 30 days. The co-op can look it up for you.',
+    })
+  }
+
+  @Get('delivery-older-than-history-1')
+  throwDeliveryOlderThanHistory1() {
+    throw new DeliveryOlderThanHistoryException({
+      code: 'ORDER_OLDER_THAN_HISTORY',
+      params: { days: 1, unit: 'ONE' },
+      message: 'This order is older than 1 day. The co-op can look it up for you.',
+    })
   }
 
   @Get('admin-rejected-refused')
@@ -142,6 +169,31 @@ class TestFilterController {
   @Get('dropoff-business-name-length')
   throwDropoffBusinessNameLength() {
     throw new BadRequestException(DROPOFF_BUSINESS_NAME_LENGTH_SENTENCE)
+  }
+
+  @Get('courier-email-taken')
+  throwCourierEmailTaken() {
+    throw new CourierEmailTakenException()
+  }
+
+  @Get('courier-phone-taken')
+  throwCourierPhoneTaken() {
+    throw new CourierPhoneTakenException()
+  }
+
+  @Get('saved-customer-phone-clash')
+  throwSavedCustomerPhoneClash() {
+    throw new SavedCustomerPhoneClashException('saved-cust-99')
+  }
+
+  @Get('partner-charges-already-billed')
+  throwPartnerChargesAlreadyBilled() {
+    throw new PartnerChargesAlreadyBilledException(['charge-1', 'charge-2'])
+  }
+
+  @Get('restaurant-needs-email')
+  throwRestaurantNeedsEmail() {
+    throw new BadRequestException(RESTAURANT_NEEDS_EMAIL_SENTENCE)
   }
 }
 
@@ -577,6 +629,25 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         })
       })
 
+      // Row 292: DeliveryOlderThanHistoryException is a DeliveryNotFoundException subclass whose HTTP answer
+      // carries ORDER_OLDER_THAN_HISTORY and { days, unit } instead of DELIVERY_NOT_FOUND.
+      it('answers HTTP 404 with ORDER_OLDER_THAN_HISTORY and params for DeliveryOlderThanHistoryException (Row 292)', () => {
+        const error = new DeliveryOlderThanHistoryException({
+          code: 'ORDER_OLDER_THAN_HISTORY',
+          params: { days: 7, unit: 'MANY' },
+          message: 'This order is older than 7 days. The co-op can look it up for you.',
+        })
+        filter.catch(error, mockHost)
+
+        expect(mockResponse.status).toHaveBeenCalledWith(404)
+        expect(mockResponse.json).toHaveBeenCalledWith({
+          code: 'ORDER_OLDER_THAN_HISTORY',
+          message: 'This order is older than 7 days. The co-op can look it up for you.',
+          statusCode: 404,
+          params: { days: 7, unit: 'MANY' },
+        })
+      })
+
       it('ApiException replaces generic code with specific code for known refusal sentence', () => {
         const error = new ApiException(ErrorCode.BAD_REQUEST, OFFER_HAS_ENDED_MESSAGE, 400)
         filter.catch(error, mockHost)
@@ -597,6 +668,57 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         expect(mockResponse.json).toHaveBeenCalledWith({
           statusCode: 400,
           message: 'Custom unknown failure',
+        })
+      })
+
+      // Row 297 (h): CourierEmailTakenException and CourierPhoneTakenException now carry their specific codes
+      // instead of UNIQUE_CONSTRAINT, while raw P2002 and the two HttpExceptions with their own code keep UNIQUE_CONSTRAINT.
+      it('recodes CourierEmailTakenException to COURIER_EMAIL_TAKEN and CourierPhoneTakenException to COURIER_PHONE_TAKEN (Row 297)', () => {
+        filter.catch(new CourierEmailTakenException(), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          code: 'COURIER_EMAIL_TAKEN',
+          message: COURIER_EMAIL_TAKEN_MESSAGE,
+          statusCode: 409,
+        })
+
+        filter.catch(new CourierPhoneTakenException(), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          code: 'COURIER_PHONE_TAKEN',
+          message: COURIER_PHONE_TAKEN_MESSAGE,
+          statusCode: 409,
+        })
+      })
+
+      it('keeps UNIQUE_CONSTRAINT and extra fields for SavedCustomerPhoneClashException and PartnerChargesAlreadyBilledException (Row 297)', () => {
+        filter.catch(new SavedCustomerPhoneClashException('saved-cust-99'), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          code: ErrorCode.UNIQUE_CONSTRAINT,
+          message: SAVED_CUSTOMER_PHONE_CLASH_MESSAGE,
+          statusCode: 409,
+          conflictingCustomerId: 'saved-cust-99',
+        })
+
+        filter.catch(new PartnerChargesAlreadyBilledException(['charge-1', 'charge-2']), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(409)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          code: ErrorCode.UNIQUE_CONSTRAINT,
+          message: 'Some of these charges are already billed.',
+          statusCode: 409,
+          alreadyBilled: ['charge-1', 'charge-2'],
+        })
+      })
+
+      it('answers HTTP 400 with code RESTAURANT_NEEDS_EMAIL for BadRequestException carrying RESTAURANT_NEEDS_EMAIL_SENTENCE (Row 297)', () => {
+        filter.catch(new BadRequestException(RESTAURANT_NEEDS_EMAIL_SENTENCE), mockHost)
+        expect(mockResponse.status).toHaveBeenLastCalledWith(400)
+        expect(mockResponse.json).toHaveBeenLastCalledWith({
+          statusCode: 400,
+          error: 'Bad Request',
+          message: RESTAURANT_NEEDS_EMAIL_SENTENCE,
+          code: 'RESTAURANT_NEEDS_EMAIL',
         })
       })
     })
@@ -659,8 +781,32 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
     it('answers HTTP 404 for DeliveryNotFoundException through global filter', async () => {
       const res = await request(app.getHttpServer()).get('/test-errors/delivery-not-found')
       expect(res.status).toBe(404)
-      expect(res.body.statusCode).toBe(404)
-      expect(res.body.code).toBe('DELIVERY_NOT_FOUND')
+      expect(res.body).toEqual({
+        code: 'DELIVERY_NOT_FOUND',
+        message: 'Delivery not found',
+        statusCode: 404,
+      })
+      expect('params' in res.body).toBe(false)
+    })
+
+    it('answers HTTP 404 with ORDER_OLDER_THAN_HISTORY and params for DeliveryOlderThanHistoryException (Row 292)', async () => {
+      const res30 = await request(app.getHttpServer()).get('/test-errors/delivery-older-than-history-30')
+      expect(res30.status).toBe(404)
+      expect(res30.body).toEqual({
+        code: 'ORDER_OLDER_THAN_HISTORY',
+        message: 'This order is older than 30 days. The co-op can look it up for you.',
+        statusCode: 404,
+        params: { days: 30, unit: 'MANY' },
+      })
+
+      const res1 = await request(app.getHttpServer()).get('/test-errors/delivery-older-than-history-1')
+      expect(res1.status).toBe(404)
+      expect(res1.body).toEqual({
+        code: 'ORDER_OLDER_THAN_HISTORY',
+        message: 'This order is older than 1 day. The co-op can look it up for you.',
+        statusCode: 404,
+        params: { days: 1, unit: 'ONE' },
+      })
     })
 
     it('answers HTTP 400 with code ADMIN_REJECTED_REFUSED through global filter (Spec 0056, AC-2, AC-4)', async () => {
@@ -774,5 +920,52 @@ describe('HttpExceptionFilter (Row 121, AC-1, AC-2, AC-5)', () => {
         })
       }
     )
+
+    // Row 297 (h): end-to-end HTTP filter checks for COURIER_EMAIL_TAKEN, COURIER_PHONE_TAKEN,
+    // RESTAURANT_NEEDS_EMAIL, and the two HttpExceptions that must keep UNIQUE_CONSTRAINT.
+    it('answers 409 COURIER_EMAIL_TAKEN and COURIER_PHONE_TAKEN while keeping UNIQUE_CONSTRAINT for clash and billed errors (Row 297)', async () => {
+      const emailTaken = await request(app.getHttpServer()).get('/test-errors/courier-email-taken')
+      expect(emailTaken.status).toBe(409)
+      expect(emailTaken.body).toEqual({
+        code: 'COURIER_EMAIL_TAKEN',
+        message: COURIER_EMAIL_TAKEN_MESSAGE,
+        statusCode: 409,
+      })
+
+      const phoneTaken = await request(app.getHttpServer()).get('/test-errors/courier-phone-taken')
+      expect(phoneTaken.status).toBe(409)
+      expect(phoneTaken.body).toEqual({
+        code: 'COURIER_PHONE_TAKEN',
+        message: COURIER_PHONE_TAKEN_MESSAGE,
+        statusCode: 409,
+      })
+
+      const phoneClash = await request(app.getHttpServer()).get('/test-errors/saved-customer-phone-clash')
+      expect(phoneClash.status).toBe(409)
+      expect(phoneClash.body).toEqual({
+        code: 'UNIQUE_CONSTRAINT',
+        message: SAVED_CUSTOMER_PHONE_CLASH_MESSAGE,
+        statusCode: 409,
+        conflictingCustomerId: 'saved-cust-99',
+      })
+
+      const billed = await request(app.getHttpServer()).get('/test-errors/partner-charges-already-billed')
+      expect(billed.status).toBe(409)
+      expect(billed.body).toEqual({
+        code: 'UNIQUE_CONSTRAINT',
+        message: 'Some of these charges are already billed.',
+        statusCode: 409,
+        alreadyBilled: ['charge-1', 'charge-2'],
+      })
+
+      const needsEmail = await request(app.getHttpServer()).get('/test-errors/restaurant-needs-email')
+      expect(needsEmail.status).toBe(400)
+      expect(needsEmail.body).toEqual({
+        statusCode: 400,
+        error: 'Bad Request',
+        message: RESTAURANT_NEEDS_EMAIL_SENTENCE,
+        code: 'RESTAURANT_NEEDS_EMAIL',
+      })
+    })
   })
 })

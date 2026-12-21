@@ -1,6 +1,7 @@
 import { EnumDeliveryStatus, Prisma } from '@prisma/types'
 import { PARTNER_ENDED_STATUSES } from 'src/domains/delivery/ready-signals'
-import { DeliveryNotFoundException } from 'src/errors'
+import { DeliveryNotFoundException, DeliveryOlderThanHistoryException } from 'src/errors'
+import { CodedSentence } from 'src/localization/coded-sentence'
 
 export { PARTNER_ENDED_STATUSES }
 
@@ -38,6 +39,16 @@ export function olderThanHistoryMessage(days: number): string {
   return `This order is older than ${days} ${days === 1 ? 'day' : 'days'}. The co-op can look it up for you.`
 }
 
+// The same sentence with its own code and the days (row 292), so the portal says it in the reader's language. `unit` picks
+// "day" or "days" in each language's file (`server.enum.dayWord`).
+function olderThanHistorySentence(days: number): CodedSentence {
+  return {
+    code: 'ORDER_OLDER_THAN_HISTORY',
+    params: { days, unit: days === 1 ? 'ONE' : 'MANY' },
+    message: olderThanHistoryMessage(days),
+  }
+}
+
 // Spec 0017 (AC-3): every partner route that takes a delivery id. Ownership first, so another
 // restaurant's delivery is a plain 404 and the period sentence never reveals it; then the period.
 // Shared by the delivery routes and the complaint filing (spec 0052).
@@ -51,6 +62,6 @@ export function refuseIfNotVisibleToPartner(
     throw new DeliveryNotFoundException('Delivery not found')
   }
   if (!isInPartnerHistory(delivery, historyDays, now)) {
-    throw new DeliveryNotFoundException(olderThanHistoryMessage(historyDays))
+    throw new DeliveryOlderThanHistoryException(olderThanHistorySentence(historyDays))
   }
 }

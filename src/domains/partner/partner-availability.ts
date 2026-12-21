@@ -17,6 +17,15 @@ export function pauseInForce(pausedUntil: Date | null, now: Date): Date | null {
   return pausedUntil && pausedUntil.getTime() > now.getTime() ? pausedUntil : null
 }
 
+// Spec 0078 (AC-19), row 296: an admin's enable, edit, new password or new API key on a restaurant whose name was erased
+// (409). The step that erases never looks at it again, so whatever was typed in now would stay for good.
+export const RESTAURANT_ERASED_SENTENCE =
+  "This restaurant's details were erased, so it can't be enabled or changed. Create a new one."
+
+// Spec 0078 (AC-19), row 297: its login was erased at its request, so it comes back only with a new email (400). The
+// rider's rule (AC-18).
+export const RESTAURANT_NEEDS_EMAIL_SENTENCE = "This restaurant's login was erased. Give a new email to enable it."
+
 export function disabledSentence(reason: string | null): string {
   return `The co-op has disabled this restaurant: ${reason ?? 'no reason given'}`
 }

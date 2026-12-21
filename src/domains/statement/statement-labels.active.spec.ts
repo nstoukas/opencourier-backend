@@ -91,6 +91,19 @@ describe('statement labels (spec 0050 AC-6)', () => {
     expect(STATEMENT_LABELS.en.ends[EnumJobEndLabel.CANCELLED_AFTER_PICKUP]).toBe('Cancelled after pickup')
   })
 
+  // Row 299: BACK_TO_WAITING has its own wording in both languages, and the Greek statement matches the apps for
+  // REASSIGNED and ENDED.
+  test('row 299: BACK_TO_WAITING, REASSIGNED and ENDED wording in Greek and English', () => {
+    expect(STATEMENT_LABELS.en.ends[EnumJobEndLabel.BACK_TO_WAITING]).toBe('Back to waiting')
+    expect(STATEMENT_LABELS.el.ends[EnumJobEndLabel.BACK_TO_WAITING]).toBe('Ξανά σε αναμονή')
+
+    expect(STATEMENT_LABELS.en.ends[EnumJobEndLabel.REASSIGNED]).toBe('Reassigned')
+    expect(STATEMENT_LABELS.el.ends[EnumJobEndLabel.REASSIGNED]).toBe('Ανατέθηκε αλλού')
+
+    expect(STATEMENT_LABELS.en.ends[EnumJobEndLabel.ENDED]).toBe('Ended')
+    expect(STATEMENT_LABELS.el.ends[EnumJobEndLabel.ENDED]).toBe('Τελείωσε')
+  })
+
   test('cross check 5: the "Added after" line carries the month end and the amount', () => {
     expect(STATEMENT_LABELS.en.addedLater('2026-10-31', '€0.50')).toBe('Added after 2026-10-31: €0.50')
     const greek = STATEMENT_LABELS.el.addedLater('2026-10-31', '0,50 €')

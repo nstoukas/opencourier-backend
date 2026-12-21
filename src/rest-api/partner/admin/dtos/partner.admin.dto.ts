@@ -57,6 +57,10 @@ export class PartnerAdminDto {
   @ApiProperty({ type: Date, nullable: true })
   apiKeyRemovedByResetAt: Date | null
 
+  // Row 297: when its name was erased for good, so its page offers nothing the server would refuse.
+  @ApiProperty({ type: Date, nullable: true })
+  personalErasedAt: Date | null
+
   @ApiProperty({ type: LocationAdminDto, nullable: true })
   pickupAddress: LocationAdminDto | null
 
@@ -83,6 +87,7 @@ export class PartnerAdminDto {
     this.email = data.userEmail ?? null
     this.apiKeyCreatedAt = data.userApiKeyCreatedAt ?? null
     this.apiKeyRemovedByResetAt = data.userApiKeyRemovedByResetAt ?? null
+    this.personalErasedAt = data.personalErasedAt
     this.pickupAddress = data.pickupLocation ? new LocationAdminDto(data.pickupLocation) : null
     this.createdAt = data.createdAt
     this.updatedAt = data.updatedAt

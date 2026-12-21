@@ -1,5 +1,7 @@
-import { Logger, UnprocessableEntityException } from '@nestjs/common'
+import { ConflictException, Logger, UnprocessableEntityException } from '@nestjs/common'
 import { EnumCountryCode, EnumUserRole } from '@prisma/types'
+import { codeForSentence } from 'src/localization/error-sentences'
+import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { PartnerAdminRestApiService } from './partner.admin.rest-api.service'
 import { PartnerDomainService } from 'src/domains/partner/partner.domain.service'
 import { LocationDomainService } from 'src/domains/location/location.domain.service'
@@ -116,6 +118,7 @@ describe('PartnerAdminRestApiService', () => {
 
     mockUserDomainService = {
       findUserWithEmail: jest.fn(),
+      findUserWithEmailIgnoringCase: jest.fn(),
       update: jest.fn(),
       findById: jest.fn(),
       replaceApiKeyHash: jest.fn(),
@@ -1180,5 +1183,131 @@ describe('PartnerAdminRestApiService', () => {
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
       })
     })
+  })
+
+  // Row 296 (c), spec 0078 (AC-19): a restaurant whose name was erased for good cannot be edited, given an API key,
+  // or given a new password: 409 with code RESTAURANT_ERASED and its sentence, and nothing is written.
+  describe('fully erased restaurant refusals (spec 0078 AC-19, row 296)', () => {
+    const erasedPartner = new PartnerEntity({
+      ...mockPartnerEntity,
+      name: 'Πρώην κατάστημα',
+      disabledAt: new Date('2021-06-01T10:00:00Z'),
+      personalErasedAt: new Date('2026-06-02T02:40:00Z'),
+    })
+
+    const expectErasedConflict = async (call: Promise<unknown>) => {
+      let caught: unknown
+      try {
+        await call
+      } catch (err) {
+        caught = err
+      }
+      expect(caught).toBeInstanceOf(ConflictException)
+      expect((caught as ConflictException).message).toBe(RESTAURANT_ERASED_SENTENCE)
+      expect(codeForSentence((caught as ConflictException).message)).toBe('RESTAURANT_ERASED')
+    }
+
+    test('updateRestaurant refuses a fully erased restaurant with 409 RESTAURANT_ERASED and writes nothing', async () => {
+      mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(erasedPartner)
+
+      await expectErasedConflict(
+        service.updateRestaurant('partner-100', {
+          name: 'Back From The Dead',
+          pickupAddress: {
+            street: 'Ermou',
+            city: 'Volos',
+            countryCode: EnumCountryCode.GR,
+            latitude: 39.363,
+            longitude: 22.945,
+          },
+        }, 'admin-1')
+      )
+
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
+      expect(mockLocationDomainService.update).not.toHaveBeenCalled()
+      expect(mockPartnerDomainService.update).not.toHaveBeenCalled()
+    })
+
+    test('createApiKey refuses a fully erased restaurant with 409 RESTAURANT_ERASED and writes nothing', async () => {
+      mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(erasedPartner)
+
+      await expectErasedConflict(service.createApiKey('partner-100', 'admin-user-77'))
+
+      expect(mockUserDomainService.findById).not.toHaveBeenCalled()
+      expect(mockUserDomainService.replaceApiKeyHash).not.toHaveBeenCalled()
+      expect(loggerLogSpy).not.toHaveBeenCalled()
+    })
+
+    test('rotatePassword refuses a fully erased restaurant with 409 RESTAURANT_ERASED and writes nothing', async () => {
+      mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(erasedPartner)
+
+      await expectErasedConflict(service.rotatePassword('partner-100', 'newSecretPassword123', 'admin-user-77'))
+
+      expect(mockUserDomainService.findById).not.toHaveBeenCalled()
+      expect(mockPasswordService.hash).not.toHaveBeenCalled()
+      expect(mockUserDomainService.setPasswordAndReplaceApiKey).not.toHaveBeenCalled()
+      expect(loggerLogSpy).not.toHaveBeenCalled()
+    })
+
+    test('a disabled restaurant whose name is still there (personalErasedAt null) can still be edited', async () => {
+      const disabledButNotErased = new PartnerEntity({
+        ...mockPartnerEntity,
+        disabledAt: new Date('2026-10-01T10:00:00Z'),
+        personalErasedAt: null,
+      })
+      mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(disabledButNotErased)
+      mockPartnerDomainService.update.mockResolvedValue(disabledButNotErased)
+
+      await service.updateRestaurant('partner-100', { name: 'Taverna Volos Renamed' }, 'admin-1')
+
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
+        name: 'Taverna Volos Renamed',
+      })
+    })
+  })
+
+  // Row 297: a restaurant with an erased login needs a free email; one that still has its login ignores any email sent.
+  describe('newLoginEmail (spec 0078, AC-19, row 297)', () => {
+    const partnerWithoutLoginEmail = new PartnerEntity({
+      ...mockPartnerEntity,
+      user: { email: null, apiKeyCreatedAt: null, apiKeyRemovedByResetAt: null },
+    })
+
+    test('returns null and never looks up the email when the restaurant still has its login', async () => {
+      mockUserDomainService.findUserWithEmailIgnoringCase.mockResolvedValue({ id: 'other-user' } as UserEntity)
+
+      const result = await service.newLoginEmail(mockPartnerEntity, 'taken@volos.gr')
+
+      expect(result).toBeNull()
+      expect(mockUserDomainService.findUserWithEmailIgnoringCase).not.toHaveBeenCalled()
+    })
+
+    test('trims, lowercases and checks a free email when the restaurant login has no email', async () => {
+      mockUserDomainService.findUserWithEmailIgnoringCase.mockResolvedValue(undefined)
+
+      const result = await service.newLoginEmail(partnerWithoutLoginEmail, '  Back.Again@Volos.GR ')
+
+      expect(mockUserDomainService.findUserWithEmailIgnoringCase).toHaveBeenCalledWith('back.again@volos.gr')
+      expect(result).toBe('back.again@volos.gr')
+    })
+
+    test('throws CourierEmailTakenException (409) when another login has the email in any spelling', async () => {
+      mockUserDomainService.findUserWithEmailIgnoringCase.mockResolvedValue({ id: 'other-user' } as UserEntity)
+
+      await expect(service.newLoginEmail(partnerWithoutLoginEmail, 'TAKEN@volos.gr')).rejects.toBeInstanceOf(
+        errors.CourierEmailTakenException
+      )
+      expect(mockUserDomainService.findUserWithEmailIgnoringCase).toHaveBeenCalledWith('taken@volos.gr')
+    })
+
+    test.each([undefined, '', '   '])(
+      'returns null without looking up when login has no email and %p is sent',
+      async (email) => {
+        const result = await service.newLoginEmail(partnerWithoutLoginEmail, email)
+
+        expect(result).toBeNull()
+        expect(mockUserDomainService.findUserWithEmailIgnoringCase).not.toHaveBeenCalled()
+      }
+    )
   })
 })

@@ -584,6 +584,78 @@ describe('StatementService: the statement equals the Earnings screen (spec 0050 
     expect(line('Souvlaki Bar').split(';')[3]).toBe('"2.5"')
   })
 
+  test('row 299: stop return, long wait, own-accept-only and reassigned read the right words in model and CSV in both languages', async () => {
+    const extraDeliveries = [
+      {
+        ...delivery('d-stop', 300, 0, 2.0, 'Stop Cafe'),
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        courierId: null,
+      },
+      {
+        ...delivery('d-wait', 350, 0, 1.8, 'Slow Bistro'),
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        courierId: null,
+      },
+      { ...delivery('d-own', 280, 0, 1.2, 'Quiet Bakery'), status: EnumDeliveryStatus.CANCELED, courierId: null },
+      { ...delivery('d-reassigned', 400, 0, 2.2, 'Moved Diner'), courierId: 'another-courier' },
+    ]
+    const records = {
+      statusChanges: [
+        statusChange('r1', '2026-10-08T08:00:00Z', true),
+        statusChange('r2', '2026-10-08T12:00:00Z', false),
+      ],
+      statusBefore: new Map(),
+      acceptedDeliveries: new Map([[COURIER, new Set(extraDeliveries.map((d) => d.id))]]),
+      events: [
+        event('d-stop', E.ACCEPTED, '2026-10-08T08:10:00Z'),
+        event('d-stop', E.RETURNED_TO_WAITING, '2026-10-08T08:25:00Z'),
+        event('d-wait', E.ACCEPTED, '2026-10-08T08:30:00Z'),
+        event('d-wait', E.WAIT_UNDISPATCHED, '2026-10-08T08:50:00Z'),
+        // Own accept is the only event on a cancelled delivery no longer held.
+        event('d-own', E.ACCEPTED, '2026-10-08T09:00:00Z'),
+        event('d-reassigned', E.ACCEPTED, '2026-10-08T09:10:00Z'),
+        event('d-reassigned', E.REASSIGNED, '2026-10-08T09:20:00Z'),
+      ],
+      deliveries: extraDeliveries,
+      compensations: [
+        comp('c-stop-299', 'd-stop', 150, R.DISPATCH_STOP, '2026-10-08T08:25:05Z'),
+        comp('c-wait-299', 'd-wait', 200, R.WAITING, '2026-10-08T08:50:05Z', { waitMinutes: 10 }),
+      ],
+      everAccepted: new Set(extraDeliveries.map((d) => `${COURIER}:${d.id}`)),
+    }
+
+    // `setup` infers a narrower status/courierId union from `octoberRecords`; at runtime TimeWorkedService accepts any status and null holder.
+    const { service } = setup({ records: records as unknown as ReturnType<typeof octoberRecords> })
+    const model = await service.model(COURIER, '2026-10', 'en', NOW)
+
+    expect(model.jobs.map((j) => [j.deliveryId, j.end, j.minutes, j.totalCents])).toEqual([
+      ['d-stop', EnumJobEndLabel.BACK_TO_WAITING, 15, 150],
+      ['d-wait', EnumJobEndLabel.BACK_TO_WAITING, 20, 200],
+      ['d-own', EnumJobEndLabel.ENDED, 0, 0],
+      ['d-reassigned', EnumJobEndLabel.REASSIGNED, 10, 0],
+    ])
+    // Money and time totals stay exact: 4 h worked (14400s), 45 min on jobs minus 10 min paid wait = 2100s + 600s.
+    expect(model.totals.moneyCents).toBe(350)
+    expect(model.totals.workSeconds).toBe(14400)
+    expect(model.totals.jobSeconds).toBe(2100)
+    expect(model.totals.paidWaitSeconds).toBe(600)
+
+    const enCsv = (await service.file(COURIER, '2026-10', 'csv', 'en', NOW)).body.toString('utf8')
+    const elCsv = (await service.file(COURIER, '2026-10', 'csv', 'el', NOW)).body.toString('utf8')
+    const endedCell = (csv: string, name: string) =>
+      (csv.split('\r\n').find((row) => row.includes(`"${name}"`)) ?? '').split(';')[5]
+
+    expect(endedCell(enCsv, 'Stop Cafe')).toBe('"Back to waiting"')
+    expect(endedCell(enCsv, 'Slow Bistro')).toBe('"Back to waiting"')
+    expect(endedCell(enCsv, 'Quiet Bakery')).toBe('"Ended"')
+    expect(endedCell(enCsv, 'Moved Diner')).toBe('"Reassigned"')
+
+    expect(endedCell(elCsv, 'Stop Cafe')).toBe('"Ξανά σε αναμονή"')
+    expect(endedCell(elCsv, 'Slow Bistro')).toBe('"Ξανά σε αναμονή"')
+    expect(endedCell(elCsv, 'Quiet Bakery')).toBe('"Τελείωσε"')
+    expect(endedCell(elCsv, 'Moved Diner')).toBe('"Ανατέθηκε αλλού"')
+  })
+
   test('cross check 3: time recorded from before the month is shown; from inside it, every time total is null', async () => {
     const before = setup({ records: octoberRecords(), recordedFrom: at('2026-01-01T00:00:00Z') })
     const inside = setup({ records: octoberRecords(), recordedFrom: at('2026-10-03T00:00:00Z') })

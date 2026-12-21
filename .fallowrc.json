@@ -15,5 +15,8 @@
     "stripe", // its beta version is pinned on purpose (workspace AGENTS.md, Boundaries)
     "thread-loader", // webpack.config.js names it as a loader
     "tsconfig-paths" // ts-node loads it (tsconfig.json, "require": tsconfig-paths/register)
-  ]
+  ],
+  // A system program (package poppler-utils), not an npm one: data-copy.active.spec.ts reads a PDF's text back with it
+  // (row 295).
+  "ignoreBinaries": ["pdftotext"]
 }
