@@ -2,6 +2,7 @@ import { ConflictException, Injectable, Logger, ServiceUnavailableException, Unp
 import { PartnerWebhookMessage } from '@prisma/types'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { IPartnerUpdate } from 'src/domains/partner/interfaces/IPartnerRepository'
+import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { checkWebhookAddress, WEBHOOK_SENTENCES } from 'src/domains/partner/webhook-address'
 import * as errors from 'src/errors'
 import { PartnerWebhookMessageRepository } from 'src/persistence/repositories/partner-webhook-message.repository'
@@ -88,6 +89,9 @@ export class PartnerWebhookAdminService {
   ): Promise<{ secret: string; createdAt: Date; previousValidUntil: Date | null }> {
     const target = await this.partnerRepository.findWebhookTarget(partnerId)
     if (!target) throw new errors.NotFoundException('Partner not found')
+    // Row 296's rule: nothing new is written on a restaurant whose name was erased. Before the address, which the erase
+    // took too, so the admin reads the real reason.
+    if (target.personalErasedAt) throw new ConflictException(RESTAURANT_ERASED_SENTENCE)
     if (!target.webhookUrl) throw new UnprocessableEntityException(WEBHOOK_SENTENCES.addressMissing)
     if (!this.secretService.isUsable()) throw new ServiceUnavailableException(WEBHOOK_SENTENCES.signingUnavailable)
 

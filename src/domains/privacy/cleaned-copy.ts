@@ -83,6 +83,9 @@ const CLEANED_COPY_RULES: Partial<Record<Prisma.ModelName, Record<string, Cleane
     phoneNumber: 'CLEAR',
     // It can hold a key of the restaurant's own system.
     webhookUrl: 'CLEAR',
+    // The keys that sign its messages (spec 0079), encrypted: a login, so none in the copy.
+    webhookSecretEncrypted: 'CLEAR',
+    webhookPreviousSecretEncrypted: 'CLEAR',
     disabledReason: 'CLEAR',
   },
   PartnerAvailabilityChange: { reason: 'CLEAR' },

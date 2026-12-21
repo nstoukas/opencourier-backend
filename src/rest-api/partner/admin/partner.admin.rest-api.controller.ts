@@ -96,6 +96,7 @@ export class PartnerAdminRestApiController {
   // Spec 0079 (AC-8): a new signing secret for the restaurant's webhook, shown once; the old one signs 24 h more.
   @common.Post(':id/webhook-secret')
   @swagger.ApiResponse({ status: 201, type: PartnerWebhookSecretAdminDto })
+  @swagger.ApiConflictResponse({ description: "The restaurant's details were erased" })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: "Make a new signing secret for a restaurant's webhook (shown once)" })
   @Roles(EnumUserRole.ADMIN)

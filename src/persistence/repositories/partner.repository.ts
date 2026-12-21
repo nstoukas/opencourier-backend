@@ -37,6 +37,7 @@ export class PartnerRepository extends EntityRepository implements IPartnerRepos
     return this.prisma.partner.findUnique({
       where: { id: partnerId },
       select: {
+        personalErasedAt: true,
         webhookUrl: true,
         webhookSecretEncrypted: true,
         webhookSecretCreatedAt: true,

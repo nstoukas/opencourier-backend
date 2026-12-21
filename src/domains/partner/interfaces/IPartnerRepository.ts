@@ -27,6 +27,9 @@ export interface IPartnerUpdate {
 // Spec 0079: what the webhook sender and the secret route need, read apart from the entity so the encrypted
 // secrets never reach one.
 export interface PartnerWebhookTarget {
+  // Set once the restaurant's name was erased (spec 0078, AC-19): it gets no new secret. Optional, so only a caller that
+  // needs it has to know it.
+  personalErasedAt?: Date | null
   webhookUrl: string | null
   webhookSecretEncrypted: string | null
   webhookSecretCreatedAt: Date | null
