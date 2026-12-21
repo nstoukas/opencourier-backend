@@ -1,7 +1,7 @@
 import { ConflictException, Logger, ServiceUnavailableException, UnprocessableEntityException } from '@nestjs/common'
 import { PartnerWebhookMessage } from '@prisma/types'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
-import { PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
+import { NewWebhookSecret, PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { checkWebhookAddress, WEBHOOK_SENTENCES } from 'src/domains/partner/webhook-address'
 import * as errors from 'src/errors'
@@ -382,11 +382,164 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
       expect(partners.update).not.toHaveBeenCalled()
     })
 
-    // Spec 0079 AC-8 (22 Dec review finding 2): if the conditional write takes 0 rows because something changed between
-    // the initial read and the write, no secret is returned, nothing is logged, and the restaurant is read again so the
-    // admin receives the real reason.
+    // Spec 0079 AC-8: if the conditional write takes 0 rows because something changed between read and write,
+    // the restaurant is read again: an erase, removed address or missing row returns its real reason after one try,
+    // while another admin's concurrent secret is retried (at most 3 tries) so both secrets sign.
     describe('AC-8: conditional write misses (changed between read and write)', () => {
-      test('erased since the read: answers 409 RESTAURANT_ERASED, returns no secret, logs nothing', async () => {
+      // In-memory store matching PartnerRepository.saveNewWebhookSecret: checks the three conditions, then writes.
+      function createCompareAndSwapStore(initial: PartnerWebhookTarget) {
+        let stored: PartnerWebhookTarget = { ...initial }
+        // Hold the first two reads until both have seen the initial row so two concurrent calls truly overlap.
+        let initialReads = 0
+        let releaseInitialReads!: () => void
+        const bothHaveRead = new Promise<void>((resolve) => {
+          releaseInitialReads = resolve
+        })
+
+        partners.findWebhookTarget.mockImplementation(async () => {
+          const snapshot = { ...stored }
+          initialReads += 1
+          if (initialReads === 2) releaseInitialReads()
+          if (initialReads <= 2) await bothHaveRead
+          return snapshot
+        })
+        partners.saveNewWebhookSecret.mockImplementation(async (_partnerId: string, next: NewWebhookSecret) => {
+          if (
+            stored.personalErasedAt !== null ||
+            stored.webhookUrl === null ||
+            stored.webhookSecretEncrypted !== next.webhookPreviousSecretEncrypted
+          ) {
+            return false
+          }
+          stored = { ...stored, ...next }
+          return true
+        })
+
+        return () => stored
+      }
+
+      test('two overlapping calls with no initial secret: both succeed, the first becomes previous and both decrypt to what each admin was shown', async () => {
+        const readStore = createCompareAndSwapStore(target!)
+        const svc = service()
+
+        const [firstAdmin, secondAdmin] = await Promise.all([
+          svc.makeSecret('partner-1', 'admin-1', NOW),
+          svc.makeSecret('partner-1', 'admin-2', NOW),
+        ])
+
+        expect(firstAdmin.secret).toMatch(/^whsec_/)
+        expect(secondAdmin.secret).toMatch(/^whsec_/)
+        expect(firstAdmin.secret).not.toBe(secondAdmin.secret)
+
+        const stored = readStore()
+        expect(stored.webhookSecretEncrypted).toMatch(/^v1:/)
+        expect(stored.webhookPreviousSecretEncrypted).toMatch(/^v1:/)
+        const storedCurrent = secrets.decrypt(stored.webhookSecretEncrypted!)
+        const storedPrevious = secrets.decrypt(stored.webhookPreviousSecretEncrypted!)
+
+        const earlierAnswer = [firstAdmin, secondAdmin].find((answer) => answer.secret === storedPrevious)
+        const laterAnswer = [firstAdmin, secondAdmin].find((answer) => answer.secret === storedCurrent)
+        expect(earlierAnswer).toBeDefined()
+        expect(laterAnswer).toBeDefined()
+        expect(earlierAnswer!.previousValidUntil).toBeNull()
+        expect(laterAnswer!.previousValidUntil).toEqual(new Date(NOW.getTime() + DAY))
+        expect(stored.webhookSecretCreatedAt).toEqual(NOW)
+        expect(stored.webhookPreviousSecretUntil).toEqual(new Date(NOW.getTime() + DAY))
+
+        // Two initial reads plus one re-read on retry; one win, one miss, then the retry win.
+        expect(partners.findWebhookTarget).toHaveBeenCalledTimes(3)
+        expect(partners.saveNewWebhookSecret).toHaveBeenCalledTimes(3)
+        expect(logged).toHaveLength(2)
+        expect(logged[0]).toMatch(/^Admin admin-[12] made a webhook secret for partner partner-1$/)
+        expect(logged[1]).toMatch(/^Admin admin-[12] replaced the webhook secret of partner partner-1$/)
+        expect(logged[0]).not.toBe(logged[1])
+        const allLogs = logged.join('\n')
+        for (const never of [
+          firstAdmin.secret,
+          secondAdmin.secret,
+          stored.webhookSecretEncrypted!,
+          stored.webhookPreviousSecretEncrypted!,
+        ]) {
+          expect(allLogs).not.toContain(never)
+        }
+      })
+
+      test('two overlapping calls when a secret already exists: both succeed, the store keeps the two new secrets and drops the old one', async () => {
+        const priorEncrypted = secrets.encrypt('whsec_prior')
+        const readStore = createCompareAndSwapStore({
+          ...target!,
+          webhookSecretEncrypted: priorEncrypted,
+          webhookSecretCreatedAt: new Date(NOW.getTime() - DAY),
+        })
+        const svc = service()
+
+        const [firstAdmin, secondAdmin] = await Promise.all([
+          svc.makeSecret('partner-1', 'admin-1', NOW),
+          svc.makeSecret('partner-1', 'admin-2', NOW),
+        ])
+
+        expect(firstAdmin.secret).not.toBe(secondAdmin.secret)
+        expect(firstAdmin.previousValidUntil).toEqual(new Date(NOW.getTime() + DAY))
+        expect(secondAdmin.previousValidUntil).toEqual(new Date(NOW.getTime() + DAY))
+
+        const stored = readStore()
+        const storedCurrent = secrets.decrypt(stored.webhookSecretEncrypted!)
+        const storedPrevious = secrets.decrypt(stored.webhookPreviousSecretEncrypted!)
+        expect(new Set([storedCurrent, storedPrevious])).toEqual(new Set([firstAdmin.secret, secondAdmin.secret]))
+        expect(stored.webhookSecretEncrypted).not.toBe(priorEncrypted)
+        expect(stored.webhookPreviousSecretEncrypted).not.toBe(priorEncrypted)
+        expect(stored.webhookPreviousSecretUntil).toEqual(new Date(NOW.getTime() + DAY))
+        expect(logged).toHaveLength(2)
+        expect(logged[0]).toMatch(/^Admin admin-[12] replaced the webhook secret of partner partner-1$/)
+        expect(logged[1]).toMatch(/^Admin admin-[12] replaced the webhook secret of partner partner-1$/)
+      })
+
+      test('succeeds on the third try after two misses, reading the latest secret before each retry', async () => {
+        const afterFirstMiss = secrets.encrypt('whsec_other_1')
+        const afterSecondMiss = secrets.encrypt('whsec_other_2')
+        partners.findWebhookTarget
+          .mockResolvedValueOnce(target)
+          .mockResolvedValueOnce({ ...target!, webhookSecretEncrypted: afterFirstMiss })
+          .mockResolvedValueOnce({ ...target!, webhookSecretEncrypted: afterSecondMiss })
+        partners.saveNewWebhookSecret
+          .mockResolvedValueOnce(false)
+          .mockResolvedValueOnce(false)
+          .mockResolvedValueOnce(true)
+
+        const made = await service().makeSecret('partner-1', 'admin-7', NOW)
+
+        expect(made).toEqual({
+          secret: expect.stringMatching(/^whsec_/),
+          createdAt: NOW,
+          previousValidUntil: new Date(NOW.getTime() + DAY),
+        })
+        expect(partners.findWebhookTarget).toHaveBeenCalledTimes(3)
+        expect(partners.saveNewWebhookSecret).toHaveBeenCalledTimes(3)
+        expect(partners.saveNewWebhookSecret.mock.calls[0]![1].webhookPreviousSecretEncrypted).toBeNull()
+        expect(partners.saveNewWebhookSecret.mock.calls[1]![1].webhookPreviousSecretEncrypted).toBe(afterFirstMiss)
+        expect(partners.saveNewWebhookSecret.mock.calls[2]![1].webhookPreviousSecretEncrypted).toBe(afterSecondMiss)
+        expect(secrets.decrypt(partners.saveNewWebhookSecret.mock.calls[2]![1].webhookSecretEncrypted)).toBe(made.secret)
+        expect(logged).toEqual(['Admin admin-7 replaced the webhook secret of partner partner-1'])
+      })
+
+      test('write always misses while reads stay fine: answers 409 after exactly 3 tries, no secret in the answer, logs nothing', async () => {
+        partners.findWebhookTarget.mockResolvedValue(target)
+        partners.saveNewWebhookSecret.mockResolvedValue(false)
+
+        const refusal = await service()
+          .makeSecret('partner-1', 'admin-7', NOW)
+          .catch((error) => error)
+
+        expect(refusal).toBeInstanceOf(ConflictException)
+        expect(refusal.getStatus()).toBe(409)
+        expect(refusal.getResponse()).not.toHaveProperty('secret')
+        expect(JSON.stringify(refusal.getResponse())).not.toContain('whsec_')
+        expect(partners.findWebhookTarget).toHaveBeenCalledTimes(3)
+        expect(partners.saveNewWebhookSecret).toHaveBeenCalledTimes(3)
+        expect(logged).toEqual([])
+      })
+
+      test('erased since the read: answers 409 RESTAURANT_ERASED after one try, returns no secret, logs nothing', async () => {
         partners.findWebhookTarget
           .mockResolvedValueOnce(target)
           .mockResolvedValueOnce({ ...partnerTargetWithout(), personalErasedAt: NOW, webhookUrl: null })
@@ -400,12 +553,13 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
         expect(refusal.getStatus()).toBe(409)
         expect(refusal.message).toBe(RESTAURANT_ERASED_SENTENCE)
         expect(codeForSentence(refusal.message)).toBe('RESTAURANT_ERASED')
+        expect(JSON.stringify(refusal.getResponse())).not.toContain('whsec_')
         expect(partners.findWebhookTarget).toHaveBeenCalledTimes(2)
         expect(partners.saveNewWebhookSecret).toHaveBeenCalledTimes(1)
         expect(logged).toEqual([])
       })
 
-      test('address removed since the read: answers 422 WEBHOOK_ADDRESS_MISSING, returns no secret, logs nothing', async () => {
+      test('address removed since the read: answers 422 WEBHOOK_ADDRESS_MISSING after one try, returns no secret, logs nothing', async () => {
         partners.findWebhookTarget
           .mockResolvedValueOnce(target)
           .mockResolvedValueOnce({ ...partnerTargetWithout(), personalErasedAt: null, webhookUrl: null })
@@ -419,12 +573,13 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
         expect(refusal.getStatus()).toBe(422)
         expect(refusal.message).toBe(WEBHOOK_SENTENCES.addressMissing)
         expect(codeForSentence(refusal.message)).toBe('WEBHOOK_ADDRESS_MISSING')
+        expect(JSON.stringify(refusal.getResponse())).not.toContain('whsec_')
         expect(partners.findWebhookTarget).toHaveBeenCalledTimes(2)
         expect(partners.saveNewWebhookSecret).toHaveBeenCalledTimes(1)
         expect(logged).toEqual([])
       })
 
-      test('restaurant gone since the read: answers 404, returns no secret, logs nothing', async () => {
+      test('restaurant gone since the read: answers 404 after one try, returns no secret, logs nothing', async () => {
         partners.findWebhookTarget.mockResolvedValueOnce(target).mockResolvedValueOnce(null)
         partners.saveNewWebhookSecret.mockResolvedValueOnce(false)
 
@@ -434,23 +589,7 @@ describe('PartnerWebhookAdminService (spec 0079)', () => {
 
         expect(refusal).toBeInstanceOf(errors.NotFoundException)
         expect(refusal.getStatus()).toBe(404)
-        expect(partners.findWebhookTarget).toHaveBeenCalledTimes(2)
-        expect(partners.saveNewWebhookSecret).toHaveBeenCalledTimes(1)
-        expect(logged).toEqual([])
-      })
-
-      test('both reads fine (address removed and added back in between): answers 422 WEBHOOK_ADDRESS_MISSING, logs nothing', async () => {
-        partners.findWebhookTarget.mockResolvedValueOnce(target).mockResolvedValueOnce(target)
-        partners.saveNewWebhookSecret.mockResolvedValueOnce(false)
-
-        const refusal = await service()
-          .makeSecret('partner-1', 'admin-7', NOW)
-          .catch((error) => error)
-
-        expect(refusal).toBeInstanceOf(UnprocessableEntityException)
-        expect(refusal.getStatus()).toBe(422)
-        expect(refusal.message).toBe(WEBHOOK_SENTENCES.addressMissing)
-        expect(codeForSentence(refusal.message)).toBe('WEBHOOK_ADDRESS_MISSING')
+        expect(JSON.stringify(refusal.getResponse())).not.toContain('whsec_')
         expect(partners.findWebhookTarget).toHaveBeenCalledTimes(2)
         expect(partners.saveNewWebhookSecret).toHaveBeenCalledTimes(1)
         expect(logged).toEqual([])

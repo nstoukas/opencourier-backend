@@ -446,9 +446,10 @@ describe('PartnerRepository.findWebhookTarget (spec 0079, AC-8; spec 0078, AC-19
   })
 })
 
-// Spec 0079 AC-8: a new secret is written only if, at the write itself, the restaurant still has a webhook address
-// and its name has not been erased. Using `updateMany` with both conditions stops a concurrent erase or address
-// removal from leaving a secret behind.
+// Spec 0079 AC-8: a new secret is written only if, at the write itself, the restaurant still has a webhook address,
+// its name has not been erased, and its stored secret is still the one being replaced (null when there was none).
+// Using `updateMany` with all three conditions stops a concurrent erase, address removal, or another admin's new
+// secret from being overwritten blindly.
 describe('PartnerRepository.saveNewWebhookSecret (spec 0079, AC-8)', () => {
   let repository: PartnerRepository
   let mockPrisma: { partner: { updateMany: jest.Mock; update: jest.Mock } }
@@ -465,7 +466,7 @@ describe('PartnerRepository.saveNewWebhookSecret (spec 0079, AC-8)', () => {
     repository = new PartnerRepository(mockPrisma as unknown as PrismaService)
   })
 
-  test('writes all four secret columns only while personalErasedAt is null and webhookUrl is not null, returning true when 1 row matched', async () => {
+  test('writes all four secret columns only while personalErasedAt is null, webhookUrl is not null, and webhookSecretEncrypted is still null, returning true when 1 row matched', async () => {
     mockPrisma.partner.updateMany.mockResolvedValueOnce({ count: 1 })
     const secret = {
       webhookSecretEncrypted: 'v1:iv-new:tag-new:cipher-new',
@@ -483,6 +484,7 @@ describe('PartnerRepository.saveNewWebhookSecret (spec 0079, AC-8)', () => {
         id: 'partner-1',
         personalErasedAt: null,
         webhookUrl: { not: null },
+        webhookSecretEncrypted: null,
       },
       data: {
         webhookSecretEncrypted: 'v1:iv-new:tag-new:cipher-new',
@@ -494,7 +496,7 @@ describe('PartnerRepository.saveNewWebhookSecret (spec 0079, AC-8)', () => {
     expect(mockPrisma.partner.update).not.toHaveBeenCalled()
   })
 
-  test('writes the previous secret and its expiry date alongside the new secret on rotation', async () => {
+  test('writes the previous secret and its expiry date alongside the new secret on rotation, requiring webhookSecretEncrypted to still hold the replaced secret', async () => {
     mockPrisma.partner.updateMany.mockResolvedValueOnce({ count: 1 })
     const secret = {
       webhookSecretEncrypted: 'v1:iv-next:tag-next:cipher-next',
@@ -511,6 +513,7 @@ describe('PartnerRepository.saveNewWebhookSecret (spec 0079, AC-8)', () => {
         id: 'partner-1',
         personalErasedAt: null,
         webhookUrl: { not: null },
+        webhookSecretEncrypted: 'v1:iv-old:tag-old:cipher-old',
       },
       data: {
         webhookSecretEncrypted: 'v1:iv-next:tag-next:cipher-next',
@@ -521,7 +524,7 @@ describe('PartnerRepository.saveNewWebhookSecret (spec 0079, AC-8)', () => {
     })
   })
 
-  test('returns false when no row matched (erased, address removed, or restaurant gone at write time)', async () => {
+  test('returns false when no row matched (erased, address removed, secret changed by another admin, or restaurant gone at write time)', async () => {
     mockPrisma.partner.updateMany.mockResolvedValueOnce({ count: 0 })
 
     const saved = await repository.saveNewWebhookSecret('partner-1', {
@@ -537,6 +540,7 @@ describe('PartnerRepository.saveNewWebhookSecret (spec 0079, AC-8)', () => {
         id: 'partner-1',
         personalErasedAt: null,
         webhookUrl: { not: null },
+        webhookSecretEncrypted: null,
       },
       data: {
         webhookSecretEncrypted: 'v1:iv-new:tag-new:cipher-new',
