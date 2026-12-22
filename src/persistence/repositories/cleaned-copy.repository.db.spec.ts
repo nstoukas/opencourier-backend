@@ -9,7 +9,14 @@ import {
   tablesUnder,
 } from 'src/domains/privacy/cleaned-copy'
 import { CleanedCopyService } from 'src/domains/privacy/cleaned-copy.service'
-import { KEPT_TYPED_TEXT, knownCustomers, namesACustomer, textCode } from 'src/domains/privacy/kept-text'
+import {
+  CUSTOMER_SOURCES,
+  CustomerRow,
+  KEPT_TYPED_TEXT,
+  knownCustomers,
+  namesACustomer,
+  textCode,
+} from 'src/domains/privacy/kept-text'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { freshDatabase } from '../test-database.spec'
 import {
@@ -1165,6 +1172,496 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
 
       expect(await repository.countNotRefolded('Delivery', 'searchFold')).toBe(1)
       expect(await repository.countNotRefolded('Courier', 'searchFold')).toBe(1)
+    })
+  })
+
+  describe('targeted repository rules on real rows (spec 0080, AC-8, AC-9)', () => {
+    // Helper: reads the real Location AREA_ONLY column definitions from the database.
+    async function areaOnlyColumnsOf(repository: CleanedCopyRepository): Promise<ColumnInfo[]> {
+      const byName = new Map((await repository.columns()).map((col) => [`${col.table}.${col.column}`, col]))
+      return columnsUnder('Location', 'AREA_ONLY').map((col) => byName.get(`Location.${col}`)!)
+    }
+
+    // Helper: collects all pages from a cursor-paged query, stopping early if a broken cursor loops.
+    async function readAllPages<T extends { id: string }>(
+      fetchPage: (afterId: string | null) => Promise<T[]>,
+      maxPages = 10
+    ): Promise<T[]> {
+      const collected: T[] = []
+      let afterId: string | null = null
+      for (let page = 0; page < maxPages; page++) {
+        const batch = await fetchPage(afterId)
+        if (batch.length === 0) break
+        collected.push(...batch)
+        afterId = batch[batch.length - 1]!.id
+      }
+      return collected
+    }
+
+    test('pickupAddressIds skips NULL pickupLocationId so NOT IN still cleans customer addresses', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const areaOnlyColumns = await areaOnlyColumnsOf(repository)
+
+      // A restaurant with no pickup address puts a NULL in Partner.pickupLocationId; without WHERE ... IS NOT NULL,
+      // Postgres NOT IN (...) evaluates to UNKNOWN and skips every customer address.
+      await addRestaurant(prisma, { pickupLocationId: null })
+      const pickupLocation = await addLocation(prisma, {
+        addressLine1: '10 Pickup St',
+        latitude: 39.351234,
+        longitude: 22.931234,
+        isAreaOnly: false,
+      })
+      await addRestaurant(prisma, { pickupLocationId: pickupLocation.id })
+      const customerLocation = await addLocation(prisma, {
+        addressLine1: '20 Customer St',
+        latitude: 39.361234,
+        longitude: 22.944321,
+        isAreaOnly: false,
+      })
+
+      expect(await repository.countAddressesLeft(areaOnlyColumns)).toBe(1)
+      expect(await repository.makeAreaOnly(areaOnlyColumns)).toBe(1)
+      expect(await repository.countAddressesLeft(areaOnlyColumns)).toBe(0)
+
+      const cleanedCustomer = await prisma.location.findUniqueOrThrow({ where: { id: customerLocation.id } })
+      expect(cleanedCustomer.addressLine1).toBeNull()
+      expect(cleanedCustomer.latitude).toBe(39.36)
+      expect(cleanedCustomer.longitude).toBe(22.94)
+      expect(cleanedCustomer.isAreaOnly).toBe(true)
+
+      const untouchedPickup = await prisma.location.findUniqueOrThrow({ where: { id: pickupLocation.id } })
+      expect(untouchedPickup.addressLine1).toBe('10 Pickup St')
+      expect(untouchedPickup.isAreaOnly).toBe(false)
+    })
+
+    test('clear keeps an already-set erased marker date (COALESCE) while still clearing remaining text', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const dropoffNameCol = (await repository.columns()).find(
+        (col) => col.table === 'Delivery' && col.column === 'dropoffName'
+      )!
+
+      const originalDate = daysAgo(5)
+      const alreadyMarked = await addDelivery(prisma, {
+        dropoffName: 'Still holds a name',
+        customerErasedAt: originalDate,
+      })
+      const unmarked = await addDelivery(prisma, {
+        dropoffName: '',
+        customerErasedAt: null,
+      })
+
+      const updated = await repository.clear('Delivery', [dropoffNameCol], 'customerErasedAt')
+      expect(updated).toBe(2)
+
+      const reloadedMarked = await prisma.delivery.findUniqueOrThrow({ where: { id: alreadyMarked.id } })
+      expect(reloadedMarked.dropoffName).toBe('')
+      expect(reloadedMarked.customerErasedAt).toEqual(originalDate)
+
+      const reloadedUnmarked = await prisma.delivery.findUniqueOrThrow({ where: { id: unmarked.id } })
+      expect(reloadedUnmarked.customerErasedAt).not.toBeNull()
+    })
+
+    test('countAddressesLeft and makeAreaOnly include an address with empty text and rounded point when isAreaOnly is false', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const areaOnlyColumns = await areaOnlyColumnsOf(repository)
+
+      // No street text and coordinates already at 2 decimals, so only isAreaOnly = false marks it as uncleaned.
+      const unmarkedArea = await addLocation(prisma, {
+        addressLine1: null,
+        addressLine2: null,
+        street: null,
+        houseNumber: null,
+        zipCode: null,
+        formattedAddress: null,
+        latitude: 39.36,
+        longitude: 22.94,
+        isAreaOnly: false,
+      })
+
+      expect(await repository.countAddressesLeft(areaOnlyColumns)).toBe(1)
+      expect(await repository.makeAreaOnly(areaOnlyColumns)).toBe(1)
+
+      const updated = await prisma.location.findUniqueOrThrow({ where: { id: unmarkedArea.id } })
+      expect(updated.isAreaOnly).toBe(true)
+      expect(await repository.countAddressesLeft(areaOnlyColumns)).toBe(0)
+      expect(await repository.makeAreaOnly(areaOnlyColumns)).toBe(0)
+    })
+
+    test('findEventsToClean pages in id order after afterId without repeating an earlier no-code event', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const delivery = await addDelivery(prisma)
+
+      // Putting a legacy no-code event on the first page catches both removing `AND "id" > afterId` AND removing the
+      // brackets around eventTextLeft() (where OR would let the no-code branch escape `AND "id" >`).
+      await addEvent(prisma, {
+        id: 'ev-1',
+        deliveryId: delivery.id,
+        messageCode: null,
+        messageParams: Prisma.DbNull,
+        message: 'Legacy sentence with no code',
+      })
+      await addEvent(prisma, {
+        id: 'ev-2',
+        deliveryId: delivery.id,
+        messageCode: 'ADMIN_NOTE',
+        messageParams: { note: 'Admin note' },
+        message: 'Admin note',
+      })
+      await addEvent(prisma, {
+        id: 'ev-3',
+        deliveryId: delivery.id,
+        messageCode: 'DROPOFF_MOVED_BY_RIDER',
+        messageParams: { metres: 40, from: '39.36, 22.94', outcome: 'UPDATED' },
+        message: 'Moved 40 m',
+      })
+      // Clean event that must never be returned on any page.
+      await addEvent(prisma, {
+        id: 'ev-4',
+        deliveryId: delivery.id,
+        messageCode: 'HANDED_BACK',
+        messageParams: Prisma.DbNull,
+        message: 'Handed back',
+      })
+
+      const seen = await readAllPages((afterId) => repository.findEventsToClean(afterId, 2))
+      expect(seen.map((event) => event.id)).toEqual(['ev-1', 'ev-2', 'ev-3'])
+    })
+
+    test('findKeptText pages in id order for a plain column and a Json param, skipping empty and null values', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+
+      // Plain column with onItsDelivery: true (reads dropoffName as customer).
+      const d1 = await addDelivery(prisma, { id: 'del-1', orderReference: 'Ref A', dropoffName: 'Maria' })
+      await addDelivery(prisma, { id: 'del-2', orderReference: 'Ref B', dropoffName: 'Nikos' })
+      await addDelivery(prisma, { id: 'del-3', orderReference: 'Ref C', dropoffName: '' })
+      await addDelivery(prisma, { id: 'del-4', orderReference: '' })
+      await addDelivery(prisma, { id: 'del-5', orderReference: null })
+
+      const plainRows = await readAllPages((afterId) =>
+        repository.findKeptText({ table: 'Delivery', column: 'orderReference', onItsDelivery: true }, afterId, 2)
+      )
+      expect(plainRows).toEqual([
+        { id: 'del-1', text: 'Ref A', customer: 'Maria' },
+        { id: 'del-2', text: 'Ref B', customer: 'Nikos' },
+        { id: 'del-3', text: 'Ref C', customer: '' },
+      ])
+
+      // Json param entry (`messageParams->>'itemName'`).
+      await addEvent(prisma, {
+        id: 'evt-1',
+        deliveryId: d1.id,
+        messageCode: 'PRODUCT_REPORTED_ITEM',
+        messageParams: { kind: 'WRONG_ITEM', itemName: 'Item 1', source: 'COURIER' },
+      })
+      await addEvent(prisma, {
+        id: 'evt-2',
+        deliveryId: d1.id,
+        messageCode: 'PRODUCT_REPORTED_ITEM',
+        messageParams: { kind: 'WRONG_ITEM', itemName: 'Item 2', source: 'COURIER' },
+      })
+      await addEvent(prisma, {
+        id: 'evt-3',
+        deliveryId: d1.id,
+        messageCode: 'PRODUCT_REPORTED_ITEM',
+        messageParams: { kind: 'WRONG_ITEM', itemName: 'Item 3', source: 'COURIER' },
+      })
+      // Empty string, missing key, and SQL NULL params must never be returned.
+      await addEvent(prisma, {
+        id: 'evt-4',
+        deliveryId: d1.id,
+        messageCode: 'PRODUCT_REPORTED_ITEM',
+        messageParams: { kind: 'WRONG_ITEM', itemName: '', source: 'COURIER' },
+      })
+      await addEvent(prisma, {
+        id: 'evt-5',
+        deliveryId: d1.id,
+        messageCode: 'NO_COURIER_AVAILABLE',
+        messageParams: {},
+      })
+      await addEvent(prisma, {
+        id: 'evt-6',
+        deliveryId: d1.id,
+        messageCode: 'HANDED_BACK',
+        messageParams: Prisma.DbNull,
+      })
+
+      const paramRows = await readAllPages((afterId) =>
+        repository.findKeptText({ table: 'DeliveryEvent', column: 'messageParams', param: 'itemName' }, afterId, 2)
+      )
+      expect(paramRows).toEqual([
+        { id: 'evt-1', text: 'Item 1', customer: null },
+        { id: 'evt-2', text: 'Item 2', customer: null },
+        { id: 'evt-3', text: 'Item 3', customer: null },
+      ])
+    })
+
+    test.each([
+      {
+        field: 'note',
+        messageCode: 'ADMIN_NOTE',
+        messageParams: { note: 'Private admin note' },
+        message: 'Private admin note',
+        expectedAfter: { note: '', noteErased: true },
+      },
+      {
+        field: 'from',
+        messageCode: 'DROPOFF_MOVED_BY_RIDER',
+        messageParams: { metres: 60, from: '39.361, 22.941', outcome: 'UPDATED' },
+        message: 'Moved 60 m from 39.361, 22.941',
+        expectedAfter: { from: '', to: '', pointErased: true },
+      },
+      {
+        field: 'to',
+        messageCode: 'DROPOFF_MOVED_BY_RIDER',
+        messageParams: { metres: 60, to: '39.362, 22.942', outcome: 'UPDATED' },
+        message: 'Moved 60 m to 39.362, 22.942',
+        expectedAfter: { from: '', to: '', pointErased: true },
+      },
+      {
+        field: 'admin',
+        messageCode: 'OFFER_WITHDRAWN_BY_ADMIN',
+        messageParams: { admin: 'Eleni', courierId: 'courier-1' },
+        message: 'Withdrawn by Eleni',
+        expectedAfter: { admin: adminCode('Eleni'), courierId: 'courier-1' },
+      },
+    ])(
+      'eventTextLeft finds, counts, and cleans an event holding ONLY $field',
+      async ({ messageCode, messageParams, message, expectedAfter }) => {
+        const { prisma } = database
+        const repository = new CleanedCopyRepository(prisma)
+        const service = new CleanedCopyService(repository)
+
+        const event = await addEvent(prisma, { messageCode, messageParams, message })
+
+        expect(await repository.countEventTextLeft()).toBe(1)
+        const found = await repository.findEventsToClean(null, 10)
+        expect(found.map((row) => row.id)).toEqual([event.id])
+
+        const report = await service.make()
+        expect(report.left).toEqual([])
+        expect(await repository.countEventTextLeft()).toBe(0)
+        expect(await repository.findEventsToClean(null, 10)).toEqual([])
+
+        const cleaned = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: event.id } })
+        expect(cleaned.messageParams).toMatchObject(expectedAfter)
+      }
+    )
+
+    test('eventTextLeft ignores events that are already clean', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const delivery = await addDelivery(prisma)
+
+      // Empty strings for note/from/to.
+      await addEvent(prisma, {
+        deliveryId: delivery.id,
+        messageCode: 'DROPOFF_MOVED_BY_RIDER',
+        messageParams: { note: '', from: '', to: '', pointErased: true },
+        message: 'Moved',
+      })
+      // Empty params object (no personal keys).
+      await addEvent(prisma, {
+        deliveryId: delivery.id,
+        messageCode: 'NO_COURIER_AVAILABLE',
+        messageParams: {},
+        message: 'No courier available',
+      })
+      // Admin label already replaced by an admin code.
+      await addEvent(prisma, {
+        deliveryId: delivery.id,
+        messageCode: 'OFFER_WITHDRAWN_BY_ADMIN',
+        messageParams: { admin: adminCode('Eleni'), courierId: 'courier-1' },
+        message: 'Withdrawn by Admin',
+      })
+      // Null messageParams with a code.
+      await addEvent(prisma, {
+        deliveryId: delivery.id,
+        messageCode: 'HANDED_BACK',
+        messageParams: Prisma.DbNull,
+        message: 'Handed back',
+      })
+      // No code and already empty message.
+      await addEvent(prisma, {
+        deliveryId: delivery.id,
+        messageCode: null,
+        messageParams: Prisma.DbNull,
+        message: '',
+      })
+
+      expect(await repository.countEventTextLeft()).toBe(0)
+      expect(await repository.findEventsToClean(null, 10)).toEqual([])
+    })
+
+    test('updateEventText stores SQL NULL, not JSON null, when messageParams is null', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const event = await addEvent(prisma, {
+        messageCode: null,
+        messageParams: { note: 'old' },
+        message: 'Old legacy message',
+      })
+
+      await repository.updateEventText(event.id, null, '')
+
+      // Check SQL NULL directly: a JSON `'null'::jsonb` value has `"messageParams" IS NULL` = false.
+      const [row] = await prisma.$queryRaw<{ isSqlNull: boolean; message: string }[]>`
+        SELECT ("messageParams" IS NULL) AS "isSqlNull", "message" FROM "DeliveryEvent" WHERE "id" = ${event.id}
+      `
+      expect(row).toEqual({ isSqlNull: true, message: '' })
+    })
+
+    test('findCustomers returns each CUSTOMER_SOURCES entry as stored, null when unnamed, and deduplicates pairs across tables', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+
+      // Work out the expected rows directly from CUSTOMER_SOURCES so adding or editing a source is always checked.
+      const entries = CUSTOMER_SOURCES.map((source, index) => ({
+        source,
+        expected: {
+          name: source.name ? `Customer ${source.table}` : null,
+          phone: `+30691000010${index}`,
+        } as CustomerRow,
+      }))
+
+      // Seed DeliveryQuote first so Delivery can reuse its deliveryQuoteId without creating an extra blank quote row.
+      const quoteEntry = entries.find((entry) => entry.source.table === 'DeliveryQuote')
+      let sharedQuoteId: string | undefined
+      if (quoteEntry) {
+        const quote = await addQuote(prisma, {
+          dropoffName: quoteEntry.expected.name,
+          dropoffPhoneNumber: quoteEntry.expected.phone,
+          // Distinct pickup phone so swapping dropoffPhoneNumber for pickupPhoneNumber fails the check.
+          pickupPhoneNumber: '+306999999991',
+        })
+        sharedQuoteId = quote.id
+      }
+
+      for (const { source, expected } of entries) {
+        switch (source.table) {
+          case 'DeliveryQuote':
+            break
+          case 'Delivery':
+            await addDelivery(prisma, {
+              deliveryQuoteId: sharedQuoteId,
+              dropoffName: expected.name ?? '',
+              dropoffPhoneNumber: expected.phone ?? '',
+              pickupPhoneNumber: '+306999999992',
+            })
+            break
+          case 'SavedCustomer':
+            await addSavedCustomer(prisma, {
+              name: expected.name ?? '',
+              phone: expected.phone ?? '',
+            })
+            break
+          case 'DataRequest':
+            await addDataRequest(prisma, {
+              subjectKind: 'CUSTOMER',
+              status: 'OPEN',
+              phone: expected.phone,
+            })
+            break
+          default:
+            throw new Error(`No test seeder for CUSTOMER_SOURCES table "${source.table}"`)
+        }
+      }
+
+      // Each source on its own returns the exact stored name (or null) and phone.
+      for (const { source, expected } of entries) {
+        expect(await repository.findCustomers([source])).toEqual([expected])
+      }
+
+      // Add a duplicate of Delivery's pair into SavedCustomer so the same (name, phone) lives in two tables.
+      const deliveryEntry = entries.find((entry) => entry.source.table === 'Delivery')!
+      await addSavedCustomer(prisma, {
+        name: deliveryEntry.expected.name ?? '',
+        phone: deliveryEntry.expected.phone ?? '',
+      })
+
+      const sortRows = (rows: CustomerRow[]) =>
+        [...rows].sort((a, b) => `${a.name ?? ''}|${a.phone ?? ''}`.localeCompare(`${b.name ?? ''}|${b.phone ?? ''}`))
+
+      // Asking all sources at once returns every pair once (UNION, not UNION ALL).
+      const all = await repository.findCustomers(CUSTOMER_SOURCES)
+      expect(sortRows(all)).toEqual(sortRows(entries.map((entry) => entry.expected)))
+    })
+
+    test('replaceKeptText changes every row holding the exact text and leaves longer texts untouched', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+
+      const first = await addDelivery(prisma, { orderReference: 'Eleni #12' })
+      const second = await addDelivery(prisma, { orderReference: 'Eleni #12' })
+      const longer = await addDelivery(prisma, { orderReference: 'Eleni #120' })
+
+      const changed = await repository.replaceKeptText(
+        { table: 'Delivery', column: 'orderReference' },
+        'Eleni #12',
+        'Ref 11223344'
+      )
+      expect(changed).toBe(2)
+
+      expect((await prisma.delivery.findUniqueOrThrow({ where: { id: first.id } })).orderReference).toBe('Ref 11223344')
+      expect((await prisma.delivery.findUniqueOrThrow({ where: { id: second.id } })).orderReference).toBe(
+        'Ref 11223344'
+      )
+      expect((await prisma.delivery.findUniqueOrThrow({ where: { id: longer.id } })).orderReference).toBe('Eleni #120')
+    })
+
+    test('renameRider and updateEventText leave updatedAt unchanged', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const past = daysAgo(5)
+
+      const rider = await addRider(prisma, {
+        firstName: 'Nikos',
+        lastName: 'Papadopoulos',
+        deactivatedAt: past,
+        updatedAt: past,
+      })
+      const event = await addEvent(prisma, {
+        messageCode: 'ADMIN_NOTE',
+        messageParams: { note: 'secret' },
+        message: 'secret',
+        updatedAt: past,
+      })
+
+      await repository.renameRider(rider.id, 'Former rider 12345678')
+      await repository.updateEventText(event.id, { note: '', noteErased: true }, 'Cleaned')
+
+      const updatedRider = await prisma.courier.findUniqueOrThrow({ where: { id: rider.id } })
+      expect(updatedRider.firstName).toBe('Former rider 12345678')
+      expect(updatedRider.lastName).toBe('')
+      expect(updatedRider.updatedAt).toEqual(past)
+
+      const updatedEvent = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: event.id } })
+      expect(updatedEvent.messageParams).toEqual({ note: '', noteErased: true })
+      expect(updatedEvent.message).toBe('Cleaned')
+      expect(updatedEvent.updatedAt).toEqual(past)
+    })
+
+    test('countNotCleared counts non-empty rows for a nullable column and a not-nullable column', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const byName = new Map((await repository.columns()).map((col) => [`${col.table}.${col.column}`, col]))
+
+      const dropoffNotesCol = byName.get('Delivery.dropoffNotes')! // nullable text: empty value is NULL
+      const dropoffNameCol = byName.get('Delivery.dropoffName')! // not-nullable text: empty value is ''
+      expect(dropoffNotesCol.nullable).toBe(true)
+      expect(dropoffNameCol.nullable).toBe(false)
+
+      await addDelivery(prisma, { dropoffNotes: null, dropoffName: '' })
+      // Empty string in a nullable column is NOT NULL, so it still counts as not cleared.
+      await addDelivery(prisma, { dropoffNotes: '', dropoffName: 'Eleni' })
+      await addDelivery(prisma, { dropoffNotes: 'Leave at door', dropoffName: '' })
+
+      expect(await repository.countNotCleared('Delivery', dropoffNotesCol)).toBe(2)
+      expect(await repository.countNotCleared('Delivery', dropoffNameCol)).toBe(1)
     })
   })
 })

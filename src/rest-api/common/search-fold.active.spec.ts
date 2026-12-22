@@ -1,12 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import {
-  SEARCH_FOLD_FROM,
-  SEARCH_FOLD_TO,
-  escapeLikeText,
-  foldSearchText,
-  searchDigits,
-} from './search-fold'
+import { SEARCH_FOLD_FROM, SEARCH_FOLD_TO, escapeLikeText, foldSearchText, searchDigits } from './search-fold'
 
 // Spec 0025 (row 98): the typed search text is folded the same way the database folds the stored
 // text (`oc_search_fold` in migration 20261103060000_add_search_fold).
@@ -135,7 +129,7 @@ describe('search-fold (spec 0025)', () => {
       return { from: translateMatch![1]!, to: translateMatch![2]! }
     }
 
-    test('oc_search_fold is translate(lower(normalize(coalesce(t, \'\'), NFC)), FROM, TO)', () => {
+    test("oc_search_fold is translate(lower(normalize(coalesce(t, ''), NFC)), FROM, TO)", () => {
       const { from, to } = migrationFoldStrings()
       expect(from.length).toBeGreaterThan(0)
       expect(to.length).toBeGreaterThan(0)
@@ -281,7 +275,7 @@ describe('search-fold (spec 0025)', () => {
 
     test('only the allowed files and test files name searchFold', () => {
       const offenders = filesNamingSearchFold.filter(
-        (file) => !ALLOWED.has(file) && !file.endsWith('.active.spec.ts')
+        (file) => !ALLOWED.has(file) && !file.endsWith('.active.spec.ts') && !file.endsWith('.db.spec.ts')
       )
       expect(offenders).toEqual([])
     })
