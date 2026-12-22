@@ -95,6 +95,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
   let cacheService: { get: jest.Mock; increment: jest.Mock; delete: jest.Mock }
   let mailService: { isConfigured: jest.Mock; send: jest.Mock }
   let configDomainService: { instanceConfig: { getDetails: jest.Mock } }
+  let courierStatusNoticeService: { afterChange: jest.Mock }
   let tx: { courier: { update: jest.Mock }; user: { update: jest.Mock } }
   let prisma: {
     $transaction: jest.Mock
@@ -162,6 +163,9 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     }
     mailService = { isConfigured: jest.fn().mockReturnValue(true), send: noting('mail.send') }
     configDomainService = { instanceConfig: { getDetails: jest.fn().mockResolvedValue({ name: 'Volos Riders Co-op' }) } }
+    // Spec 0066: tells the rider's phone when an admin changes their status; mocked without pushing to `order` so
+    // earlier ordering assertions keep their exact sequence.
+    courierStatusNoticeService = { afterChange: jest.fn().mockResolvedValue(undefined) }
     tx = { courier: { update: noting('tx.courier.update') }, user: { update: noting('tx.user.update') } }
     prisma = {
       $transaction: jest.fn().mockImplementation((work: (client: typeof tx) => unknown) => work(tx)),
@@ -183,7 +187,8 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       cacheService as any,
       mailService as any,
       configDomainService as any,
-      prisma as any
+      prisma as any,
+      courierStatusNoticeService as any
     )
 
     const logger = (service as any).logger as Logger
@@ -1213,6 +1218,278 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       expect(tx.user.update).not.toHaveBeenCalled()
       expect(mailService.send).not.toHaveBeenCalled()
       expect(cacheService.delete).not.toHaveBeenCalled()
+    })
+  })
+
+  // Row 301 (spec 0078, AC-18): a deactivated rider whose login was erased gets a new email only from Reactivate,
+  // which also settles their waiting erase request. Edit details refuses a new email with 400 ACCOUNT_NEEDS_EMAIL
+  // before changing anything, while other details remain editable and riders with a login (or active riders with no
+  // login) can still have their email changed.
+  describe('editByAdmin: a deactivated rider whose login was erased (row 301, spec 0078 AC-18)', () => {
+    const DEACTIVATED_AT = new Date('2026-11-21T09:00:00Z')
+
+    // A rider who left and had their login erased at their request: deactivatedAt is set and user.email is null.
+    const erasedLoginRider = (overrides: Record<string, unknown> = {}) =>
+      storedRow({
+        deactivatedAt: DEACTIVATED_AT,
+        user: { id: USER_ID, email: null, role: [EnumUserRole.COURIER] },
+        ...overrides,
+      })
+
+    const refusalOf = async (call: Promise<unknown>) => {
+      let caught: unknown
+      try {
+        await call
+      } catch (error) {
+        caught = error
+      }
+      return caught
+    }
+
+    test('giving a new email is refused with 400 ACCOUNT_SENTENCES.needsEmail, mapped to code ACCOUNT_NEEDS_EMAIL in en and el', async () => {
+      prisma.courier.findUnique.mockResolvedValue(erasedLoginRider())
+
+      const caught = await refusalOf(service.editByAdmin(COURIER_ID, { email: '  Nikos.Back@Coop.GR ' }, ADMIN_ID))
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect((caught as BadRequestException).getStatus()).toBe(400)
+      expect((caught as BadRequestException).message).toBe(ACCOUNT_SENTENCES.needsEmail)
+
+      // Run the thrown exception through the real HttpExceptionFilter to confirm the wire code and both languages.
+      const mockResponse = { status: jest.fn().mockReturnThis(), json: jest.fn().mockReturnThis() }
+      const mockHost = {
+        getType: () => 'http',
+        switchToHttp: () => ({
+          getResponse: () => mockResponse as unknown as Response,
+          getRequest: () => ({}),
+          getNext: () => ({}),
+        }),
+      } as unknown as ArgumentsHost
+      new HttpExceptionFilter().catch(caught as BadRequestException, mockHost)
+
+      expect(mockResponse.status).toHaveBeenCalledWith(400)
+      expect(mockResponse.json).toHaveBeenCalledWith(
+        expect.objectContaining({
+          statusCode: 400,
+          message: ACCOUNT_SENTENCES.needsEmail,
+          code: 'ACCOUNT_NEEDS_EMAIL',
+        })
+      )
+      expect(ERROR_SENTENCE_CODES).toContainEqual([ACCOUNT_SENTENCES.needsEmail, 'ACCOUNT_NEEDS_EMAIL'])
+      expect(en.server.error.ACCOUNT_NEEDS_EMAIL).toBe(ACCOUNT_SENTENCES.needsEmail)
+      expect(el.server.error.ACCOUNT_NEEDS_EMAIL).toMatch(/[\u0370-\u03FF\u1F00-\u1FFF]/)
+    })
+
+    test('a refused edit with name, phone, delivery setting and status OFFLINE changes nothing at all', async () => {
+      prisma.courier.findUnique.mockResolvedValue(erasedLoginRider())
+      // Even if the typed email belongs to another account, the refusal happens before any email lookup is acted on.
+      userDomainService.findUserWithEmailIgnoringCase.mockResolvedValue({ id: 'user-other', email: 'taken@coop.gr' })
+
+      const caught = await refusalOf(
+        service.editByAdmin(
+          COURIER_ID,
+          {
+            firstName: 'Nikolaos',
+            lastName: 'Papadopoulos',
+            phoneNumber: '+306911111111',
+            deliverySetting: EnumCourierDeliverySetting.AUTO_ACCEPT,
+            status: EnumCourierStatus.OFFLINE,
+            email: 'taken@coop.gr',
+          },
+          ADMIN_ID
+        )
+      )
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect((caught as BadRequestException).getStatus()).toBe(400)
+      expect((caught as BadRequestException).message).toBe(ACCOUNT_SENTENCES.needsEmail)
+
+      expect(courierDomainService.changeStatus).not.toHaveBeenCalled()
+      expect(courierStatusNoticeService.afterChange).not.toHaveBeenCalled()
+      expect(deliveryEventService.handleCourierStatusChanged).not.toHaveBeenCalled()
+      expect(prisma.$transaction).not.toHaveBeenCalled()
+      expect(tx.courier.update).not.toHaveBeenCalled()
+      expect(tx.user.update).not.toHaveBeenCalled()
+      expect(prisma.courier.update).not.toHaveBeenCalled()
+      expect(courierDomainService.update).not.toHaveBeenCalled()
+      expect(userDomainService.update).not.toHaveBeenCalled()
+      expect(accounts.record).not.toHaveBeenCalled()
+      expect(userDomainService.findUserWithEmailIgnoringCase).not.toHaveBeenCalled()
+      expect(courierRepository.findByPhoneNumber).not.toHaveBeenCalled()
+      expect(cacheService.delete).not.toHaveBeenCalled()
+      expect(mailService.send).not.toHaveBeenCalled()
+      expect(order).toEqual([])
+    })
+
+    test('refuses before the status check (even ONLINE) and before the admin-role check, changing nothing', async () => {
+      prisma.courier.findUnique.mockResolvedValue(
+        erasedLoginRider({ user: { id: USER_ID, email: null, role: [EnumUserRole.COURIER, EnumUserRole.ADMIN] } })
+      )
+
+      const caught = await refusalOf(
+        service.editByAdmin(
+          COURIER_ID,
+          { status: EnumCourierStatus.ONLINE, email: 'nikos.back@coop.gr' },
+          ADMIN_ID
+        )
+      )
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect((caught as BadRequestException).message).toBe(ACCOUNT_SENTENCES.needsEmail)
+      expect(courierDomainService.changeStatus).not.toHaveBeenCalled()
+      expect(courierStatusNoticeService.afterChange).not.toHaveBeenCalled()
+      expect(prisma.$transaction).not.toHaveBeenCalled()
+      expect(accounts.record).not.toHaveBeenCalled()
+    })
+
+    test.each<[string, Record<string, unknown>]>([
+      ['left out', {}],
+      ['null', { email: null }],
+      ['empty', { email: '' }],
+      ['only spaces', { email: '   ' }],
+    ])(
+      'other details can still be edited when email is %s: saved and recorded, login stays erased',
+      async (_label, emailInput) => {
+        prisma.courier.findUnique.mockResolvedValue(erasedLoginRider())
+
+        const result = await service.editByAdmin(
+          COURIER_ID,
+          {
+            ...emailInput,
+            firstName: 'Nikolaos',
+            phoneNumber: '+306911111111',
+            deliverySetting: EnumCourierDeliverySetting.AUTO_ACCEPT,
+            status: EnumCourierStatus.OFFLINE,
+          } as any,
+          ADMIN_ID
+        )
+
+        expect(result).toBeInstanceOf(CourierEntity)
+        expect(courierDomainService.changeStatus).toHaveBeenCalledWith(
+          COURIER_ID,
+          EnumCourierStatus.OFFLINE,
+          EnumCourierStatusChangeCause.ADMIN,
+          ADMIN_ID
+        )
+        expect(courierStatusNoticeService.afterChange).toHaveBeenCalledTimes(1)
+        expect(tx.courier.update).toHaveBeenCalledWith({
+          where: { id: COURIER_ID },
+          data: {
+            firstName: 'Nikolaos',
+            phoneNumber: '+306911111111',
+            deliverySetting: EnumCourierDeliverySetting.AUTO_ACCEPT,
+          },
+        })
+        expect(tx.user.update).not.toHaveBeenCalled()
+        expect(userDomainService.findUserWithEmailIgnoringCase).not.toHaveBeenCalled()
+        expect(mailService.send).not.toHaveBeenCalled()
+        expect(recordedRows().map((row) => row.field).sort()).toEqual([
+          'deliverySetting',
+          'firstName',
+          'phoneNumber',
+        ])
+      }
+    )
+
+    test.each<[string, unknown]>([
+      ['null', null],
+      ['empty', ''],
+      ['only spaces', '   '],
+    ])('sending only %s email with no other change does not refuse and writes nothing', async (_label, email) => {
+      prisma.courier.findUnique.mockResolvedValue(erasedLoginRider())
+
+      await expect(service.editByAdmin(COURIER_ID, { email } as any, ADMIN_ID)).resolves.toBeInstanceOf(CourierEntity)
+      expect(prisma.$transaction).not.toHaveBeenCalled()
+      expect(tx.user.update).not.toHaveBeenCalled()
+      expect(accounts.record).not.toHaveBeenCalled()
+    })
+
+    test('a deactivated rider who still has a login can still have their email changed', async () => {
+      prisma.courier.findUnique.mockResolvedValue(
+        storedRow({
+          deactivatedAt: DEACTIVATED_AT,
+          user: { id: USER_ID, email: 'nikos@coop.gr', role: [EnumUserRole.COURIER] },
+        })
+      )
+
+      await expect(service.editByAdmin(COURIER_ID, { email: '  Nikos.New@Coop.GR ' }, ADMIN_ID)).resolves.toBeInstanceOf(
+        CourierEntity
+      )
+
+      expect(userDomainService.findUserWithEmailIgnoringCase).toHaveBeenCalledWith('nikos.new@coop.gr')
+      expect(tx.user.update).toHaveBeenCalledTimes(1)
+      expect(tx.user.update).toHaveBeenCalledWith({
+        where: { id: USER_ID },
+        data: { email: 'nikos.new@coop.gr', credentialsChangedAt: expect.any(Date) },
+      })
+      expect(recordedRows()).toEqual([
+        {
+          courierId: COURIER_ID,
+          actorUserId: ADMIN_ID,
+          actorIsRider: false,
+          kind: EnumCourierAccountChangeKind.FIELD_EDITED,
+          field: 'email',
+          oldValue: 'nikos@coop.gr',
+          newValue: 'nikos.new@coop.gr',
+        },
+      ])
+      expect(mailService.send).toHaveBeenCalledTimes(1)
+      expect(mailService.send.mock.calls[0][0].to).toBe('nikos@coop.gr')
+    })
+
+    test('an active rider who has a login can still have their email changed', async () => {
+      prisma.courier.findUnique.mockResolvedValue(
+        storedRow({
+          deactivatedAt: null,
+          user: { id: USER_ID, email: 'nikos@coop.gr', role: [EnumUserRole.COURIER] },
+        })
+      )
+
+      await expect(service.editByAdmin(COURIER_ID, { email: 'nikos.new@coop.gr' }, ADMIN_ID)).resolves.toBeInstanceOf(
+        CourierEntity
+      )
+
+      expect(tx.user.update).toHaveBeenCalledWith({
+        where: { id: USER_ID },
+        data: { email: 'nikos.new@coop.gr', credentialsChangedAt: expect.any(Date) },
+      })
+      expect(recordedRows()).toEqual([
+        expect.objectContaining({ field: 'email', oldValue: 'nikos@coop.gr', newValue: 'nikos.new@coop.gr' }),
+      ])
+    })
+
+    test('an active rider with no login email can still be given one (Reactivate would not take them)', async () => {
+      prisma.courier.findUnique.mockResolvedValue(
+        storedRow({
+          deactivatedAt: null,
+          user: { id: USER_ID, email: null, role: [EnumUserRole.COURIER] },
+        })
+      )
+
+      await expect(service.editByAdmin(COURIER_ID, { email: '  Nikos.New@Coop.GR ' }, ADMIN_ID)).resolves.toBeInstanceOf(
+        CourierEntity
+      )
+
+      expect(userDomainService.findUserWithEmailIgnoringCase).toHaveBeenCalledWith('nikos.new@coop.gr')
+      expect(tx.user.update).toHaveBeenCalledTimes(1)
+      expect(tx.user.update).toHaveBeenCalledWith({
+        where: { id: USER_ID },
+        data: { email: 'nikos.new@coop.gr', credentialsChangedAt: expect.any(Date) },
+      })
+      expect(recordedRows()).toEqual([
+        {
+          courierId: COURIER_ID,
+          actorUserId: ADMIN_ID,
+          actorIsRider: false,
+          kind: EnumCourierAccountChangeKind.FIELD_EDITED,
+          field: 'email',
+          oldValue: null,
+          newValue: 'nikos.new@coop.gr',
+        },
+      ])
+      expect(cacheService.delete).toHaveBeenCalledWith(`password-reset:${USER_ID}`)
+      // There was no previous email address to notify.
+      expect(mailService.send).not.toHaveBeenCalled()
     })
   })
 

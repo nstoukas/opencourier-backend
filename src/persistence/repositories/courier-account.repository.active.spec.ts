@@ -538,6 +538,57 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
         })
       })
 
+      test('reactivating a rider whose login was erased with a new email sets the email, records both changes, and settles the waiting erase request (row 296, row 301)', async () => {
+        tx.user.findUnique.mockResolvedValue({ email: null, role: [EnumUserRole.COURIER] })
+        tx.erasedRecord.findFirst.mockResolvedValue(waitingRecord)
+        tx.dataRequest.findMany.mockResolvedValue([{ id: 'req-courier-1' }])
+        mockLockedRows([{ userId: USER_ID, deactivated: true, erased: false }])
+
+        const done = await repository.reactivate(COURIER_ID, ADMIN_ID, 'Came back', NOW, 'nikos.back@coop.gr')
+
+        expect(done).toEqual({ outcome: 'DONE', userId: USER_ID })
+        expect(tx.courier.update).toHaveBeenCalledWith({
+          where: { id: COURIER_ID },
+          data: { deactivatedAt: null, deactivatedByUserId: null },
+        })
+        expect(tx.user.update).toHaveBeenCalledWith({
+          where: { id: USER_ID },
+          data: { password: null, credentialsChangedAt: NOW, email: 'nikos.back@coop.gr' },
+        })
+        expect(tx.erasedRecord.update).toHaveBeenCalledWith({
+          where: { id: 'er-courier-1' },
+          data: { erasedAt: lastErasedActionAt },
+        })
+        expect(tx.dataRequest.updateMany).toHaveBeenCalledWith({
+          where: { id: 'req-courier-1', status: EnumDataRequestStatus.OPEN },
+          data: {
+            status: EnumDataRequestStatus.CLOSED,
+            outcome: EnumDataRequestOutcome.WITHDRAWN,
+            closedAt: NOW,
+            closedByUserId: ADMIN_ID,
+          },
+        })
+        expect(tx.dataRequestAction.create).toHaveBeenCalledWith({
+          data: {
+            requestId: 'req-courier-1',
+            adminUserId: ADMIN_ID,
+            action: EnumDataRequestActionKind.CLOSED,
+            counts: { waiting: 0 },
+          },
+        })
+        expect(tx.courierAccountChange.create.mock.calls.map(([args]) => args.data)).toEqual([
+          { courierId: COURIER_ID, actorUserId: ADMIN_ID, kind: EnumCourierAccountChangeKind.REACTIVATED, reason: 'Came back' },
+          {
+            courierId: COURIER_ID,
+            actorUserId: ADMIN_ID,
+            kind: EnumCourierAccountChangeKind.FIELD_EDITED,
+            field: 'email',
+            oldValue: null,
+            newValue: 'nikos.back@coop.gr',
+          },
+        ])
+      })
+
       test('when another admin closes the request meanwhile, settles the record and writes no CLOSED action', async () => {
         tx.erasedRecord.findFirst.mockResolvedValue(waitingRecord)
         tx.dataRequest.findMany.mockResolvedValue([{ id: 'req-courier-1' }])
