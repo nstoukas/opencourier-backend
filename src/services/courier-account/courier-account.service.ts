@@ -175,6 +175,18 @@ export class CourierAccountService {
     const emergencyPhone = emergencyPhoneEdit(input.emergencyContactPhone, current.emergencyContactPhone)
     if (emergencyPhone.kind === 'refused') throw new BadRequestException(EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE)
 
+    // Cross check 11: the email trimmed and lower cased, unique ignoring case.
+    // Review fixes: `null` reads as not sent (it was a 500), and a stored email with capitals is not a change
+    // (it signed the rider out on an unchanged save).
+    const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : undefined
+    const emailChanged =
+      email !== undefined && email !== '' && email !== (current.user.email ?? '').trim().toLowerCase()
+    // Row 301 (spec 0078, AC-18): a rider who left and whose login was erased gets a new email only from Reactivate, which
+    // also settles the erase they asked for. Before the status too, so a refused edit changes nothing.
+    if (emailChanged && current.deactivatedAt && !current.user.email) {
+      throw new BadRequestException(ACCOUNT_SENTENCES.needsEmail)
+    }
+
     // The status first, as before (spec 0040, spec 0002), refused for a deactivated rider unless Offline.
     if (input.status) {
       if (current.deactivatedAt && input.status !== EnumCourierStatus.OFFLINE) {
@@ -218,12 +230,6 @@ export class CourierAccountService {
     )
     consider('deliverySetting', input.deliverySetting, current.deliverySetting)
 
-    // Cross check 11: the email trimmed and lower cased, unique ignoring case.
-    // Review fixes: `null` reads as not sent (it was a 500), and a stored email with capitals is not a change
-    // (it signed the rider out on an unchanged save).
-    const email = typeof input.email === 'string' ? input.email.trim().toLowerCase() : undefined
-    const emailChanged =
-      email !== undefined && email !== '' && email !== (current.user.email ?? '').trim().toLowerCase()
     if (emailChanged) {
       // Review fix: a login that is also an admin is never signed out by this route, as the set password route.
       if (current.user.role.includes(EnumUserRole.ADMIN)) throw new ConflictException(ACCOUNT_SENTENCES.isAdmin)
