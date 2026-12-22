@@ -119,7 +119,6 @@ describe('PartnerAdminRestApiService', () => {
     mockUserDomainService = {
       findUserWithEmail: jest.fn(),
       findUserWithEmailIgnoringCase: jest.fn(),
-      update: jest.fn(),
       findById: jest.fn(),
       replaceApiKeyHash: jest.fn(),
       removeApiKey: jest.fn(),
@@ -843,7 +842,7 @@ describe('PartnerAdminRestApiService', () => {
       expect(mockUserDomainService.findById).toHaveBeenCalledWith('user-200')
       expect(mockPasswordService.hash).toHaveBeenCalledWith('newSuperSecret888')
       expect(mockUserDomainService.setPasswordAndReplaceApiKey).toHaveBeenCalledWith(
-        'user-200',
+        { partnerId: 'partner-100', userId: 'user-200', hadEmail: true },
         'hashed!password123',
         expect.any(Date),
         hashApiKey(returnedKey!)
@@ -957,7 +956,7 @@ describe('PartnerAdminRestApiService', () => {
       const after = new Date()
 
       expect(mockUserDomainService.replaceApiKeyHash).toHaveBeenCalledWith(
-        'user-200',
+        { partnerId: 'partner-100', userId: 'user-200', hadEmail: true },
         hashApiKey(result.apiKey),
         expect.any(Date)
       )
@@ -983,7 +982,7 @@ describe('PartnerAdminRestApiService', () => {
       const result = await service.createApiKey('partner-100', 'admin-user-77')
 
       expect(mockUserDomainService.replaceApiKeyHash).toHaveBeenCalledWith(
-        'user-200',
+        { partnerId: 'partner-100', userId: 'user-200', hadEmail: true },
         hashApiKey(result.apiKey),
         expect.any(Date)
       )

@@ -23,12 +23,24 @@ describe('UserDomainService (Row 153)', () => {
   describe('setPasswordAndRemoveApiKey', () => {
     test('delegates to userRepository.setPasswordAndRemoveApiKey and returns result', async () => {
       const changedAt = new Date('2026-11-24T12:00:00Z')
+      const login = { partnerId: 'partner-1', userId: 'user-1' }
       mockUserRepository.setPasswordAndRemoveApiKey.mockResolvedValue({ apiKeyRemoved: true })
 
-      const result = await service.setPasswordAndRemoveApiKey('user-1', 'hashed-pw', changedAt)
+      const result = await service.setPasswordAndRemoveApiKey(login, 'hashed-pw', changedAt)
 
-      expect(mockUserRepository.setPasswordAndRemoveApiKey).toHaveBeenCalledWith('user-1', 'hashed-pw', changedAt)
+      expect(mockUserRepository.setPasswordAndRemoveApiKey).toHaveBeenCalledWith(login, 'hashed-pw', changedAt)
       expect(result).toEqual({ apiKeyRemoved: true })
+    })
+
+    test('returns null when userRepository.setPasswordAndRemoveApiKey answers null (row 323)', async () => {
+      const changedAt = new Date('2026-11-24T12:00:00Z')
+      const login = { partnerId: 'partner-1', userId: 'user-1' }
+      mockUserRepository.setPasswordAndRemoveApiKey.mockResolvedValue(null)
+
+      const result = await service.setPasswordAndRemoveApiKey(login, 'hashed-pw', changedAt)
+
+      expect(mockUserRepository.setPasswordAndRemoveApiKey).toHaveBeenCalledWith(login, 'hashed-pw', changedAt)
+      expect(result).toBeNull()
     })
   })
 

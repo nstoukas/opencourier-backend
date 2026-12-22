@@ -26,7 +26,7 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
 
   let tx: {
     $queryRaw: jest.Mock
-    courier: { update: jest.Mock }
+    courier: { update: jest.Mock; findUniqueOrThrow: jest.Mock }
     user: { update: jest.Mock; findUnique: jest.Mock }
     shiftBooking: { findMany: jest.Mock; update: jest.Mock }
     shiftBookingEvent: { create: jest.Mock }
@@ -81,7 +81,20 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
       })
     tx = {
       $queryRaw: jest.fn().mockResolvedValue([freeRider]),
-      courier: { update: noting('courier.update') },
+      courier: {
+        update: noting('courier.update'),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          deactivatedAt: null,
+          personalErasedAt: null,
+          firstName: 'Nikos',
+          lastName: 'Rider',
+          phoneNumber: '+306900000000',
+          emergencyContactName: null,
+          emergencyContactPhone: null,
+          deliverySetting: 'MANUAL',
+          user: { email: 'nikos@coop.gr' },
+        }),
+      },
       user: { update: noting('user.update'), findUnique: jest.fn().mockResolvedValue({ role: [EnumUserRole.COURIER] }) },
       shiftBooking: { findMany: jest.fn().mockResolvedValue([]), update: noting('shiftBooking.update') },
       shiftBookingEvent: { create: noting('shiftBookingEvent.create') },
@@ -868,6 +881,18 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
       expect(changes.map((change) => change.actorName)).toEqual(['Anna', null, null])
       expect(changes.map((change) => change.actorEmail)).toEqual(['anna@coop.gr', 'babis@coop.gr', null])
       expect(prisma.user.findMany.mock.calls[0][0].select).toEqual({ id: true, email: true, displayName: true })
+    })
+  })
+
+  // Row 323 review: an erase of a rider at their request can hold the row for up to 60 s (LISTING_TIMEOUT_MS).
+  describe('setPassword (row 323)', () => {
+    test('passes a transaction timeout longer than the 60 s an erase at request may take', async () => {
+      const saved = await repository.setPassword(COURIER_ID, USER_ID, 'hashed-pw', NOW, { onlyIfActive: true })
+
+      expect(saved).toBe(true)
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+      const options = prisma.$transaction.mock.calls[0]?.[1] as { timeout?: number } | undefined
+      expect(options?.timeout).toBeGreaterThan(60_000)
     })
   })
 })

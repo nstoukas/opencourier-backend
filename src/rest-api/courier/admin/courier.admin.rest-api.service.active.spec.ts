@@ -19,6 +19,7 @@ describe('CourierAdminRestApiService (Spec 0013 AC-1, AC-3, AC-4, AC-5, AC-10)',
   let mockUserDomainService: any
   let mockPasswordService: any
   let mockCourierRepository: any
+  let mockCourierAccountRepository: any
   let mockCourierDeviceRepository: any
   let mockCourierDomainService: any
   let mockDeliveryEventService: any
@@ -64,7 +65,6 @@ describe('CourierAdminRestApiService (Spec 0013 AC-1, AC-3, AC-4, AC-5, AC-10)',
     mockUserDomainService = {
       findUserWithEmailIgnoringCase: jest.fn().mockResolvedValue(null),
       findById: jest.fn().mockResolvedValue(mockUser),
-      update: jest.fn().mockResolvedValue(mockUser),
     }
 
     mockPasswordService = {
@@ -75,6 +75,10 @@ describe('CourierAdminRestApiService (Spec 0013 AC-1, AC-3, AC-4, AC-5, AC-10)',
       findByPhoneNumber: jest.fn().mockResolvedValue(null),
       findById: jest.fn().mockResolvedValue(mockCourier),
       createWithLogin: jest.fn().mockResolvedValue(mockCourier),
+    }
+
+    mockCourierAccountRepository = {
+      setPassword: jest.fn().mockResolvedValue(true),
     }
 
     mockCourierDeviceRepository = {
@@ -105,7 +109,8 @@ describe('CourierAdminRestApiService (Spec 0013 AC-1, AC-3, AC-4, AC-5, AC-10)',
       mockUserDomainService,
       mockPasswordService,
       mockCourierRepository,
-      courierCutOffService
+      courierCutOffService,
+      mockCourierAccountRepository
     )
 
     const logger = (service as any).logger as Logger
@@ -262,7 +267,7 @@ describe('CourierAdminRestApiService (Spec 0013 AC-1, AC-3, AC-4, AC-5, AC-10)',
       await expect(service.rotatePassword('non-existent-id', 'newPassword888', 'admin-1')).rejects.toThrow(
         errors.NotFoundException
       )
-      expect(mockUserDomainService.update).not.toHaveBeenCalled()
+      expect(mockCourierAccountRepository.setPassword).not.toHaveBeenCalled()
     })
 
     test('throws 404 NotFoundException "This rider has no login." when user has no email', async () => {
@@ -275,7 +280,19 @@ describe('CourierAdminRestApiService (Spec 0013 AC-1, AC-3, AC-4, AC-5, AC-10)',
       const call = service.rotatePassword(mockCourier.id, 'newPassword888', 'admin-1')
       await expect(call).rejects.toThrow(errors.NotFoundException)
       await expect(call).rejects.toThrow('This rider has no login.')
-      expect(mockUserDomainService.update).not.toHaveBeenCalled()
+      expect(mockCourierAccountRepository.setPassword).not.toHaveBeenCalled()
+    })
+
+    test('throws 404 NotFoundException "This rider has no login." with no cut off or log when login was erased before setPassword (row 323)', async () => {
+      mockCourierAccountRepository.setPassword.mockResolvedValue(false)
+
+      const call = service.rotatePassword(mockCourier.id, 'newPassword888', 'admin-1')
+      await expect(call).rejects.toThrow(errors.NotFoundException)
+      await expect(call).rejects.toThrow('This rider has no login.')
+      expect(mockWebsocketDispatcher.disconnectUser).not.toHaveBeenCalled()
+      expect(mockCourierDeviceRepository.deleteAllForCourier).not.toHaveBeenCalled()
+      expect(mockCourierDomainService.changeStatus).not.toHaveBeenCalled()
+      expect(loggerSpies.log).not.toHaveBeenCalled()
     })
 
     test('throws 403 ForbiddenException "This login also belongs to an admin." when user role includes ADMIN and changes nothing', async () => {
@@ -293,7 +310,7 @@ describe('CourierAdminRestApiService (Spec 0013 AC-1, AC-3, AC-4, AC-5, AC-10)',
 
       // Nothing is updated
       expect(mockPasswordService.hash).not.toHaveBeenCalled()
-      expect(mockUserDomainService.update).not.toHaveBeenCalled()
+      expect(mockCourierAccountRepository.setPassword).not.toHaveBeenCalled()
 
       // Nothing is disconnected
       expect(mockWebsocketDispatcher.disconnectUser).not.toHaveBeenCalled()
@@ -316,15 +333,18 @@ describe('CourierAdminRestApiService (Spec 0013 AC-1, AC-3, AC-4, AC-5, AC-10)',
 
       expect(mockPasswordService.hash).toHaveBeenCalledWith('newSuperPassword99')
 
-      // Verifies one update with hashedPassword and credentialsChangedAt as Date
-      expect(mockUserDomainService.update).toHaveBeenCalledWith(mockUser.id, {
-        password: 'hashed!secure!pw',
-        credentialsChangedAt: expect.any(Date),
-      })
-      const updateData = mockUserDomainService.update.mock.calls[0]?.[1]
-      expect(updateData?.credentialsChangedAt).toBeInstanceOf(Date)
-      expect((updateData?.credentialsChangedAt as Date).getTime()).toBeGreaterThanOrEqual(before.getTime())
-      expect((updateData?.credentialsChangedAt as Date).getTime()).toBeLessThanOrEqual(after.getTime())
+      // Verifies locked password write with hashedPassword, credentialsChangedAt as Date, and onlyIfActive: false
+      expect(mockCourierAccountRepository.setPassword).toHaveBeenCalledWith(
+        mockCourier.id,
+        mockUser.id,
+        'hashed!secure!pw',
+        expect.any(Date),
+        { onlyIfActive: false }
+      )
+      const credentialsChangedAt = mockCourierAccountRepository.setPassword.mock.calls[0]?.[3]
+      expect(credentialsChangedAt).toBeInstanceOf(Date)
+      expect((credentialsChangedAt as Date).getTime()).toBeGreaterThanOrEqual(before.getTime())
+      expect((credentialsChangedAt as Date).getTime()).toBeLessThanOrEqual(after.getTime())
 
       // Verifies cut off steps
       expect(mockWebsocketDispatcher.disconnectUser).toHaveBeenCalledWith(mockCourier.userId)
@@ -357,7 +377,7 @@ describe('CourierAdminRestApiService (Spec 0013 AC-1, AC-3, AC-4, AC-5, AC-10)',
       await service.rotatePassword(mockCourier.id, 'newSuperPassword99', 'admin-user-77')
 
       // Password was still updated
-      expect(mockUserDomainService.update).toHaveBeenCalledTimes(1)
+      expect(mockCourierAccountRepository.setPassword).toHaveBeenCalledTimes(1)
       // Error was logged
       expect(loggerSpies.error).toHaveBeenCalledWith(
         `Could not close the connections of courier ${mockCourier.id}: ${errorSummaryForLog(socketError)}`,
@@ -385,7 +405,7 @@ describe('CourierAdminRestApiService (Spec 0013 AC-1, AC-3, AC-4, AC-5, AC-10)',
 
       await service.rotatePassword(mockCourier.id, 'newSuperPassword99', 'admin-user-77')
 
-      expect(mockUserDomainService.update).toHaveBeenCalledTimes(1)
+      expect(mockCourierAccountRepository.setPassword).toHaveBeenCalledTimes(1)
       expect(loggerSpies.error).toHaveBeenCalledWith(
         `Could not remove the devices of courier ${mockCourier.id}: ${errorSummaryForLog(dbError)}`,
         describeErrorForLog(dbError).stack
@@ -410,7 +430,7 @@ describe('CourierAdminRestApiService (Spec 0013 AC-1, AC-3, AC-4, AC-5, AC-10)',
 
       await service.rotatePassword(mockCourier.id, 'newSuperPassword99', 'admin-user-77')
 
-      expect(mockUserDomainService.update).toHaveBeenCalledTimes(1)
+      expect(mockCourierAccountRepository.setPassword).toHaveBeenCalledTimes(1)
       expect(loggerSpies.error).toHaveBeenCalledWith(
         `Could not set courier ${mockCourier.id} Offline: ${errorSummaryForLog(statusError)}`,
         describeErrorForLog(statusError).stack

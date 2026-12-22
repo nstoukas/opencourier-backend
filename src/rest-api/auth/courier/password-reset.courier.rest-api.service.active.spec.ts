@@ -10,7 +10,6 @@ import {
 } from 'src/domains/auth/password-reset.service'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
-import { UserDomainService } from 'src/domains/user/user.domain.service'
 import * as errors from 'src/errors'
 import { CourierCutOffService } from 'src/services/courier-cut-off/courier-cut-off.service'
 import { PasswordResetCourierRestApiService } from './password-reset.courier.rest-api.service'
@@ -27,17 +26,15 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
   let mockPasswordService: {
     hash: jest.Mock
   }
-  let mockUserDomainService: {
-    update: jest.Mock
-  }
   let mockAuthDomainService: {
     createSessionForUser: jest.Mock
   }
   let mockCourierCutOffService: {
     cutOff: jest.Mock
   }
-  // Spec 0051 (AC-5, cross check 10): a reset by email leaves a PASSWORD_CHANGED row.
+  // Spec 0051 (AC-5, cross check 10) & row 323: locked password save and PASSWORD_CHANGED record.
   let mockCourierAccountRepository: {
+    setPassword: jest.Mock
     record: jest.Mock
   }
   let loggerSpies: {
@@ -89,9 +86,6 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
     mockPasswordService = {
       hash: jest.fn().mockResolvedValue('new-hashed-password'),
     }
-    mockUserDomainService = {
-      update: jest.fn().mockResolvedValue(mockCourierUser),
-    }
     mockAuthDomainService = {
       createSessionForUser: jest.fn().mockResolvedValue({
         session: {
@@ -108,13 +102,13 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
       cutOff: jest.fn().mockResolvedValue(undefined),
     }
     mockCourierAccountRepository = {
+      setPassword: jest.fn().mockResolvedValue(true),
       record: jest.fn().mockResolvedValue(undefined),
     }
 
     service = new PasswordResetCourierRestApiService(
       mockPasswordResetService as unknown as PasswordResetService,
       mockPasswordService as unknown as PasswordService,
-      mockUserDomainService as unknown as UserDomainService,
       mockAuthDomainService as unknown as AuthDomainService,
       mockCourierCutOffService as unknown as CourierCutOffService,
       mockCourierAccountRepository as unknown as CourierAccountRepository
@@ -194,15 +188,18 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
       // 2. Password hashed
       expect(mockPasswordService.hash).toHaveBeenCalledWith('newPassword123')
 
-      // 3. User updated with new hash and credentialsChangedAt in one update
-      expect(mockUserDomainService.update).toHaveBeenCalledWith('user-courier-1', {
-        password: 'new-hashed-password',
-        credentialsChangedAt: expect.any(Date),
-      })
-      const updatePayload = mockUserDomainService.update.mock.calls[0]?.[1]
-      expect(updatePayload.credentialsChangedAt).toBeInstanceOf(Date)
-      expect(updatePayload.credentialsChangedAt.getTime()).toBeGreaterThanOrEqual(beforeTime.getTime())
-      expect(updatePayload.credentialsChangedAt.getTime()).toBeLessThanOrEqual(afterTime.getTime())
+      // 3. Password saved under the rider lock with onlyIfActive: true, onlyIfEmail and credentialsChangedAt
+      expect(mockCourierAccountRepository.setPassword).toHaveBeenCalledWith(
+        'courier-42',
+        'user-courier-1',
+        'new-hashed-password',
+        expect.any(Date),
+        { onlyIfActive: true, onlyIfEmail: 'rider@volos.coop' }
+      )
+      const credentialsChangedAt = mockCourierAccountRepository.setPassword.mock.calls[0]?.[3]
+      expect(credentialsChangedAt).toBeInstanceOf(Date)
+      expect(credentialsChangedAt.getTime()).toBeGreaterThanOrEqual(beforeTime.getTime())
+      expect(credentialsChangedAt.getTime()).toBeLessThanOrEqual(afterTime.getTime())
 
       // 4. Cut off called for the courier
       expect(mockCourierCutOffService.cutOff).toHaveBeenCalledWith(mockCourierEntity)
@@ -217,9 +214,9 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
       expect(result.id).toBe('user-courier-1')
       expect(result.session?.accessToken).toBe('new-jwt-token')
 
-      // 8. Order of operations (AC-10): claimCode -> update -> cutOff -> createSessionForUser
+      // 8. Order of operations (AC-10): claimCode -> setPassword -> cutOff -> createSessionForUser
       const claimOrder = mockPasswordResetService.claimCode.mock.invocationCallOrder[0]
-      const updateOrder = mockUserDomainService.update.mock.invocationCallOrder[0]
+      const updateOrder = mockCourierAccountRepository.setPassword.mock.invocationCallOrder[0]
       const cutOffOrder = mockCourierCutOffService.cutOff.mock.invocationCallOrder[0]
       const sessionOrder = mockAuthDomainService.createSessionForUser.mock.invocationCallOrder[0]
 
@@ -246,7 +243,7 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
         actorIsRider: true,
         kind: EnumCourierAccountChangeKind.PASSWORD_CHANGED,
       })
-      expect(mockUserDomainService.update.mock.invocationCallOrder[0]).toBeLessThan(
+      expect(mockCourierAccountRepository.setPassword.mock.invocationCallOrder[0]).toBeLessThan(
         mockCourierAccountRepository.record.mock.invocationCallOrder[0]!
       )
       const written = JSON.stringify(mockCourierAccountRepository.record.mock.calls)
@@ -262,7 +259,7 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
       const result = await service.resetPassword('rider@volos.coop', '123456', 'new-strong-password')
 
       expect(result.session?.accessToken).toBe('new-jwt-token')
-      expect(mockUserDomainService.update).toHaveBeenCalledTimes(1)
+      expect(mockCourierAccountRepository.setPassword).toHaveBeenCalledTimes(1)
 
       expect(loggerSpies.error).toHaveBeenCalledWith(
         `Could not record the password change of courier courier-42: ${errorSummaryForLog(dbError)}`,
@@ -272,6 +269,19 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
       expect(stack).not.toBeInstanceOf(Error)
       expect(typeof stack).toBe('string')
       stack.split('\n').forEach((line: string) => expect(line).toMatch(/^\s+at\s/))
+    })
+
+    test('when setPassword returns false (deactivated or login erased in between), answers 400 RESET_CODE_REFUSED with no cut off, history, log or session (row 323)', async () => {
+      mockCourierAccountRepository.setPassword.mockResolvedValue(false)
+
+      await expect(service.resetPassword('rider@volos.coop', '123456', 'new-strong-password')).rejects.toThrow(
+        new errors.BadRequestException(RESET_CODE_REFUSED_MESSAGE)
+      )
+
+      expect(mockCourierCutOffService.cutOff).not.toHaveBeenCalled()
+      expect(mockCourierAccountRepository.record).not.toHaveBeenCalled()
+      expect(mockAuthDomainService.createSessionForUser).not.toHaveBeenCalled()
+      expect(loggerSpies.log).not.toHaveBeenCalled()
     })
 
     test('a refused code records nothing', async () => {
@@ -291,7 +301,7 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
       )
 
       expect(mockPasswordService.hash).not.toHaveBeenCalled()
-      expect(mockUserDomainService.update).not.toHaveBeenCalled()
+      expect(mockCourierAccountRepository.setPassword).not.toHaveBeenCalled()
       expect(mockCourierCutOffService.cutOff).not.toHaveBeenCalled()
       expect(mockAuthDomainService.createSessionForUser).not.toHaveBeenCalled()
       expect(loggerSpies.log).not.toHaveBeenCalled()

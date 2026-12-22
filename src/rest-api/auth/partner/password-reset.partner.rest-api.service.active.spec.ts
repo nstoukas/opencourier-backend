@@ -143,7 +143,7 @@ describe('PasswordResetPartnerRestApiService (Row 153, spec 0039 AC-7, AC-10, AC
 
       // 3. setPasswordAndRemoveApiKey called in one update with credentialsChangedAt
       expect(mockUserDomainService.setPasswordAndRemoveApiKey).toHaveBeenCalledWith(
-        'user-partner-1',
+        { partnerId: 'partner-99', userId: 'user-partner-1' },
         'new-hashed-password',
         expect.any(Date)
       )
@@ -183,6 +183,16 @@ describe('PasswordResetPartnerRestApiService (Row 153, spec 0039 AC-7, AC-10, AC
 
       expect(loggerSpies.log).toHaveBeenCalledWith('Partner partner-99 reset its password by email')
       expect(result).toEqual({ apiKeyRemoved: false })
+    })
+
+    test('when login was erased between claim and save (null returned), answers 400 RESET_CODE_REFUSED and logs nothing (row 323)', async () => {
+      mockUserDomainService.setPasswordAndRemoveApiKey.mockResolvedValue(null)
+
+      await expect(service.resetPassword('taverna@volos.gr', '004219', 'newPassword123')).rejects.toThrow(
+        new errors.BadRequestException(RESET_CODE_REFUSED_MESSAGE)
+      )
+
+      expect(loggerSpies.log).not.toHaveBeenCalled()
     })
 
     test('when claimRestaurantCode fails, nothing is hashed, user is not updated, and no log is emitted', async () => {

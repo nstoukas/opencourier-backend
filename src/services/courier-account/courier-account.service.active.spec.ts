@@ -1,4 +1,6 @@
 import { ArgumentsHost, BadRequestException, ConflictException, Logger } from '@nestjs/common'
+import { plainToInstance } from 'class-transformer'
+import { validate } from 'class-validator'
 import { Response } from 'express'
 import { describeErrorForLog, errorSummaryForLog } from 'src/utils/errorForLog'
 import {
@@ -11,13 +13,14 @@ import {
 } from '@prisma/types'
 import * as errors from 'src/errors'
 import { resetKeys } from 'src/domains/auth/password-reset.service'
-import { ACCOUNT_SENTENCES } from 'src/domains/courier/account-upkeep'
+import { ACCOUNT_SENTENCES, RIDER_DEACTIVATED_SENTENCE } from 'src/domains/courier/account-upkeep'
 import { EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE } from 'src/domains/courier/emergency-contact-phone'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { el } from 'src/localization/el'
 import { en } from 'src/localization/en'
 import { ERROR_SENTENCE_CODES } from 'src/localization/error-sentences'
+import { CourierUpdateAdminInput } from 'src/rest-api/courier/admin/queries/courier-update.admin.input'
 import { CourierAccountService } from './courier-account.service'
 
 // Spec 0051 (row 108): rider account upkeep. Written from the spec's acceptance criteria and its cross
@@ -86,9 +89,9 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
   }
   let courierRepository: { findByPhoneNumber: jest.Mock }
   let courierDomainService: { getByIdOrThrow: jest.Mock; changeStatus: jest.Mock; update: jest.Mock }
-  let userDomainService: { findById: jest.Mock; findUserWithEmailIgnoringCase: jest.Mock; update: jest.Mock }
+  let userDomainService: { findById: jest.Mock; findUserWithEmailIgnoringCase: jest.Mock }
   let passwordService: { compare: jest.Mock; hash: jest.Mock }
-  let authDomainService: { createSessionForUser: jest.Mock }
+  let authDomainService: { createSessionForUser: jest.Mock; refuseIfDeactivated: jest.Mock }
   let courierCutOffService: { cutOff: jest.Mock }
   let deliveryEventService: { handleCourierStatusChanged: jest.Mock }
   let courierDeviceRepository: { findTokensForCourier: jest.Mock; deleteByTokens: jest.Mock; deleteAllForCourier: jest.Mock }
@@ -97,10 +100,10 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
   let mailService: { isConfigured: jest.Mock; send: jest.Mock }
   let configDomainService: { instanceConfig: { getDetails: jest.Mock } }
   let courierStatusNoticeService: { afterChange: jest.Mock }
-  let tx: { courier: { update: jest.Mock }; user: { update: jest.Mock } }
+  let tx: { courier: { update: jest.Mock }; user: { update: jest.Mock; updateMany: jest.Mock } }
   let prisma: {
     $transaction: jest.Mock
-    courier: { findUnique: jest.Mock; update: jest.Mock }
+    courier: { findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock }
     user?: { findUnique: jest.Mock }
   }
   let service: CourierAccountService
@@ -152,7 +155,6 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     userDomainService = {
       findById: jest.fn().mockResolvedValue(storedUser()),
       findUserWithEmailIgnoringCase: jest.fn().mockResolvedValue(null),
-      update: noting('userDomainService.update'),
     }
     passwordService = {
       // The current password is "current-password"; anything else does not match the stored hash.
@@ -164,6 +166,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
         user,
         session: { accessToken: 'fresh-access', refreshToken: 'fresh-refresh' },
       })),
+      refuseIfDeactivated: jest.fn().mockResolvedValue(undefined),
     }
     courierCutOffService = { cutOff: noting('cutOff') }
     deliveryEventService = { handleCourierStatusChanged: noting('handleCourierStatusChanged') }
@@ -183,10 +186,17 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     // Spec 0066: tells the rider's phone when an admin changes their status; mocked without pushing to `order` so
     // earlier ordering assertions keep their exact sequence.
     courierStatusNoticeService = { afterChange: jest.fn().mockResolvedValue(undefined) }
-    tx = { courier: { update: noting('tx.courier.update') }, user: { update: noting('tx.user.update') } }
+    tx = {
+      courier: { update: noting('tx.courier.update') },
+      user: { update: noting('tx.user.update'), updateMany: noting('tx.user.updateMany', { count: 1 }) },
+    }
     prisma = {
       $transaction: jest.fn().mockImplementation((work: (client: typeof tx) => unknown) => work(tx)),
-      courier: { findUnique: jest.fn().mockResolvedValue(storedRow()), update: noting('prisma.courier.update') },
+      courier: {
+        findUnique: jest.fn().mockResolvedValue(storedRow()),
+        update: noting('prisma.courier.update'),
+        updateMany: noting('prisma.courier.updateMany', { count: 1 }),
+      },
       user: { findUnique: jest.fn().mockResolvedValue({ id: USER_ID, language: 'en' }) },
     }
 
@@ -1009,7 +1019,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
         expect(accounts.record).not.toHaveBeenCalled()
         // No session end: credentialsChangedAt is only ever set by this write.
         expect(tx.user.update).not.toHaveBeenCalled()
-        expect(userDomainService.update).not.toHaveBeenCalled()
+        expect(tx.user.updateMany).not.toHaveBeenCalled()
         expect(websocketDispatcher.disconnectUser).not.toHaveBeenCalled()
         // No mail, no reset code dropped, and no lookup for a clash with itself.
         expect(mailService.send).not.toHaveBeenCalled()
@@ -1327,9 +1337,9 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       expect(prisma.$transaction).not.toHaveBeenCalled()
       expect(tx.courier.update).not.toHaveBeenCalled()
       expect(tx.user.update).not.toHaveBeenCalled()
+      expect(tx.user.updateMany).not.toHaveBeenCalled()
       expect(prisma.courier.update).not.toHaveBeenCalled()
       expect(courierDomainService.update).not.toHaveBeenCalled()
-      expect(userDomainService.update).not.toHaveBeenCalled()
       expect(accounts.record).not.toHaveBeenCalled()
       expect(userDomainService.findUserWithEmailIgnoringCase).not.toHaveBeenCalled()
       expect(courierRepository.findByPhoneNumber).not.toHaveBeenCalled()
@@ -1583,7 +1593,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       expect(passwordService.hash).not.toHaveBeenCalled()
       expect(prisma.$transaction).not.toHaveBeenCalled()
       expect(tx.user.update).not.toHaveBeenCalled()
-      expect(userDomainService.update).not.toHaveBeenCalled()
+      expect(tx.user.updateMany).not.toHaveBeenCalled()
       expect(accounts.record).not.toHaveBeenCalled()
       expect(authDomainService.createSessionForUser).not.toHaveBeenCalled()
       expect(courierDeviceRepository.deleteByTokens).not.toHaveBeenCalled()
@@ -1626,7 +1636,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       await expect(
         service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' })
       ).resolves.toBeDefined()
-      expect(tx.user.update).toHaveBeenCalledTimes(1)
+      expect(tx.user.updateMany).toHaveBeenCalledTimes(1)
     })
 
     test('a new password equal to the current one answers 400 with the sentence, is not counted as a wrong try, and changes nothing', async () => {
@@ -1658,13 +1668,22 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
 
       expect(passwordService.hash).toHaveBeenCalledWith('a-new-password')
       expect(prisma.$transaction).toHaveBeenCalledTimes(1)
-      expect(tx.user.update).toHaveBeenCalledTimes(1)
-      const update = tx.user.update.mock.calls[0][0]
-      expect(update.where).toEqual({ id: USER_ID })
+      expect(accounts.lockForEdit).toHaveBeenCalledWith(COURIER_ID, tx)
+      expect(tx.user.updateMany).toHaveBeenCalledTimes(1)
+      const update = tx.user.updateMany.mock.calls[0][0]
+      expect(update.where).toEqual({ id: USER_ID, password: 'hash-of-current' })
       expect(update.data.password).toBe('hash-of-new')
       expect(update.data.credentialsChangedAt).toBeInstanceOf(Date)
       expect(update.data.credentialsChangedAt.getTime()).toBeGreaterThanOrEqual(before)
       expect(accounts.record.mock.calls[0][1]).toBe(tx)
+    })
+
+    test('success: passes a transaction timeout longer than the 60 s a rider erase at request may take (row 323)', async () => {
+      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' })
+
+      expect(prisma.$transaction).toHaveBeenCalledTimes(1)
+      const options = prisma.$transaction.mock.calls[0]?.[1] as { timeout?: number } | undefined
+      expect(options?.timeout).toBeGreaterThan(60_000)
     })
 
     test('success: records PASSWORD_CHANGED by the rider, with no admin and no password in the row (AC-5)', async () => {
@@ -1734,8 +1753,8 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
 
       expect(result).toEqual({ user: reloaded, session: { accessToken: 'fresh-access', refreshToken: 'fresh-refresh' } })
       expect(authDomainService.createSessionForUser).toHaveBeenCalledTimes(1)
-      expect(order.indexOf('tx.user.update')).toBeGreaterThanOrEqual(0)
-      expect(order.indexOf('tx.user.update')).toBeLessThan(order.indexOf('createSessionForUser'))
+      expect(order.indexOf('tx.user.updateMany')).toBeGreaterThanOrEqual(0)
+      expect(order.indexOf('tx.user.updateMany')).toBeLessThan(order.indexOf('createSessionForUser'))
     })
 
     test('success: the count of wrong tries is cleared', async () => {
@@ -1755,7 +1774,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       })
 
       expect(result.session).toEqual({ accessToken: 'fresh-access', refreshToken: 'fresh-refresh' })
-      expect(tx.user.update).toHaveBeenCalledTimes(1)
+      expect(tx.user.updateMany).toHaveBeenCalledTimes(1)
 
       const errorCalls = ((service as any).logger.error as jest.Mock).mock.calls
       expect(errorCalls.length).toBeGreaterThanOrEqual(2)
@@ -1867,26 +1886,28 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
   })
 
   describe("the rider's own emergency contact (cross checks 10 and 12)", () => {
-    test('is saved on the server, trimmed', async () => {
-      await service.setOwnEmergencyContact(COURIER_ID, '  Maria Rider ', ' +306922222222 ')
+    const rider = courierEntity()
 
-      expect(prisma.courier.update).toHaveBeenCalledWith({
-        where: { id: COURIER_ID },
+    test('is saved on the server, trimmed', async () => {
+      await service.setOwnEmergencyContact(rider, '  Maria Rider ', ' +306922222222 ')
+
+      expect(prisma.courier.updateMany).toHaveBeenCalledWith({
+        where: { id: COURIER_ID, deactivatedAt: null },
         data: { emergencyContactName: 'Maria Rider', emergencyContactPhone: '+306922222222' },
       })
     })
 
     test('an empty or missing part is stored as null', async () => {
-      await service.setOwnEmergencyContact(COURIER_ID, '   ', null)
+      await service.setOwnEmergencyContact(rider, '   ', null)
 
-      expect(prisma.courier.update).toHaveBeenCalledWith({
-        where: { id: COURIER_ID },
+      expect(prisma.courier.updateMany).toHaveBeenCalledWith({
+        where: { id: COURIER_ID, deactivatedAt: null },
         data: { emergencyContactName: null, emergencyContactPhone: null },
       })
     })
 
     test("is not recorded as an account change (it is the rider's own)", async () => {
-      await service.setOwnEmergencyContact(COURIER_ID, 'Maria Rider', '+306922222222')
+      await service.setOwnEmergencyContact(rider, 'Maria Rider', '+306922222222')
       expect(accounts.record).not.toHaveBeenCalled()
     })
 
@@ -1908,7 +1929,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     test('refuses an uncallable phone ("123") with BadRequestException and writes nothing', async () => {
       let caught: unknown
       try {
-        await service.setOwnEmergencyContact(COURIER_ID, 'New Name', '123')
+        await service.setOwnEmergencyContact(rider, 'New Name', '123')
       } catch (error) {
         caught = error
       }
@@ -1916,37 +1937,37 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       expect(caught).toBeInstanceOf(BadRequestException)
       expect((caught as BadRequestException).message).toBe(EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE)
       // Neither the phone nor the name may be written when the phone is refused.
-      expect(prisma.courier.update).not.toHaveBeenCalled()
+      expect(prisma.courier.updateMany).not.toHaveBeenCalled()
     })
 
     test('refuses a local phone without + ("6912345678") and writes nothing', async () => {
-      await expect(service.setOwnEmergencyContact(COURIER_ID, 'Maria Rider', '6912345678')).rejects.toThrow(
+      await expect(service.setOwnEmergencyContact(rider, 'Maria Rider', '6912345678')).rejects.toThrow(
         BadRequestException
       )
-      expect(prisma.courier.update).not.toHaveBeenCalled()
+      expect(prisma.courier.updateMany).not.toHaveBeenCalled()
     })
 
     test('stores a valid formatted number in compact form', async () => {
-      await service.setOwnEmergencyContact(COURIER_ID, 'Maria Rider', ' +30 691 234 5678 ')
-      expect(prisma.courier.update).toHaveBeenLastCalledWith({
-        where: { id: COURIER_ID },
+      await service.setOwnEmergencyContact(rider, 'Maria Rider', ' +30 691 234 5678 ')
+      expect(prisma.courier.updateMany).toHaveBeenLastCalledWith({
+        where: { id: COURIER_ID, deactivatedAt: null },
         data: { emergencyContactName: 'Maria Rider', emergencyContactPhone: '+306912345678' },
       })
 
-      await service.setOwnEmergencyContact(COURIER_ID, 'Maria Rider', '(+30) 691-234.5678')
-      expect(prisma.courier.update).toHaveBeenLastCalledWith({
-        where: { id: COURIER_ID },
+      await service.setOwnEmergencyContact(rider, 'Maria Rider', '(+30) 691-234.5678')
+      expect(prisma.courier.updateMany).toHaveBeenLastCalledWith({
+        where: { id: COURIER_ID, deactivatedAt: null },
         data: { emergencyContactName: 'Maria Rider', emergencyContactPhone: '+306912345678' },
       })
     })
 
     test('clearing the phone with "", spaces only, or null stores null and does not throw', async () => {
       for (const blankPhone of ['', '   ', null] as Array<string | null>) {
-        prisma.courier.update.mockClear()
+        prisma.courier.updateMany.mockClear()
 
-        await expect(service.setOwnEmergencyContact(COURIER_ID, 'Maria Rider', blankPhone)).resolves.toBeUndefined()
-        expect(prisma.courier.update).toHaveBeenCalledWith({
-          where: { id: COURIER_ID },
+        await expect(service.setOwnEmergencyContact(rider, 'Maria Rider', blankPhone)).resolves.toBeUndefined()
+        expect(prisma.courier.updateMany).toHaveBeenCalledWith({
+          where: { id: COURIER_ID, deactivatedAt: null },
           data: { emergencyContactName: 'Maria Rider', emergencyContactPhone: null },
         })
       }
@@ -1955,7 +1976,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     test('sends HTTP 400 with code EMERGENCY_PHONE_NOT_INTERNATIONAL through the real HttpExceptionFilter and defines EN/EL copy', async () => {
       let caught: unknown
       try {
-        await service.setOwnEmergencyContact(COURIER_ID, 'Maria Rider', '123')
+        await service.setOwnEmergencyContact(rider, 'Maria Rider', '123')
       } catch (error) {
         caught = error
       }
@@ -2103,6 +2124,257 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
           newValue: 'Papadopoulos',
         }),
       ])
+    })
+  })
+
+  // Scope row 322: a refused edit of a rider never saves their status, tells their phone, or ends their open offers.
+  describe('editByAdmin: refused edit never saves status (row 322)', () => {
+    const expectNothingSavedOrNotified = () => {
+      expect(courierDomainService.changeStatus).not.toHaveBeenCalled()
+      expect(courierStatusNoticeService.afterChange).not.toHaveBeenCalled()
+      expect(deliveryEventService.handleCourierStatusChanged).not.toHaveBeenCalled()
+      expect(prisma.$transaction).not.toHaveBeenCalled()
+      expect(accounts.record).not.toHaveBeenCalled()
+    }
+
+    test('taken email with status and changed name is refused (409) before status, notice, offers, transaction or history', async () => {
+      userDomainService.findUserWithEmailIgnoringCase.mockResolvedValue({ id: 'other-user-id' })
+
+      await expect(
+        service.editByAdmin(
+          COURIER_ID,
+          { status: EnumCourierStatus.OFFLINE, firstName: 'Nikolaos', email: 'taken@coop.gr' },
+          ADMIN_ID
+        )
+      ).rejects.toBeInstanceOf(errors.CourierEmailTakenException)
+
+      expectNothingSavedOrNotified()
+    })
+
+    test('taken phone with status and changed name is refused (409) before status, notice, offers, transaction or history', async () => {
+      courierRepository.findByPhoneNumber.mockResolvedValue({ id: 'other-courier-id' })
+
+      await expect(
+        service.editByAdmin(
+          COURIER_ID,
+          { status: EnumCourierStatus.OFFLINE, firstName: 'Nikolaos', phoneNumber: '+306999999999' },
+          ADMIN_ID
+        )
+      ).rejects.toBeInstanceOf(errors.CourierPhoneTakenException)
+
+      expectNothingSavedOrNotified()
+    })
+
+    test("login that is also an admin's with status and changed name is refused (409) before status, notice, offers, transaction or history", async () => {
+      prisma.courier.findUnique.mockResolvedValue(
+        storedRow({ user: { id: USER_ID, email: 'nikos@coop.gr', role: [EnumUserRole.COURIER, EnumUserRole.ADMIN] } })
+      )
+
+      const call = service.editByAdmin(
+        COURIER_ID,
+        { status: EnumCourierStatus.OFFLINE, firstName: 'Nikolaos', email: 'new-admin@coop.gr' },
+        ADMIN_ID
+      )
+      await expect(call).rejects.toBeInstanceOf(ConflictException)
+      await expect(call).rejects.toMatchObject({
+        status: 409,
+        message: 'This login is also an admin. Take the admin role away first.',
+      })
+
+      expectNothingSavedOrNotified()
+    })
+
+    test.each([EnumCourierStatus.ONLINE, EnumCourierStatus.LAST_CALL])(
+      'deactivated rider given %s with changed name is refused (409) before status, notice, offers, transaction or history',
+      async (status) => {
+        prisma.courier.findUnique.mockResolvedValue(storedRow({ deactivatedAt: new Date('2026-11-21T09:00:00Z') }))
+
+        const call = service.editByAdmin(COURIER_ID, { status, firstName: 'Nikolaos' }, ADMIN_ID)
+        await expect(call).rejects.toBeInstanceOf(ConflictException)
+        await expect(call).rejects.toMatchObject({ status: 409, message: RIDER_DEACTIVATED_SENTENCE })
+
+        expectNothingSavedOrNotified()
+      }
+    )
+
+    test('an edit with only a status still changes it, tells the phone and handles open offers without a detail transaction', async () => {
+      const steps: string[] = []
+      courierDomainService.changeStatus.mockImplementation(async () => {
+        steps.push('changeStatus')
+        return { changed: true, fromStatus: EnumCourierStatus.ONLINE }
+      })
+      courierStatusNoticeService.afterChange.mockImplementation(async () => {
+        steps.push('afterChange')
+      })
+      deliveryEventService.handleCourierStatusChanged.mockImplementation(async () => {
+        steps.push('handleCourierStatusChanged')
+      })
+
+      await service.editByAdmin(COURIER_ID, { status: EnumCourierStatus.OFFLINE }, ADMIN_ID)
+
+      expect(courierDomainService.changeStatus).toHaveBeenCalledWith(
+        COURIER_ID,
+        EnumCourierStatus.OFFLINE,
+        EnumCourierStatusChangeCause.ADMIN,
+        ADMIN_ID
+      )
+      expect(courierStatusNoticeService.afterChange).toHaveBeenCalledWith(
+        COURIER_ID,
+        EnumCourierStatus.OFFLINE,
+        EnumCourierStatusChangeCause.ADMIN,
+        { changed: true, fromStatus: EnumCourierStatus.ONLINE }
+      )
+      expect(deliveryEventService.handleCourierStatusChanged).toHaveBeenCalledWith(COURIER_ID, EnumCourierStatus.OFFLINE)
+      expect(steps).toEqual(['changeStatus', 'afterChange', 'handleCourierStatusChanged'])
+      expect(prisma.$transaction).not.toHaveBeenCalled()
+      expect(accounts.record).not.toHaveBeenCalled()
+    })
+
+    test('an accepted edit with status, email and phone runs status, notice, offers, then the details, in that order', async () => {
+      const steps: string[] = []
+      courierDomainService.changeStatus.mockImplementation(async () => {
+        steps.push('changeStatus')
+        return { changed: true, fromStatus: EnumCourierStatus.ONLINE }
+      })
+      courierStatusNoticeService.afterChange.mockImplementation(async () => {
+        steps.push('afterChange')
+      })
+      deliveryEventService.handleCourierStatusChanged.mockImplementation(async () => {
+        steps.push('handleCourierStatusChanged')
+      })
+      tx.user.update.mockImplementation(async () => {
+        steps.push('tx.user.update')
+      })
+      tx.courier.update.mockImplementation(async () => {
+        steps.push('tx.courier.update')
+      })
+      accounts.record.mockImplementation(async () => {
+        steps.push('accounts.record')
+      })
+
+      await service.editByAdmin(
+        COURIER_ID,
+        { status: EnumCourierStatus.OFFLINE, email: 'nikos.fresh@coop.gr', phoneNumber: '+306911111111' },
+        ADMIN_ID
+      )
+
+      expect(steps).toEqual([
+        'changeStatus',
+        'afterChange',
+        'handleCourierStatusChanged',
+        'tx.user.update',
+        'tx.courier.update',
+        'accounts.record',
+      ])
+    })
+
+    test.each([
+      ['email', { status: EnumCourierStatus.OFFLINE, email: 'race@coop.gr' }, errors.CourierEmailTakenException],
+      [
+        'phoneNumber',
+        { status: EnumCourierStatus.OFFLINE, phoneNumber: '+306988888888' },
+        errors.CourierPhoneTakenException,
+      ],
+    ] as const)(
+      'ruled: database unique constraint (P2002 on %s) answers 409, status stands, and no detail is recorded',
+      async (targetField, input, ExpectedError) => {
+        const p2002 = Object.assign(new Error('Unique constraint failed'), {
+          name: 'PrismaClientKnownRequestError',
+          code: 'P2002',
+          meta: { target: [targetField] },
+        })
+        if (targetField === 'email') tx.user.update.mockRejectedValueOnce(p2002)
+        else tx.courier.update.mockRejectedValueOnce(p2002)
+
+        await expect(service.editByAdmin(COURIER_ID, input, ADMIN_ID)).rejects.toBeInstanceOf(ExpectedError)
+
+        // Status ran before the transaction and stands; no detail history row was recorded.
+        expect(courierDomainService.changeStatus).toHaveBeenCalledWith(
+          COURIER_ID,
+          EnumCourierStatus.OFFLINE,
+          EnumCourierStatusChangeCause.ADMIN,
+          ADMIN_ID
+        )
+        expect(courierStatusNoticeService.afterChange).toHaveBeenCalledTimes(1)
+        expect(deliveryEventService.handleCourierStatusChanged).toHaveBeenCalledWith(
+          COURIER_ID,
+          EnumCourierStatus.OFFLINE
+        )
+        expect(accounts.record).not.toHaveBeenCalled()
+      }
+    )
+
+    test('deliverySetting null reads as not sent: nothing saved and no history row', async () => {
+      await service.editByAdmin(COURIER_ID, { deliverySetting: null as unknown as EnumCourierDeliverySetting }, ADMIN_ID)
+
+      expect(prisma.$transaction).not.toHaveBeenCalled()
+      expect(tx.courier.update).not.toHaveBeenCalled()
+      expect(accounts.record).not.toHaveBeenCalled()
+    })
+
+    test('deliverySetting null beside another changed field saves only the other field', async () => {
+      await service.editByAdmin(
+        COURIER_ID,
+        { firstName: 'Nikolaos', deliverySetting: null as unknown as EnumCourierDeliverySetting },
+        ADMIN_ID
+      )
+
+      expect(tx.courier.update).toHaveBeenCalledWith({
+        where: { id: COURIER_ID },
+        data: { firstName: 'Nikolaos' },
+      })
+      expect(recordedRows().map((row) => row.field)).toEqual(['firstName'])
+    })
+
+    test('CourierUpdateAdminInput accepts 255-letter firstName, lastName and phoneNumber and refuses 256 letters', async () => {
+      const refusedFields = async (body: Record<string, unknown>) => {
+        const validationErrors = await validate(plainToInstance(CourierUpdateAdminInput, body))
+        return validationErrors.map((err) => err.property)
+      }
+
+      // 255 characters fits the database columns.
+      expect(
+        await refusedFields({
+          firstName: 'a'.repeat(255),
+          lastName: 'b'.repeat(255),
+          phoneNumber: '1'.repeat(255),
+        })
+      ).toEqual([])
+
+      // Over 255 characters is refused at validation time, before editByAdmin runs.
+      expect(await refusedFields({ firstName: 'a'.repeat(256), lastName: 'Rider' })).toEqual(['firstName'])
+      expect(await refusedFields({ firstName: 'Nikos', lastName: 'b'.repeat(256) })).toEqual(['lastName'])
+      expect(await refusedFields({ firstName: 'Nikos', lastName: 'Rider', phoneNumber: '1'.repeat(256) })).toEqual([
+        'phoneNumber',
+      ])
+    })
+
+    // Row 322 review: Postgres rejects NUL bytes in text columns; refuse them at validation time, before saving status.
+    test('CourierUpdateAdminInput refuses a NUL character in firstName, lastName, phoneNumber or emergencyContactName, while allowing Greek letters and an emoji', async () => {
+      const refusedFields = async (body: Record<string, unknown>) => {
+        const validationErrors = await validate(plainToInstance(CourierUpdateAdminInput, body))
+        return validationErrors.map((err) => err.property)
+      }
+
+      // Greek letters and an emoji are valid storable text.
+      expect(
+        await refusedFields({
+          firstName: 'Νίκος 🛵',
+          lastName: 'Παπαδόπουλος',
+          phoneNumber: '+306912345678',
+          emergencyContactName: 'Μαρία ☎️',
+        })
+      ).toEqual([])
+
+      // A NUL character in any of the four text fields is refused by @Matches.
+      expect(await refusedFields({ firstName: 'Nikos\u0000', lastName: 'Rider' })).toEqual(['firstName'])
+      expect(await refusedFields({ firstName: 'Nikos', lastName: 'Ri\u0000der' })).toEqual(['lastName'])
+      expect(await refusedFields({ firstName: 'Nikos', lastName: 'Rider', phoneNumber: '+3069\u0000123' })).toEqual([
+        'phoneNumber',
+      ])
+      expect(
+        await refusedFields({ firstName: 'Nikos', lastName: 'Rider', emergencyContactName: 'Maria\u0000' })
+      ).toEqual(['emergencyContactName'])
     })
   })
 })

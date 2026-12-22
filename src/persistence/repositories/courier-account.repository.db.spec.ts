@@ -4,11 +4,17 @@ import {
   EnumCourierDeliverySetting,
   EnumCourierStatus,
   EnumUserRole,
+  Prisma,
 } from '@prisma/types'
+import { AuthDomainService } from 'src/domains/auth/auth.domain.service'
+import { RESET_CODE_REFUSED_MESSAGE } from 'src/domains/auth/password-reset.service'
 import { ACCOUNT_SENTENCES } from 'src/domains/courier/account-upkeep'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { ERASED_COURIER_VALUES } from 'src/domains/privacy/former-people'
+import * as errors from 'src/errors'
 import { codeForSentence } from 'src/localization/error-sentences'
+import { PasswordResetCourierRestApiService } from 'src/rest-api/auth/courier/password-reset.courier.rest-api.service'
+import { CourierAdminRestApiService } from 'src/rest-api/courier/admin/courier.admin.rest-api.service'
 import { CourierAccountService } from 'src/services/courier-account/courier-account.service'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { freshDatabase } from '../test-database.spec'
@@ -51,13 +57,18 @@ async function waitForLockWaiter(prisma: PrismaService, hasFinished: () => boole
   throw new Error('Timed out waiting for a transaction to block on a row lock')
 }
 
-// Builds the real CourierAccountService over the real Postgres repositories, with non-DB side effects stubbed.
+// Builds the real CourierAccountService, CourierAdminRestApiService and PasswordResetCourierRestApiService
+// over the real Postgres repositories, with non-DB side effects stubbed.
 function buildAccountService(prisma: PrismaService) {
   const accounts = new CourierAccountRepository(prisma)
   const courierRepository = new CourierRepository(prisma)
   const courierDomainService = {
     getByIdOrThrow: (id: string) => courierRepository.findByIdOrThrow(id),
     changeStatus: jest.fn().mockResolvedValue({ changed: true, fromStatus: EnumCourierStatus.OFFLINE }),
+    isUserDeactivated: async (userId: string) => {
+      const row = await prisma.courier.findUnique({ where: { userId }, select: { deactivatedAt: true } })
+      return row?.deactivatedAt !== null && row?.deactivatedAt !== undefined
+    },
   }
   const userDomainService = {
     findById: (id: string) => prisma.user.findUniqueOrThrow({ where: { id } }),
@@ -68,12 +79,21 @@ function buildAccountService(prisma: PrismaService) {
     compare: jest.fn().mockImplementation(async (plain: string, hash: string) => hash === `hash:${plain}`),
     hash: jest.fn().mockImplementation(async (plain: string) => `hash:${plain}`),
   }
-  const authDomainService = {
-    createSessionForUser: jest.fn().mockResolvedValue({
-      user: {},
-      session: { accessToken: 'fresh-access', refreshToken: 'fresh-refresh' },
-    }),
-  }
+  // Real AuthDomainService so refuseIfDeactivated queries Postgres and throws AccountDeactivatedException (401).
+  const authDomainService = new AuthDomainService(
+    userDomainService as any,
+    courierDomainService as any,
+    {} as any,
+    passwordService as any,
+    {
+      createEmailAuthSession: jest.fn().mockResolvedValue({
+        accessToken: 'fresh-access',
+        refreshToken: 'fresh-refresh',
+      }),
+    } as any,
+    {} as any
+  )
+  const courierCutOffService = { cutOff: jest.fn().mockResolvedValue(undefined) }
   const courierDeviceRepository = {
     findTokensForCourier: jest.fn().mockResolvedValue([]),
     deleteByTokens: jest.fn().mockResolvedValue(0),
@@ -94,8 +114,8 @@ function buildAccountService(prisma: PrismaService) {
     courierDomainService as any,
     userDomainService as any,
     passwordService as any,
-    authDomainService as any,
-    { cutOff: jest.fn().mockResolvedValue(undefined) } as any,
+    authDomainService,
+    courierCutOffService as any,
     { handleCourierStatusChanged: jest.fn().mockResolvedValue(undefined) } as any,
     courierDeviceRepository as any,
     websocketDispatcher as any,
@@ -106,7 +126,39 @@ function buildAccountService(prisma: PrismaService) {
     { afterChange: jest.fn().mockResolvedValue(undefined) } as any
   )
 
-  return { service, accounts, courierRepository, cacheService, mailService }
+  const courierAdminService = new CourierAdminRestApiService(
+    userDomainService as any,
+    passwordService as any,
+    courierRepository,
+    courierCutOffService as any,
+    accounts
+  )
+
+  const passwordResetService = {
+    isAvailable: jest.fn().mockReturnValue(true),
+    sendCodeIfRider: jest.fn().mockResolvedValue(undefined),
+    claimCode: jest.fn(),
+  }
+  const courierResetService = new PasswordResetCourierRestApiService(
+    passwordResetService as any,
+    passwordService as any,
+    authDomainService,
+    courierCutOffService as any,
+    accounts
+  )
+
+  return {
+    service,
+    accounts,
+    courierRepository,
+    authDomainService,
+    courierCutOffService,
+    courierAdminService,
+    courierResetService,
+    passwordResetService,
+    cacheService,
+    mailService,
+  }
 }
 
 describe('CourierAccountRepository & CourierAccountService on a real Postgres (row 302, spec 0078 AC-11 & AC-18)', () => {
@@ -425,8 +477,94 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
     })
   })
 
-  describe('clause (5): FOR NO KEY UPDATE avoids deadlock with the rider changing their own password', () => {
-    test('an admin changing the rider email concurrently with the rider changing their own password succeeds without deadlock', async () => {
+  // Reworked for row 323: both admin edits, deactivations and the rider's own password change lock the person (Courier)
+  // first and the login (User) second. If changeOwnPassword writes User before lockForEdit, the rider holds User while
+  // blocking on Courier and the admin edit / deactivation holds Courier while blocking on User -> Postgres deadlock 40P01.
+  describe('clause (5) & row 323 (h): person-first locking avoids deadlocks with the rider changing their own password', () => {
+    test('an admin edit changing BOTH phone and email crossing the rider changing their own password: both succeed with no deadlock', async () => {
+      const { prisma } = database
+      const admin = await addUser(prisma, { role: [EnumUserRole.ADMIN], email: 'admin@coop.gr' })
+      const user = await addUser(prisma, {
+        role: [EnumUserRole.COURIER],
+        email: 'nikos@coop.gr',
+        password: 'hash:current-password',
+      })
+      const rider = await addRider(prisma, {
+        userId: user.id,
+        firstName: 'Nikos',
+        lastName: 'Rider',
+        phoneNumber: '+306900000001',
+      })
+
+      const { service, accounts } = buildAccountService(prisma)
+      const adminHoldsCourierLock = deferred()
+      const releaseAdmin = deferred()
+
+      // Pause ONLY Tx A (the admin edit) right after lockForEdit acquires Courier FOR NO KEY UPDATE, before it writes User.
+      const realLock = accounts.lockForEdit.bind(accounts)
+      let pausedAdmin = false
+      jest.spyOn(accounts, 'lockForEdit').mockImplementation(async (courierId, tx) => {
+        if (!pausedAdmin) {
+          pausedAdmin = true
+          const stored = await realLock(courierId, tx)
+          adminHoldsCourierLock.resolve()
+          await releaseAdmin.promise
+          return stored
+        }
+        return realLock(courierId, tx)
+      })
+
+      const adminEdit = service.editByAdmin(
+        rider.id,
+        { email: 'nikos.new@coop.gr', phoneNumber: '+306911111111' },
+        admin.id
+      )
+
+      await adminHoldsCourierLock.promise
+
+      // Start Tx B (rider password change) while Tx A holds Courier.
+      // With person-first order, Tx B blocks on Courier before touching User.
+      // With login-before-lockForEdit, Tx B locks User first and then blocks on Courier -> deadlock once Tx A resumes.
+      const riderEntity = new CourierEntity(rider as any)
+      let riderFinished = false
+      const riderPasswordChange = service
+        .changeOwnPassword(riderEntity, {
+          currentPassword: 'current-password',
+          newPassword: 'brand-new-password',
+        })
+        .finally(() => {
+          riderFinished = true
+        })
+
+      try {
+        await waitForLockWaiter(prisma, () => riderFinished)
+        expect(riderFinished).toBe(false)
+      } finally {
+        releaseAdmin.resolve()
+      }
+
+      await Promise.all([adminEdit, riderPasswordChange])
+
+      // Both transactions committed cleanly.
+      const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+      expect(storedUser.email).toBe('nikos.new@coop.gr')
+      expect(storedUser.password).toBe('hash:brand-new-password')
+
+      const storedCourier = await prisma.courier.findUniqueOrThrow({ where: { id: rider.id } })
+      expect(storedCourier.phoneNumber).toBe('+306911111111')
+
+      const history = await prisma.courierAccountChange.findMany({
+        where: { courierId: rider.id },
+        orderBy: [{ kind: 'asc' }, { field: 'asc' }],
+      })
+      expect(history.map((row) => ({ kind: row.kind, field: row.field }))).toEqual([
+        { kind: EnumCourierAccountChangeKind.FIELD_EDITED, field: 'email' },
+        { kind: EnumCourierAccountChangeKind.FIELD_EDITED, field: 'phoneNumber' },
+        { kind: EnumCourierAccountChangeKind.PASSWORD_CHANGED, field: null },
+      ])
+    })
+
+    test('a deactivation crossing the rider changing their own password causes no 40P01 deadlock and refuses the password change with 401 ACCOUNT_DEACTIVATED', async () => {
       const { prisma } = database
       const admin = await addUser(prisma, { role: [EnumUserRole.ADMIN], email: 'admin@coop.gr' })
       const user = await addUser(prisma, {
@@ -441,55 +579,481 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
       })
 
       const { service, accounts } = buildAccountService(prisma)
-      const adminHoldsCourierLock = deferred()
-      const riderHoldsUserLock = deferred()
+      const deactivateHoldsCourierLock = deferred()
+      const releaseDeactivate = deferred()
 
-      // Step 1 (Tx A - admin email edit): acquire lockForEdit on Courier, signal, then wait until Tx B locks User.
-      const realLock = accounts.lockForEdit.bind(accounts)
-      jest.spyOn(accounts, 'lockForEdit').mockImplementation(async (courierId, tx) => {
-        const stored = await realLock(courierId, tx)
-        adminHoldsCourierLock.resolve()
-        await riderHoldsUserLock.promise
-        return stored
-      })
-
-      // Step 2 (Tx B - rider password change): right after tx.user.update locks User, accounts.record runs to insert
-      // into CourierAccountChange (which takes a Postgres FOR KEY SHARE lock on Courier via its FK).
-      // With FOR NO KEY UPDATE on Courier, FOR KEY SHARE is compatible so Tx B commits and Tx A proceeds.
-      // With FOR UPDATE on Courier, Tx B blocks on Courier while Tx A blocks on User -> guaranteed Postgres deadlock!
-      const realRecord = accounts.record.bind(accounts)
-      jest.spyOn(accounts, 'record').mockImplementation(async (changes, tx) => {
-        if (changes.some((c) => c.kind === EnumCourierAccountChangeKind.PASSWORD_CHANGED)) {
-          riderHoldsUserLock.resolve()
+      // Pause the real CourierAccountRepository.deactivate transaction right after its FOR UPDATE lock on Courier
+      // (when it calls tx.user.findUnique) and before it updates User.
+      const realTx = prisma.$transaction.bind(prisma)
+      let pausedDeactivate = false
+      const txSpy = jest.spyOn(prisma, '$transaction').mockImplementation(((arg: unknown, opts?: unknown) => {
+        if (!pausedDeactivate && typeof arg === 'function') {
+          pausedDeactivate = true
+          return realTx(async (tx: Prisma.TransactionClient) => {
+            const realFindUser = tx.user.findUnique.bind(tx.user)
+            const wrappedTx = Object.assign(Object.create(Object.getPrototypeOf(tx)), tx, {
+              user: Object.assign(Object.create(Object.getPrototypeOf(tx.user)), tx.user, {
+                findUnique: async (args: Prisma.UserFindUniqueArgs) => {
+                  const res = await realFindUser(args)
+                  deactivateHoldsCourierLock.resolve()
+                  await releaseDeactivate.promise
+                  return res
+                },
+              }),
+            })
+            return (arg as (client: Prisma.TransactionClient) => Promise<unknown>)(wrappedTx)
+          }, opts as any)
         }
-        return realRecord(changes, tx)
+        return (realTx as any)(arg, opts)
+      }) as any)
+
+      const deactivatePromise = accounts.deactivate(rider.id, admin.id, 'Left the co-op', NOW).finally(() => {
+        txSpy.mockRestore()
       })
 
-      const adminEdit = service.editByAdmin(rider.id, { email: 'nikos.new@coop.gr' }, admin.id)
-
-      await adminHoldsCourierLock.promise
+      await deactivateHoldsCourierLock.promise
 
       const riderEntity = new CourierEntity(rider as any)
-      const riderPasswordChange = service.changeOwnPassword(riderEntity, {
-        currentPassword: 'current-password',
-        newPassword: 'brand-new-password',
-      })
+      let riderFinished = false
+      const riderPasswordChange = service
+        .changeOwnPassword(riderEntity, {
+          currentPassword: 'current-password',
+          newPassword: 'brand-new-password',
+        })
+        .finally(() => {
+          riderFinished = true
+        })
 
-      await Promise.all([adminEdit, riderPasswordChange])
+      try {
+        await waitForLockWaiter(prisma, () => riderFinished)
+        expect(riderFinished).toBe(false)
+      } finally {
+        releaseDeactivate.resolve()
+      }
 
-      // Both transactions committed cleanly.
+      const deactivateOutcome = await deactivatePromise
+      expect(deactivateOutcome.outcome).toBe('DONE')
+
+      let caught: unknown
+      try {
+        await riderPasswordChange
+      } catch (err) {
+        caught = err
+      }
+
+      // No Postgres 40P01 deadlock: refused cleanly with 401 ACCOUNT_DEACTIVATED.
+      expect(caught).toBeInstanceOf(errors.AccountDeactivatedException)
+      expect((caught as errors.AccountDeactivatedException).getStatus()).toBe(401)
+      expect((caught as errors.AccountDeactivatedException).code).toBe(errors.ErrorCode.ACCOUNT_DEACTIVATED)
+
       const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
-      expect(storedUser.email).toBe('nikos.new@coop.gr')
-      expect(storedUser.password).toBe('hash:brand-new-password')
-
-      const history = await prisma.courierAccountChange.findMany({
-        where: { courierId: rider.id },
-        orderBy: { kind: 'asc' },
+      expect(storedUser.password).toBe('hash:current-password')
+      const passwordRows = await prisma.courierAccountChange.count({
+        where: { courierId: rider.id, kind: EnumCourierAccountChangeKind.PASSWORD_CHANGED },
       })
-      expect(history.map((row) => row.kind)).toEqual([
-        EnumCourierAccountChangeKind.FIELD_EDITED,
-        EnumCourierAccountChangeKind.PASSWORD_CHANGED,
-      ])
+      expect(passwordRows).toBe(0)
+    })
+  })
+
+  describe('row 323 (d): admin new password for a rider whose login was erased in between', () => {
+    test('login erased between read and write answers 404 "This rider has no login.", saves nothing, no cut off and no log', async () => {
+      const { prisma } = database
+      const admin = await addUser(prisma, { role: [EnumUserRole.ADMIN], email: 'admin@coop.gr' })
+      const user = await addUser(prisma, {
+        role: [EnumUserRole.COURIER],
+        email: 'nikos@coop.gr',
+        password: 'hash:old-password',
+      })
+      const rider = await addRider(prisma, {
+        userId: user.id,
+        firstName: 'Nikos',
+        lastName: 'Rider',
+        deactivatedAt: daysAgo(5),
+      })
+
+      const { courierAdminService, accounts, courierCutOffService } = buildAccountService(prisma)
+      const logged: string[] = []
+      jest.spyOn((courierAdminService as any).logger as Logger, 'log').mockImplementation((m) => void logged.push(String(m)))
+
+      // Land the REAL requested erase of the rider's login right before accounts.setPassword runs.
+      const realSet = accounts.setPassword.bind(accounts)
+      jest.spyOn(accounts, 'setPassword').mockImplementation(async (courierId, userId, pw, changedAt, opts) => {
+        const res = await new DataSubjectRepository(prisma).eraseRiderNow(rider.id, NOW)
+        expect(typeof res).toBe('object')
+        return realSet(courierId, userId, pw, changedAt, opts)
+      })
+
+      let caught: unknown
+      try {
+        await courierAdminService.rotatePassword(rider.id, 'newPassword123', admin.id)
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(errors.NotFoundException)
+      expect((caught as errors.NotFoundException).getStatus()).toBe(404)
+      expect((caught as errors.NotFoundException).message).toBe('This rider has no login.')
+
+      const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+      expect(storedUser.email).toBeNull()
+      expect(storedUser.password).toBeNull()
+      expect(courierCutOffService.cutOff).not.toHaveBeenCalled()
+      expect(logged).toEqual([])
+    })
+
+    test('happy path: rider with a login gets the new password saved and is cut off', async () => {
+      const { prisma } = database
+      const admin = await addUser(prisma, { role: [EnumUserRole.ADMIN], email: 'admin@coop.gr' })
+      const user = await addUser(prisma, {
+        role: [EnumUserRole.COURIER],
+        email: 'nikos@coop.gr',
+        password: 'hash:old-password',
+      })
+      const rider = await addRider(prisma, {
+        userId: user.id,
+        firstName: 'Nikos',
+        lastName: 'Rider',
+        deactivatedAt: daysAgo(5),
+      })
+
+      const { courierAdminService, courierCutOffService } = buildAccountService(prisma)
+
+      await courierAdminService.rotatePassword(rider.id, 'newPassword123', admin.id)
+
+      const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+      expect(storedUser.password).toBe('hash:newPassword123')
+      expect(courierCutOffService.cutOff).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe("row 323 (e): rider's reset by emailed code when deactivated in between", () => {
+    test('deactivated between claim and save answers 400 RESET_CODE_REFUSED, password unchanged, no cut off, no history and no session', async () => {
+      const { prisma } = database
+      const admin = await addUser(prisma, { role: [EnumUserRole.ADMIN], email: 'admin@coop.gr' })
+      const user = await addUser(prisma, {
+        role: [EnumUserRole.COURIER],
+        email: 'nikos@coop.gr',
+        password: 'hash:old-password',
+      })
+      const rider = await addRider(prisma, {
+        userId: user.id,
+        firstName: 'Nikos',
+        lastName: 'Rider',
+      })
+
+      const { courierResetService, passwordResetService, accounts, courierCutOffService, authDomainService } =
+        buildAccountService(prisma)
+      const sessionSpy = jest.spyOn(authDomainService, 'createSessionForUser')
+      const logged: string[] = []
+      jest.spyOn((courierResetService as any).logger as Logger, 'log').mockImplementation((m) => void logged.push(String(m)))
+
+      passwordResetService.claimCode.mockResolvedValue({
+        user,
+        courier: new CourierEntity(rider as any),
+      })
+
+      // Land a REAL deactivation between claimCode and accounts.setPassword.
+      const realSet = accounts.setPassword.bind(accounts)
+      jest.spyOn(accounts, 'setPassword').mockImplementation(async (courierId, userId, pw, changedAt, opts) => {
+        const res = await accounts.deactivate(rider.id, admin.id, 'Left the co-op', NOW)
+        expect(res.outcome).toBe('DONE')
+        return realSet(courierId, userId, pw, changedAt, opts)
+      })
+
+      let caught: unknown
+      try {
+        await courierResetService.resetPassword('nikos@coop.gr', '123456', 'brandNewPassword123')
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect((caught as BadRequestException).getStatus()).toBe(400)
+      expect((caught as BadRequestException).message).toBe(RESET_CODE_REFUSED_MESSAGE)
+      expect(codeForSentence((caught as BadRequestException).message)).toBe('RESET_CODE_REFUSED')
+
+      const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+      expect(storedUser.password).toBe('hash:old-password')
+      expect(courierCutOffService.cutOff).not.toHaveBeenCalled()
+      expect(sessionSpy).not.toHaveBeenCalled()
+      expect(logged).toEqual([])
+      expect(
+        await prisma.courierAccountChange.count({
+          where: { courierId: rider.id, kind: EnumCourierAccountChangeKind.PASSWORD_CHANGED },
+        })
+      ).toBe(0)
+    })
+
+    test('happy path: active rider resets password, gets cut off, history recorded and session returned', async () => {
+      const { prisma } = database
+      const user = await addUser(prisma, {
+        role: [EnumUserRole.COURIER],
+        email: 'nikos@coop.gr',
+        password: 'hash:old-password',
+      })
+      const rider = await addRider(prisma, {
+        userId: user.id,
+        firstName: 'Nikos',
+        lastName: 'Rider',
+      })
+
+      const { courierResetService, passwordResetService, courierCutOffService } = buildAccountService(prisma)
+      passwordResetService.claimCode.mockResolvedValue({
+        user,
+        courier: new CourierEntity(rider as any),
+      })
+
+      const result = await courierResetService.resetPassword('nikos@coop.gr', '123456', 'brandNewPassword123')
+
+      expect(result.session?.accessToken).toBe('fresh-access')
+      const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+      expect(storedUser.password).toBe('hash:brandNewPassword123')
+      expect(courierCutOffService.cutOff).toHaveBeenCalledTimes(1)
+      expect(
+        await prisma.courierAccountChange.count({
+          where: { courierId: rider.id, kind: EnumCourierAccountChangeKind.PASSWORD_CHANGED },
+        })
+      ).toBe(1)
+    })
+  })
+
+  describe("row 323 (f): rider's own password change when deactivated or changed by an admin in between", () => {
+    test('deactivated in between gives 401 ACCOUNT_DEACTIVATED, password unchanged and no PASSWORD_CHANGED row', async () => {
+      const { prisma } = database
+      const admin = await addUser(prisma, { role: [EnumUserRole.ADMIN], email: 'admin@coop.gr' })
+      const user = await addUser(prisma, {
+        role: [EnumUserRole.COURIER],
+        email: 'nikos@coop.gr',
+        password: 'hash:current-password',
+      })
+      const rider = await addRider(prisma, {
+        userId: user.id,
+        firstName: 'Nikos',
+        lastName: 'Rider',
+      })
+
+      const { service, accounts } = buildAccountService(prisma)
+      const realLock = accounts.lockForEdit.bind(accounts)
+      jest.spyOn(accounts, 'lockForEdit').mockImplementation(async (courierId, tx) => {
+        const res = await accounts.deactivate(rider.id, admin.id, 'Left the co-op', NOW)
+        expect(res.outcome).toBe('DONE')
+        return realLock(courierId, tx)
+      })
+
+      let caught: unknown
+      try {
+        await service.changeOwnPassword(new CourierEntity(rider as any), {
+          currentPassword: 'current-password',
+          newPassword: 'rider-new-password',
+        })
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(errors.AccountDeactivatedException)
+      expect((caught as errors.AccountDeactivatedException).getStatus()).toBe(401)
+      expect((caught as errors.AccountDeactivatedException).code).toBe(errors.ErrorCode.ACCOUNT_DEACTIVATED)
+
+      const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+      expect(storedUser.password).toBe('hash:current-password')
+      expect(
+        await prisma.courierAccountChange.count({
+          where: { courierId: rider.id, kind: EnumCourierAccountChangeKind.PASSWORD_CHANGED },
+        })
+      ).toBe(0)
+    })
+
+    test("admin sets a new password in between: answers 400 wrong current password, admin's password stands and no PASSWORD_CHANGED row", async () => {
+      const { prisma } = database
+      const admin = await addUser(prisma, { role: [EnumUserRole.ADMIN], email: 'admin@coop.gr' })
+      const user = await addUser(prisma, {
+        role: [EnumUserRole.COURIER],
+        email: 'nikos@coop.gr',
+        password: 'hash:current-password',
+      })
+      const rider = await addRider(prisma, {
+        userId: user.id,
+        firstName: 'Nikos',
+        lastName: 'Rider',
+      })
+
+      const { service, accounts, courierAdminService } = buildAccountService(prisma)
+      const realLock = accounts.lockForEdit.bind(accounts)
+      let adminRan = false
+      jest.spyOn(accounts, 'lockForEdit').mockImplementation(async (courierId, tx) => {
+        if (!adminRan) {
+          adminRan = true
+          // Real admin password rotation lands after the rider's initial check and before the rider's lock.
+          await courierAdminService.rotatePassword(rider.id, 'admin-new-password', admin.id)
+        }
+        return realLock(courierId, tx)
+      })
+
+      let caught: unknown
+      try {
+        await service.changeOwnPassword(new CourierEntity(rider as any), {
+          currentPassword: 'current-password',
+          newPassword: 'rider-new-password',
+        })
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect((caught as BadRequestException).getStatus()).toBe(400)
+      expect((caught as BadRequestException).message).toBe(ACCOUNT_SENTENCES.wrongCurrentPassword)
+
+      const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+      expect(storedUser.password).toBe('hash:admin-new-password')
+      expect(
+        await prisma.courierAccountChange.count({
+          where: { courierId: rider.id, kind: EnumCourierAccountChangeKind.PASSWORD_CHANGED },
+        })
+      ).toBe(0)
+    })
+  })
+
+  describe("row 323 (g): rider's own emergency contact when deactivated in between", () => {
+    test('deactivated in between answers 401 ACCOUNT_DEACTIVATED and leaves emergency contact null', async () => {
+      const { prisma } = database
+      const admin = await addUser(prisma, { role: [EnumUserRole.ADMIN], email: 'admin@coop.gr' })
+      const user = await addUser(prisma, { role: [EnumUserRole.COURIER], email: 'nikos@coop.gr' })
+      const rider = await addRider(prisma, {
+        userId: user.id,
+        firstName: 'Nikos',
+        lastName: 'Rider',
+        emergencyContactName: 'Old Contact',
+        emergencyContactPhone: '+306911111111',
+      })
+
+      const { service, accounts } = buildAccountService(prisma)
+      // Rider was active when authenticated; deactivation commits before setOwnEmergencyContact writes.
+      const res = await accounts.deactivate(rider.id, admin.id, 'Left the co-op', NOW)
+      expect(res.outcome).toBe('DONE')
+
+      let caught: unknown
+      try {
+        await service.setOwnEmergencyContact(new CourierEntity(rider as any), 'Maria Rider', '+306922222222')
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(errors.AccountDeactivatedException)
+      expect((caught as errors.AccountDeactivatedException).getStatus()).toBe(401)
+      expect((caught as errors.AccountDeactivatedException).code).toBe(errors.ErrorCode.ACCOUNT_DEACTIVATED)
+
+      const stored = await prisma.courier.findUniqueOrThrow({ where: { id: rider.id } })
+      expect(stored.emergencyContactName).toBeNull()
+      expect(stored.emergencyContactPhone).toBeNull()
+    })
+
+    test("an active rider's emergency contact is saved in Postgres", async () => {
+      const { prisma } = database
+      const user = await addUser(prisma, { role: [EnumUserRole.COURIER], email: 'nikos@coop.gr' })
+      const rider = await addRider(prisma, {
+        userId: user.id,
+        firstName: 'Nikos',
+        lastName: 'Rider',
+      })
+
+      const { service } = buildAccountService(prisma)
+      await service.setOwnEmergencyContact(new CourierEntity(rider as any), '  Maria Rider ', ' +30 692 222 2222 ')
+
+      const stored = await prisma.courier.findUniqueOrThrow({ where: { id: rider.id } })
+      expect(stored.emergencyContactName).toBe('Maria Rider')
+      expect(stored.emergencyContactPhone).toBe('+306922222222')
+    })
+  })
+
+  describe("row 323 (j): rider's reset by emailed code when an admin changed their email after the code was claimed", () => {
+    test('email changed between claim and save answers 400 RESET_CODE_REFUSED, password unchanged, no cut off, no history and no session', async () => {
+      const { prisma } = database
+      const admin = await addUser(prisma, { role: [EnumUserRole.ADMIN], email: 'admin@coop.gr' })
+      const user = await addUser(prisma, {
+        role: [EnumUserRole.COURIER],
+        email: 'old.mailbox@coop.gr',
+        password: 'hash:old-password',
+      })
+      const rider = await addRider(prisma, {
+        userId: user.id,
+        firstName: 'Nikos',
+        lastName: 'Rider',
+      })
+
+      const { service, courierResetService, passwordResetService, accounts, courierCutOffService, authDomainService } =
+        buildAccountService(prisma)
+      const sessionSpy = jest.spyOn(authDomainService, 'createSessionForUser')
+      const logged: string[] = []
+      jest.spyOn((courierResetService as any).logger as Logger, 'log').mockImplementation((m) => void logged.push(String(m)))
+
+      // Code was claimed for the old mailbox.
+      passwordResetService.claimCode.mockResolvedValue({
+        user,
+        courier: new CourierEntity(rider as any),
+      })
+
+      // Between claimCode and setPassword, an admin saves ANOTHER email for the same login.
+      const realSet = accounts.setPassword.bind(accounts)
+      jest.spyOn(accounts, 'setPassword').mockImplementation(async (courierId, userId, pw, changedAt, opts) => {
+        await service.editByAdmin(rider.id, { email: 'new.mailbox@coop.gr' }, admin.id)
+        return realSet(courierId, userId, pw, changedAt, opts)
+      })
+
+      let caught: unknown
+      try {
+        await courierResetService.resetPassword('old.mailbox@coop.gr', '123456', 'brandNewPassword123')
+      } catch (err) {
+        caught = err
+      }
+
+      expect(caught).toBeInstanceOf(BadRequestException)
+      expect((caught as BadRequestException).getStatus()).toBe(400)
+      expect((caught as BadRequestException).message).toBe(RESET_CODE_REFUSED_MESSAGE)
+      expect(codeForSentence((caught as BadRequestException).message)).toBe('RESET_CODE_REFUSED')
+
+      const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+      expect(storedUser.email).toBe('new.mailbox@coop.gr')
+      expect(storedUser.password).toBe('hash:old-password')
+      expect(courierCutOffService.cutOff).not.toHaveBeenCalled()
+      expect(sessionSpy).not.toHaveBeenCalled()
+      expect(logged).toEqual([])
+      expect(
+        await prisma.courierAccountChange.count({
+          where: { courierId: rider.id, kind: EnumCourierAccountChangeKind.PASSWORD_CHANGED },
+        })
+      ).toBe(0)
+    })
+
+    test("an admin's own new password for that rider (no onlyIfEmail) is still saved after their email changed", async () => {
+      const { prisma } = database
+      const admin = await addUser(prisma, { role: [EnumUserRole.ADMIN], email: 'admin@coop.gr' })
+      const user = await addUser(prisma, {
+        role: [EnumUserRole.COURIER],
+        email: 'old.mailbox@coop.gr',
+        password: 'hash:old-password',
+      })
+      const rider = await addRider(prisma, {
+        userId: user.id,
+        firstName: 'Nikos',
+        lastName: 'Rider',
+      })
+
+      const { service, courierAdminService, accounts, courierCutOffService } = buildAccountService(prisma)
+
+      // Even if another admin changes the email between rotatePassword's read and setPassword,
+      // rotatePassword passes no onlyIfEmail so the admin's new password is still saved.
+      const realSet = accounts.setPassword.bind(accounts)
+      jest.spyOn(accounts, 'setPassword').mockImplementation(async (courierId, userId, pw, changedAt, opts) => {
+        await service.editByAdmin(rider.id, { email: 'new.mailbox@coop.gr' }, admin.id)
+        return realSet(courierId, userId, pw, changedAt, opts)
+      })
+
+      await courierAdminService.rotatePassword(rider.id, 'adminNewPassword123', admin.id)
+
+      const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
+      expect(storedUser.email).toBe('new.mailbox@coop.gr')
+      expect(storedUser.password).toBe('hash:adminNewPassword123')
+      expect(courierCutOffService.cutOff).toHaveBeenCalledTimes(1)
     })
   })
 })

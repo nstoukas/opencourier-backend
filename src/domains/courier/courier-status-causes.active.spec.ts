@@ -182,7 +182,6 @@ describe('Courier Status Change Causes (spec 0040, AC-1)', () => {
   test('rotatePassword passes its adminUserId to cutOff', async () => {
     const mockUserDomainService = {
       findById: jest.fn().mockResolvedValue({ id: 'user-4', email: 'rider@example.com', role: [EnumUserRole.COURIER] }),
-      update: jest.fn().mockResolvedValue({}),
     }
     const mockPasswordService = {
       hash: jest.fn().mockResolvedValue('hashed-pass'),
@@ -193,12 +192,16 @@ describe('Courier Status Change Causes (spec 0040, AC-1)', () => {
     const mockCutOffService = {
       cutOff: jest.fn().mockResolvedValue(undefined),
     }
+    const mockCourierAccountRepository = {
+      setPassword: jest.fn().mockResolvedValue(true),
+    }
 
     const adminApiService = new CourierAdminRestApiService(
       mockUserDomainService as any,
       mockPasswordService as any,
       mockCourierRepository as any,
-      mockCutOffService as any
+      mockCutOffService as any,
+      mockCourierAccountRepository as any
     )
 
     await adminApiService.rotatePassword('courier-4', 'new-secure-pass', 'admin-user-99')
@@ -221,9 +224,6 @@ describe('Courier Status Change Causes (spec 0040, AC-1)', () => {
     const mockPasswordService = {
       hash: jest.fn().mockResolvedValue('hashed-new-pass'),
     }
-    const mockUserDomainService = {
-      update: jest.fn().mockResolvedValue({}),
-    }
     const mockAuthDomainService = {
       createSessionForUser: jest.fn().mockResolvedValue({
         user: mockUser,
@@ -233,13 +233,17 @@ describe('Courier Status Change Causes (spec 0040, AC-1)', () => {
     const mockCutOffService = {
       cutOff: jest.fn().mockResolvedValue(undefined),
     }
+    const mockCourierAccountRepository = {
+      setPassword: jest.fn().mockResolvedValue(true),
+      record: jest.fn().mockResolvedValue(undefined),
+    }
 
     const resetService = new PasswordResetCourierRestApiService(
       mockPasswordResetService as any,
       mockPasswordService as any,
-      mockUserDomainService as any,
       mockAuthDomainService as any,
-      mockCutOffService as any
+      mockCutOffService as any,
+      mockCourierAccountRepository as any
     )
 
     await resetService.resetPassword('rider5@example.com', '123456', 'BrandNewPassword123!')

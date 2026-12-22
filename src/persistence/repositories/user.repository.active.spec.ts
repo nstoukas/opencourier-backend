@@ -6,6 +6,8 @@ import { EnumUserRole } from '@prisma/types'
 describe('UserRepository', () => {
   let repository: UserRepository
   let mockPrisma: any
+  const login = (userId: string, partnerId = 'partner-1', hadEmail = true) => ({ partnerId, userId, hadEmail })
+  const resetLogin = (userId: string, partnerId = 'partner-1') => ({ partnerId, userId })
 
   const sampleUserRecord = {
     id: 'user-123',
@@ -22,6 +24,13 @@ describe('UserRepository', () => {
 
   beforeEach(() => {
     mockPrisma = {
+      $queryRaw: jest.fn().mockResolvedValue([{ id: 'partner-1' }]),
+      partner: {
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          personalErasedAt: null,
+          user: { email: 'taverna@volos.gr' },
+        }),
+      },
       user: {
         findFirst: jest.fn(),
         findUnique: jest.fn(),
@@ -31,7 +40,7 @@ describe('UserRepository', () => {
         update: jest.fn(),
         updateMany: jest.fn(),
       },
-      $transaction: jest.fn(),
+      $transaction: jest.fn().mockImplementation((work: (tx: any) => unknown) => work(mockPrisma)),
     }
     repository = new UserRepository(mockPrisma as unknown as PrismaService)
   })
@@ -97,8 +106,9 @@ describe('UserRepository', () => {
       mockPrisma.user.updateMany.mockResolvedValue({ count: 1 })
       const createdAt = new Date('2026-11-18T12:00:00Z')
 
-      const result = await repository.replaceApiKeyHash('user-1', 'new-hash-456', createdAt)
+      const result = await repository.replaceApiKeyHash(login('user-1'), 'new-hash-456', createdAt)
 
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
       expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
         where: { id: 'user-1', apiKeyHash: { not: null } },
         data: { apiKeyHash: 'new-hash-456', apiKeyCreatedAt: createdAt, apiKeyRemovedByResetAt: null },
@@ -112,8 +122,9 @@ describe('UserRepository', () => {
       mockPrisma.user.update.mockResolvedValue({})
       const createdAt = new Date('2026-11-18T12:00:00Z')
 
-      const result = await repository.replaceApiKeyHash('user-1', 'new-hash-456', createdAt)
+      const result = await repository.replaceApiKeyHash(login('user-1'), 'new-hash-456', createdAt)
 
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
       expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
         where: { id: 'user-1', apiKeyHash: { not: null } },
         data: { apiKeyHash: 'new-hash-456', apiKeyCreatedAt: createdAt, apiKeyRemovedByResetAt: null },
@@ -155,14 +166,17 @@ describe('UserRepository', () => {
   describe('Spec 0037: setPasswordAndReplaceApiKey (AC-1)', () => {
     test('executes in a single transaction: updates password and conditionally replaces key where one existed', async () => {
       const now = new Date('2026-11-18T12:00:00Z')
-      const updatePromise = Promise.resolve({ id: 'user-1' })
-      const updateManyPromise = Promise.resolve({ count: 1 })
-      mockPrisma.user.update.mockReturnValue(updatePromise)
-      mockPrisma.user.updateMany.mockReturnValue(updateManyPromise)
-      mockPrisma.$transaction.mockResolvedValue([{ id: 'user-1' }, { count: 1 }])
+      mockPrisma.user.update.mockResolvedValue({ id: 'user-1' })
+      mockPrisma.user.updateMany.mockResolvedValue({ count: 1 })
 
-      const result = await repository.setPasswordAndReplaceApiKey('user-1', 'hashed-new-pw', now, 'new-api-key-hash')
+      const result = await repository.setPasswordAndReplaceApiKey(
+        login('user-1'),
+        'hashed-new-pw',
+        now,
+        'new-api-key-hash'
+      )
 
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
       expect(mockPrisma.user.update).toHaveBeenCalledWith({
         where: { id: 'user-1' },
         data: { password: 'hashed-new-pw', credentialsChangedAt: now },
@@ -171,20 +185,22 @@ describe('UserRepository', () => {
         where: { id: 'user-1', apiKeyHash: { not: null } },
         data: { apiKeyHash: 'new-api-key-hash', apiKeyCreatedAt: now, apiKeyRemovedByResetAt: null },
       })
-      expect(mockPrisma.$transaction).toHaveBeenCalledWith([updatePromise, updateManyPromise])
       expect(result).toEqual({ apiKeyReplaced: true })
     })
 
     test('returns apiKeyReplaced: false when user had no key (updateMany count: 0)', async () => {
       const now = new Date('2026-11-18T12:00:00Z')
-      const updatePromise = Promise.resolve({ id: 'user-1' })
-      const updateManyPromise = Promise.resolve({ count: 0 })
-      mockPrisma.user.update.mockReturnValue(updatePromise)
-      mockPrisma.user.updateMany.mockReturnValue(updateManyPromise)
-      mockPrisma.$transaction.mockResolvedValue([{ id: 'user-1' }, { count: 0 }])
+      mockPrisma.user.update.mockResolvedValue({ id: 'user-1' })
+      mockPrisma.user.updateMany.mockResolvedValue({ count: 0 })
 
-      const result = await repository.setPasswordAndReplaceApiKey('user-1', 'hashed-new-pw', now, 'new-api-key-hash')
+      const result = await repository.setPasswordAndReplaceApiKey(
+        login('user-1'),
+        'hashed-new-pw',
+        now,
+        'new-api-key-hash'
+      )
 
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
       expect(result).toEqual({ apiKeyReplaced: false })
     })
   })
@@ -192,14 +208,12 @@ describe('UserRepository', () => {
   describe('Row 153: setPasswordAndRemoveApiKey (Clause 2, spec 0039)', () => {
     test('executes in a single transaction: updates password and credentialsChangedAt and removes existing API key', async () => {
       const now = new Date('2026-11-24T12:00:00Z')
-      const updatePromise = Promise.resolve({ id: 'user-1' })
-      const updateManyPromise = Promise.resolve({ count: 1 })
-      mockPrisma.user.update.mockReturnValue(updatePromise)
-      mockPrisma.user.updateMany.mockReturnValue(updateManyPromise)
-      mockPrisma.$transaction.mockResolvedValue([{ id: 'user-1' }, { count: 1 }])
+      mockPrisma.user.update.mockResolvedValue({ id: 'user-1' })
+      mockPrisma.user.updateMany.mockResolvedValue({ count: 1 })
 
-      const result = await repository.setPasswordAndRemoveApiKey('user-1', 'hashed-new-pw', now)
+      const result = await repository.setPasswordAndRemoveApiKey(resetLogin('user-1'), 'hashed-new-pw', now)
 
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
       expect(mockPrisma.user.update).toHaveBeenCalledWith({
         where: { id: 'user-1' },
         data: { password: 'hashed-new-pw', credentialsChangedAt: now },
@@ -208,21 +222,17 @@ describe('UserRepository', () => {
         where: { id: 'user-1', apiKeyHash: { not: null } },
         data: { apiKeyHash: null, apiKeyCreatedAt: null, apiKeyRemovedByResetAt: now },
       })
-      expect(mockPrisma.$transaction).toHaveBeenCalledWith([updatePromise, updateManyPromise])
       expect(result).toEqual({ apiKeyRemoved: true })
     })
 
     test('returns apiKeyRemoved: false when user had no API key (updateMany count: 0)', async () => {
       const now = new Date('2026-11-24T12:00:00Z')
-      const updatePromise = Promise.resolve({ id: 'user-1' })
-      const updateManyPromise = Promise.resolve({ count: 0 })
-      mockPrisma.user.update.mockReturnValue(updatePromise)
-      mockPrisma.user.updateMany.mockReturnValue(updateManyPromise)
-      mockPrisma.$transaction.mockResolvedValue([{ id: 'user-1' }, { count: 0 }])
+      mockPrisma.user.update.mockResolvedValue({ id: 'user-1' })
+      mockPrisma.user.updateMany.mockResolvedValue({ count: 0 })
 
-      const result = await repository.setPasswordAndRemoveApiKey('user-1', 'hashed-new-pw', now)
+      const result = await repository.setPasswordAndRemoveApiKey(resetLogin('user-1'), 'hashed-new-pw', now)
 
-      expect(mockPrisma.$transaction).toHaveBeenCalledWith([updatePromise, updateManyPromise])
+      expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
       expect(result).toEqual({ apiKeyRemoved: false })
     })
   })
@@ -231,13 +241,10 @@ describe('UserRepository', () => {
   describe('Row 162: reset key note (apiKeyRemovedByResetAt)', () => {
     test('Clause 1: setPasswordAndRemoveApiKey sets apiKeyRemovedByResetAt to credentialsChangedAt ONLY in the conditional key write where apiKeyHash is not null', async () => {
       const resetTime = new Date('2026-11-25T14:05:00Z')
-      const updatePromise = Promise.resolve({ id: 'user-p1' })
-      const updateManyPromise = Promise.resolve({ count: 1 })
-      mockPrisma.user.update.mockReturnValue(updatePromise)
-      mockPrisma.user.updateMany.mockReturnValue(updateManyPromise)
-      mockPrisma.$transaction.mockResolvedValue([{ id: 'user-p1' }, { count: 1 }])
+      mockPrisma.user.update.mockResolvedValue({ id: 'user-p1' })
+      mockPrisma.user.updateMany.mockResolvedValue({ count: 1 })
 
-      const result = await repository.setPasswordAndRemoveApiKey('user-p1', 'hashed-pw-reset', resetTime)
+      const result = await repository.setPasswordAndRemoveApiKey(resetLogin('user-p1'), 'hashed-pw-reset', resetTime)
 
       expect(mockPrisma.user.update).toHaveBeenCalledWith({
         where: { id: 'user-p1' },
@@ -253,13 +260,14 @@ describe('UserRepository', () => {
 
     test('Clause 2: a reset of a login with no key does not set apiKeyRemovedByResetAt (lives only in conditional key write)', async () => {
       const resetTime = new Date('2026-11-25T14:05:00Z')
-      const updatePromise = Promise.resolve({ id: 'user-no-key' })
-      const updateManyPromise = Promise.resolve({ count: 0 })
-      mockPrisma.user.update.mockReturnValue(updatePromise)
-      mockPrisma.user.updateMany.mockReturnValue(updateManyPromise)
-      mockPrisma.$transaction.mockResolvedValue([{ id: 'user-no-key' }, { count: 0 }])
+      mockPrisma.user.update.mockResolvedValue({ id: 'user-no-key' })
+      mockPrisma.user.updateMany.mockResolvedValue({ count: 0 })
 
-      const result = await repository.setPasswordAndRemoveApiKey('user-no-key', 'hashed-pw-reset', resetTime)
+      const result = await repository.setPasswordAndRemoveApiKey(
+        resetLogin('user-no-key'),
+        'hashed-pw-reset',
+        resetTime
+      )
 
       // The user update NEVER sets apiKeyRemovedByResetAt
       const userUpdateCall = mockPrisma.user.update.mock.calls[0][0]
@@ -271,7 +279,7 @@ describe('UserRepository', () => {
       // 1. When key existed: updateMany sets apiKeyRemovedByResetAt to null
       mockPrisma.user.updateMany.mockResolvedValue({ count: 1 })
       const createdDate = new Date('2026-11-25T15:00:00Z')
-      const res1 = await repository.replaceApiKeyHash('user-1', 'admin-hash-1', createdDate)
+      const res1 = await repository.replaceApiKeyHash(login('user-1'), 'admin-hash-1', createdDate)
       expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
         where: { id: 'user-1', apiKeyHash: { not: null } },
         data: { apiKeyHash: 'admin-hash-1', apiKeyCreatedAt: createdDate, apiKeyRemovedByResetAt: null },
@@ -281,7 +289,7 @@ describe('UserRepository', () => {
       // 2. When key did not exist: update sets apiKeyRemovedByResetAt to null
       mockPrisma.user.updateMany.mockResolvedValue({ count: 0 })
       mockPrisma.user.update.mockResolvedValue({})
-      const res2 = await repository.replaceApiKeyHash('user-2', 'admin-hash-2', createdDate)
+      const res2 = await repository.replaceApiKeyHash(login('user-2'), 'admin-hash-2', createdDate)
       expect(mockPrisma.user.update).toHaveBeenCalledWith({
         where: { id: 'user-2' },
         data: { apiKeyHash: 'admin-hash-2', apiKeyCreatedAt: createdDate, apiKeyRemovedByResetAt: null },
@@ -301,13 +309,10 @@ describe('UserRepository', () => {
 
     test('Clause 2: admin setPasswordAndReplaceApiKey sets apiKeyRemovedByResetAt to null in key write', async () => {
       const now = new Date('2026-11-25T15:30:00Z')
-      const updatePromise = Promise.resolve({ id: 'user-1' })
-      const updateManyPromise = Promise.resolve({ count: 1 })
-      mockPrisma.user.update.mockReturnValue(updatePromise)
-      mockPrisma.user.updateMany.mockReturnValue(updateManyPromise)
-      mockPrisma.$transaction.mockResolvedValue([{ id: 'user-1' }, { count: 1 }])
+      mockPrisma.user.update.mockResolvedValue({ id: 'user-1' })
+      mockPrisma.user.updateMany.mockResolvedValue({ count: 1 })
 
-      const res = await repository.setPasswordAndReplaceApiKey('user-1', 'admin-pw', now, 'admin-key-hash')
+      const res = await repository.setPasswordAndReplaceApiKey(login('user-1'), 'admin-pw', now, 'admin-key-hash')
       expect(mockPrisma.user.updateMany).toHaveBeenCalledWith({
         where: { id: 'user-1', apiKeyHash: { not: null } },
         data: { apiKeyHash: 'admin-key-hash', apiKeyCreatedAt: now, apiKeyRemovedByResetAt: null },

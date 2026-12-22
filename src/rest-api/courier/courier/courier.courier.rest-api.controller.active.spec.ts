@@ -258,7 +258,7 @@ describe('CourierCourierRestApiController', () => {
         phone: '+306933333333',
       })
 
-      expect(accounts.setOwnEmergencyContact).toHaveBeenCalledWith('courier-777', 'Eleni Rider', '+306933333333')
+      expect(accounts.setOwnEmergencyContact).toHaveBeenCalledWith(mockCourier, 'Eleni Rider', '+306933333333')
       expect(accounts.setOwnEmergencyContact.mock.invocationCallOrder[0]).toBeLessThan(
         accounts.emergencyContactOf.mock.invocationCallOrder[0]!
       )
@@ -267,7 +267,7 @@ describe('CourierCourierRestApiController', () => {
 
     test('setEmergencyContact with a part left out clears it (saved as null)', async () => {
       await accountController.setEmergencyContact(mockCourier, {} as any)
-      expect(accounts.setOwnEmergencyContact).toHaveBeenCalledWith('courier-777', null, null)
+      expect(accounts.setOwnEmergencyContact).toHaveBeenCalledWith(mockCourier, null, null)
     })
   })
 })
