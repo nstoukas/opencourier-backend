@@ -1,8 +1,16 @@
-import { Prisma } from '@prisma/types'
+import { EnumErasedRecordType, Prisma } from '@prisma/types'
 import { ERASED_LOGIN_VALUES } from './former-people'
 
 // Spec 0078 (AC-18, AC-19): what a request erases at once from a rider or a restaurant that has left. Their name, phone,
 // address, deliveries and pay wait for the record period (AC-11 and the nightly job), so they are not here.
+
+// The records a customer's request names. A rider's and a restaurant's wait for the record period, and the nightly job
+// for former people marks them (AC-11, AC-19).
+export const CUSTOMER_RECORD_TYPES = [
+  EnumErasedRecordType.DELIVERY,
+  EnumErasedRecordType.QUOTE,
+  EnumErasedRecordType.SAVED_CUSTOMER,
+]
 
 // A rider's or a restaurant's login. The restaurant's API key goes too: it is a login of its own.
 export const REQUESTED_RIDER_LOGIN_VALUES = ERASED_LOGIN_VALUES

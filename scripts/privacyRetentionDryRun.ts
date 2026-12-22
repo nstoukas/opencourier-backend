@@ -1,5 +1,9 @@
 // Spec 0078 (row 46), "Risks": what the next nightly privacy job would erase, changing nothing. Read these counts
-// before the job's first real run on any instance. It asks the same erasers the job uses. Prints counts only.
+// before the job's first real run on any instance. It asks the same erasers the job uses. Prints counts only: one line
+// for each step the job runs, in its order, starting with the step's name. A step added to PrivacyRetentionService gets
+// its line here too.
+// Each step is counted on the data as it is now, so a delivery both asked for and past its period is in two lines,
+// though the first of the two steps to run takes it.
 //
 //   corepack yarn ts-node -r tsconfig-paths/register scripts/privacyRetentionDryRun.ts
 import { ConfigService } from '@nestjs/config'
@@ -10,16 +14,25 @@ import { CustomerEraserService } from 'src/domains/privacy/customer-eraser.servi
 import { FormerPeopleEraserService } from 'src/domains/privacy/former-people-eraser.service'
 import { LivePositionEraserService } from 'src/domains/privacy/live-position-eraser.service'
 import { OldRecordsEraserService } from 'src/domains/privacy/old-records-eraser.service'
+import { requestedErasureDryRun } from 'src/domains/privacy/requested-erasure-dry-run'
 import { RetentionRunService } from 'src/domains/privacy/retention-run.service'
 import { UnusedQuoteEraserService } from 'src/domains/privacy/unused-quote-eraser.service'
+import {
+  webhookMessageCutoffs,
+  WEBHOOK_DELIVERED_KEPT_DAYS,
+  WEBHOOK_GIVEN_UP_KEPT_DAYS,
+} from 'src/domains/privacy/webhook-messages-kept'
 import { MinioStorageService } from 'src/integrations/minioStorage/minioStorage.service'
 import { CaseTextErasureRepository } from 'src/persistence/repositories/case-text-erasure.repository'
 import { ConfigRepository } from 'src/persistence/repositories/config.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { CustomerErasureRepository } from 'src/persistence/repositories/customer-erasure.repository'
+import { DataRequestRepository } from 'src/persistence/repositories/data-request.repository'
+import { DataSubjectRepository } from 'src/persistence/repositories/data-subject.repository'
 import { FormerPeopleErasureRepository } from 'src/persistence/repositories/former-people-erasure.repository'
 import { LocationRepository } from 'src/persistence/repositories/location.repository'
 import { OldRecordsErasureRepository } from 'src/persistence/repositories/old-records-erasure.repository'
+import { PartnerWebhookMessageRepository } from 'src/persistence/repositories/partner-webhook-message.repository'
 import { RetentionRunRepository } from 'src/persistence/repositories/retention-run.repository'
 import { UnusedQuoteErasureRepository } from 'src/persistence/repositories/unused-quote-erasure.repository'
 import { PrismaService } from 'src/services/prisma/prisma.service'
@@ -37,6 +50,11 @@ async function main() {
     const env = new ConfigService()
     const settings = new ConfigDomainService(configs, new InstanceConfigDomainService(configs, env))
     const locations = new LocationRepository(db)
+
+    const requested = await requestedErasureDryRun(new DataRequestRepository(db), new DataSubjectRepository(db))
+    console.log(
+      `requested-erasure: would erase ${requested.due} records customers asked for, and leave ${requested.waiting} deliveries still under way or on an open case`
+    )
 
     const customers = await new CustomerEraserService(new CustomerErasureRepository(db, locations), settings).dryRun()
     console.log(
@@ -69,6 +87,12 @@ async function main() {
     const people = await new FormerPeopleEraserService(new FormerPeopleErasureRepository(db), settings).dryRun()
     console.log(
       `former-people-retention (${people.years} years): would erase ${people.riders} riders, ${people.restaurants} restaurants`
+    )
+
+    const { deliveredBefore, givenUpBefore } = webhookMessageCutoffs(new Date())
+    const old = await new PartnerWebhookMessageRepository(db).countOld(deliveredBefore, givenUpBefore)
+    console.log(
+      `partner-webhook-message-retention (${WEBHOOK_DELIVERED_KEPT_DAYS} days after delivery, ${WEBHOOK_GIVEN_UP_KEPT_DAYS} after giving up): would delete ${old.messages} messages of ${old.orders} orders`
     )
 
     const runs = new RetentionRunService(new RetentionRunRepository(db))

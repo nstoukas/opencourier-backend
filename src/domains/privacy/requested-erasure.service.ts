@@ -10,16 +10,8 @@ import { DataSubjectRepository } from 'src/persistence/repositories/data-subject
 import { StorageProvider } from 'src/services/storage/models/StorageProvider'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
 import { eraseCaseWordsOfDelivery } from './delivery-case-words'
-import { savedCustomerLineId } from './requested-erasure'
+import { CUSTOMER_RECORD_TYPES, savedCustomerLineId } from './requested-erasure'
 import { RETENTION_BATCH_SIZE } from './retention-steps'
-
-// The records a customer's request names. A rider's and a restaurant's wait for the record period, and the nightly job
-// for former people marks them (AC-11, AC-19).
-const CUSTOMER_RECORD_TYPES = [
-  EnumErasedRecordType.DELIVERY,
-  EnumErasedRecordType.QUOTE,
-  EnumErasedRecordType.SAVED_CUSTOMER,
-]
 
 // Spec 0078 (AC-17): erases the records a customer's request listed, one by one. An erase calls it at once for its own
 // request; the nightly job calls it for every request, so a delivery that was under way or had an open case goes the
@@ -47,14 +39,21 @@ export class RequestedErasureService {
     let afterId: string | null = null
     let batch: ErasedRecord[]
     do {
-      batch = await this.dataRequestRepository.findWaiting(CUSTOMER_RECORD_TYPES, requestId, afterId, RETENTION_BATCH_SIZE)
+      batch = await this.dataRequestRepository.findWaiting(
+        CUSTOMER_RECORD_TYPES,
+        requestId,
+        afterId,
+        RETENTION_BATCH_SIZE
+      )
       for (const record of batch) {
         afterId = record.id
         try {
           if (await this.eraseOne(record, townName, now)) erased++
         } catch (error) {
           failed++
-          this.logger.error(`Could not erase requested ${record.recordType} ${record.recordId}: ${errorSummaryForLog(error)}`)
+          this.logger.error(
+            `Could not erase requested ${record.recordType} ${record.recordId}: ${errorSummaryForLog(error)}`
+          )
         }
       }
     } while (batch.length === RETENTION_BATCH_SIZE)

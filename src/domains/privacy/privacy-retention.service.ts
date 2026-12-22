@@ -11,16 +11,12 @@ import { RequestedErasureService } from './requested-erasure.service'
 import { RetentionJob } from './retention-jobs'
 import { RetentionRunService } from './retention-run.service'
 import { UnusedQuoteEraserService } from './unused-quote-eraser.service'
+import { webhookMessageCutoffs } from './webhook-messages-kept'
 import { PartnerWebhookMessageRepository } from 'src/persistence/repositories/partner-webhook-message.repository'
 
 const PRIVACY_RETENTION_JOB_NAME = 'privacy-retention'
 // Every night at 04:40 Volos time, after the four older retention jobs.
 const PRIVACY_RETENTION_JOB_PATTERN = '40 4 * * *'
-
-// Spec 0079 (AC-14): how long messages to restaurants' own systems are kept, by how they ended.
-export const WEBHOOK_DELIVERED_KEPT_DAYS = 7
-export const WEBHOOK_GIVEN_UP_KEPT_DAYS = 30
-const DAY_MS = 24 * 60 * 60 * 1000
 
 // Spec 0078: the nightly job that runs the new erasing, one kind after the other, each with its own record.
 @Injectable()
@@ -66,6 +62,7 @@ export class PrivacyRetentionService implements OnModuleInit {
 
   // AC-12: a step that fails never stops the next one. When any failed, this throws at the end, so the queue tries
   // again; a step that already worked then finds nothing left to erase.
+  // A new step also needs its line in scripts/privacyRetentionDryRun.ts.
   async runAll(): Promise<void> {
     const steps: { job: RetentionJob; work: () => Promise<number> }[] = [
       // AC-17 first: what a request asked for and could not go at once, now that its delivery or case has ended.
@@ -98,9 +95,7 @@ export class PrivacyRetentionService implements OnModuleInit {
 
   // Spec 0079 (AC-14): an order's messages go together, once all are past their period.
   private deleteOldWebhookMessages(now: Date): Promise<number> {
-    return this.webhookMessageRepository.deleteOld(
-      new Date(now.getTime() - WEBHOOK_DELIVERED_KEPT_DAYS * DAY_MS),
-      new Date(now.getTime() - WEBHOOK_GIVEN_UP_KEPT_DAYS * DAY_MS)
-    )
+    const { deliveredBefore, givenUpBefore } = webhookMessageCutoffs(now)
+    return this.webhookMessageRepository.deleteOld(deliveredBefore, givenUpBefore)
   }
 }

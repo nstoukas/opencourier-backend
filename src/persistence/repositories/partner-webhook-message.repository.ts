@@ -31,6 +31,11 @@ export interface DueLimits {
   perFailingRestaurant: number
 }
 
+export interface OldWebhookMessages {
+  messages: number
+  orders: number
+}
+
 // The outcome of one try, written only if the row is still as the run claimed it.
 export type WebhookOutcome =
   | { kind: 'DELIVERED'; at: Date }
@@ -136,7 +141,12 @@ export class PartnerWebhookMessageRepository extends EntityRepository {
         deliveredAt: outcome.at,
       }
     } else if (outcome.kind === 'RETRY') {
-      data = { tries: outcome.tries, lastTryAt: outcome.at, lastAnswer: outcome.lastAnswer, nextTryAt: outcome.nextTryAt }
+      data = {
+        tries: outcome.tries,
+        lastTryAt: outcome.at,
+        lastAnswer: outcome.lastAnswer,
+        nextTryAt: outcome.nextTryAt,
+      }
     } else {
       data = {
         status: EnumPartnerWebhookStatus.GIVEN_UP,
@@ -197,14 +207,32 @@ export class PartnerWebhookMessageRepository extends EntityRepository {
   async deleteOld(deliveredBefore: Date, givenUpBefore: Date): Promise<number> {
     return this.prisma.$executeRaw`
       DELETE FROM "PartnerWebhookMessage"
-      WHERE "deliveryId" IN (
+      WHERE ${this.ofOldOrders(deliveredBefore, givenUpBefore)}
+    `
+  }
+
+  // What deleteOld would delete now, changing nothing: for the dry run (scripts/privacyRetentionDryRun.ts).
+  async countOld(deliveredBefore: Date, givenUpBefore: Date): Promise<OldWebhookMessages> {
+    // `::int`: Postgres counts in bigint, which Prisma would hand over as a BigInt, not a number.
+    const [counts] = await this.prisma.$queryRaw<OldWebhookMessages[]>`
+      SELECT COUNT(*)::int AS "messages", COUNT(DISTINCT "deliveryId")::int AS "orders"
+      FROM "PartnerWebhookMessage"
+      WHERE ${this.ofOldOrders(deliveredBefore, givenUpBefore)}
+    `
+    // A count always answers one row; the zeros only tell TypeScript so.
+    return counts ?? { messages: 0, orders: 0 }
+  }
+
+  // `Prisma.sql` makes a piece of SQL to put inside a bigger query, its values still sent apart from the text. The
+  // delete and the count share this one, so they can't come to mean different messages.
+  private ofOldOrders(deliveredBefore: Date, givenUpBefore: Date): Prisma.Sql {
+    return Prisma.sql`"deliveryId" IN (
         SELECT "deliveryId" FROM "PartnerWebhookMessage"
         GROUP BY "deliveryId"
         HAVING bool_and(
           ("status" = 'DELIVERED' AND "deliveredAt" < ${deliveredBefore})
           OR ("status" = 'GIVEN_UP' AND "givenUpAt" < ${givenUpBefore})
         )
-      )
-    `
+      )`
   }
 }
