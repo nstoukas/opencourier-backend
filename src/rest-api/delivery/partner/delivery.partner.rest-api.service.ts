@@ -68,6 +68,7 @@ import { describeError } from 'src/utils/errorForLog'
 import { EnumDeliverableAction, EnumUndeliverableAction, ProductReport } from '@prisma/types'
 import { JsonValue } from 'src/shared-types/index'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
+import { PARTNER_DELIVERY_PAGE_SIZE_DEFAULT } from './queries/delivery-find-many.partner.args'
 import { DeliveryUpdatePartnerInput } from './queries/delivery-update.partner.input'
 import { QuoteToDeliveryConversionService } from 'src/services/quote-to-delivery-conversion/quote-to-delivery-conversion.service'
 import { GeocoderService } from 'src/services/geocoder/geocoder.service'
@@ -119,7 +120,8 @@ export class DeliveryPartnerRestApiService {
 
   // Spec 0017: the restaurant's deliveries within the co-op's period, or still open, and the period
   // itself, which the page shows ("your orders from the last 30 days").
-  async getManyByPartnerId(partnerId: string, page?: number, perPage?: number) {
+  // Row 325 review. `= …` is a default: it is used when perPage is left out. The paginator sends every row when it gets no page and no size.
+  async getManyByPartnerId(partnerId: string, page?: number, perPage: number = PARTNER_DELIVERY_PAGE_SIZE_DEFAULT) {
     const historyDays = await this.configDomainService.instanceConfig.getRestaurantHistoryDays()
     const deliveries = await this.deliveryDomainService.getMany(
       partnerHistoryWhere(partnerId, historyDays, new Date()),
