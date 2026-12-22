@@ -79,6 +79,11 @@ export class LocationRepository extends EntityRepository implements ILocationRep
 
     if (input.street) {
       addressQueryData.street = input.street
+    } else {
+      // Row 331: an address with no street matches only rows with none, stored as null or as an empty text. Without
+      // this the search ignored the street, and the order got another customer's street at the same point.
+      // `AND` holds this pair, because the house number below may need the query's one `OR` for itself.
+      addressQueryData.AND = [{ OR: [{ street: null }, { street: '' }] }]
     }
     if (input.latitude) {
       addressQueryData.latitude = input.latitude
