@@ -1,0 +1,1170 @@
+import { Prisma } from '@prisma/types'
+import {
+  ADMIN_CODE_PATTERN,
+  adminCode,
+  CleanedCopyRule,
+  columnsUnder,
+  ERASED_MARKERS,
+  formerRiderName,
+  tablesUnder,
+} from 'src/domains/privacy/cleaned-copy'
+import { CleanedCopyService } from 'src/domains/privacy/cleaned-copy.service'
+import { KEPT_TYPED_TEXT, knownCustomers, namesACustomer, textCode } from 'src/domains/privacy/kept-text'
+import { PrismaService } from 'src/services/prisma/prisma.service'
+import { freshDatabase } from '../test-database.spec'
+import {
+  addAddressNote,
+  addAddressNoteFlag,
+  addAvailabilityChange,
+  addBill,
+  addChatMessage,
+  addComment,
+  addCompensation,
+  addComplaint,
+  addDataRequest,
+  addDelivery,
+  addDeliveryIssue,
+  addDispatchStop,
+  addEvent,
+  addLocation,
+  addOfferReason,
+  addPayment,
+  addPayout,
+  addProductReport,
+  addQuote,
+  addRefund,
+  addRemovalRequest,
+  addRestaurant,
+  addReviewRequest,
+  addRider,
+  addRiderAccountChange,
+  addRiderDevice,
+  addRiderSetting,
+  addSavedCustomer,
+  addSos,
+  addSosPoint,
+  addSplitRequest,
+  addStripePaymentData,
+  addTransfer,
+  addUser,
+  daysAgo,
+  NOW,
+} from '../test-rows.spec'
+import { CleanedCopyRepository, ColumnInfo } from './cleaned-copy.repository'
+
+// Spec 0080 (AC-8, AC-9): the real CleanedCopyService on the real CleanedCopyRepository against a throwaway Postgres.
+// Run by `corepack yarn test:db`, which needs Docker.
+
+// Every CleanedCopyRule value listed once; a `Record<CleanedCopyRule, true>` means TypeScript fails if a new rule is added.
+const ALL_RULES_MAP: Record<CleanedCopyRule, true> = {
+  ROWS_DELETED: true,
+  CLEAR: true,
+  KEEP: true,
+  AREA_ONLY: true,
+  FORMER_RIDER_NAME: true,
+  ADMIN_CODE: true,
+  EVENT_TEXT: true,
+  REFOLDED: true,
+}
+const ALL_RULES = Object.keys(ALL_RULES_MAP) as CleanedCopyRule[]
+
+const TEXT_OR_JSON_TYPES = new Set(['text', 'character varying', 'json', 'jsonb', 'ARRAY'])
+
+interface SchemaColumn {
+  table: string
+  column: string
+  dataType: string
+  nullable: string
+}
+
+// Reads table/column metadata directly from Postgres information_schema without touching the repository or service.
+async function readInformationSchema(prisma: PrismaService): Promise<SchemaColumn[]> {
+  return prisma.$queryRaw<SchemaColumn[]>`
+    SELECT c.table_name AS "table",
+           c.column_name AS "column",
+           c.data_type AS "dataType",
+           c.is_nullable AS "nullable"
+    FROM information_schema.columns c
+    JOIN information_schema.tables t
+      ON t.table_schema = c.table_schema AND t.table_name = c.table_name
+    WHERE c.table_schema = 'public'
+      AND t.table_type = 'BASE TABLE'
+      AND c.table_name <> '_prisma_migrations'
+    ORDER BY c.table_name, c.ordinal_position
+  `
+}
+
+// Seeds one coherent database story with a unique lower-case ASCII planted value in every column that
+// CLEANED_COPY_RULES clears, deletes, recodes or rounds, plus one customer-naming row and one safe row for every entry
+// of KEPT_TYPED_TEXT. Returns the planted texts that must vanish and the ids/values of what must remain.
+async function seedDatabase(prisma: PrismaService) {
+  const planted: string[] = []
+  const plant = (value: string): string => {
+    planted.push(value)
+    return value
+  }
+
+  // Two-word customer name used in Delivery.dropoffName and embedded inside the customer-naming KEPT_TYPED_TEXT rows.
+  const customerFullName = plant('plantcust alpha')
+  const restaurantName = 'Volos Test Kitchen'
+
+  // Admin user holding planted login/identity fields.
+  const adminEmail = plant('plant-user-email@example.test')
+  const adminDisplayName = plant('plant-user-displayname')
+  const adminUser = await addUser(prisma, {
+    role: ['ADMIN'],
+    email: adminEmail,
+    password: plant('plant-user-password'),
+    username: plant('plant-user-username'),
+    apiKeyHash: plant('plant-user-apikeyhash'),
+    displayName: adminDisplayName,
+  })
+
+  // Three distinct pickup locations (one per PICKUP_ADDRESS_COLUMNS entry) plus one customer dropoff location.
+  const partnerPickupLocation = await addLocation(prisma, {
+    addressLine1: 'Keep Partner Pickup 1',
+    addressLine2: 'Suite A',
+    street: 'Dimitriados',
+    houseNumber: '11',
+    zipCode: '38221',
+    formattedAddress: 'Dimitriados 11, Volos 38221',
+    area: 'KeepPartnerArea',
+    city: 'Volos',
+    latitude: 39.351234,
+    longitude: 22.931234,
+    isAreaOnly: false,
+  })
+  const deliveryPickupLocation = await addLocation(prisma, {
+    addressLine1: 'Keep Delivery Pickup 2',
+    street: 'Iasonos',
+    houseNumber: '22',
+    zipCode: '38221',
+    formattedAddress: 'Iasonos 22, Volos 38221',
+    latitude: 39.352345,
+    longitude: 22.932345,
+    isAreaOnly: false,
+  })
+  const quotePickupLocation = await addLocation(prisma, {
+    addressLine1: 'Keep Quote Pickup 3',
+    street: 'Argonafton',
+    houseNumber: '33',
+    zipCode: '38221',
+    formattedAddress: 'Argonafton 33, Volos 38221',
+    latitude: 39.353456,
+    longitude: 22.933456,
+    isAreaOnly: false,
+  })
+  const customerLocation = await addLocation(prisma, {
+    addressLine1: plant('plant-loc-addr1'),
+    addressLine2: plant('plant-loc-addr2'),
+    street: plant('plant-loc-street'),
+    houseNumber: plant('plant-loc-housenum'),
+    zipCode: plant('plant-loc-zip'),
+    formattedAddress: plant('plant-loc-formatted'),
+    area: 'KeepCustomerArea',
+    city: 'KeepCustomerCity',
+    latitude: 39.361234,
+    longitude: 22.944321,
+    isAreaOnly: false,
+  })
+
+  // Restaurant: KEEP name & logo, CLEAR phone/webhook/disabledReason.
+  const partner = await addRestaurant(prisma, {
+    name: restaurantName,
+    logo: 'keep-partner-logo.png',
+    phoneNumber: plant('+306910000005'),
+    webhookUrl: plant('https://plant-partner-webhook.example.test/hook'),
+    webhookSecretEncrypted: plant('plant-partner-webhooksecret'),
+    webhookPreviousSecretEncrypted: plant('plant-partner-webhookprevsecret'),
+    disabledReason: plant('plant-partner-disabledreason'),
+    pickupLocationId: partnerPickupLocation.id,
+  })
+
+  await addAvailabilityChange(prisma, {
+    partnerId: partner.id,
+    reason: plant('plant-pac-reason'),
+  })
+
+  // Current rider (deactivatedAt null -> name stays; phone, emergency contact, stripe, position cleared).
+  const currentRider = await addRider(prisma, {
+    firstName: 'KeepCurrentFirst',
+    lastName: 'KeepCurrentLast',
+    phoneNumber: plant('+306910000001'),
+    emergencyContactName: plant('plant-courier-emergname'),
+    emergencyContactPhone: plant('+306910000002'),
+    stripeAccountId: plant('plant-courier-stripeacct'),
+    position: { latitude: 39.361234, longitude: 22.944321 },
+    currentLocationAt: NOW,
+  })
+
+  // Former rider (deactivatedAt set -> name becomes Former rider <code8> and lastName '').
+  const formerRider = await addRider(prisma, {
+    firstName: plant('plant-former-first'),
+    lastName: plant('plant-former-last'),
+    phoneNumber: plant('+306910000003'),
+    emergencyContactName: plant('plant-former-emergname'),
+    emergencyContactPhone: plant('+306910000004'),
+    stripeAccountId: plant('plant-former-stripeacct'),
+    position: { latitude: 39.371234, longitude: 22.954321 },
+    currentLocationAt: daysAgo(10),
+    deactivatedAt: daysAgo(10),
+  })
+
+  // ROWS_DELETED tables: every ruled column populated.
+  await addRiderSetting(prisma, {
+    courierId: currentRider.id,
+    deliveryPolygon: 'POLYGON((22.91 39.35, 22.95 39.35, 22.95 39.38, 22.91 39.35))',
+    vehicleType: 'SCOOTER',
+    preferredAreas: [plant('plant-cs-prefarea')],
+    shiftAvailability: { monday: [plant('plant-cs-shift')] },
+    deliveryPreferences: [plant('plant-cs-delivpref')],
+    foodPreferences: [plant('plant-cs-foodpref')],
+    earningGoals: { note: plant('plant-cs-earninggoal') },
+    deliverySpeed: 'RUSH',
+    restaurantTypes: [plant('plant-cs-resttype')],
+    cuisineTypes: [plant('plant-cs-cuisine')],
+    preferredRestaurantPartners: [plant('plant-cs-prefpartner')],
+    dietaryRestrictions: [plant('plant-cs-dietary')],
+    payRate: { note: plant('plant-cs-payrate') },
+  })
+  await addRiderDevice(prisma, {
+    courierId: currentRider.id,
+    token: plant('plant-courierdevice-token'),
+  })
+  await addRiderAccountChange(prisma, {
+    courierId: currentRider.id,
+    oldValue: plant('plant-cac-oldvalue'),
+    newValue: plant('plant-cac-newvalue'),
+    reason: plant('plant-cac-reason'),
+  })
+  await addSavedCustomer(prisma, {
+    partnerId: partner.id,
+    name: plant('plant-sc-name'),
+    phone: plant('+306910000006'),
+    notes: plant('plant-sc-notes'),
+    addressLine1: plant('plant-sc-addr1'),
+    addressLine2: plant('plant-sc-addr2'),
+    city: plant('plant-sc-city'),
+    zipCode: plant('plant-sc-zip'),
+    latitude: 39.367891,
+    longitude: 22.947891,
+    formattedAddress: plant('plant-sc-formatted'),
+    floor: plant('plant-sc-floor'),
+    doorbell: plant('plant-sc-doorbell'),
+  })
+
+  // Quotes: dirtyQuote links quotePickupLocation (protects it via DeliveryQuote.pickupLocationId) and customerLocation.
+  const dirtyQuote = await addQuote(prisma, {
+    partnerId: partner.id,
+    pickupLocationId: quotePickupLocation.id,
+    dropoffLocationId: customerLocation.id,
+    dropoffName: plant('plant-quote-dropoffname'),
+    dropoffPhoneNumber: plant('+306910000009'),
+    pickupName: plant('plant-quote-pickupname'),
+    pickupPhoneNumber: plant('+306910000010'),
+  })
+  const cleanQuote = await addQuote(prisma, {
+    partnerId: partner.id,
+    pickupLocationId: quotePickupLocation.id,
+    dropoffLocationId: customerLocation.id,
+  })
+
+  // Deliveries:
+  // 1) dirtyDelivery holds planted values in every CLEAR column AND customer-naming texts in all 5 Delivery KEPT_TYPED_TEXT columns.
+  //    Its pickupLocationId is deliveryPickupLocation (protects it via Delivery.pickupLocationId).
+  const dirtyKeptOrderRef = plant(`plantkept-orderref ${customerFullName}`)
+  const dirtyKeptExtId = plant(`plantkept-extid ${customerFullName}`)
+  const dirtyKeptExtStore = plant(`plantkept-extstore ${customerFullName}`)
+  const dirtyKeptIdempKey = plant(`plantkept-idempkey ${customerFullName}`)
+  const dirtyKeptPickupBiz = plant(`plantkept-pickupbiz ${customerFullName}`)
+
+  const dirtyDelivery = await addDelivery(prisma, {
+    partnerId: partner.id,
+    courierId: currentRider.id,
+    pickupLocationId: deliveryPickupLocation.id,
+    dropoffLocationId: customerLocation.id,
+    deliveryQuoteId: dirtyQuote.id,
+    dropoffName: customerFullName,
+    dropoffPhoneNumber: plant('+306910000007'),
+    dropoffBusinessName: plant('plant-del-dropoffbiz'),
+    dropoffNotes: plant('plant-del-dropoffnotes'),
+    dropoffSellerNotes: plant('plant-del-sellernotes'),
+    dropoffVerification: { note: plant('plant-del-dropoffverif') },
+    dropoffFloor: plant('plant-del-floor'),
+    dropoffDoorbell: plant('plant-del-doorbell'),
+    dropoffCorrectedLatitude: 39.369876,
+    dropoffCorrectedLongitude: 22.949876,
+    customerNotes: [plant('plant-del-custnote')],
+    undeliverableReason: plant('plant-del-undeliv'),
+    pickupNotes: plant('plant-del-pickupnotes'),
+    pickupVerification: { note: plant('plant-del-pickupverif') },
+    returnVerification: { note: plant('plant-del-returnverif') },
+    externalUserInfo: { note: plant('plant-del-extuserinfo') },
+    orderItems: [{ name: plant('plant-del-orderitem') }],
+    imageType: plant('plant-del-imagetype'),
+    imageName: plant('plant-del-imagename'),
+    imageData: Buffer.from('plant-del-imagedata'),
+    pickupName: plant('plant-del-pickupname'),
+    pickupPhoneNumber: plant('+306910000008'),
+    orderReference: dirtyKeptOrderRef,
+    externalId: dirtyKeptExtId,
+    externalStoreId: dirtyKeptExtStore,
+    idempotencyKey: dirtyKeptIdempKey,
+    pickupBusinessName: dirtyKeptPickupBiz,
+    pay: 450,
+    fee: 45,
+    totalCost: 495,
+    customerErasedAt: null,
+  })
+
+  // 2) cleanDelivery holds "names nobody" texts in all 5 Delivery KEPT_TYPED_TEXT columns, which must stay unchanged.
+  const safeOrderRef = 'safe-order-ref-101'
+  const safeExtId = 'safe-ext-id-102'
+  const safeExtStore = 'safe-ext-store-103'
+  const safeIdempKey = 'safe-idemp-key-104'
+  const cleanDelivery = await addDelivery(prisma, {
+    partnerId: partner.id,
+    courierId: currentRider.id,
+    pickupLocationId: deliveryPickupLocation.id,
+    dropoffLocationId: customerLocation.id,
+    deliveryQuoteId: cleanQuote.id,
+    orderReference: safeOrderRef,
+    externalId: safeExtId,
+    externalStoreId: safeExtStore,
+    idempotencyKey: safeIdempKey,
+    pickupBusinessName: restaurantName,
+    customerErasedAt: null,
+  })
+
+  // Events covering every EVENT_TEXT branch (admin, note, from/to, legacy sentence without code)
+  // plus both KEPT_TYPED_TEXT rows for DeliveryEvent.messageParams.itemName.
+  const eventAdminLabel = plant('plant-event-admin')
+  const eventWithAdminAndNote = await addEvent(prisma, {
+    deliveryId: dirtyDelivery.id,
+    courierId: currentRider.id,
+    type: 'OFFER_WITHDRAWN',
+    messageCode: 'OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON',
+    messageParams: {
+      admin: eventAdminLabel,
+      courierId: currentRider.id,
+      note: plant('plant-event-note'),
+    },
+    message: `Withdrawn by ${eventAdminLabel}: plant-event-note`,
+  })
+
+  const eventWithPinMove = await addEvent(prisma, {
+    deliveryId: dirtyDelivery.id,
+    courierId: currentRider.id,
+    type: 'DROPOFF_POINT_CORRECTED',
+    messageCode: 'DROPOFF_MOVED_BY_RIDER',
+    messageParams: {
+      metres: 95,
+      from: plant('plant-event-from'),
+      to: plant('plant-event-to'),
+      outcome: 'UPDATED',
+    },
+    message: 'Moved 95 m from plant-event-from to plant-event-to',
+  })
+
+  const legacyEvent = await addEvent(prisma, {
+    deliveryId: dirtyDelivery.id,
+    type: 'PICKED_UP',
+    messageCode: null,
+    messageParams: Prisma.DbNull,
+    message: plant('plant-event-legacy-sentence'),
+  })
+
+  const dirtyKeptEventItem = plant(`plantkept-eventitem ${customerFullName}`)
+  const eventWithCustomerItem = await addEvent(prisma, {
+    deliveryId: dirtyDelivery.id,
+    type: 'PRODUCT_REPORTED',
+    messageCode: 'PRODUCT_REPORTED_ITEM',
+    messageParams: { kind: 'WRONG_ITEM', itemName: dirtyKeptEventItem, source: 'COURIER' },
+    message: `Reported WRONG_ITEM: ${dirtyKeptEventItem} (COURIER)`,
+  })
+
+  const safeEventItem = 'safe-event-item-spanakopita'
+  const eventWithSafeItem = await addEvent(prisma, {
+    deliveryId: cleanDelivery.id,
+    type: 'PRODUCT_REPORTED',
+    messageCode: 'PRODUCT_REPORTED_ITEM',
+    messageParams: { kind: 'WRONG_ITEM', itemName: safeEventItem, source: 'COURIER' },
+    message: `Reported WRONG_ITEM: ${safeEventItem} (COURIER)`,
+  })
+
+  // OfferReason: KEEP values, CLEAR candidates.
+  const offerEvent = await addEvent(prisma, {
+    deliveryId: cleanDelivery.id,
+    courierId: currentRider.id,
+    type: 'OFFERED',
+    messageCode: 'ADMIN_OFFERED',
+    messageParams: { courierId: currentRider.id },
+    message: `Offered to ${currentRider.id}`,
+  })
+  const offerReason = await addOfferReason(prisma, {
+    deliveryEventId: offerEvent.id,
+    values: { keepMetric: 42 },
+    candidates: [{ note: plant('plant-offerreason-cand') }],
+  })
+
+  // Address notes and flags (ROWS_DELETED).
+  const addressNote = await addAddressNote(prisma, {
+    locationId: customerLocation.id,
+    deliveryId: dirtyDelivery.id,
+    courierId: currentRider.id,
+    note: plant('plant-locnote-note'),
+    latitude: 39.365432,
+    longitude: 22.945432,
+  })
+  await addAddressNoteFlag(prisma, {
+    locationNoteId: addressNote.id,
+    courierId: currentRider.id,
+    reason: plant('plant-locnoteflag-reason'),
+  })
+
+  // Cases with CLEAR + ERASED_MARKERS (textErasedAt null before cleaning).
+  // Complaint.photoKey requires filedBy RIDER (CHECK constraint Complaint_photo_only_from_rider).
+  const complaint = await addComplaint(prisma, {
+    deliveryId: dirtyDelivery.id,
+    filedBy: 'RIDER',
+    filerCourierId: currentRider.id,
+    about: 'RESTAURANT',
+    status: 'DECIDED',
+    finding: 'UPHELD',
+    text: plant('plant-complaint-text'),
+    riderReply: plant('plant-complaint-reply'),
+    outcome: plant('plant-complaint-outcome'),
+    withdrawnReason: plant('plant-complaint-withdrawn'),
+    photoKey: plant('plant-complaint-photokey'),
+    textErasedAt: null,
+  })
+
+  const reviewRequest = await addReviewRequest(prisma, {
+    courierId: currentRider.id,
+    deliveryId: dirtyDelivery.id,
+    note: plant('plant-review-note'),
+    answer: plant('plant-review-answer'),
+    textErasedAt: null,
+  })
+
+  const removalRequest = await addRemovalRequest(prisma, {
+    deliveryId: dirtyDelivery.id,
+    courierId: currentRider.id,
+    note: plant('plant-removal-note'),
+    decisionNote: plant('plant-removal-decision'),
+    textErasedAt: null,
+  })
+
+  const deliveryIssue = await addDeliveryIssue(prisma, {
+    deliveryId: dirtyDelivery.id,
+    courierId: currentRider.id,
+    note: plant('plant-issue-note'),
+    textErasedAt: null,
+  })
+
+  // ProductReport: CLEAR note/resolution + KEPT_TYPED_TEXT itemName (one naming customer, one naming nobody).
+  const dirtyKeptProductItem = plant(`plantkept-pritem ${customerFullName}`)
+  const safeProductItem = 'safe-pr-item-moussaka'
+  const dirtyProductReport = await addProductReport(prisma, {
+    deliveryId: dirtyDelivery.id,
+    itemName: dirtyKeptProductItem,
+    note: plant('plant-pr-note'),
+    resolution: plant('plant-pr-resolution'),
+    textErasedAt: null,
+  })
+  const cleanProductReport = await addProductReport(prisma, {
+    deliveryId: cleanDelivery.id,
+    itemName: safeProductItem,
+    textErasedAt: null,
+  })
+
+  const splitRequest = await addSplitRequest(prisma, {
+    deliveryId: dirtyDelivery.id,
+    courierId: currentRider.id,
+    adminNote: plant('plant-split-adminnote'),
+    textErasedAt: null,
+  })
+
+  const sosIncident = await addSos(prisma, {
+    courierId: currentRider.id,
+    deliveryId: dirtyDelivery.id,
+    note: plant('plant-sos-note'),
+    textErasedAt: null,
+  })
+  await addSosPoint(prisma, {
+    incidentId: sosIncident.id,
+    latitude: 39.364321,
+    longitude: 22.944321,
+    accuracyMetres: 12.5,
+    recordedAt: NOW,
+  })
+
+  // ChatMessage and Comment (ROWS_DELETED).
+  const chatThread = await prisma.chatThread.create({ data: { courierId: currentRider.id } })
+  await addChatMessage(prisma, {
+    threadId: chatThread.id,
+    deliveryId: dirtyDelivery.id,
+    body: plant('plant-chat-body'),
+  })
+  await addComment(prisma, {
+    courierId: currentRider.id,
+    text: plant('plant-comment-text'),
+  })
+
+  // Money records.
+  await addCompensation(prisma, {
+    deliveryId: dirtyDelivery.id,
+    courierId: currentRider.id,
+    message: plant('plant-comp-message'),
+  })
+
+  const billBilledBy = plant('plant-bill-billedby')
+  const billUndoneBy = plant('plant-bill-undoneby')
+  const dirtyKeptBillRef = plant(`plantkept-billref ${customerFullName}`)
+  const safeBillRef = 'safe-bill-ref-2026-12'
+  const dirtyBill = await addBill(prisma, {
+    partnerId: partner.id,
+    billedByLabel: billBilledBy,
+    undoneByLabel: billUndoneBy,
+    undoReason: plant('plant-bill-undoreason'),
+    reference: dirtyKeptBillRef,
+  })
+  const cleanBill = await addBill(prisma, {
+    partnerId: partner.id,
+    billedByLabel: billBilledBy,
+    reference: safeBillRef,
+  })
+
+  const payment = await addPayment(prisma, { deliveryId: cleanDelivery.id })
+
+  const dirtyKeptPayoutDesc = plant(`plantkept-payoutdesc ${customerFullName}`)
+  const dirtyKeptPayoutStmt = plant(`plantkept-payoutstmt ${customerFullName}`)
+  const safePayoutDesc = 'safe-payout-desc-dec'
+  const safePayoutStmt = 'safe-payout-stmt-dec'
+  const dirtyPayout = await addPayout(prisma, {
+    paymentId: payment.id,
+    courierId: currentRider.id,
+    description: dirtyKeptPayoutDesc,
+    statementDescriptor: dirtyKeptPayoutStmt,
+  })
+  const cleanPayout = await addPayout(prisma, {
+    paymentId: payment.id,
+    courierId: currentRider.id,
+    description: safePayoutDesc,
+    statementDescriptor: safePayoutStmt,
+  })
+
+  const dirtyKeptRefundDesc = plant(`plantkept-refunddesc ${customerFullName}`)
+  const safeRefundDesc = 'safe-refund-desc-dec'
+  const dirtyRefund = await addRefund(prisma, {
+    paymentId: payment.id,
+    description: dirtyKeptRefundDesc,
+  })
+  const cleanRefund = await addRefund(prisma, {
+    paymentId: payment.id,
+    description: safeRefundDesc,
+  })
+
+  await addTransfer(prisma, {
+    paymentId: payment.id,
+    courierId: currentRider.id,
+    destination: plant('plant-transfer-dest'),
+    destinationPayment: plant('plant-transfer-destpay'),
+  })
+  await addStripePaymentData(prisma, {
+    paymentId: payment.id,
+    paymentMethodId: plant('plant-stripe-pm'),
+  })
+
+  // DispatchStop and DataRequest (DataRequest.phone is only allowed while OPEN and CUSTOMER).
+  await addDispatchStop(prisma, {
+    reasonText: plant('plant-stop-reasontext'),
+  })
+  await addDataRequest(prisma, {
+    subjectKind: 'CUSTOMER',
+    status: 'OPEN',
+    phone: plant('+306910000011'),
+  })
+
+  return {
+    planted,
+    restaurantName,
+    adminUser,
+    adminDisplayName,
+    partner,
+    partnerPickupLocation,
+    deliveryPickupLocation,
+    quotePickupLocation,
+    customerLocation,
+    currentRider,
+    formerRider,
+    dirtyQuote,
+    dirtyDelivery,
+    cleanDelivery,
+    offerReason,
+    complaint,
+    reviewRequest,
+    removalRequest,
+    deliveryIssue,
+    dirtyProductReport,
+    cleanProductReport,
+    splitRequest,
+    sosIncident,
+    eventAdminLabel,
+    eventWithAdminAndNote,
+    eventWithPinMove,
+    legacyEvent,
+    eventWithCustomerItem,
+    eventWithSafeItem,
+    billBilledBy,
+    billUndoneBy,
+    dirtyBill,
+    cleanBill,
+    dirtyPayout,
+    cleanPayout,
+    dirtyRefund,
+    cleanRefund,
+    dirtyKept: {
+      orderReference: dirtyKeptOrderRef,
+      externalId: dirtyKeptExtId,
+      externalStoreId: dirtyKeptExtStore,
+      idempotencyKey: dirtyKeptIdempKey,
+      pickupBusinessName: dirtyKeptPickupBiz,
+      productItem: dirtyKeptProductItem,
+      eventItem: dirtyKeptEventItem,
+      billReference: dirtyKeptBillRef,
+      payoutDesc: dirtyKeptPayoutDesc,
+      payoutStmt: dirtyKeptPayoutStmt,
+      refundDesc: dirtyKeptRefundDesc,
+    },
+    safeKept: {
+      orderReference: safeOrderRef,
+      externalId: safeExtId,
+      externalStoreId: safeExtStore,
+      idempotencyKey: safeIdempKey,
+      pickupBusinessName: restaurantName,
+      productItem: safeProductItem,
+      eventItem: safeEventItem,
+      billReference: safeBillRef,
+      payoutDesc: safePayoutDesc,
+      payoutStmt: safePayoutStmt,
+      refundDesc: safeRefundDesc,
+    },
+  }
+}
+
+describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 0080)', () => {
+  // CleanedCopyService refuses any database whose name does not end in `_cleancopy`.
+  const database = freshDatabase({ suffix: '_cleancopy' })
+
+  describe('AC-8: coverage guard and full cleaned copy run', () => {
+    test('every table and column with a rule, every erased marker, and every KEPT_TYPED_TEXT entry is populated before cleaning', async () => {
+      const { prisma } = database
+      await seedDatabase(prisma)
+
+      const schema = await readInformationSchema(prisma)
+      const byName = new Map(schema.map((col) => [`${col.table}.${col.column}`, col]))
+
+      // 1) Every table that has ANY rule or KEPT_TYPED_TEXT entry must have at least one row.
+      const ruledTables = new Set<Prisma.ModelName>([
+        ...ALL_RULES.flatMap((rule) => tablesUnder(rule)),
+        ...KEPT_TYPED_TEXT.map((entry) => entry.table),
+      ])
+      const emptyTables: string[] = []
+      for (const table of [...ruledTables].sort()) {
+        const [row] = await prisma.$queryRaw<{ count: number }[]>(
+          Prisma.sql`SELECT COUNT(*)::int AS "count" FROM ${Prisma.raw(`"${table}"`)}`
+        )
+        if ((row?.count ?? 0) === 0) emptyTables.push(table)
+      }
+      expect(emptyTables).toEqual([])
+
+      // 2) Every ruled column must hold a non-empty value on at least one row before cleaning.
+      const pickupIds = Prisma.sql`
+        SELECT "pickupLocationId" FROM "Partner" WHERE "pickupLocationId" IS NOT NULL
+        UNION SELECT "pickupLocationId" FROM "Delivery" WHERE "pickupLocationId" IS NOT NULL
+        UNION SELECT "pickupLocationId" FROM "DeliveryQuote" WHERE "pickupLocationId" IS NOT NULL
+      `
+      const emptyColumns: string[] = []
+      for (const rule of ALL_RULES) {
+        for (const table of tablesUnder(rule)) {
+          for (const column of columnsUnder(table, rule)) {
+            const info = byName.get(`${table}.${column}`)
+            if (!info) {
+              emptyColumns.push(`${table}.${column} (missing in schema)`)
+              continue
+            }
+            const col = Prisma.raw(`"${column}"`)
+            let condition: Prisma.Sql
+            if (rule === 'AREA_ONLY' && ['double precision', 'real', 'numeric'].includes(info.dataType)) {
+              // Customer address coordinates must not already be rounded to 2 decimals.
+              condition = Prisma.sql`"id" NOT IN (${pickupIds}) AND ${col} IS DISTINCT FROM round(${col}::numeric, 2)::double precision`
+            } else if (info.dataType === 'text' || info.dataType === 'character varying') {
+              condition = Prisma.sql`COALESCE(${col}, '') <> ''`
+            } else if (info.dataType === 'ARRAY') {
+              condition = Prisma.sql`cardinality(${col}) > 0`
+            } else if (info.dataType === 'json' || info.dataType === 'jsonb') {
+              condition = Prisma.sql`${col} IS NOT NULL AND ${col}::text NOT IN ('null', '{}', '[]')`
+            } else {
+              condition = Prisma.sql`${col} IS NOT NULL`
+            }
+            const [row] = await prisma.$queryRaw<{ count: number }[]>(
+              Prisma.sql`SELECT COUNT(*)::int AS "count" FROM ${Prisma.raw(`"${table}"`)} WHERE ${condition}`
+            )
+            if ((row?.count ?? 0) === 0) emptyColumns.push(`${table}.${column} (${rule})`)
+          }
+        }
+      }
+      expect(emptyColumns).toEqual([])
+
+      // 3) Every table with an ERASED_MARKERS column must have a row with that marker still NULL before cleaning.
+      const preMarked: string[] = []
+      for (const [table, marker] of Object.entries(ERASED_MARKERS)) {
+        if (!marker) continue
+        const [row] = await prisma.$queryRaw<{ count: number }[]>(
+          Prisma.sql`SELECT COUNT(*)::int AS "count" FROM ${Prisma.raw(`"${table}"`)} WHERE ${Prisma.raw(
+            `"${marker}"`
+          )} IS NULL`
+        )
+        if ((row?.count ?? 0) === 0) preMarked.push(`${table}.${marker}`)
+      }
+      expect(preMarked).toEqual([])
+
+      // 4) Every KEPT_TYPED_TEXT entry must have at least one row naming a customer AND one row naming nobody.
+      const repository = new CleanedCopyRepository(prisma)
+      const known = knownCustomers(
+        await repository.findCustomers([
+          { table: 'Delivery', name: 'dropoffName', phone: 'dropoffPhoneNumber' },
+          { table: 'DeliveryQuote', name: 'dropoffName', phone: 'dropoffPhoneNumber' },
+          { table: 'SavedCustomer', name: 'name', phone: 'phone' },
+          { table: 'DataRequest', phone: 'phone' },
+        ])
+      )
+      const restaurants = new Set(await repository.findRestaurantNames())
+      const missingKeptCases: string[] = []
+      for (const entry of KEPT_TYPED_TEXT) {
+        const label = [entry.table, entry.column, entry.param].filter(Boolean).join('.')
+        const rows = await repository.findKeptText(entry, null, 100)
+        const stays = entry.restaurantNamesStay ? restaurants : new Set<string>()
+        const hasCustomer = rows.some((r) => !stays.has(r.text) && namesACustomer(r.text, r.customer, known))
+        const hasSafe = rows.some((r) => stays.has(r.text) || !namesACustomer(r.text, r.customer, known))
+        if (!hasCustomer) missingKeptCases.push(`${label}: missing customer-naming row`)
+        if (!hasSafe) missingKeptCases.push(`${label}: missing safe row`)
+      }
+      expect(missingKeptCases).toEqual([])
+    })
+
+    test('wipes every planted value across all tables, preserves what is kept, leaves report.left empty, and is idempotent on a second run', async () => {
+      const { prisma } = database
+      const seeded = await seedDatabase(prisma)
+      const repository = new CleanedCopyRepository(prisma)
+      const service = new CleanedCopyService(repository)
+
+      const first = await service.make()
+
+      // (4a) Service's own checks report nothing left.
+      expect(first.left).toEqual([])
+
+      // (1) None of the planted texts appear in ANY text, varchar, json, jsonb, or ARRAY column of ANY table,
+      //     read directly from Postgres information_schema (never through the service or repository).
+      const schema = await readInformationSchema(prisma)
+      const textColumnsByTable = new Map<string, string[]>()
+      for (const col of schema) {
+        if (!TEXT_OR_JSON_TYPES.has(col.dataType)) continue
+        const list = textColumnsByTable.get(col.table) ?? []
+        list.push(col.column)
+        textColumnsByTable.set(col.table, list)
+      }
+
+      const leaked: string[] = []
+      for (const [table, cols] of textColumnsByTable) {
+        const selectList = Prisma.join(
+          cols.map((col) => Prisma.sql`${Prisma.raw(`"${col}"`)}::text AS ${Prisma.raw(`"${col}"`)}`),
+          ', '
+        )
+        const rows = await prisma.$queryRaw<Record<string, string | null>[]>(
+          Prisma.sql`SELECT ${selectList} FROM ${Prisma.raw(`"${table}"`)}`
+        )
+        for (const row of rows) {
+          for (const col of cols) {
+            const value = row[col]
+            if (!value) continue
+            const lower = value.toLowerCase()
+            for (const secret of seeded.planted) {
+              if (lower.includes(secret)) leaked.push(`${table}.${col} still holds "${secret}"`)
+            }
+          }
+        }
+      }
+      expect(leaked).toEqual([])
+
+      // (2) Direct checks on every rule category and non-text column types.
+      // 2a) Every ROWS_DELETED table is empty.
+      for (const table of tablesUnder('ROWS_DELETED')) {
+        const [row] = await prisma.$queryRaw<{ count: number }[]>(
+          Prisma.sql`SELECT COUNT(*)::int AS "count" FROM ${Prisma.raw(`"${table}"`)}`
+        )
+        expect({ table, rows: row?.count }).toEqual({ table, rows: 0 })
+      }
+
+      // 2b) Every CLEAR column is at its exact empty value (NULL, '', or '{}').
+      const schemaByName = new Map(schema.map((col) => [`${col.table}.${col.column}`, col]))
+      for (const table of tablesUnder('CLEAR')) {
+        for (const column of columnsUnder(table, 'CLEAR')) {
+          const info = schemaByName.get(`${table}.${column}`)!
+          const emptySql =
+            info.nullable === 'YES' ? Prisma.sql`NULL` : info.dataType === 'ARRAY' ? Prisma.sql`'{}'` : Prisma.sql`''`
+          const [row] = await prisma.$queryRaw<{ count: number }[]>(
+            Prisma.sql`SELECT COUNT(*)::int AS "count" FROM ${Prisma.raw(`"${table}"`)} WHERE ${Prisma.raw(
+              `"${column}"`
+            )} IS DISTINCT FROM ${emptySql}`
+          )
+          expect({ column: `${table}.${column}`, notEmpty: row?.count }).toEqual({
+            column: `${table}.${column}`,
+            notEmpty: 0,
+          })
+        }
+      }
+
+      // 2c) Non-text cleared columns checked explicitly (bytea, PostGIS point, timestamps, floats, arrays, markers).
+      const cleanedDelivery = await prisma.delivery.findUniqueOrThrow({ where: { id: seeded.dirtyDelivery.id } })
+      expect(cleanedDelivery.imageData).toBeNull()
+      expect(cleanedDelivery.dropoffCorrectedLatitude).toBeNull()
+      expect(cleanedDelivery.dropoffCorrectedLongitude).toBeNull()
+      expect(cleanedDelivery.customerNotes).toEqual([])
+      expect(cleanedDelivery.customerErasedAt).not.toBeNull()
+
+      const [riderPoint] = await prisma.$queryRaw<{ hasLocation: boolean; currentLocationAt: Date | null }[]>`
+        SELECT ("currentLocation" IS NOT NULL) AS "hasLocation", "currentLocationAt"
+        FROM "Courier" WHERE "id" = ${seeded.currentRider.id}
+      `
+      expect(riderPoint).toEqual({ hasLocation: false, currentLocationAt: null })
+
+      // 2d) Every ERASED_MARKERS column is populated on every row.
+      for (const [table, marker] of Object.entries(ERASED_MARKERS)) {
+        if (!marker) continue
+        const [row] = await prisma.$queryRaw<{ count: number }[]>(
+          Prisma.sql`SELECT COUNT(*)::int AS "count" FROM ${Prisma.raw(`"${table}"`)} WHERE ${Prisma.raw(
+            `"${marker}"`
+          )} IS NULL`
+        )
+        expect({ marker: `${table}.${marker}`, missing: row?.count }).toEqual({
+          marker: `${table}.${marker}`,
+          missing: 0,
+        })
+      }
+
+      // 2e) Customer address: text cleared, map point rounded to 2 decimals, isAreaOnly = true, area/city kept.
+      const cleanedCustomerLoc = await prisma.location.findUniqueOrThrow({ where: { id: seeded.customerLocation.id } })
+      expect(cleanedCustomerLoc).toMatchObject({
+        addressLine1: null,
+        addressLine2: null,
+        street: null,
+        houseNumber: null,
+        zipCode: null,
+        formattedAddress: null,
+        latitude: 39.36,
+        longitude: 22.94,
+        isAreaOnly: true,
+        area: 'KeepCustomerArea',
+        city: 'KeepCustomerCity',
+      })
+
+      // 2f) Former rider renamed; admin labels coded; events cleaned; customer-naming KEPT_TYPED_TEXT coded.
+      const cleanedFormerRider = await prisma.courier.findUniqueOrThrow({ where: { id: seeded.formerRider.id } })
+      expect(cleanedFormerRider.firstName).toBe(formerRiderName(seeded.formerRider.id))
+      expect(cleanedFormerRider.lastName).toBe('')
+
+      const cleanedAdmin = await prisma.user.findUniqueOrThrow({ where: { id: seeded.adminUser.id } })
+      expect(cleanedAdmin.displayName).toBe(adminCode(seeded.adminDisplayName))
+      expect(cleanedAdmin.displayName).toMatch(new RegExp(ADMIN_CODE_PATTERN))
+
+      const cleanedDirtyBill = await prisma.partnerBill.findUniqueOrThrow({ where: { id: seeded.dirtyBill.id } })
+      const cleanedCleanBill = await prisma.partnerBill.findUniqueOrThrow({ where: { id: seeded.cleanBill.id } })
+      expect(cleanedDirtyBill.billedByLabel).toBe(adminCode(seeded.billBilledBy))
+      expect(cleanedCleanBill.billedByLabel).toBe(adminCode(seeded.billBilledBy))
+      expect(cleanedDirtyBill.undoneByLabel).toBe(adminCode(seeded.billUndoneBy))
+
+      const cleanedAdminEvent = await prisma.deliveryEvent.findUniqueOrThrow({
+        where: { id: seeded.eventWithAdminAndNote.id },
+      })
+      expect(cleanedAdminEvent.messageParams).toMatchObject({
+        admin: adminCode(seeded.eventAdminLabel),
+        note: '',
+        noteErased: true,
+      })
+
+      const cleanedPinEvent = await prisma.deliveryEvent.findUniqueOrThrow({
+        where: { id: seeded.eventWithPinMove.id },
+      })
+      expect(cleanedPinEvent.messageParams).toMatchObject({ from: '', to: '', pointErased: true })
+
+      const cleanedLegacyEvent = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: seeded.legacyEvent.id } })
+      expect(cleanedLegacyEvent.message).toBe('')
+
+      // Customer-naming KEPT_TYPED_TEXT rows replaced with deterministic `Ref <hash8>` codes.
+      expect(cleanedDelivery.orderReference).toBe(textCode(seeded.dirtyKept.orderReference))
+      expect(cleanedDelivery.externalId).toBe(textCode(seeded.dirtyKept.externalId))
+      expect(cleanedDelivery.externalStoreId).toBe(textCode(seeded.dirtyKept.externalStoreId))
+      expect(cleanedDelivery.idempotencyKey).toBe(textCode(seeded.dirtyKept.idempotencyKey))
+      expect(cleanedDelivery.pickupBusinessName).toBe(textCode(seeded.dirtyKept.pickupBusinessName))
+      expect(
+        (await prisma.productReport.findUniqueOrThrow({ where: { id: seeded.dirtyProductReport.id } })).itemName
+      ).toBe(textCode(seeded.dirtyKept.productItem))
+      expect(
+        (await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: seeded.eventWithCustomerItem.id } })).messageParams
+      ).toMatchObject({ itemName: textCode(seeded.dirtyKept.eventItem) })
+      expect(cleanedDirtyBill.reference).toBe(textCode(seeded.dirtyKept.billReference))
+      const cleanedDirtyPayout = await prisma.payout.findUniqueOrThrow({ where: { id: seeded.dirtyPayout.id } })
+      expect(cleanedDirtyPayout.description).toBe(textCode(seeded.dirtyKept.payoutDesc))
+      expect(cleanedDirtyPayout.statementDescriptor).toBe(textCode(seeded.dirtyKept.payoutStmt))
+      expect((await prisma.refund.findUniqueOrThrow({ where: { id: seeded.dirtyRefund.id } })).description).toBe(
+        textCode(seeded.dirtyKept.refundDesc)
+      )
+
+      // (3) What is kept is unchanged: KEEP columns, current rider's name, all three pickup addresses, safe typed texts.
+      const cleanedPartner = await prisma.partner.findUniqueOrThrow({ where: { id: seeded.partner.id } })
+      expect(cleanedPartner.name).toBe(seeded.restaurantName)
+      expect(cleanedPartner.logo).toBe('keep-partner-logo.png')
+
+      expect(cleanedDelivery.dropoffLocationId).toBe(seeded.customerLocation.id)
+      expect(cleanedDelivery.pay).toBe(450)
+      expect(cleanedDelivery.fee).toBe(45)
+      expect(cleanedDelivery.totalCost).toBe(495)
+
+      const cleanedQuote = await prisma.deliveryQuote.findUniqueOrThrow({ where: { id: seeded.dirtyQuote.id } })
+      expect(cleanedQuote.dropoffLocationId).toBe(seeded.customerLocation.id)
+
+      const cleanedOfferReason = await prisma.offerReason.findUniqueOrThrow({ where: { id: seeded.offerReason.id } })
+      expect(cleanedOfferReason.values).toEqual({ keepMetric: 42 })
+      expect(cleanedOfferReason.candidates).toBeNull()
+
+      const cleanedCurrentRider = await prisma.courier.findUniqueOrThrow({ where: { id: seeded.currentRider.id } })
+      expect(cleanedCurrentRider.firstName).toBe('KeepCurrentFirst')
+      expect(cleanedCurrentRider.lastName).toBe('KeepCurrentLast')
+
+      // Every pickup address (via Partner, Delivery, and DeliveryQuote) stayed whole with its exact unrounded point.
+      expect(await prisma.location.findUniqueOrThrow({ where: { id: seeded.partnerPickupLocation.id } })).toMatchObject(
+        {
+          addressLine1: 'Keep Partner Pickup 1',
+          street: 'Dimitriados',
+          houseNumber: '11',
+          zipCode: '38221',
+          formattedAddress: 'Dimitriados 11, Volos 38221',
+          latitude: 39.351234,
+          longitude: 22.931234,
+          isAreaOnly: false,
+        }
+      )
+      expect(
+        await prisma.location.findUniqueOrThrow({ where: { id: seeded.deliveryPickupLocation.id } })
+      ).toMatchObject({
+        addressLine1: 'Keep Delivery Pickup 2',
+        latitude: 39.352345,
+        longitude: 22.932345,
+        isAreaOnly: false,
+      })
+      expect(await prisma.location.findUniqueOrThrow({ where: { id: seeded.quotePickupLocation.id } })).toMatchObject({
+        addressLine1: 'Keep Quote Pickup 3',
+        latitude: 39.353456,
+        longitude: 22.933456,
+        isAreaOnly: false,
+      })
+
+      // Every KEPT_TYPED_TEXT "names nobody" row is unchanged.
+      const cleanedSafeDelivery = await prisma.delivery.findUniqueOrThrow({ where: { id: seeded.cleanDelivery.id } })
+      expect(cleanedSafeDelivery.orderReference).toBe(seeded.safeKept.orderReference)
+      expect(cleanedSafeDelivery.externalId).toBe(seeded.safeKept.externalId)
+      expect(cleanedSafeDelivery.externalStoreId).toBe(seeded.safeKept.externalStoreId)
+      expect(cleanedSafeDelivery.idempotencyKey).toBe(seeded.safeKept.idempotencyKey)
+      expect(cleanedSafeDelivery.pickupBusinessName).toBe(seeded.safeKept.pickupBusinessName)
+      expect(
+        (await prisma.productReport.findUniqueOrThrow({ where: { id: seeded.cleanProductReport.id } })).itemName
+      ).toBe(seeded.safeKept.productItem)
+      expect(
+        (await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: seeded.eventWithSafeItem.id } })).messageParams
+      ).toMatchObject({ itemName: seeded.safeKept.eventItem })
+      expect(cleanedCleanBill.reference).toBe(seeded.safeKept.billReference)
+      const cleanedSafePayout = await prisma.payout.findUniqueOrThrow({ where: { id: seeded.cleanPayout.id } })
+      expect(cleanedSafePayout.description).toBe(seeded.safeKept.payoutDesc)
+      expect(cleanedSafePayout.statementDescriptor).toBe(seeded.safeKept.payoutStmt)
+      expect((await prisma.refund.findUniqueOrThrow({ where: { id: seeded.cleanRefund.id } })).description).toBe(
+        seeded.safeKept.refundDesc
+      )
+
+      // (4b) A second run changes 0 rows in EVERY step and still leaves nothing behind.
+      const second = await service.make()
+      expect(second.left).toEqual([])
+      expect(second.changed.length).toBeGreaterThan(0)
+      expect(second.changed.filter((step) => step.rows !== 0)).toEqual([])
+    })
+  })
+
+  describe('AC-9: the check methods find dirty rows before cleaning and 0 after', () => {
+    test('every count method reports > 0 before make() and 0 after, for every ruled table and column', async () => {
+      const { prisma } = database
+      await seedDatabase(prisma)
+      const repository = new CleanedCopyRepository(prisma)
+      const service = new CleanedCopyService(repository)
+
+      const columns = await repository.columns()
+      const byName = new Map<string, ColumnInfo>(columns.map((col) => [`${col.table}.${col.column}`, col]))
+
+      const areaOnlyColumns = columnsUnder('Location', 'AREA_ONLY').map((col) => byName.get(`Location.${col}`)!)
+
+      // Record every check BEFORE cleaning.
+      const rowsBefore = new Map<string, number>()
+      for (const table of tablesUnder('ROWS_DELETED')) {
+        rowsBefore.set(table, await repository.countRows(table))
+      }
+
+      const clearedBefore = new Map<string, number>()
+      for (const table of tablesUnder('CLEAR')) {
+        for (const column of columnsUnder(table, 'CLEAR')) {
+          clearedBefore.set(
+            `${table}.${column}`,
+            await repository.countNotCleared(table, byName.get(`${table}.${column}`)!)
+          )
+        }
+      }
+
+      const markersBefore = new Map<string, number>()
+      for (const table of tablesUnder('CLEAR')) {
+        const marker = ERASED_MARKERS[table]
+        if (marker) markersBefore.set(`${table}.${marker}`, await repository.countMarkerMissing(table, marker))
+      }
+
+      const adminsBefore = new Map<string, number>()
+      for (const table of tablesUnder('ADMIN_CODE')) {
+        for (const column of columnsUnder(table, 'ADMIN_CODE')) {
+          adminsBefore.set(`${table}.${column}`, await repository.countNotAdminCode(table, column))
+        }
+      }
+
+      const addressesBefore = await repository.countAddressesLeft(areaOnlyColumns)
+      const eventsBefore = await repository.countEventTextLeft()
+      const emailsBefore = await repository.countEmails('User', 'email')
+      const mobilesBefore = await repository.countMobiles('Delivery', 'dropoffPhoneNumber')
+
+      // Clean the database.
+      const report = await service.make()
+      expect(report.left).toEqual([])
+
+      // Assert > 0 before and 0 after for every table and column, one assertion each naming what failed.
+      for (const table of tablesUnder('ROWS_DELETED')) {
+        const after = await repository.countRows(table)
+        expect({ check: `countRows(${table})`, foundBefore: (rowsBefore.get(table) ?? 0) > 0, after }).toEqual({
+          check: `countRows(${table})`,
+          foundBefore: true,
+          after: 0,
+        })
+      }
+
+      for (const table of tablesUnder('CLEAR')) {
+        for (const column of columnsUnder(table, 'CLEAR')) {
+          const key = `${table}.${column}`
+          const after = await repository.countNotCleared(table, byName.get(key)!)
+          expect({ check: `countNotCleared(${key})`, foundBefore: (clearedBefore.get(key) ?? 0) > 0, after }).toEqual({
+            check: `countNotCleared(${key})`,
+            foundBefore: true,
+            after: 0,
+          })
+        }
+      }
+
+      for (const table of tablesUnder('CLEAR')) {
+        const marker = ERASED_MARKERS[table]
+        if (!marker) continue
+        const key = `${table}.${marker}`
+        const after = await repository.countMarkerMissing(table, marker)
+        expect({
+          check: `countMarkerMissing(${key})`,
+          foundBefore: (markersBefore.get(key) ?? 0) > 0,
+          after,
+        }).toEqual({
+          check: `countMarkerMissing(${key})`,
+          foundBefore: true,
+          after: 0,
+        })
+      }
+
+      for (const table of tablesUnder('ADMIN_CODE')) {
+        for (const column of columnsUnder(table, 'ADMIN_CODE')) {
+          const key = `${table}.${column}`
+          const after = await repository.countNotAdminCode(table, column)
+          expect({ check: `countNotAdminCode(${key})`, foundBefore: (adminsBefore.get(key) ?? 0) > 0, after }).toEqual({
+            check: `countNotAdminCode(${key})`,
+            foundBefore: true,
+            after: 0,
+          })
+        }
+      }
+
+      const addressesAfter = await repository.countAddressesLeft(areaOnlyColumns)
+      expect({
+        check: 'countAddressesLeft(Location)',
+        foundBefore: addressesBefore > 0,
+        after: addressesAfter,
+      }).toEqual({ check: 'countAddressesLeft(Location)', foundBefore: true, after: 0 })
+
+      const eventsAfter = await repository.countEventTextLeft()
+      expect({ check: 'countEventTextLeft(DeliveryEvent)', foundBefore: eventsBefore > 0, after: eventsAfter }).toEqual(
+        {
+          check: 'countEventTextLeft(DeliveryEvent)',
+          foundBefore: true,
+          after: 0,
+        }
+      )
+
+      const emailsAfter = await repository.countEmails('User', 'email')
+      expect({ check: 'countEmails(User.email)', foundBefore: emailsBefore > 0, after: emailsAfter }).toEqual({
+        check: 'countEmails(User.email)',
+        foundBefore: true,
+        after: 0,
+      })
+
+      const mobilesAfter = await repository.countMobiles('Delivery', 'dropoffPhoneNumber')
+      expect({
+        check: 'countMobiles(Delivery.dropoffPhoneNumber)',
+        foundBefore: mobilesBefore > 0,
+        after: mobilesAfter,
+      }).toEqual({
+        check: 'countMobiles(Delivery.dropoffPhoneNumber)',
+        foundBefore: true,
+        after: 0,
+      })
+    })
+
+    test('countNotRefolded reports 1 when the fold trigger is disabled and an old searchFold is written, for Delivery and Courier', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+
+      const delivery = await addDelivery(prisma, {
+        orderReference: 'REF-1',
+        dropoffName: 'Eleni',
+        pickupBusinessName: 'Nosh',
+      })
+      const rider = await addRider(prisma, {
+        firstName: 'Nikos',
+        lastName: 'Georgiou',
+        phoneNumber: '+306910000099',
+      })
+
+      // Triggers keep searchFold in step on every normal write.
+      expect(await repository.countNotRefolded('Delivery', 'searchFold')).toBe(0)
+      expect(await repository.countNotRefolded('Courier', 'searchFold')).toBe(0)
+
+      // Disable the triggers so we can write a stale searchFold, proving countNotRefolded really detects it.
+      await prisma.$executeRaw`ALTER TABLE "Delivery" DISABLE TRIGGER delivery_search_fold`
+      await prisma.$executeRaw`UPDATE "Delivery" SET "searchFold" = 'stale delivery fold' WHERE "id" = ${delivery.id}`
+      await prisma.$executeRaw`ALTER TABLE "Delivery" ENABLE TRIGGER delivery_search_fold`
+
+      await prisma.$executeRaw`ALTER TABLE "Courier" DISABLE TRIGGER courier_search_fold`
+      await prisma.$executeRaw`UPDATE "Courier" SET "searchFold" = 'stale courier fold' WHERE "id" = ${rider.id}`
+      await prisma.$executeRaw`ALTER TABLE "Courier" ENABLE TRIGGER courier_search_fold`
+
+      expect(await repository.countNotRefolded('Delivery', 'searchFold')).toBe(1)
+      expect(await repository.countNotRefolded('Courier', 'searchFold')).toBe(1)
+    })
+  })
+})

@@ -18,12 +18,12 @@ interface RawSql {
 }
 
 // Every `untested` below, added up. It may only go down.
-const UNTESTED_IN_ALL = 97
+const UNTESTED_IN_ALL = 79
 
 const RAW_SQL: Record<string, RawSql> = {
   'persistence/repositories/case-text-erasure.repository.ts': { calls: 3, untested: 3 },
   'persistence/repositories/chat.repository.ts': { calls: 4, untested: 4 },
-  'persistence/repositories/cleaned-copy.repository.ts': { calls: 16, untested: 16 },
+  'persistence/repositories/cleaned-copy.repository.ts': { calls: 16, untested: 0 },
   'persistence/repositories/courier-account.repository.ts': { calls: 3, untested: 3 },
   'persistence/repositories/courier.repository.ts': { calls: 17, untested: 17 },
   'persistence/repositories/customer-erasure.repository.ts': { calls: 3, untested: 3 },
@@ -37,7 +37,7 @@ const RAW_SQL: Record<string, RawSql> = {
   'persistence/repositories/location.repository.ts': { calls: 3, untested: 3 },
   'persistence/repositories/old-records-erasure.repository.ts': { calls: 2, untested: 2 },
   'persistence/repositories/partner-availability-change.repository.ts': { calls: 1, untested: 1 },
-  'persistence/repositories/partner-webhook-message.repository.ts': { calls: 3, untested: 2 },
+  'persistence/repositories/partner-webhook-message.repository.ts': { calls: 3, untested: 0 },
   'persistence/repositories/partner.repository.ts': { calls: 1, untested: 1 },
   'persistence/repositories/saved-customer.repository.ts': { calls: 5, untested: 5 },
   'persistence/repositories/shift-booking.repository.ts': { calls: 2, untested: 2 },

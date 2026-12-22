@@ -2,8 +2,8 @@ import { EnumDeliveryEventType, EnumDeliveryStatus, Prisma } from '@prisma/types
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { PartnerWebhookMessageRepository } from './partner-webhook-message.repository'
 
-// Spec 0079: the outbox's reads and writes. Only Prisma is faked. The two raw statements (the sender's due rows and
-// the retention delete) are read as text, as the matching SQL is (decision 61.20): no test here runs SQL on a database.
+// Spec 0079: the outbox's Prisma methods and error/empty-row handling, with Prisma faked. The three raw SQL queries
+// (findDue, deleteOld, countOld) run on a real Postgres in partner-webhook-message.repository.db.spec.ts (spec 0080).
 
 const NOW = new Date('2026-12-17T10:00:00Z')
 
@@ -38,13 +38,6 @@ describe('PartnerWebhookMessageRepository (spec 0079)', () => {
     repository = new PartnerWebhookMessageRepository(prisma as unknown as PrismaService)
   })
 
-  // The statement a tagged template call made, with its whitespace folded, and the values put in it.
-  function statement(mock: jest.Mock): { text: string; values: unknown[] } {
-    const [strings, ...values] = mock.mock.calls[0] as [TemplateStringsArray, ...unknown[]]
-    const sql = Prisma.sql(strings, ...values)
-    return { text: sql.text.replace(/\s+/g, ' ').trim(), values: sql.values }
-  }
-
   const change = {
     deliveryId: 'del-1',
     partnerId: 'partner-1',
@@ -54,8 +47,8 @@ describe('PartnerWebhookMessageRepository (spec 0079)', () => {
     occurredAt: new Date('2026-12-17T09:59:58Z'),
   }
 
-  describe('AC-2: create numbers an order\'s rows 1, 2, 3', () => {
-    test('the first row of an order is 1, due now, every time from the app\'s clock', async () => {
+  describe("AC-2: create numbers an order's rows 1, 2, 3", () => {
+    test("the first row of an order is 1, due now, every time from the app's clock", async () => {
       await repository.create(change, NOW)
 
       expect(prisma.partnerWebhookMessage.aggregate).toHaveBeenCalledWith({
@@ -73,7 +66,8 @@ describe('PartnerWebhookMessageRepository (spec 0079)', () => {
       expect(prisma.partnerWebhookMessage.create.mock.calls[0]![0].data.sequence).toBe(3)
     })
 
-    const clash = () => new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: '5' })
+    const clash = () =>
+      new Prisma.PrismaClientKnownRequestError('Unique constraint failed', { code: 'P2002', clientVersion: '5' })
 
     test('a clash on (deliveryId, sequence) reads the highest again and tries once more, never reusing a number', async () => {
       prisma.partnerWebhookMessage.aggregate
@@ -87,7 +81,7 @@ describe('PartnerWebhookMessageRepository (spec 0079)', () => {
       expect(row.sequence).toBe(3)
     })
 
-    test('a second clash, or any other error, is the caller\'s (notifyPartner logs it)', async () => {
+    test("a second clash, or any other error, is the caller's (notifyPartner logs it)", async () => {
       prisma.partnerWebhookMessage.create.mockRejectedValueOnce(clash()).mockRejectedValueOnce(clash())
       await expect(repository.create(change, NOW)).rejects.toMatchObject({ code: 'P2002' })
       expect(prisma.partnerWebhookMessage.create).toHaveBeenCalledTimes(2)
@@ -95,40 +89,6 @@ describe('PartnerWebhookMessageRepository (spec 0079)', () => {
       prisma.partnerWebhookMessage.create.mockReset().mockRejectedValueOnce(new Error('database away'))
       await expect(repository.create(change, NOW)).rejects.toThrow('database away')
       expect(prisma.partnerWebhookMessage.create).toHaveBeenCalledTimes(1)
-    })
-  })
-
-  describe('AC-3, AC-4: the due rows', () => {
-    test('waiting and due, never behind a lower waiting row of the same order, capped per restaurant, oldest first, at most the total', async () => {
-      await repository.findDue(NOW, { total: 20, perRestaurant: 5, perFailingRestaurant: 1 })
-
-      const { text, values } = statement(prisma.$queryRaw)
-      // Waiting and due by the app's clock.
-      expect(text).toContain(`WHERE m."status" = 'WAITING' AND m."nextTryAt" <= $1`)
-      // AC-4: not while an earlier row of the same order still waits (an admin's Send again included).
-      expect(text).toContain(
-          `NOT EXISTS ( SELECT 1 FROM "PartnerWebhookMessage" earlier WHERE earlier."deliveryId" = m."deliveryId" AND earlier."status" = 'WAITING' AND earlier."sequence" < m."sequence" )`
-      )
-      // AC-3: each restaurant's due rows numbered oldest first, kept up to its cap.
-      expect(text).toContain(`ROW_NUMBER() OVER (PARTITION BY m."partnerId" ORDER BY m."nextTryAt", m."id") AS "place"`)
-      // A restaurant is failing while any of its rows waits with a failed try.
-      expect(text).toContain(
-        `failing AS ( SELECT DISTINCT f."partnerId" FROM "PartnerWebhookMessage" f WHERE f."status" = 'WAITING' AND f."tries" > 0 )`
-      )
-      expect(text).toContain(`LEFT JOIN failing ON failing."partnerId" = due."partnerId"`)
-      expect(text).toContain(
-        `WHERE due."place" <= CASE WHEN failing."partnerId" IS NULL THEN $2::int ELSE $3::int END`
-      )
-      // The caps come before the limit, so one restaurant's backlog cannot fill a run.
-      expect(text.indexOf('due."place" <=')).toBeLessThan(text.indexOf('LIMIT'))
-      expect(text).toMatch(/ORDER BY due\."nextTryAt", due\."id" LIMIT \$4::int$/)
-      expect(values).toEqual([NOW, 5, 1, 20])
-    })
-
-    test('answers what the database read', async () => {
-      const rows = [{ id: 'msg-1', partnerId: 'partner-1', nextTryAt: NOW }]
-      prisma.$queryRaw.mockResolvedValue(rows)
-      await expect(repository.findDue(NOW, { total: 20, perRestaurant: 5, perFailingRestaurant: 1 })).resolves.toBe(rows)
     })
   })
 
@@ -157,7 +117,13 @@ describe('PartnerWebhookMessageRepository (spec 0079)', () => {
 
     test('a failed try waits: tries, the answer and the next try, the status left as it is', async () => {
       const nextTryAt = new Date(NOW.getTime() + 30_000)
-      await repository.writeOutcome('msg-1', until, { kind: 'RETRY', at: NOW, tries: 1, lastAnswer: 'HTTP 500', nextTryAt })
+      await repository.writeOutcome('msg-1', until, {
+        kind: 'RETRY',
+        at: NOW,
+        tries: 1,
+        lastAnswer: 'HTTP 500',
+        nextTryAt,
+      })
       expect(prisma.partnerWebhookMessage.updateMany).toHaveBeenCalledWith({
         where: { id: 'msg-1', status: 'WAITING', nextTryAt: until },
         data: { tries: 1, lastTryAt: NOW, lastAnswer: 'HTTP 500', nextTryAt },
@@ -231,40 +197,9 @@ describe('PartnerWebhookMessageRepository (spec 0079)', () => {
     })
   })
 
-  describe('AC-14: retention deletes an order\'s rows together', () => {
+  describe('AC-14: countOld edge cases without a database', () => {
     const deliveredBefore = new Date('2026-12-10T10:00:00Z')
     const givenUpBefore = new Date('2026-11-17T10:00:00Z')
-    const oldOrdersWhere =
-      '"deliveryId" IN ( SELECT "deliveryId" FROM "PartnerWebhookMessage" GROUP BY "deliveryId" HAVING bool_and( ("status" = \'DELIVERED\' AND "deliveredAt" < $1) OR ("status" = \'GIVEN_UP\' AND "givenUpAt" < $2) ) )'
-
-    test('only orders whose every row is past its cut off: delivered before one time, or given up before the other', async () => {
-      prisma.$executeRaw.mockResolvedValue(3)
-
-      await expect(repository.deleteOld(deliveredBefore, givenUpBefore)).resolves.toBe(3)
-
-      const { text, values } = statement(prisma.$executeRaw)
-      expect(text).toBe(`DELETE FROM "PartnerWebhookMessage" WHERE ${oldOrdersWhere}`)
-      expect(values).toEqual([deliveredBefore, givenUpBefore])
-    })
-
-    test('countOld counts messages and distinct orders with the exact same WHERE rule as deleteOld, and writes nothing', async () => {
-      prisma.$queryRaw.mockResolvedValue([{ messages: 5, orders: 2 }])
-
-      await expect(repository.countOld(deliveredBefore, givenUpBefore)).resolves.toEqual({ messages: 5, orders: 2 })
-      await repository.deleteOld(deliveredBefore, givenUpBefore)
-
-      const countSql = statement(prisma.$queryRaw)
-      const deleteSql = statement(prisma.$executeRaw)
-      expect(countSql.text).toBe(
-        `SELECT COUNT(*)::int AS "messages", COUNT(DISTINCT "deliveryId")::int AS "orders" FROM "PartnerWebhookMessage" WHERE ${oldOrdersWhere}`
-      )
-      expect(countSql.values).toEqual([deliveredBefore, givenUpBefore])
-      // Both queries must keep the exact same order filter so the dry run never disagrees with the nightly delete.
-      expect(countSql.text.slice(countSql.text.indexOf('WHERE '))).toBe(
-        deleteSql.text.slice(deleteSql.text.indexOf('WHERE '))
-      )
-      expect(countSql.values).toEqual(deleteSql.values)
-    })
 
     test('countOld alone makes no write call ($executeRaw is untouched)', async () => {
       prisma.$queryRaw.mockResolvedValue([{ messages: 0, orders: 0 }])
