@@ -120,6 +120,23 @@ describe('PartnerWebhookMessageRepository on a real Postgres (spec 0080)', () =>
       expect(due.map((row) => row.id)).toEqual([oldest.id, middle.id])
     })
 
+    test('per-restaurant cap keeps the messages due longest, not those written first', async () => {
+      const { prisma } = database
+      const restaurant = await addRestaurant(prisma)
+      const order1 = await addDelivery(prisma, { partnerId: restaurant.id })
+      const order2 = await addDelivery(prisma, { partnerId: restaurant.id })
+      const order3 = await addDelivery(prisma, { partnerId: restaurant.id })
+
+      // Added newest due first so id order is the opposite of nextTryAt order, as when an earlier row is retried later.
+      await addMessage(prisma, order1, { nextTryAt: minutesAgo(10) })
+      const middle = await addMessage(prisma, order2, { nextTryAt: minutesAgo(20) })
+      const oldest = await addMessage(prisma, order3, { nextTryAt: minutesAgo(30) })
+
+      const due = await new PartnerWebhookMessageRepository(prisma).findDue(NOW, LIMITS)
+
+      expect(due.map((row) => row.id)).toEqual([oldest.id, middle.id])
+    })
+
     test('uses the lower cap for a restaurant with a failed try waiting, even when that failed row is not due yet', async () => {
       const { prisma } = database
 
