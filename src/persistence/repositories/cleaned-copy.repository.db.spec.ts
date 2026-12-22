@@ -1812,5 +1812,51 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       }
       expect(mismatches).toEqual([])
     })
+
+    test('clear writes erased markers with now() within a minute of real UTC time, and preserves an earlier marker (row 303)', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const earlier = new Date('2026-06-01T08:00:00.000Z')
+
+      const unmarkedDelivery = await addDelivery(prisma, {
+        dropoffName: 'Maria Papadopoulou',
+        customerErasedAt: null,
+      })
+      const alreadyMarkedDelivery = await addDelivery(prisma, {
+        dropoffName: '',
+        customerErasedAt: earlier,
+      })
+      const unmarkedComplaint = await addComplaint(prisma, {
+        deliveryId: unmarkedDelivery.id,
+        text: 'Customer note to clear',
+        textErasedAt: null,
+      })
+
+      const columns = await repository.columns()
+      const byName = new Map<string, ColumnInfo>(columns.map((col) => [`${col.table}.${col.column}`, col]))
+      const ONE_MINUTE_MS = 60_000
+
+      // clear() sets the TIMESTAMP(3) marker with Postgres's bare now(); on our Europe/Athens test server, losing UTC
+      // would stamp a wall-clock time two or three hours ahead of real UTC Date.now().
+      const before = Date.now()
+      await repository.clear('Delivery', [byName.get('Delivery.dropoffName')!], 'customerErasedAt')
+      await repository.clear('Complaint', [byName.get('Complaint.text')!], 'textErasedAt')
+      const after = Date.now()
+
+      const cleanedDelivery = await prisma.delivery.findUniqueOrThrow({ where: { id: unmarkedDelivery.id } })
+      const preservedDelivery = await prisma.delivery.findUniqueOrThrow({ where: { id: alreadyMarkedDelivery.id } })
+      const cleanedComplaint = await prisma.complaint.findUniqueOrThrow({ where: { id: unmarkedComplaint.id } })
+
+      expect(cleanedDelivery.customerErasedAt).toBeInstanceOf(Date)
+      expect(cleanedDelivery.customerErasedAt!.getTime()).toBeGreaterThanOrEqual(before - ONE_MINUTE_MS)
+      expect(cleanedDelivery.customerErasedAt!.getTime()).toBeLessThanOrEqual(after + ONE_MINUTE_MS)
+
+      expect(cleanedComplaint.textErasedAt).toBeInstanceOf(Date)
+      expect(cleanedComplaint.textErasedAt!.getTime()).toBeGreaterThanOrEqual(before - ONE_MINUTE_MS)
+      expect(cleanedComplaint.textErasedAt!.getTime()).toBeLessThanOrEqual(after + ONE_MINUTE_MS)
+
+      // COALESCE keeps a marker that was already set before clear() ran.
+      expect(preservedDelivery.customerErasedAt?.getTime()).toBe(earlier.getTime())
+    })
   })
 })

@@ -22,6 +22,7 @@ const mockState = {
   // True once a script has called process.exit: after that it must not reach the database.
   exited: false,
   databaseRecords: [] as { recordType: string; recordId: string }[],
+  refuseUnlessOnUtc: jest.fn(),
   findErasedSince: jest.fn(),
   eraseAgain: jest.fn(),
   make: jest.fn(),
@@ -32,7 +33,10 @@ const mockState = {
 jest.mock('src/services/prisma/prisma.service', () => ({
   PrismaService: function () {
     if (mockState.exited) throw new Error('The script went on to the database after process.exit')
-    return { $disconnect: async () => void mockState.disconnects++ }
+    return {
+      refuseUnlessOnUtc: () => mockState.refuseUnlessOnUtc(),
+      $disconnect: async () => void mockState.disconnects++,
+    }
   },
 }))
 jest.mock('src/persistence/repositories/data-request.repository', () => ({
@@ -144,6 +148,7 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
     dir = mkdtempSync(join(tmpdir(), 'privacy-scripts-'))
     mockState.disconnects = 0
     mockState.exited = false
+    mockState.refuseUnlessOnUtc.mockReset().mockResolvedValue(undefined)
     mockState.findErasedSince.mockReset()
     mockState.eraseAgain.mockReset()
     mockState.make.mockReset()
@@ -211,6 +216,35 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
       expect(outcome.exit).toBe(1)
       expect(outcome.err).toContain('P2002')
       expect(outcome.out + outcome.err).not.toMatch(THE_CUSTOMER)
+      expect(mockState.disconnects).toBe(1)
+    })
+
+    test('calls refuseUnlessOnUtc before CleanedCopyService.make runs (row 303)', async () => {
+      const order: string[] = []
+      mockState.refuseUnlessOnUtc.mockImplementation(async () => {
+        order.push('refuseUnlessOnUtc')
+      })
+      mockState.make.mockImplementation(async () => {
+        order.push('make')
+        return { changed: [], left: [] }
+      })
+
+      const outcome = await runScript('privacyCleanedCopy', [])
+
+      expect(outcome.exit).toBeNull()
+      expect(order).toEqual(['refuseUnlessOnUtc', 'make'])
+    })
+
+    test('when refuseUnlessOnUtc rejects: changes nothing, still disconnects, and exits 1 (row 303)', async () => {
+      mockState.refuseUnlessOnUtc.mockRejectedValue(new Error('The database connection is on Europe/Athens, not UTC'))
+      mockState.make.mockResolvedValue({ changed: [{ step: 'Delivery cleared', rows: 1 }], left: [] })
+
+      const outcome = await runScript('privacyCleanedCopy', [])
+
+      expect(mockState.make).not.toHaveBeenCalled()
+      expect(outcome.out).toBe('')
+      expect(outcome.err).toContain('The database connection is on Europe/Athens, not UTC')
+      expect(outcome.exit).toBe(1)
       expect(mockState.disconnects).toBe(1)
     })
   })
@@ -413,6 +447,53 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
       expect(outcome.exit).toBe(1)
       expect(outcome.err).toContain('P2002')
       expect(outcome.out + outcome.err).not.toMatch(THE_CUSTOMER)
+    })
+
+    test('calls refuseUnlessOnUtc before DataRequestRepository.findErasedSince reads anything (row 303)', async () => {
+      const order: string[] = []
+      const file = writeList([])
+      mockState.refuseUnlessOnUtc.mockImplementation(async () => {
+        order.push('refuseUnlessOnUtc')
+      })
+      mockState.findErasedSince.mockImplementation(async () => {
+        order.push('findErasedSince')
+        return []
+      })
+
+      const outcome = await runScript('privacyErasedList', [file])
+
+      expect(outcome.exit).toBeNull()
+      expect(order).toEqual(['refuseUnlessOnUtc', 'findErasedSince'])
+    })
+
+    test('when refuseUnlessOnUtc rejects with --new: reads nothing, writes no file, disconnects, and exits 1 (row 303)', async () => {
+      const file = join(dir, FILE)
+      mockState.refuseUnlessOnUtc.mockRejectedValue(new Error('The database connection is on Europe/Athens, not UTC'))
+      mockState.findErasedSince.mockResolvedValue([entry(DELIVERY, 'd-1', daysAgo(2))])
+
+      const outcome = await runScript('privacyErasedList', [file, '--new'])
+
+      expect(mockState.findErasedSince).not.toHaveBeenCalled()
+      expect(existsSync(file)).toBe(false)
+      expect(existsSync(`${file}.partial`)).toBe(false)
+      expect(outcome.err).toContain('The database connection is on Europe/Athens, not UTC')
+      expect(outcome.exit).toBe(1)
+      expect(mockState.disconnects).toBe(1)
+    })
+
+    test('when refuseUnlessOnUtc rejects with an existing file: leaves the file untouched, disconnects, and exits 1 (row 303)', async () => {
+      const file = writeList([entry(COURIER, 'rider-1', daysAgo(3))])
+      const before = readFileSync(file, 'utf8')
+      mockState.refuseUnlessOnUtc.mockRejectedValue(new Error('The database connection is on Europe/Athens, not UTC'))
+      mockState.findErasedSince.mockResolvedValue([entry(DELIVERY, 'd-1', daysAgo(2))])
+
+      const outcome = await runScript('privacyErasedList', [file])
+
+      expect(mockState.findErasedSince).not.toHaveBeenCalled()
+      expect(readFileSync(file, 'utf8')).toBe(before)
+      expect(existsSync(`${file}.partial`)).toBe(false)
+      expect(outcome.exit).toBe(1)
+      expect(mockState.disconnects).toBe(1)
     })
   })
 
@@ -620,6 +701,34 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
       expect(outcome.exit).toBe(1)
       expect(outcome.err).toContain('P2002')
       expect(outcome.out + outcome.err).not.toMatch(THE_CUSTOMER)
+      expect(mockState.disconnects).toBe(1)
+    })
+
+    test('calls refuseUnlessOnUtc before EraseAgainService.eraseAgain runs (row 303)', async () => {
+      const order: string[] = []
+      mockState.refuseUnlessOnUtc.mockImplementation(async () => {
+        order.push('refuseUnlessOnUtc')
+      })
+      mockState.eraseAgain.mockImplementation(async () => {
+        order.push('eraseAgain')
+        return result({ erased: 2 })
+      })
+
+      const outcome = await runScript('privacyEraseAgain', [listFile()])
+
+      expect(outcome.exit).toBeNull()
+      expect(order).toEqual(['refuseUnlessOnUtc', 'eraseAgain'])
+    })
+
+    test('when refuseUnlessOnUtc rejects: erases nothing, still disconnects, and exits 1 (row 303)', async () => {
+      mockState.refuseUnlessOnUtc.mockRejectedValue(new Error('The database connection is on Europe/Athens, not UTC'))
+      mockState.eraseAgain.mockResolvedValue(result({ erased: 2 }))
+
+      const outcome = await runScript('privacyEraseAgain', [listFile()])
+
+      expect(mockState.eraseAgain).not.toHaveBeenCalled()
+      expect(outcome.err).toContain('The database connection is on Europe/Athens, not UTC')
+      expect(outcome.exit).toBe(1)
       expect(mockState.disconnects).toBe(1)
     })
   })

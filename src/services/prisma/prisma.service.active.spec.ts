@@ -12,11 +12,12 @@ jest.mock('@prisma/types', () => ({
 }))
 
 import { PrismaService } from './prisma.service'
+import { UtcPrismaClient } from './utc-prisma-client'
 
 const DUMMY_DB_URL = 'postgresql://user:pass@127.0.0.1:5432/app'
 
-// Scope row 303 (second pass): unit tests for PrismaService.onModuleInit startup UTC check ordering and edge cases.
-describe('PrismaService.onModuleInit without a database (row 303)', () => {
+// Scope row 303: unit tests for UtcPrismaClient.refuseUnlessOnUtc and PrismaService.onModuleInit ordering and edge cases.
+describe('PrismaService.onModuleInit and UtcPrismaClient.refuseUnlessOnUtc without a database (row 303)', () => {
   beforeEach(() => {
     mockConnect.mockReset()
     mockDisconnect.mockReset()
@@ -27,14 +28,14 @@ describe('PrismaService.onModuleInit without a database (row 303)', () => {
     return new PrismaService({ datasources: { postgres: { url: DUMMY_DB_URL } } })
   }
 
-  test('resolves when SHOW TimeZone returns UTC, and runs the check after $connect', async () => {
+  test('resolves when current_setting(TimeZone) returns UTC, and runs the check after $connect', async () => {
     const callOrder: string[] = []
     mockConnect.mockImplementation(async () => {
       callOrder.push('$connect')
     })
     mockQueryRaw.mockImplementation(async () => {
       callOrder.push('$queryRaw')
-      return [{ TimeZone: 'UTC' }]
+      return [{ zone: 'UTC' }]
     })
 
     const service = createService()
@@ -45,7 +46,18 @@ describe('PrismaService.onModuleInit without a database (row 303)', () => {
     expect(mockQueryRaw).toHaveBeenCalledTimes(1)
   })
 
-  test('rejects with "an unknown time zone" when SHOW TimeZone returns an empty result', async () => {
+  test.each(['UTC', 'Etc/UTC', 'GMT'])('accepts permanent-UTC zone name %s', async (zone) => {
+    mockConnect.mockResolvedValue(undefined)
+    mockQueryRaw.mockResolvedValue([{ zone }])
+
+    const service = createService()
+    await expect(service.onModuleInit()).resolves.toBeUndefined()
+
+    const client = new UtcPrismaClient({ datasources: { postgres: { url: DUMMY_DB_URL } } })
+    await expect(client.refuseUnlessOnUtc()).resolves.toBeUndefined()
+  })
+
+  test('rejects with "an unknown time zone" when the zone query returns an empty result', async () => {
     mockConnect.mockResolvedValue(undefined)
     mockQueryRaw.mockResolvedValue([])
 
@@ -54,7 +66,7 @@ describe('PrismaService.onModuleInit without a database (row 303)', () => {
     await expect(service.onModuleInit()).rejects.toThrow('The database connection is on an unknown time zone, not UTC')
   })
 
-  test('rejects with "an unknown time zone" when the row returned by SHOW TimeZone has no TimeZone value', async () => {
+  test('rejects with "an unknown time zone" when the row returned has no zone value', async () => {
     mockConnect.mockResolvedValue(undefined)
     mockQueryRaw.mockResolvedValue([{}])
 
@@ -63,16 +75,19 @@ describe('PrismaService.onModuleInit without a database (row 303)', () => {
     await expect(service.onModuleInit()).rejects.toThrow('The database connection is on an unknown time zone, not UTC')
   })
 
-  test('rejects naming the zone when SHOW TimeZone returns a zone other than UTC', async () => {
-    mockConnect.mockResolvedValue(undefined)
-    mockQueryRaw.mockResolvedValue([{ TimeZone: 'Europe/Athens' }])
+  test.each(['Europe/Athens', 'Europe/London'])(
+    'rejects naming the zone when the database reports %s',
+    async (zone) => {
+      mockConnect.mockResolvedValue(undefined)
+      mockQueryRaw.mockResolvedValue([{ zone }])
 
-    const service = createService()
+      const service = createService()
 
-    await expect(service.onModuleInit()).rejects.toThrow('The database connection is on Europe/Athens, not UTC')
-  })
+      await expect(service.onModuleInit()).rejects.toThrow(`The database connection is on ${zone}, not UTC`)
+    }
+  )
 
-  test('passes on a failed $connect error and does not run the SHOW TimeZone check', async () => {
+  test('passes on a failed $connect error and does not run the UTC check', async () => {
     const connectError = new Error('could not connect to database')
     mockConnect.mockRejectedValue(connectError)
 

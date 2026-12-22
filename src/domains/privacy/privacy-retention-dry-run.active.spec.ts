@@ -21,6 +21,7 @@ import { UnusedQuoteEraserService } from './unused-quote-eraser.service'
 // `mock` in the name is required so jest.mock factories below can read it.
 const mockState = {
   disconnects: 0,
+  refuseUnlessOnUtc: jest.fn(),
   findWaiting: jest.fn(),
   deliveryState: jest.fn(),
   customerDryRun: jest.fn(),
@@ -35,6 +36,7 @@ const mockState = {
 jest.mock('src/services/prisma/prisma.service', () => ({
   PrismaService: function () {
     return {
+      refuseUnlessOnUtc: () => mockState.refuseUnlessOnUtc(),
       $disconnect: () => {
         mockState.disconnects++
         return Promise.resolve()
@@ -146,7 +148,9 @@ async function runDryRunScript(): Promise<DryRunOutcome> {
 
 // Asks the REAL PrivacyRetentionService.runAll() which job names it records, using stand-ins for every eraser.
 // Never uses a typed list of step names, so adding a step to runAll() is automatically picked up here.
-async function nightlyStepsFromRealJob(deleteOldMock: jest.Mock = jest.fn().mockResolvedValue(0)): Promise<RetentionJob[]> {
+async function nightlyStepsFromRealJob(
+  deleteOldMock: jest.Mock = jest.fn().mockResolvedValue(0)
+): Promise<RetentionJob[]> {
   const jobs: RetentionJob[] = []
   const retentionRuns = {
     record: jest.fn(async (job: RetentionJob, work: () => Promise<number>) => {
@@ -184,6 +188,7 @@ function waitingRecord(id: string, recordType: EnumErasedRecordType, recordId: s
 describe('scripts/privacyRetentionDryRun.ts (scope row 293)', () => {
   beforeEach(() => {
     mockState.disconnects = 0
+    mockState.refuseUnlessOnUtc.mockReset().mockResolvedValue(undefined)
     mockState.findWaiting.mockReset().mockResolvedValue([])
     mockState.deliveryState.mockReset().mockResolvedValue('ERASABLE' satisfies DeliveryState)
     mockState.customerDryRun.mockReset().mockResolvedValue({
@@ -296,7 +301,9 @@ describe('scripts/privacyRetentionDryRun.ts (scope row 293)', () => {
 
     const outcome = await runDryRunScript()
 
-    expect(outcome.lines).toContain('customer-details-retention (6 months): would erase the customer from 12 deliveries')
+    expect(outcome.lines).toContain(
+      'customer-details-retention (6 months): would erase the customer from 12 deliveries'
+    )
     expect(outcome.lines).toContain('waiting on an open case: 2, the oldest ended 2026-05-01T12:00:00.000Z')
     expect(outcome.lines).toContain('case-text-retention (24 months): would erase 2 complaints, 1 photos')
     expect(outcome.lines).toContain('old-records-retention (5 years): would delete nothing')
@@ -315,6 +322,42 @@ describe('scripts/privacyRetentionDryRun.ts (scope row 293)', () => {
 
     expect(outcome.exit).toBe(1)
     expect(outcome.err).toContain('database connection lost')
+    expect(mockState.disconnects).toBe(1)
+  })
+
+  test('calls refuseUnlessOnUtc before any repository or eraser reads anything (row 303)', async () => {
+    const order: string[] = []
+    mockState.refuseUnlessOnUtc.mockImplementation(async () => {
+      order.push('refuseUnlessOnUtc')
+    })
+    mockState.findWaiting.mockImplementation(async () => {
+      order.push('findWaiting')
+      return []
+    })
+
+    const outcome = await runDryRunScript()
+
+    expect(outcome.exit).toBeNull()
+    expect(order).toEqual(['refuseUnlessOnUtc', 'findWaiting'])
+  })
+
+  test('when refuseUnlessOnUtc rejects: reads nothing, prints no counts, disconnects, and exits 1 (row 303)', async () => {
+    mockState.refuseUnlessOnUtc.mockRejectedValue(new Error('The database connection is on Europe/Athens, not UTC'))
+
+    const outcome = await runDryRunScript()
+
+    expect(mockState.findWaiting).not.toHaveBeenCalled()
+    expect(mockState.deliveryState).not.toHaveBeenCalled()
+    expect(mockState.customerDryRun).not.toHaveBeenCalled()
+    expect(mockState.unusedQuoteDryRun).not.toHaveBeenCalled()
+    expect(mockState.caseTextDryRun).not.toHaveBeenCalled()
+    expect(mockState.oldRecordsDryRun).not.toHaveBeenCalled()
+    expect(mockState.formerPeopleDryRun).not.toHaveBeenCalled()
+    expect(mockState.countOld).not.toHaveBeenCalled()
+    expect(mockState.livePositionDryRun).not.toHaveBeenCalled()
+    expect(outcome.lines).toEqual([])
+    expect(outcome.err).toContain('The database connection is on Europe/Athens, not UTC')
+    expect(outcome.exit).toBe(1)
     expect(mockState.disconnects).toBe(1)
   })
 })

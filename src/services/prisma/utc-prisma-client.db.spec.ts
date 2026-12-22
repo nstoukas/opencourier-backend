@@ -23,6 +23,16 @@ describe('UtcPrismaClient and PrismaService connection settings (row 303)', () =
     return client
   }
 
+  // Prisma prints a long warning at the 10th client in one process; mute only the constructor call, as test-database.spec.ts does.
+  function makeClient(url: string): UtcPrismaClient {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      return track(new UtcPrismaClient({ datasources: { postgres: { url } } }))
+    } finally {
+      warn.mockRestore()
+    }
+  }
+
   test('the Postgres server itself is on Europe/Athens while UtcPrismaClient and PrismaService both run on UTC', async () => {
     const serverUrl = testDatabaseAddress().toString()
 
@@ -109,5 +119,91 @@ describe('UtcPrismaClient and PrismaService connection settings (row 303)', () =
       'utc_param_check',
     ])
     expect(results.map(([row]) => row?.tz)).toEqual(['UTC', 'UTC', 'UTC', 'UTC'])
+  })
+
+  describe('refuseUnlessOnUtc on a single-connection pool', () => {
+    // Limit the pool to a single connection so SET TimeZone applies to the exact session refuseUnlessOnUtc inspects.
+    async function clientWithSessionZone(zone: string): Promise<UtcPrismaClient> {
+      const address = testDatabaseAddress()
+      address.searchParams.set('connection_limit', '1')
+      const client = makeClient(address.toString())
+      await client.$connect()
+      await client.$executeRawUnsafe(`SET TimeZone TO '${zone}'`)
+      return client
+    }
+
+    test.each(['UTC', 'Etc/UTC', 'GMT'])('accepts permanent-UTC zone %s', async (zone) => {
+      const client = await clientWithSessionZone(zone)
+
+      await expect(client.refuseUnlessOnUtc()).resolves.toBeUndefined()
+    })
+
+    // Europe/London equals UTC only in winter (BST is UTC+1 in summer), so it must be refused just like Europe/Athens.
+    test.each(['Europe/London', 'Europe/Athens'])('refuses non-UTC zone %s and names it', async (zone) => {
+      const client = await clientWithSessionZone(zone)
+
+      await expect(client.refuseUnlessOnUtc()).rejects.toThrow(`The database connection is on ${zone}, not UTC`)
+    })
+  })
+
+  describe('summer TIMESTAMP(3) comparisons against Date parameters (EEST +3h)', () => {
+    // On 2026-07-15, Europe/Athens is UTC+3 (EEST). Comparing a TIMESTAMP(3) value (no time zone) with a JS Date
+    // parameter casts the stored timestamp in the session's time zone: on UTC 10:00 stays 10:00Z, while on
+    // Europe/Athens 10:00 is read as 07:00Z (three hours earlier).
+    const oneHourBefore = new Date('2026-07-15T09:00:00.000Z')
+    const oneHourAfter = new Date('2026-07-15T11:00:00.000Z')
+    // 2.5 hours before 10:00Z: distinguishes the 3-hour summer offset (07:00Z < 07:30Z) from winter's 2 hours (08:00Z > 07:30Z).
+    const twoAndHalfHoursBefore = new Date('2026-07-15T07:30:00.000Z')
+
+    interface SummerCheck {
+      afterMinusOne: boolean
+      beforePlusOne: boolean
+      beforeMinusOne: boolean
+      afterPlusOne: boolean
+      afterMinusTwoAndHalf: boolean
+    }
+
+    async function compareSummerTimestamp(client: UtcPrismaClient): Promise<SummerCheck> {
+      const [row] = await client.$queryRaw<SummerCheck[]>`
+        SELECT
+          (TIMESTAMP(3) '2026-07-15 10:00:00' > ${oneHourBefore}) AS "afterMinusOne",
+          (TIMESTAMP(3) '2026-07-15 10:00:00' < ${oneHourAfter}) AS "beforePlusOne",
+          (TIMESTAMP(3) '2026-07-15 10:00:00' < ${oneHourBefore}) AS "beforeMinusOne",
+          (TIMESTAMP(3) '2026-07-15 10:00:00' > ${oneHourAfter}) AS "afterPlusOne",
+          (TIMESTAMP(3) '2026-07-15 10:00:00' > ${twoAndHalfHoursBefore}) AS "afterMinusTwoAndHalf"
+      `
+      if (!row) throw new Error('Expected one comparison row from Postgres')
+      return row
+    }
+
+    test('gives the right answer through UtcPrismaClient and the wrong one on a Europe/Athens session', async () => {
+      const serverUrl = testDatabaseAddress().toString()
+      const utcClient = makeClient(serverUrl)
+
+      // Through UtcPrismaClient (UTC session), 2026-07-15 10:00 is between 09:00Z and 11:00Z and after 07:30Z.
+      expect(await compareSummerTimestamp(utcClient)).toEqual({
+        afterMinusOne: true,
+        beforePlusOne: true,
+        beforeMinusOne: false,
+        afterPlusOne: false,
+        afterMinusTwoAndHalf: true,
+      })
+
+      // On a single-connection session switched to Europe/Athens, Postgres reads 2026-07-15 10:00 as 07:00Z (+3h shift),
+      // so it falls BEFORE both 09:00Z and 07:30Z.
+      const address = testDatabaseAddress()
+      address.searchParams.set('connection_limit', '1')
+      const athensClient = makeClient(address.toString())
+      await athensClient.$connect()
+      await athensClient.$executeRaw`SET TimeZone TO 'Europe/Athens'`
+
+      expect(await compareSummerTimestamp(athensClient)).toEqual({
+        afterMinusOne: false,
+        beforePlusOne: true,
+        beforeMinusOne: true,
+        afterPlusOne: false,
+        afterMinusTwoAndHalf: false,
+      })
+    })
   })
 })

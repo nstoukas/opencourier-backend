@@ -45,7 +45,7 @@ describe('errorForLog (Row 132, Clauses 1-5)', () => {
       expect(chainWatcherSource).not.toMatch(/unhandledRejection['"]\s*,\s*\([^)]*,\s*[a-zA-Z0-9_$]+\)/)
       // main() does not use unbound catch(console.error)
       expect(chainWatcherSource).not.toContain('.catch(console.error)')
-      expect(chainWatcherSource).toMatch(/\.catch\(\(error\)\s*=>\s*console\.error\(.*errorForConsole\(error\)/)
+      expect(chainWatcherSource).toMatch(/\.catch\(\(error\)\s*=>\s*\{?\s*console\.error\(.*errorForConsole\(error\)/)
     })
   })
 
@@ -371,7 +371,7 @@ describe('errorForLog (Row 132, Clauses 1-5)', () => {
 
     it('main().catch logs startup failure through errorForConsole', () => {
       expect(mainContent).toMatch(
-        /main\(\)\.catch\(\(error\)\s*=>\s*console\.error\(`The server did not start: \$\{errorForConsole\(error\)\}`\)\)/
+        /main\(\)\.catch\(\(error\)\s*=>\s*\{\s*console\.error\(`The server did not start: \$\{errorForConsole\(error\)\}`\)/
       )
     })
   })
@@ -395,9 +395,13 @@ describe('errorForLog (Row 132, Clauses 1-5)', () => {
     })
 
     it('unhandledRejection logs through errorForConsole and describeErrorForLog', () => {
-      expect(chainWatcherContent).toContain('console.error(`Unhandled Rejection at Promise: ${errorForConsole(reason)}`)')
+      expect(chainWatcherContent).toContain(
+        'console.error(`Unhandled Rejection at Promise: ${errorForConsole(reason)}`)'
+      )
       expect(chainWatcherContent).toContain('const { summary, stack } = describeErrorForLog(reason)')
-      expect(chainWatcherContent).toContain('panicLogger.error(`Unhandled Rejection at Promise: ${summary}`, { stack })')
+      expect(chainWatcherContent).toContain(
+        'panicLogger.error(`Unhandled Rejection at Promise: ${summary}`, { stack })'
+      )
     })
 
     it('uncaughtException logs through errorForConsole and describeErrorForLog', () => {
@@ -408,7 +412,7 @@ describe('errorForLog (Row 132, Clauses 1-5)', () => {
 
     it('main().catch logs startup failure through errorForConsole', () => {
       expect(chainWatcherContent).toMatch(
-        /main\(\)\.catch\(\(error\)\s*=>\s*console\.error\(`The chain watcher did not start: \$\{errorForConsole\(error\)\}`\)\)/
+        /main\(\)\.catch\(\(error\)\s*=>\s*\{\s*console\.error\(`The chain watcher did not start: \$\{errorForConsole\(error\)\}`\)/
       )
     })
   })
@@ -620,9 +624,7 @@ describe('errorForLog (Row 132, Clauses 1-5)', () => {
 
         const note = errorNoteForRecord(prismaKnownError)
 
-        expect(note).toBe(
-          "PrismaClientKnownRequestError P2034 (message withheld: it can repeat the call's data)"
-        )
+        expect(note).toBe("PrismaClientKnownRequestError P2034 (message withheld: it can repeat the call's data)")
         expect(note).not.toContain(recipientName)
         expect(note).not.toContain(recipientPhone)
         expect(note).toContain('PrismaClientKnownRequestError')

@@ -65,4 +65,31 @@ describe('PrismaService startup UTC check on a real Postgres (row 303)', () => {
 
     await expect(service.onModuleInit()).rejects.toThrow('The database connection is on America/New_York, not UTC')
   })
+
+  test.each(['Etc/UTC', 'GMT'])(
+    'onModuleInit resolves on a single-connection pool whose session is set to %s',
+    async (zone) => {
+      const address = testDatabaseAddress()
+      // Limit the pool to a single connection so SET TimeZone applies to the exact connection onModuleInit checks.
+      address.searchParams.set('connection_limit', '1')
+      const service = track(new PrismaService({ datasources: { postgres: { url: address.toString() } } }))
+
+      await service.$connect()
+      await service.$executeRawUnsafe(`SET TimeZone TO '${zone}'`)
+
+      await expect(service.onModuleInit()).resolves.toBeUndefined()
+    }
+  )
+
+  test('onModuleInit rejects naming Europe/London (equal to UTC only in winter)', async () => {
+    const address = testDatabaseAddress()
+    // Limit the pool to a single connection so SET TimeZone applies to the exact connection onModuleInit checks.
+    address.searchParams.set('connection_limit', '1')
+    const service = track(new PrismaService({ datasources: { postgres: { url: address.toString() } } }))
+
+    await service.$connect()
+    await service.$executeRaw`SET TimeZone TO 'Europe/London'`
+
+    await expect(service.onModuleInit()).rejects.toThrow('The database connection is on Europe/London, not UTC')
+  })
 })
