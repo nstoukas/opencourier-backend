@@ -5,6 +5,10 @@ import { PaginationDto } from '../../../../core/dtos/PaginationDto'
 import { PaginatedResult } from 'src/core/models/Pagination'
 import { DeliveryPartnerDto } from './delivery.partner.dto'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
+import { LocationEntity } from 'src/domains/location/entities/location.entity'
+
+// The list's rows are read with their locations. `&` joins two types: a delivery that may also carry its drop off.
+type ListedDelivery = DeliveryEntity & { dropoffLocation?: LocationEntity | null }
 
 export class DeliveryPartnerPaginatedDto implements PaginatedResult<DeliveryPartnerDto> {
   @ApiProperty({
@@ -31,8 +35,12 @@ export class DeliveryPartnerPaginatedDto implements PaginatedResult<DeliveryPart
   @Expose()
   historyDays: number
 
-  constructor(data: { data: DeliveryEntity[]; pagination?: PaginationDto }, historyDays: number) {
-    this.data = data.data.map((location) => new DeliveryPartnerDto(location))
+  constructor(data: { data: ListedDelivery[]; pagination?: PaginationDto }, historyDays: number) {
+    // Row 325: who each order is for, the same drop off as the order's own page (GET /deliveries/:id).
+    this.data = data.data.map(
+      (delivery) =>
+        new DeliveryPartnerDto(delivery, { courierWithSettings: null, dropoffLocation: delivery.dropoffLocation })
+    )
     this.pagination = data.pagination
     this.historyDays = historyDays
   }
