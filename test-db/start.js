@@ -2,6 +2,7 @@
 // its own in Docker, brings it to today's schema, and leaves its address in TEST_DB_URL. Plain JavaScript, because Jest
 // loads it before the `src/...` import paths work.
 const { execFileSync } = require('child_process')
+const { randomBytes } = require('crypto')
 const path = require('path')
 const { Client } = require('pg')
 const stop = require('./stop')
@@ -9,7 +10,9 @@ const { image, user, password, template } = require('./database.json')
 
 const DOCKER_ANSWER_MS = 5000
 const READY_MS = 30000
-// The container ends by itself after this, so a run that was killed leaves nothing behind for long.
+// The container ends by itself after this, so a run that was killed leaves nothing behind for long. It is also
+// the longest a whole run may take: past it the server is gone and the tests left fail with connection errors. Raise it
+// before `yarn test:db` comes near 15 minutes.
 const LIFETIME_SECONDS = 900
 
 // Runs a docker command and gives back what it printed. A failure throws, with docker's own words.
@@ -38,8 +41,9 @@ function sayIfTheImageMustBeDownloaded() {
   }
 }
 
+// Starts it and gives back its id, which Docker prints.
 function startContainer(name) {
-  docker([
+  return docker([
     ...['run', '--detach', '--rm', '--name', name],
     // Its files live in memory: quick, and gone with the container.
     ...['--tmpfs', '/var/lib/postgresql/data', '--memory', '1g'],
@@ -116,11 +120,12 @@ function migrate(url) {
 module.exports = async function start() {
   refuseUnlessDockerAnswers()
   sayIfTheImageMustBeDownloaded()
-  const name = `opencourier-test-db-${process.pid}`
-  // Remembered first, so the stop hook knows it whatever happens next.
-  process.env.TEST_DB_CONTAINER = name
+  // The random part: two CI jobs that share one Docker can both be process 30.
+  const name = `opencourier-test-db-${process.pid}-${randomBytes(4).toString('hex')}`
+  // Outside the `try`: when this line fails there is no container of ours to stop. The id is kept, not the name, so
+  // the stop below can never reach a container that another run started (row 304).
+  process.env.TEST_DB_CONTAINER = startContainer(name)
   try {
-    startContainer(name)
     const server = addressOf(name, 'postgres')
     await waitUntilItAnswers(name, server)
     migrate(addressOf(name, template))

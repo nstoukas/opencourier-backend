@@ -34,7 +34,9 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   own migrated database (`freshDatabase()`, rows from `src/persistence/test-rows.spec.ts`) and removes it. It needs Docker
   (`systemctl --user start docker-desktop`), never skips, and never reads `DB_URL`. **New raw SQL, and an old query a row
   changes, gets a test in `<same name>.db.spec.ts`, and its text comparison goes.** Then update the list in
-  `src/persistence/raw-sql-tests.active.spec.ts`; `untested` there never goes up. A new table with a cleaned copy rule needs a row maker.
+  `src/persistence/raw-sql-tests.active.spec.ts`; `untested` there never goes up.
+  The list counts calls, not queries: a new query sent through an existing call (a helper such as `count()` in
+  `cleaned-copy.repository.ts`, or a new `Prisma.sql` piece) changes no number, and still needs its own database test. A new table with a cleaned copy rule needs a row maker.
 - Every connection to our database is on UTC, whatever the server is set to: `UtcPrismaClient`
   (`src/services/prisma/utc-prisma-client.ts`) sets it, and the server, scripts and seeds all use it, never `new PrismaClient()`.
   The server and the four privacy scripts ask once as they start and stop on another zone (`refuseUnlessOnUtc`).
