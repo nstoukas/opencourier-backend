@@ -1,3 +1,5 @@
+import { inspect } from 'util'
+import { Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { EnumDeliveryEventType, EnumFoodOutcome } from '@prisma/types'
 import { DeliveryEventService } from './delivery-event.service'
@@ -175,41 +177,69 @@ describe('DeliveryEventService food-outcome helpers & dispatchers (Spec 0081, AC
   })
 
   describe('AC-13: SocketIODispatcher and AblyDispatcher sendFoodOutcomeByDispatch', () => {
-    const message: FoodOutcomeByDispatchMessage = {
+    const extraNote = 'SECRET_ADMIN_NOTE_NEVER_LOG_81'
+    const extraAdminName = 'Nikos Dispatchakis'
+    // Extra fields added at run time prove a logger that stringifies the whole message would leak them.
+    const messageWithExtras = {
       deliveryId: 'del-0081-live-msg',
       shortId: 'del-0081',
       outcome: 'RETURNED',
+      note: extraNote,
+      adminName: extraAdminName,
+    } as unknown as FoodOutcomeByDispatchMessage
+
+    // Captures every Nest Logger and console call so a leak on any level is caught.
+    function spyAllLogs() {
+      const spies: jest.SpyInstance[] = []
+      for (const method of ['log', 'warn', 'error', 'debug', 'verbose'] as const) {
+        spies.push(jest.spyOn(Logger.prototype, method).mockImplementation(() => undefined))
+      }
+      for (const method of ['log', 'warn', 'error', 'info', 'debug'] as const) {
+        spies.push(jest.spyOn(console, method).mockImplementation(() => undefined))
+      }
+      return () =>
+        spies
+          .flatMap((spy) => spy.mock.calls)
+          .flat()
+          .map((arg) => (typeof arg === 'string' ? arg : inspect(arg, { depth: 10, breakLength: Infinity })))
+          .join('\n')
     }
 
     test('SocketIODispatcher publishes FOOD_OUTCOME_BY_DISPATCH on courier channel and logs only deliveryId', async () => {
       const socketIOService = { publishMessage: jest.fn().mockResolvedValue(undefined) }
       const dispatcher = new SocketIODispatcher(socketIOService as any, {} as any)
-      const logSpy = jest.spyOn((dispatcher as any).logger, 'log').mockImplementation(() => undefined)
+      const readLogs = spyAllLogs()
 
-      await dispatcher.sendFoodOutcomeByDispatch('user-courier-81', message)
+      await dispatcher.sendFoodOutcomeByDispatch('user-courier-81', messageWithExtras)
 
       expect(socketIOService.publishMessage).toHaveBeenCalledTimes(1)
       expect(socketIOService.publishMessage).toHaveBeenCalledWith(
         courierNotificationChannel('user-courier-81'),
         NotificationEventType.FOOD_OUTCOME_BY_DISPATCH,
-        message
+        messageWithExtras
       )
-      const logged = logSpy.mock.calls.map((c) => String(c[0])).join('\n')
-      expect(logged).toContain(message.deliveryId)
+      const logged = readLogs()
+      expect(logged).toContain(messageWithExtras.deliveryId)
+      expect(logged).not.toContain(messageWithExtras.outcome)
+      expect(logged).not.toContain(extraNote)
+      expect(logged).not.toContain(extraAdminName)
     })
 
     test('AblyDispatcher publishes FOOD_OUTCOME_BY_DISPATCH on courier channel and logs only deliveryId', async () => {
       const publish = jest.fn().mockResolvedValue(undefined)
       const ablyService = { getChannel: jest.fn().mockReturnValue({ publish }) }
       const dispatcher = new AblyDispatcher(ablyService as any)
-      const logSpy = jest.spyOn((dispatcher as any).logger, 'log').mockImplementation(() => undefined)
+      const readLogs = spyAllLogs()
 
-      await dispatcher.sendFoodOutcomeByDispatch('user-courier-81', message)
+      await dispatcher.sendFoodOutcomeByDispatch('user-courier-81', messageWithExtras)
 
       expect(ablyService.getChannel).toHaveBeenCalledWith(courierNotificationChannel('user-courier-81'))
-      expect(publish).toHaveBeenCalledWith(NotificationEventType.FOOD_OUTCOME_BY_DISPATCH, message)
-      const logged = logSpy.mock.calls.map((c) => String(c[0])).join('\n')
-      expect(logged).toContain(message.deliveryId)
+      expect(publish).toHaveBeenCalledWith(NotificationEventType.FOOD_OUTCOME_BY_DISPATCH, messageWithExtras)
+      const logged = readLogs()
+      expect(logged).toContain(messageWithExtras.deliveryId)
+      expect(logged).not.toContain(messageWithExtras.outcome)
+      expect(logged).not.toContain(extraNote)
+      expect(logged).not.toContain(extraAdminName)
     })
   })
 })

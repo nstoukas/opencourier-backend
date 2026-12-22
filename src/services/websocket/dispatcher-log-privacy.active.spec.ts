@@ -240,6 +240,28 @@ describe('Websocket dispatchers log no contact details (row 95)', () => {
       expect(logs).toContain('del-fin-0055-1234')
       expect(logs).not.toContain('2026-12-01T18:20:00.000Z')
     })
+
+    test('sendFoodOutcomeByDispatch emits FOOD_OUTCOME_BY_DISPATCH on courier channel and logs delivery id only (Spec 0081, AC-13)', async () => {
+      const extraNote = 'PRIVATE_FOOD_NOTE_SOCKET_81'
+      const extraAdminName = 'Eleni Dispatchopoulou'
+      const msg = {
+        deliveryId: 'del-food-0081-1234',
+        shortId: 'del-food',
+        outcome: 'RETURNED' as const,
+        note: extraNote,
+        adminName: extraAdminName,
+      } as any
+
+      await dispatcher.sendFoodOutcomeByDispatch(USER_ID, msg)
+
+      expect(riderSocket.emit).toHaveBeenCalledTimes(1)
+      expect(riderSocket.emit).toHaveBeenCalledWith(NotificationEventType.FOOD_OUTCOME_BY_DISPATCH, msg)
+      const logs = allLogs()
+      expect(logs).toContain('del-food-0081-1234')
+      expect(logs).not.toContain('RETURNED')
+      expect(logs).not.toContain(extraNote)
+      expect(logs).not.toContain(extraAdminName)
+    })
   })
 
   describe('AblyDispatcher', () => {
@@ -330,6 +352,29 @@ describe('Websocket dispatchers log no contact details (row 95)', () => {
       const logs = allLogs()
       expect(logs).toContain('del-fin-0055-ably')
       expect(logs).not.toContain('2026-12-01T18:20:00.000Z')
+    })
+
+    test('sendFoodOutcomeByDispatch publishes FOOD_OUTCOME_BY_DISPATCH on courier channel and logs delivery id only (Spec 0081, AC-13)', async () => {
+      const extraNote = 'PRIVATE_FOOD_NOTE_ABLY_81'
+      const extraAdminName = 'Eleni Dispatchopoulou'
+      const msg = {
+        deliveryId: 'del-food-0081-ably',
+        shortId: 'del-food',
+        outcome: 'RETURNED' as const,
+        note: extraNote,
+        adminName: extraAdminName,
+      } as any
+
+      await dispatcher.sendFoodOutcomeByDispatch(USER_ID, msg)
+
+      expect(getChannel).toHaveBeenCalledWith(CHANNEL)
+      expect(publish).toHaveBeenCalledTimes(1)
+      expect(publish).toHaveBeenCalledWith(NotificationEventType.FOOD_OUTCOME_BY_DISPATCH, msg)
+      const logs = allLogs()
+      expect(logs).toContain('del-food-0081-ably')
+      expect(logs).not.toContain('RETURNED')
+      expect(logs).not.toContain(extraNote)
+      expect(logs).not.toContain(extraAdminName)
     })
   })
 })

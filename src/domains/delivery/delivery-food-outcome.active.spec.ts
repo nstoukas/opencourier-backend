@@ -31,7 +31,8 @@ import { PartnerWebhookService } from 'src/services/partner-webhooks/partner-web
 import { DeliveryMatchingService } from 'src/services/delivery-matching/delivery-matching.service'
 import { DeliveryCalculationService } from 'src/services/delivery-calculation/delivery-calculation.service'
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
-import { buildWorkedShifts, JobEventRow, CompensationRow } from 'src/domains/time-worked/worked-shifts'
+import { buildWorkedShifts, pairJobs, JobEventRow, CompensationRow } from 'src/domains/time-worked/worked-shifts'
+import { buildTimeline, EnumTimelineWho, TimelineEvent } from 'src/domains/time-worked/delivery-timeline'
 import {
   DeliveryNotFoundException,
   FOOD_ALREADY_RECORDED_MESSAGE,
@@ -1259,6 +1260,46 @@ describe('DeliveryDomainService.recordFoodOutcomeForRider (Spec 0081)', () => {
       })
     }
 
+    // Helper: runs the real pairJobs + buildTimeline on the current successful eventRows in
+    // createdAt ASC, id ASC order — the same order TimeWorkedRepository.findTimelineEvents reads.
+    const runTimeline = () => {
+      const ordered = eventRows
+        .filter((e) => e.transitionSuccessful)
+        .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))
+      const jobEvents: JobEventRow[] = ordered.map((e) => ({
+        id: e.id,
+        deliveryId: e.deliveryId,
+        type: e.type,
+        oldStatus: e.oldStatus,
+        courierId: e.courierId,
+        occurredAt: e.occurredAt,
+        createdAt: e.createdAt,
+      }))
+      const holds = pairJobs(
+        courierId,
+        jobEvents,
+        [
+          {
+            id: deliveryState.id,
+            status: deliveryState.status,
+            courierId: deliveryState.courierId,
+            totalCompensation: deliveryState.totalCompensation,
+            tips: deliveryState.tips,
+            pickupName: deliveryState.pickupName,
+          },
+        ],
+        null
+      ).map((j) => ({ acceptCreatedAt: j.acceptCreatedAt, endCreatedAt: j.endCreatedAt }))
+      const timelineEvents: TimelineEvent[] = ordered.map((e) => ({
+        type: e.type,
+        actor: e.actor,
+        courierId: e.courierId,
+        occurredAt: e.occurredAt,
+        createdAt: e.createdAt,
+      }))
+      return buildTimeline(courierId, timelineEvents, holds)
+    }
+
     test('AC-2: if saving the event fails inside writeWithEvent, the transaction rolls back so foodOutcome stays unsaved and no pay/notice runs', async () => {
       // Use real timers so writeWithEvent's commit-lookup retry timers settle immediately.
       jest.useRealTimers()
@@ -1441,6 +1482,62 @@ describe('DeliveryDomainService.recordFoodOutcomeForRider (Spec 0081)', () => {
 
       const worked = runWorkedShifts()
       expect(worked.shifts[0]!.jobs[0]!.endedAt).toEqual(cancelledAt)
+    })
+
+    test('AC-6 & AC-14 + real buildTimeline: admin NOT_RETURNED shares cancellation time, is listed AFTER CANCELED (never above), has who=DISPATCH, and leaks no note or admin name', async () => {
+      // Production sets delivery.cancelledAt slightly before the CANCELED event is saved.
+      // Using CANCELED.occurredAt (not delivery.cancelledAt) keeps NOT_RETURNED at the same time
+      // as CANCELED so buildTimeline lists it after CANCELED rather than above it.
+      deliveryState.cancelledAt = new Date(cancelledAt.getTime() - 2_000)
+      const secretNote = 'ADMIN_TIMELINE_SECRET_NOTE_614'
+      const namedAdmin = { ...admin, displayName: 'Nikos Dispatchakis' }
+
+      await domainService.recordFoodOutcomeForRider(
+        deliveryId,
+        { outcome: EnumFoodOutcome.NOT_RETURNED, note: secretNote },
+        namedAdmin
+      )
+
+      const timeline = runTimeline()
+      const canceledIdx = timeline.findIndex((line) => line.type === EnumDeliveryEventType.CANCELED)
+      const notReturnedIdx = timeline.findIndex((line) => line.type === EnumDeliveryEventType.FOOD_NOT_RETURNED)
+
+      expect(canceledIdx).toBeGreaterThanOrEqual(0)
+      expect(notReturnedIdx).toBeGreaterThan(canceledIdx)
+      expect(timeline[notReturnedIdx]!.at).toEqual(timeline[canceledIdx]!.at)
+      expect(timeline[notReturnedIdx]!.who).toBe(EnumTimelineWho.DISPATCH)
+      expect(timeline[notReturnedIdx]!.anotherRider).toBe(false)
+
+      const serialized = JSON.stringify(timeline)
+      expect(serialized).not.toContain(secretNote)
+      expect(serialized).not.toContain('Nikos Dispatchakis')
+      expect(serialized).not.toContain(namedAdmin.email)
+      expect(serialized).not.toContain(namedAdmin.username)
+    })
+
+    test('AC-14 + real buildTimeline: admin RETURNED has who=DISPATCH at happenedAt, and leaks no note or admin name', async () => {
+      const secretNote = 'ADMIN_RETURNED_TIMELINE_SECRET_14'
+      const namedAdmin = { ...admin, displayName: 'Nikos Dispatchakis' }
+
+      await domainService.recordFoodOutcomeForRider(
+        deliveryId,
+        { outcome: EnumFoodOutcome.RETURNED, note: secretNote, happenedAt: returnedAt },
+        namedAdmin
+      )
+
+      const timeline = runTimeline()
+      const returnedLine = timeline.find((line) => line.type === EnumDeliveryEventType.FOOD_RETURNED)
+
+      expect(returnedLine).toBeDefined()
+      expect(returnedLine!.at).toEqual(returnedAt)
+      expect(returnedLine!.who).toBe(EnumTimelineWho.DISPATCH)
+      expect(returnedLine!.anotherRider).toBe(false)
+
+      const serialized = JSON.stringify(timeline)
+      expect(serialized).not.toContain(secretNote)
+      expect(serialized).not.toContain('Nikos Dispatchakis')
+      expect(serialized).not.toContain(namedAdmin.email)
+      expect(serialized).not.toContain(namedAdmin.username)
     })
   })
 })

@@ -172,8 +172,22 @@ describe('DeliveryFoodOutcomeAdminInput through ValidationPipe (Spec 0081, AC-5,
       await expect(transform({ note: 'No outcome' })).rejects.toBeInstanceOf(BadRequestException)
     })
 
-    test.each(['INVALID', '', 123, null])('refuses invalid outcome %j with 400', async (outcome) => {
+    test.each(['INVALID', ''])('refuses invalid outcome %j with 400', async (outcome) => {
       await expect(transform({ ...validNotReturned, outcome })).rejects.toBeInstanceOf(BadRequestException)
+    })
+
+    // 2-tuples so Jest does not unpack an array value like ['RETURNED'] as separate arguments.
+    // Asserts @RefuseIfNotSentAsString() rejects non-string JSON values up front with 400.
+    test.each([
+      ['string array ["RETURNED"]', ['RETURNED']],
+      ['string array ["NOT_RETURNED"]', ['NOT_RETURNED']],
+      ['number', 123],
+      ['null', null],
+      ['boolean', true],
+    ])('refuses non-string outcome (%s) with 400', async (_label, outcome) => {
+      const call = transform({ ...validNotReturned, outcome })
+      await expect(call).rejects.toBeInstanceOf(BadRequestException)
+      await expect(call).rejects.toThrow('outcome must be sent as text')
     })
 
     test.each([EnumFoodOutcome.RETURNED, 'OTHER', '', 123, null, true])(
