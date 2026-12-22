@@ -1,0 +1,6 @@
+{
+  "image": "postgis/postgis:14-3.2",
+  "user": "opencourier_test",
+  "password": "opencourier_test",
+  "template": "template_test"
+}

@@ -106,7 +106,12 @@ By default, it is accessible at http://localhost:3000
 
 ### `yarn test`
 
-Runs tests. Currently our testing suite is a work in progress / not functional.
+Runs the tests that need no database (files named `*.active.spec.ts`).
+
+### `yarn test:db`
+
+Runs the tests of raw SQL (files named `*.db.spec.ts`) on a real Postgres. It needs Docker: it starts a throwaway
+container of its own, applies the migrations and removes it afterwards. It never uses the database in `.env`.
 
 ### `yarn build`
 

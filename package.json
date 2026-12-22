@@ -19,6 +19,7 @@
     "lint:fix": "eslint --ext .js,.ts src scripts --fix --cache --cache-strategy content",
     "typecheck": "tsc --noEmit --pretty --project tsconfig.json",
     "test": "jest",
+    "test:db": "jest --config jest.db.config.js",
     "db:fresh": "yarn prisma migrate reset && yarn prisma:seed",
     "db:introspect": "yarn prisma introspect",
     "db:migrate-save": "prisma migrate dev",

@@ -29,7 +29,12 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
 
 ## Gotchas
 
-- Jest only runs `*.active.spec.ts`; a plain `*.spec.ts` is silently skipped.
+- `yarn test` only runs `*.active.spec.ts` and `yarn test:db` only `*.db.spec.ts`; a plain `*.spec.ts` is silently skipped.
+- Raw SQL is tested on a real Postgres (spec 0080): `corepack yarn test:db` starts a throwaway one in Docker, gives each test its
+  own migrated database (`freshDatabase()`, rows from `src/persistence/test-rows.spec.ts`) and removes it. It needs Docker
+  (`systemctl --user start docker-desktop`), never skips, and never reads `DB_URL`. **New raw SQL, and an old query a row
+  changes, gets a test in `<same name>.db.spec.ts`, and its text comparison goes.** Then update the list in
+  `src/persistence/raw-sql-tests.active.spec.ts`; `untested` there never goes up. A new table with a cleaned copy rule needs a row maker.
 - `data-copy.active.spec.ts` reads a PDF's text back with the system program `pdftotext` (package `poppler-utils`); without it those tests fail.
 - An event with no legal transition from the current status is dropped with only a log warning.
 - A delivery's pay, fee, fee % and total come from its stored `DeliveryQuote`, never from the
@@ -71,8 +76,8 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   of the no rider record (`eventText`'s third argument, which no sentence says). A status change by an admin or by Last
   call's end goes to the phone through `CourierStatusNoticeService.afterChange`, called right after `changeStatus`; a
   new caller with those causes calls it too (a guard test lists them).
-- Matching SQL is tested as text; no test here runs SQL against a database, so a wrong `AND`/`OR`
-  inside it can pass the suite (decision 61.20).
+- Matching SQL (`courier.repository.ts`) is still tested only as text, so a wrong `AND`/`OR` inside it can pass the suite
+  (decision 61.20). It is the first file to move to `yarn test:db`.
 - Riders exist only through admin `POST /api/admin/v1/courier` (or seeds and dev scripts); there is no public sign up. A
   password set by an admin stamps `User.credentialsChangedAt`, and every token issued before it is refused with 401 in
   `AuthMiddleware` (both branches) and the socket handshake. A new place that turns a token into a user must call
