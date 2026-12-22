@@ -16,6 +16,7 @@ import { OsrmRoutingService } from 'src/services/osrm/osrm-routing.service'
 import { IOsrmRouteInput } from 'src/services/osrm/interfaces/IOsrmRouteInput'
 import {
   DispatchStopNoticeMessage,
+  FoodOutcomeByDispatchMessage,
   NotificationEventType,
   OfferEndedReason,
   JobEditedMessage,
@@ -1674,6 +1675,110 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
       await service.sendJobFinishedByDispatch('courier-1', finishedMessage)
 
       expect(mockCourierDeviceRepository.deleteByTokens).toHaveBeenCalledWith(['token-device-b'])
+    })
+  })
+
+  describe('foodOutcomeByDispatch (Spec 0081, AC-13)', () => {
+    const returnedMessage: FoodOutcomeByDispatchMessage = {
+      deliveryId: 'del-push-0081-xyz',
+      shortId: 'del-push',
+      outcome: 'RETURNED',
+    }
+
+    // Waits one tick for fire-and-forget async push work to settle.
+    const flushAsync = () => new Promise((resolve) => setImmediate(resolve))
+
+    afterEach(() => {
+      jest.restoreAllMocks()
+    })
+
+    test.each(['RETURNED', 'NOT_RETURNED'] as const)(
+      'sends FOOD_OUTCOME_BY_DISPATCH data push holding ONLY type, deliveryId, shortId and outcome=%s with 24-hour TTL',
+      async (outcome) => {
+        // Extra fields attached at runtime must never leak into the push payload.
+        const messageWithExtras = {
+          ...returnedMessage,
+          outcome,
+          note: 'SECRET_ADMIN_NOTE',
+          admin: 'Nikos',
+          amount: 150,
+        } as FoodOutcomeByDispatchMessage
+
+        service.foodOutcomeByDispatch('courier-1', messageWithExtras)
+        await flushAsync()
+
+        expect(mockCourierDeviceRepository.findTokensForCourier).toHaveBeenCalledWith('courier-1')
+        expect(mockPushNotificationService.sendData).toHaveBeenCalledWith(
+          ['token-device-a', 'token-device-b'],
+          {
+            type: NotificationEventType.FOOD_OUTCOME_BY_DISPATCH,
+            deliveryId: 'del-push-0081-xyz',
+            shortId: 'del-push',
+            outcome,
+          },
+          JOB_FINISHED_PUSH_TTL_SECONDS
+        )
+
+        const payload = mockPushNotificationService.sendData.mock.calls[0]![1]
+        expect(Object.keys(payload).sort()).toEqual(['deliveryId', 'outcome', 'shortId', 'type'])
+        for (const val of Object.values(payload)) {
+          expect(typeof val).toBe('string')
+        }
+        const serialized = JSON.stringify(payload)
+        expect(serialized).not.toContain('SECRET_ADMIN_NOTE')
+        expect(serialized).not.toContain('Nikos')
+        expect(serialized).not.toContain('150')
+      }
+    )
+
+    test('push disabled: returns immediately without querying devices or sending', async () => {
+      mockPushNotificationService.isEnabled.mockReturnValue(false)
+
+      service.foodOutcomeByDispatch('courier-1', returnedMessage)
+      await flushAsync()
+
+      expect(mockCourierDeviceRepository.findTokensForCourier).not.toHaveBeenCalled()
+      expect(mockPushNotificationService.sendData).not.toHaveBeenCalled()
+    })
+
+    test('no registered tokens: returns without sending', async () => {
+      mockCourierDeviceRepository.findTokensForCourier.mockResolvedValueOnce([])
+
+      service.foodOutcomeByDispatch('courier-1', returnedMessage)
+      await flushAsync()
+
+      expect(mockPushNotificationService.sendData).not.toHaveBeenCalled()
+    })
+
+    test('deletes dead tokens reported by sendData', async () => {
+      mockPushNotificationService.sendData.mockResolvedValueOnce({
+        deadTokens: ['token-device-a'],
+        failureCodes: ['messaging/registration-token-not-registered'],
+      })
+
+      service.foodOutcomeByDispatch('courier-1', returnedMessage)
+      await flushAsync()
+
+      expect(mockCourierDeviceRepository.deleteByTokens).toHaveBeenCalledWith(['token-device-a'])
+    })
+
+    test('swallows sendData or device lookup failures, logs deliveryId, and never throws', async () => {
+      const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined)
+
+      mockPushNotificationService.sendData.mockRejectedValueOnce(new Error('FCM unavailable'))
+      expect(() => service.foodOutcomeByDispatch('courier-1', returnedMessage)).not.toThrow()
+      await flushAsync()
+
+      mockCourierDeviceRepository.findTokensForCourier.mockRejectedValueOnce(new Error('Device DB down'))
+      expect(() =>
+        service.foodOutcomeByDispatch('courier-1', { ...returnedMessage, outcome: 'NOT_RETURNED' })
+      ).not.toThrow()
+      await flushAsync()
+
+      const logged = errorSpy.mock.calls.map((c) => String(c[0])).join('\n')
+      expect(logged).toContain('del-push-0081-xyz')
+      expect(logged).toContain('FCM unavailable')
+      expect(logged).toContain('Device DB down')
     })
   })
 

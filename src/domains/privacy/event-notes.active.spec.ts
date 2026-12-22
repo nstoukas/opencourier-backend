@@ -34,6 +34,8 @@ describe('the note of an event, erased (spec 0078, AC-7)', () => {
       'CANCELED_BY_ADMIN_WITH_NOTE',
       'COURIER_PAID_FOR_WAIT_NOTE',
       'DROPPED_OFF_BY_ADMIN',
+      'FOOD_NOT_RETURNED_BY_ADMIN',
+      'FOOD_RETURNED_BY_ADMIN',
       'OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON',
       'REASSIGNED_WITH_NOTE',
       'RIDER_NOTE',
