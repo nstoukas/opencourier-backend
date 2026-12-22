@@ -187,20 +187,9 @@ export class CourierAccountService {
       throw new BadRequestException(ACCOUNT_SENTENCES.needsEmail)
     }
 
-    // The status first, as before (spec 0040, spec 0002), refused for a deactivated rider unless Offline.
-    if (input.status) {
-      if (current.deactivatedAt && input.status !== EnumCourierStatus.OFFLINE) {
-        throw new ConflictException(RIDER_DEACTIVATED_SENTENCE)
-      }
-      const changed = await this.courierDomainService.changeStatus(
-        courierId,
-        input.status,
-        EnumCourierStatusChangeCause.ADMIN,
-        adminUserId
-      )
-      // Spec 0066 (AC-6): the rider's phone learns it at once, live and by push, before work that may throw.
-      await this.courierStatusNoticeService?.afterChange(courierId, input.status, EnumCourierStatusChangeCause.ADMIN, changed)
-      await this.deliveryEventService.handleCourierStatusChanged(courierId, input.status)
+    // Spec 0051 (cross check 7): a deactivated rider can only be Offline.
+    if (input.status && current.deactivatedAt && input.status !== EnumCourierStatus.OFFLINE) {
+      throw new ConflictException(RIDER_DEACTIVATED_SENTENCE)
     }
 
     const courierData: Record<string, string | null> = {}
@@ -228,7 +217,8 @@ export class CourierAccountService {
       emergencyPhone.kind === 'set' ? emergencyPhone.phone : undefined,
       current.emergencyContactPhone
     )
-    consider('deliverySetting', input.deliverySetting, current.deliverySetting)
+    // `?? undefined`: a null, which the input lets through, reads as not sent. The column can't hold one.
+    consider('deliverySetting', input.deliverySetting ?? undefined, current.deliverySetting)
 
     if (emailChanged) {
       // Review fix: a login that is also an admin is never signed out by this route, as the set password route.
@@ -249,12 +239,28 @@ export class CourierAccountService {
       const other = await this.courierRepository.findByPhoneNumber(courierData.phoneNumber)
       if (other && other.id !== courierId) throw new errors.CourierPhoneTakenException()
     }
+
+    // Row 322: every refusal that can be known beforehand is above this line, because the status can't be undone: it
+    // tells the rider's phone and ends their open offers. The status first, then the details (spec 0040, spec 0002).
+    if (input.status) {
+      const changed = await this.courierDomainService.changeStatus(
+        courierId,
+        input.status,
+        EnumCourierStatusChangeCause.ADMIN,
+        adminUserId
+      )
+      // Spec 0066 (AC-6): the rider's phone learns it at once, live and by push, before work that may throw.
+      await this.courierStatusNoticeService?.afterChange(courierId, input.status, EnumCourierStatusChangeCause.ADMIN, changed)
+      await this.deliveryEventService.handleCourierStatusChanged(courierId, input.status)
+    }
     if (changes.length === 0) return this.courierDomainService.getByIdOrThrow(courierId)
 
     try {
       await this.saveEdit(courierId, current.user.id, courierData, emailChanged ? email : undefined, changes)
     } catch (error) {
       // Two admins saving the same value at once: the unique index stops the second (row 121's filter).
+      // Row 322, ruled: the second save's status stands although its details are refused. No earlier check can see this
+      // one coming, and the status is what that admin asked for, on the record.
       if (error instanceof Error && error.name === 'PrismaClientKnownRequestError') {
         const target = String((error as { meta?: { target?: unknown } }).meta?.target ?? '')
         if (target.includes('phoneNumber')) throw new errors.CourierPhoneTakenException()

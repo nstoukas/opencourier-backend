@@ -4,11 +4,13 @@ import { IsEmail, IsEnum, IsOptional, IsString, MaxLength } from 'class-validato
 import { ICourierUpdate } from '../../../../domains/courier/interfaces/ICourierUpdate'
 
 export class CourierUpdateAdminInput implements ICourierUpdate {
+  // Row 322: 255 is what the columns hold. Longer is refused here (400), before the status is saved.
   @ApiProperty({
     required: true,
     type: String,
   })
   @IsString()
+  @MaxLength(255)
   firstName: string
 
   @ApiProperty({
@@ -16,6 +18,7 @@ export class CourierUpdateAdminInput implements ICourierUpdate {
     type: String,
   })
   @IsString()
+  @MaxLength(255)
   lastName: string
 
   @ApiProperty({
@@ -31,6 +34,7 @@ export class CourierUpdateAdminInput implements ICourierUpdate {
     type: String,
   })
   @IsString()
+  @MaxLength(255)
   @IsOptional()
   phoneNumber: string | null
 
