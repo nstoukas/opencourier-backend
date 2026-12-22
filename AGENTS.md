@@ -80,8 +80,8 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   of the no rider record (`eventText`'s third argument, which no sentence says). A status change by an admin or by Last
   call's end goes to the phone through `CourierStatusNoticeService.afterChange`, called right after `changeStatus`; a
   new caller with those causes calls it too (a guard test lists them).
-- Matching SQL (`courier.repository.ts`) is still tested only as text, so a wrong `AND`/`OR` inside it can pass the suite
-  (decision 61.20). It is the first file to move to `yarn test:db`.
+- Matching SQL (`courier.repository.ts`) is still tested mostly as text, so a wrong `AND`/`OR` inside it can pass the suite
+  (decision 61.20). `courier.repository.db.spec.ts` covers only the box a rider holds (row 303); the other 16 calls come next.
 - Riders exist only through admin `POST /api/admin/v1/courier` (or seeds and dev scripts); there is no public sign up. A
   password set by an admin stamps `User.credentialsChangedAt`, and every token issued before it is refused with 401 in
   `AuthMiddleware` (both branches) and the socket handshake. A new place that turns a token into a user must call

@@ -1,0 +1,130 @@
+const mockLoadEnv = jest.fn()
+const capturedSuperOptions: Array<{ datasources?: { postgres?: { url?: string } }; [key: string]: unknown }> = []
+
+// Never read a real .env file during unit tests; each test controls what dotenv.config() puts into process.env.
+jest.mock('dotenv', () => ({
+  config: (...args: unknown[]) => mockLoadEnv(...args),
+}))
+
+// Capture the constructor options forwarded to PrismaClient without starting a query engine.
+jest.mock('@prisma/types', () => ({
+  PrismaClient: class FakePrismaClient {
+    constructor(options?: { datasources?: { postgres?: { url?: string } }; [key: string]: unknown }) {
+      capturedSuperOptions.push(options ?? {})
+    }
+  },
+}))
+
+import { UtcPrismaClient } from './utc-prisma-client'
+
+describe('UtcPrismaClient URL handling without a database (row 303)', () => {
+  const originalEnv = { ...process.env }
+
+  beforeEach(() => {
+    mockLoadEnv.mockReset()
+    capturedSuperOptions.length = 0
+    delete process.env.DB_URL
+  })
+
+  afterEach(() => {
+    process.env = { ...originalEnv }
+  })
+
+  test('throws when the address is not a valid URL and never leaks the password in the error', () => {
+    const secret = 's3cr3t-p4ssw0rd-never-log'
+    process.env.DB_URL = `not a valid url with ${secret}`
+
+    let caught: Error | undefined
+    try {
+      new UtcPrismaClient()
+    } catch (error) {
+      caught = error as Error
+    }
+
+    expect(caught).toBeInstanceOf(Error)
+    expect(caught?.message).not.toContain(secret)
+    expect(caught?.message).toBe('DB_URL is not a database address')
+    expect(capturedSuperOptions).toHaveLength(0)
+  })
+
+  test('also refuses a malformed address passed directly without leaking its password', () => {
+    const secret = 'direct-pass-hunter2'
+
+    let caught: Error | undefined
+    try {
+      new UtcPrismaClient({ datasources: { postgres: { url: `://bad-host:${secret}` } } })
+    } catch (error) {
+      caught = error as Error
+    }
+
+    expect(caught).toBeInstanceOf(Error)
+    expect(caught?.message).not.toContain(secret)
+    expect(caught?.message).toBe('DB_URL is not a database address')
+    expect(capturedSuperOptions).toHaveLength(0)
+  })
+
+  test('throws "DB_URL is not set" when DB_URL is missing from both the environment and .env', () => {
+    expect(() => new UtcPrismaClient()).toThrow('DB_URL is not set')
+    expect(mockLoadEnv).toHaveBeenCalledTimes(1)
+    expect(capturedSuperOptions).toHaveLength(0)
+  })
+
+  test('loads .env before reading DB_URL when DB_URL is missing from process.env', () => {
+    mockLoadEnv.mockImplementationOnce(() => {
+      process.env.DB_URL = 'postgresql://user:pass@127.0.0.1:5432/from_dotenv'
+    })
+
+    new UtcPrismaClient()
+
+    expect(mockLoadEnv).toHaveBeenCalledTimes(1)
+    expect(capturedSuperOptions).toHaveLength(1)
+    const forwarded = new URL(capturedSuperOptions[0]!.datasources!.postgres!.url!)
+    expect(forwarded.pathname).toBe('/from_dotenv')
+    expect(forwarded.searchParams.get('options')).toBe('-c TimeZone=UTC')
+  })
+
+  test('does not call dotenv when DB_URL is already present in process.env', () => {
+    process.env.DB_URL = 'postgresql://user:pass@127.0.0.1:5432/from_env'
+
+    new UtcPrismaClient()
+
+    expect(mockLoadEnv).not.toHaveBeenCalled()
+    const forwarded = new URL(capturedSuperOptions[0]!.datasources!.postgres!.url!)
+    expect(forwarded.pathname).toBe('/from_env')
+    expect(forwarded.searchParams.get('options')).toBe('-c TimeZone=UTC')
+  })
+
+  test('an address passed in options wins over DB_URL in process.env', () => {
+    process.env.DB_URL = 'postgresql://env_user:env_pass@127.0.0.1:5432/env_db'
+
+    new UtcPrismaClient({
+      datasources: {
+        postgres: { url: 'postgresql://explicit_user:explicit_pass@127.0.0.1:5432/explicit_db?connection_limit=5' },
+      },
+    })
+
+    expect(mockLoadEnv).not.toHaveBeenCalled()
+    expect(capturedSuperOptions).toHaveLength(1)
+    const forwarded = new URL(capturedSuperOptions[0]!.datasources!.postgres!.url!)
+    expect(forwarded.pathname).toBe('/explicit_db')
+    expect(forwarded.username).toBe('explicit_user')
+    expect(forwarded.searchParams.get('connection_limit')).toBe('5')
+    expect(forwarded.searchParams.get('options')).toBe('-c TimeZone=UTC')
+  })
+
+  test('keeps existing options before appending -c TimeZone=UTC at the end so UTC wins', () => {
+    new UtcPrismaClient({
+      datasources: {
+        postgres: {
+          url: 'postgresql://user:pass@127.0.0.1:5432/app?options=-c%20statement_timeout%3D7000%20-c%20TimeZone%3DEurope%2FAthens&connection_limit=3',
+        },
+      },
+    })
+
+    const forwarded = new URL(capturedSuperOptions[0]!.datasources!.postgres!.url!)
+    expect(forwarded.searchParams.get('options')).toBe(
+      '-c statement_timeout=7000 -c TimeZone=Europe/Athens -c TimeZone=UTC'
+    )
+    expect(forwarded.searchParams.get('connection_limit')).toBe('3')
+  })
+})
