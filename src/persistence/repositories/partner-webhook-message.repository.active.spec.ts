@@ -232,18 +232,58 @@ describe('PartnerWebhookMessageRepository (spec 0079)', () => {
   })
 
   describe('AC-14: retention deletes an order\'s rows together', () => {
+    const deliveredBefore = new Date('2026-12-10T10:00:00Z')
+    const givenUpBefore = new Date('2026-11-17T10:00:00Z')
+    const oldOrdersWhere =
+      '"deliveryId" IN ( SELECT "deliveryId" FROM "PartnerWebhookMessage" GROUP BY "deliveryId" HAVING bool_and( ("status" = \'DELIVERED\' AND "deliveredAt" < $1) OR ("status" = \'GIVEN_UP\' AND "givenUpAt" < $2) ) )'
+
     test('only orders whose every row is past its cut off: delivered before one time, or given up before the other', async () => {
-      const deliveredBefore = new Date('2026-12-10T10:00:00Z')
-      const givenUpBefore = new Date('2026-11-17T10:00:00Z')
       prisma.$executeRaw.mockResolvedValue(3)
 
       await expect(repository.deleteOld(deliveredBefore, givenUpBefore)).resolves.toBe(3)
 
       const { text, values } = statement(prisma.$executeRaw)
-      expect(text).toBe(
-        'DELETE FROM "PartnerWebhookMessage" WHERE "deliveryId" IN ( SELECT "deliveryId" FROM "PartnerWebhookMessage" GROUP BY "deliveryId" HAVING bool_and( ("status" = \'DELIVERED\' AND "deliveredAt" < $1) OR ("status" = \'GIVEN_UP\' AND "givenUpAt" < $2) ) )'
-      )
+      expect(text).toBe(`DELETE FROM "PartnerWebhookMessage" WHERE ${oldOrdersWhere}`)
       expect(values).toEqual([deliveredBefore, givenUpBefore])
+    })
+
+    test('countOld counts messages and distinct orders with the exact same WHERE rule as deleteOld, and writes nothing', async () => {
+      prisma.$queryRaw.mockResolvedValue([{ messages: 5, orders: 2 }])
+
+      await expect(repository.countOld(deliveredBefore, givenUpBefore)).resolves.toEqual({ messages: 5, orders: 2 })
+      await repository.deleteOld(deliveredBefore, givenUpBefore)
+
+      const countSql = statement(prisma.$queryRaw)
+      const deleteSql = statement(prisma.$executeRaw)
+      expect(countSql.text).toBe(
+        `SELECT COUNT(*)::int AS "messages", COUNT(DISTINCT "deliveryId")::int AS "orders" FROM "PartnerWebhookMessage" WHERE ${oldOrdersWhere}`
+      )
+      expect(countSql.values).toEqual([deliveredBefore, givenUpBefore])
+      // Both queries must keep the exact same order filter so the dry run never disagrees with the nightly delete.
+      expect(countSql.text.slice(countSql.text.indexOf('WHERE '))).toBe(
+        deleteSql.text.slice(deleteSql.text.indexOf('WHERE '))
+      )
+      expect(countSql.values).toEqual(deleteSql.values)
+    })
+
+    test('countOld alone makes no write call ($executeRaw is untouched)', async () => {
+      prisma.$queryRaw.mockResolvedValue([{ messages: 0, orders: 0 }])
+
+      await expect(repository.countOld(deliveredBefore, givenUpBefore)).resolves.toEqual({ messages: 0, orders: 0 })
+
+      expect(prisma.$executeRaw).not.toHaveBeenCalled()
+    })
+
+    test('countOld falls back to zeros if the query returns no rows', async () => {
+      prisma.$queryRaw.mockResolvedValue([])
+
+      await expect(repository.countOld(deliveredBefore, givenUpBefore)).resolves.toEqual({ messages: 0, orders: 0 })
+    })
+
+    test('countOld surfaces a database error to the caller', async () => {
+      prisma.$queryRaw.mockRejectedValue(new Error('database away'))
+
+      await expect(repository.countOld(deliveredBefore, givenUpBefore)).rejects.toThrow('database away')
     })
   })
 })

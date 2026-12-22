@@ -31,6 +31,7 @@ export interface DueLimits {
   perFailingRestaurant: number
 }
 
+// What the nightly delete would take: how many messages, and of how many orders.
 export interface OldWebhookMessages {
   messages: number
   orders: number

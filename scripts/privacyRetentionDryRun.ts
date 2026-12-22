@@ -1,7 +1,8 @@
 // Spec 0078 (row 46), "Risks": what the next nightly privacy job would erase, changing nothing. Read these counts
 // before the job's first real run on any instance. It asks the same erasers the job uses. Prints counts only: one line
-// for each step the job runs, in its order, starting with the step's name. A step added to PrivacyRetentionService gets
-// its line here too.
+// for each step the job runs, in its order, starting with the step's name (a second one says what waits on an open case),
+// then one for live positions, which another job erases every minute. A step added to PrivacyRetentionService gets its line
+// here too, or privacy-retention-dry-run.active.spec.ts fails.
 // Each step is counted on the data as it is now, so a delivery both asked for and past its period is in two lines,
 // though the first of the two steps to run takes it.
 //
