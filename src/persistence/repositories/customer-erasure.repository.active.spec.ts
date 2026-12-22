@@ -297,11 +297,22 @@ describe('CustomerErasureRepository (spec 0078)', () => {
       addDelivery(db, 'd', OLD)
       await erase('d')
       const locations = new LocationRepository(db.prisma)
-      for (const row of db.tables.location ?? []) row.houseNumber ??= null
+      for (const row of db.tables.location ?? []) {
+        row.street ??= null
+        row.houseNumber ??= null
+      }
 
-      expect(await locations.findByAddress({ latitude: 39.36, longitude: 22.94 } as never)).toBeNull()
+      // Neither the same street nor the same point with no street may match the erased area-only row.
+      expect(
+        await locations.findByAddress({ street: 'Iasonos', houseNumber: null, latitude: 39.36, longitude: 22.94 })
+      ).toBeNull()
+      expect(
+        await locations.findByAddress({ street: null, houseNumber: null, latitude: 39.36, longitude: 22.94 })
+      ).toBeNull()
       db.add('location', addressRow('real', { latitude: 39.36, longitude: 22.94, houseNumber: null }))
-      expect((await locations.findByAddress({ latitude: 39.36, longitude: 22.94 } as never))?.id).toBe('real')
+      expect(
+        (await locations.findByAddress({ street: 'Iasonos', houseNumber: null, latitude: 39.36, longitude: 22.94 }))?.id
+      ).toBe('real')
     })
   })
 
