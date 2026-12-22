@@ -35,6 +35,10 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   (`systemctl --user start docker-desktop`), never skips, and never reads `DB_URL`. **New raw SQL, and an old query a row
   changes, gets a test in `<same name>.db.spec.ts`, and its text comparison goes.** Then update the list in
   `src/persistence/raw-sql-tests.active.spec.ts`; `untested` there never goes up. A new table with a cleaned copy rule needs a row maker.
+- Every connection to our database is on UTC, whatever the server is set to: `UtcPrismaClient`
+  (`src/services/prisma/utc-prisma-client.ts`) sets it, and the server, scripts and seeds all use it, never `new PrismaClient()`.
+  The `yarn test:db` server runs on Greek time on purpose, so a lost UTC fails there. Migrations don't go through it
+  (`prisma migrate` connects by itself): one that writes a time into a `timestamp` column uses `now() AT TIME ZONE 'UTC'`.
 - `data-copy.active.spec.ts` reads a PDF's text back with the system program `pdftotext` (package `poppler-utils`); without it those tests fail.
 - An event with no legal transition from the current status is dropped with only a log warning.
 - A delivery's pay, fee, fee % and total come from its stored `DeliveryQuote`, never from the

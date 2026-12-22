@@ -1,11 +1,11 @@
-import { PrismaClient } from '@prisma/types'
 import { seedCouriers } from './couriers'
 import { seedAdminUser } from './admin'
 import { seedPartnerUser } from './partner'
 import { seedInitialInstanceConfig } from './instance-config'
 import { errorForConsole } from '../utils/errorForLog'
+import { UtcPrismaClient } from '../services/prisma/utc-prisma-client'
 
-const prisma = new PrismaClient()
+const prisma = new UtcPrismaClient()
 
 async function seed() {
   await seedCouriers(prisma)

@@ -5,12 +5,12 @@ import {
   EnumCourierDeliverySetting,
   EnumCourierStatus,
   EnumUserRole,
-  PrismaClient,
 } from '@prisma/types'
 import { hash } from 'bcryptjs'
 import { recordSystemStart } from '../src/db-seeds/courier-status-start'
+import { UtcPrismaClient } from 'src/services/prisma/utc-prisma-client'
 
-const prisma = new PrismaClient()
+const prisma = new UtcPrismaClient()
 
 // --- Volos, Greece ---
 const VOLOS_CENTER = { latitude: 39.3621, longitude: 22.942 }

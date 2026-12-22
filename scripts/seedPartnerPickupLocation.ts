@@ -1,9 +1,10 @@
 import { config as loadEnv } from 'dotenv'
 loadEnv()
 
-import { EnumCountryCode, PrismaClient } from '@prisma/types'
+import { EnumCountryCode } from '@prisma/types'
+import { UtcPrismaClient } from 'src/services/prisma/utc-prisma-client'
 
-const prisma = new PrismaClient()
+const prisma = new UtcPrismaClient()
 
 /**
  * Gives a partner a pickup address, because the seeded partner "Nosh" has none and

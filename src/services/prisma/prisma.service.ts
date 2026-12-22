@@ -1,8 +1,8 @@
 import { Injectable, OnModuleInit, INestApplication, OnModuleDestroy } from '@nestjs/common'
-import { PrismaClient } from '@prisma/types'
+import { UtcPrismaClient } from './utc-prisma-client'
 
 @Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit, OnModuleDestroy {
+export class PrismaService extends UtcPrismaClient implements OnModuleInit, OnModuleDestroy {
   // constructor() {
   //   super({
   //     log: [

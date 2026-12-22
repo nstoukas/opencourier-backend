@@ -1,10 +1,11 @@
 import { config as loadEnv } from 'dotenv'
 loadEnv()
 
-import { EnumCountryCode, EnumUserRole, PrismaClient } from '@prisma/types'
+import { EnumCountryCode, EnumUserRole } from '@prisma/types'
 import { hash } from 'bcryptjs'
+import { UtcPrismaClient } from 'src/services/prisma/utc-prisma-client'
 
-const prisma = new PrismaClient()
+const prisma = new UtcPrismaClient()
 
 /**
  * Recreates the "Souvlaki tou Nikou" test restaurant, its login and its pickup address.

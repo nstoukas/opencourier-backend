@@ -1,10 +1,11 @@
-import { EnumUserRole, PrismaClient } from '@prisma/types'
+import { EnumUserRole } from '@prisma/types'
 import { hash } from 'bcryptjs'
+import { UtcPrismaClient } from 'src/services/prisma/utc-prisma-client'
 
 const TEST_PHONE_NUMBER = '5005550006'
 
 async function main() {
-  const db = new PrismaClient()
+  const db = new UtcPrismaClient()
 
   const existingUser = await db.user.findMany({
     where: {

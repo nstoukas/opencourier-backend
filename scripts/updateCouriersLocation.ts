@@ -1,7 +1,7 @@
-import { PrismaClient } from '@prisma/types'
+import { UtcPrismaClient } from 'src/services/prisma/utc-prisma-client'
 
 async function main() {
-  const db = new PrismaClient()
+  const db = new UtcPrismaClient()
 
   // Longitude and Latitude for Volos, Greece (matching user's coordinates)
   const longitude = 22.9471954

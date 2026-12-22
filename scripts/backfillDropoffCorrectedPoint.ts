@@ -7,13 +7,14 @@
 //
 //   corepack yarn ts-node -r tsconfig-paths/register scripts/backfillDropoffCorrectedPoint.ts --dry-run
 //   corepack yarn ts-node -r tsconfig-paths/register scripts/backfillDropoffCorrectedPoint.ts
-import { EnumDeliveryEventType, PrismaClient } from '@prisma/types'
+import { EnumDeliveryEventType } from '@prisma/types'
+import { UtcPrismaClient } from 'src/services/prisma/utc-prisma-client'
 
 const RIDER_MOVE = /by the rider, from -?\d+(?:\.\d+)?, -?\d+(?:\.\d+)? to (-?\d+(?:\.\d+)?), (-?\d+(?:\.\d+)?)/
 
 async function main() {
   const dryRun = process.argv.includes('--dry-run')
-  const db = new PrismaClient()
+  const db = new UtcPrismaClient()
   try {
     const events = await db.deliveryEvent.findMany({
       where: { type: EnumDeliveryEventType.DROPOFF_POINT_CORRECTED, message: { contains: 'by the rider' } },

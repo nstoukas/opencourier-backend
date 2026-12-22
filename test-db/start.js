@@ -48,7 +48,8 @@ function startContainer(name) {
     ...['--env', `POSTGRES_USER=${user}`, '--env', `POSTGRES_PASSWORD=${password}`, '--env', `POSTGRES_DB=${template}`],
     // `timeout` runs the server and ends it when the time is up. INT makes Postgres stop at once, open connections or not.
     ...['--entrypoint', 'timeout', image, '--signal=INT', '--kill-after=10', String(LIFETIME_SECONDS)],
-    ...['docker-entrypoint.sh', 'postgres', '-c', 'fsync=off', '-c', 'TimeZone=UTC'],
+    // Greek time on purpose: the backend keeps UTC by itself, and tests here fail if it stops (scope row 303).
+    ...['docker-entrypoint.sh', 'postgres', '-c', 'fsync=off', '-c', 'TimeZone=Europe/Athens'],
   ])
 }
 

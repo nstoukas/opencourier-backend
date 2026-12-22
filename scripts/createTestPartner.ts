@@ -1,10 +1,11 @@
 import { config as loadEnv } from 'dotenv'
 loadEnv()
 
-import { EnumUserRole, PrismaClient } from '@prisma/types'
+import { EnumUserRole } from '@prisma/types'
 import { hash } from 'bcryptjs'
+import { UtcPrismaClient } from 'src/services/prisma/utc-prisma-client'
 
-const prisma = new PrismaClient()
+const prisma = new UtcPrismaClient()
 
 const PARTNER_NAME = 'Volos Test Kitchen'
 const PARTNER_EMAIL = 'volos-partner@opencourier.com'

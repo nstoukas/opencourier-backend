@@ -9,12 +9,12 @@ import {
   EnumDeliveryStatus,
   EnumDistanceUnit,
   EnumEventActor,
-  PrismaClient,
 } from '@prisma/types'
 import { ConfigKey } from 'src/shared-types/index'
 import { resolveInstanceCurrency } from 'src/db-seeds/instance-currency'
+import { UtcPrismaClient } from 'src/services/prisma/utc-prisma-client'
 
-const prisma = new PrismaClient()
+const prisma = new UtcPrismaClient()
 
 /**
  * Creates ONE delivery sitting in an ongoing status with a courier already on it, which
