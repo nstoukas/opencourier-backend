@@ -3,7 +3,7 @@ import { IsInt, IsOptional, Max, Min } from 'class-validator'
 
 // Row 325 review: each row carries a customer's phone, door and point, so one answer never holds the whole history.
 export const PARTNER_DELIVERY_PAGE_SIZE_DEFAULT = 10
-export const PARTNER_DELIVERY_PAGE_SIZE_MAX = 100
+const PARTNER_DELIVERY_PAGE_SIZE_MAX = 100
 
 export class DeliveryFindManyPartnerArgs {
   @ApiProperty({
