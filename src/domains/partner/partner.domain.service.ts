@@ -1,4 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common'
+import { ILocationCreate } from 'src/domains/location/interfaces/ILocationCreate'
 import { PartnerRepository } from 'src/persistence/repositories/partner.repository'
 import { IPartnerCreate, IPartnerCreateWithLogin, IPartnerUpdate } from './interfaces/IPartnerRepository'
 
@@ -43,7 +44,7 @@ export class PartnerDomainService {
     return this.partnerRepository.createWithLogin(data)
   }
 
-  async update(id: string, data: IPartnerUpdate) {
-    return this.partnerRepository.update(id, data)
+  async update(id: string, data: IPartnerUpdate, newPickup: ILocationCreate | null = null) {
+    return this.partnerRepository.update(id, data, newPickup)
   }
 }

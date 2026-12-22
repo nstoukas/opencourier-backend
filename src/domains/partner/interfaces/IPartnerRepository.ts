@@ -1,4 +1,5 @@
 import { PaginatedResult } from 'src/core/models/Pagination'
+import { ILocationCreate } from 'src/domains/location/interfaces/ILocationCreate'
 import { PartnerEntity } from '../entities/partner.entity'
 
 export interface IPartnerCreate {
@@ -15,7 +16,6 @@ export interface IPartnerUpdate {
   phoneNumber?: string | null
   logo?: string | null
   webhookUrl?: string | null
-  pickupLocationId?: string | null
   usualPrepMinutes?: number
   // Spec 0079: the signing secrets, already encrypted. Written together, or all four cleared (null).
   webhookSecretEncrypted?: string | null
@@ -62,7 +62,8 @@ export interface IPartnerRepository {
   findByIdOrThrow(partnerId: string): Promise<PartnerEntity>
   create(data: IPartnerCreate): Promise<PartnerEntity>
   createWithLogin(data: IPartnerCreateWithLogin): Promise<PartnerEntity>
-  update(partnerId: string, data: IPartnerUpdate): Promise<PartnerEntity>
+  // Refuses (409) a restaurant whose name was erased, and then writes nothing, `newPickup` included (row 302).
+  update(partnerId: string, data: IPartnerUpdate, newPickup?: ILocationCreate | null): Promise<PartnerEntity>
   // `search`: name, pickup address or sign in email, every word folded and matched (row 106).
   findManyPaginated(page?: number, perPage?: number, search?: string): Promise<PaginatedResult<PartnerEntity>>
   // Spec 0018 (AC-4): every restaurant's name and pickup point, for the courier map.

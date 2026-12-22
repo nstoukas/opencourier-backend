@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common'
+import { ConflictException, Injectable } from '@nestjs/common'
 import { EnumUserRole, Location, Partner, Prisma } from '@prisma/types'
 import * as errors from 'src/errors'
 
@@ -12,7 +12,9 @@ import {
   NewWebhookSecret,
   PartnerWebhookTarget,
 } from 'src/domains/partner/interfaces/IPartnerRepository'
+import { ILocationCreate } from 'src/domains/location/interfaces/ILocationCreate'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
+import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { createPaginator } from '../../rest-api/Paginator'
 import { Exact } from 'src/types'
 import { escapeLikeText, searchWords } from 'src/rest-api/common/search-fold'
@@ -206,26 +208,37 @@ export class PartnerRepository extends EntityRepository implements IPartnerRepos
     return this.toDomain(user.partner)
   }
 
-  async update(partnerId: string, data: Exact<IPartnerUpdate>) {
-    const result = await this.prisma.partner.update({
-      where: { id: partnerId },
-      data: {
-        ...(data.name !== undefined && { name: data.name }),
-        ...(data.phoneNumber !== undefined && { phoneNumber: data.phoneNumber }),
-        ...(data.logo !== undefined && { logo: data.logo }),
-        ...(data.webhookUrl !== undefined && { webhookUrl: data.webhookUrl }),
-        ...(data.pickupLocationId !== undefined && { pickupLocationId: data.pickupLocationId }),
-        ...(data.usualPrepMinutes !== undefined && { usualPrepMinutes: data.usualPrepMinutes }),
-        // Spec 0079: Prisma leaves a column as it is when its value is `undefined`, so these need no condition.
-        webhookSecretEncrypted: data.webhookSecretEncrypted,
-        webhookSecretCreatedAt: data.webhookSecretCreatedAt,
-        webhookPreviousSecretEncrypted: data.webhookPreviousSecretEncrypted,
-        webhookPreviousSecretUntil: data.webhookPreviousSecretUntil,
-      },
-      include: {
-        user: { select: { email: true, apiKeyCreatedAt: true, apiKeyRemovedByResetAt: true } },
-        pickupLocation: true,
-      },
+  // Row 302 (spec 0078, AC-19): an erase can land after the caller read the restaurant, so the write itself asks again
+  // that the name was not erased. `updateMany` takes such a condition and says how many rows it wrote (0 or 1).
+  // `newPickup`: a changed pickup address, which gets a Location row of its own. Both writes are one transaction: the
+  // throw undoes the new address too, so a refused edit leaves nothing behind.
+  async update(partnerId: string, data: Exact<IPartnerUpdate>, newPickup: ILocationCreate | null = null) {
+    const result = await this.prisma.$transaction(async (tx) => {
+      const pickup = newPickup ? await tx.location.create({ data: newPickup }) : null
+      const { count } = await tx.partner.updateMany({
+        where: { id: partnerId, personalErasedAt: null },
+        // Prisma leaves a column as it is when its value is `undefined`, so a field that was not sent needs no condition.
+        data: {
+          name: data.name,
+          phoneNumber: data.phoneNumber,
+          logo: data.logo,
+          webhookUrl: data.webhookUrl,
+          pickupLocationId: pickup?.id,
+          usualPrepMinutes: data.usualPrepMinutes,
+          webhookSecretEncrypted: data.webhookSecretEncrypted,
+          webhookSecretCreatedAt: data.webhookSecretCreatedAt,
+          webhookPreviousSecretEncrypted: data.webhookPreviousSecretEncrypted,
+          webhookPreviousSecretUntil: data.webhookPreviousSecretUntil,
+        },
+      })
+      if (count === 0) throw new ConflictException(RESTAURANT_ERASED_SENTENCE)
+      return tx.partner.findUniqueOrThrow({
+        where: { id: partnerId },
+        include: {
+          user: { select: { email: true, apiKeyCreatedAt: true, apiKeyRemovedByResetAt: true } },
+          pickupLocation: true,
+        },
+      })
     })
 
     return this.toDomain(result)

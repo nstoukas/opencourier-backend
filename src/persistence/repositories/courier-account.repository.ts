@@ -167,6 +167,30 @@ export class CourierAccountRepository extends EntityRepository {
     })
   }
 
+  // Row 302 (spec 0078, AC-11, AC-18): the rider as stored now, for an admin's edit about to be written in `tx`. Takes the
+  // lock every erase of a rider takes, so none can land between this read and the edit's writes. The values are the ones
+  // the edit's record keeps as "before": an older read could put erased ones back into the history.
+  // NO KEY: still waits for the erases' FOR UPDATE, but lets another transaction save a row that points at this rider.
+  // Without it, this could deadlock with the rider's own password change, which holds the login and then records itself.
+  async lockForEdit(courierId: string, tx: Prisma.TransactionClient) {
+    await tx.$queryRaw`SELECT "id" FROM "Courier" WHERE "id" = ${courierId} FOR NO KEY UPDATE`
+    const { user, ...courier } = await tx.courier.findUniqueOrThrow({
+      where: { id: courierId },
+      select: {
+        deactivatedAt: true,
+        personalErasedAt: true,
+        firstName: true,
+        lastName: true,
+        phoneNumber: true,
+        emergencyContactName: true,
+        emergencyContactPhone: true,
+        deliverySetting: true,
+        user: { select: { email: true } },
+      },
+    })
+    return { ...courier, email: user.email }
+  }
+
   // AC-5: one row per change. `tx` lets a caller write it in its own transaction.
   async record(
     changes: AccountChangeInput[],

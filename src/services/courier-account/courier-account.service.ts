@@ -252,14 +252,7 @@ export class CourierAccountService {
     if (changes.length === 0) return this.courierDomainService.getByIdOrThrow(courierId)
 
     try {
-      await this.prisma.$transaction(async (tx) => {
-        if (Object.keys(courierData).length > 0)
-          await tx.courier.update({ where: { id: courierId }, data: courierData })
-        // A changed email ends every session (AC-4); the password stays.
-        if (emailChanged)
-          await tx.user.update({ where: { id: current.user.id }, data: { email, credentialsChangedAt: new Date() } })
-        await this.accounts.record(changes, tx)
-      })
+      await this.saveEdit(courierId, current.user.id, courierData, emailChanged ? email : undefined, changes)
     } catch (error) {
       // Two admins saving the same value at once: the unique index stops the second (row 121's filter).
       if (error instanceof Error && error.name === 'PrismaClientKnownRequestError') {
@@ -277,6 +270,33 @@ export class CourierAccountService {
     // Ids and field names only, never the values (personal data).
     this.logger.log(`Admin ${adminUserId} edited courier ${courierId}: ${changes.map((c) => c.field).join(', ')}`)
     return this.courierDomainService.getByIdOrThrow(courierId)
+  }
+
+  // The writes of an admin's edit and their record, all or nothing.
+  // Row 302: an erase can land after `editByAdmin` read the rider, so its two refusals about erased details are asked
+  // again under the lock. A throw here undoes everything in the transaction.
+  private async saveEdit(
+    courierId: string,
+    userId: string,
+    courierData: Record<string, string | null>,
+    newEmail: string | undefined,
+    changes: AccountChangeInput[]
+  ): Promise<void> {
+    await this.prisma.$transaction(async (tx) => {
+      const stored = await this.accounts.lockForEdit(courierId, tx)
+      if (stored.personalErasedAt) throw new ConflictException(ACCOUNT_SENTENCES.erased)
+      if (newEmail && stored.deactivatedAt && !stored.email) throw new BadRequestException(ACCOUNT_SENTENCES.needsEmail)
+
+      if (Object.keys(courierData).length > 0) await tx.courier.update({ where: { id: courierId }, data: courierData })
+      // A changed email ends every session (AC-4); the password stays.
+      if (newEmail)
+        await tx.user.update({ where: { id: userId }, data: { email: newEmail, credentialsChangedAt: new Date() } })
+      // `keyof typeof stored` is TypeScript for "one of the names in `stored`".
+      const before = (field: string) => stored[field as keyof typeof stored] as string | null
+      const recorded = changes.map((change) => (change.field ? { ...change, oldValue: before(change.field) } : change))
+      // Another admin may have saved the same value meanwhile: then nothing changed, and there is no row to leave.
+      await this.accounts.record(recorded.filter((change) => change.oldValue !== change.newValue), tx)
+    })
   }
 
   // AC-5, AC-6, AC-7: the record, newest first.

@@ -76,14 +76,13 @@ export class PartnerAdminRestApiService {
     const partner = await this.partnerDomainService.getByIdOrThrow(partnerId)
     this.refuseIfErased(partner)
 
-    // Spec 0079 (AC-8, AC-10): the address is checked first, and its secret made or cleared with it. First, so a
-    // refused address (422) never leaves behind a pickup Location made below (row 291 review).
+    // Spec 0079 (AC-8, AC-10): the webhook address is checked, and its secret made or cleared with it.
     const webhook =
       input.webhookUrl !== undefined
         ? this.partnerWebhookAdminService.addressUpdate(partner, input.webhookUrl, adminUserId, new Date())
         : null
 
-    const pickupLocationId = await this.pickupLocationIdAfterEdit(partner, input.pickupAddress)
+    const newPickup = await this.newPickupOf(partner, input.pickupAddress)
 
     let updateData: IPartnerUpdate = {}
     if (input.name !== undefined) updateData.name = input.name.trim()
@@ -91,11 +90,11 @@ export class PartnerAdminRestApiService {
     if (input.logo !== undefined) updateData.logo = input.logo
     if (webhook) updateData = { ...updateData, ...webhook.data }
     if (input.usualPrepMinutes !== undefined && input.usualPrepMinutes !== null) updateData.usualPrepMinutes = input.usualPrepMinutes
-    if (pickupLocationId !== partner.pickupLocationId) updateData.pickupLocationId = pickupLocationId
 
     const newWebhookSecret = webhook?.newWebhookSecret ?? null
-    if (Object.keys(updateData).length > 0) {
-      const saved = await this.partnerDomainService.update(partnerId, updateData)
+    if (Object.keys(updateData).length > 0 || newPickup) {
+      // Row 302: refuses (409) when the restaurant was erased since it was read above. Nothing is saved or logged then.
+      const saved = await this.partnerDomainService.update(partnerId, updateData, newPickup)
       if (webhook) this.partnerWebhookAdminService.logSaved(webhook)
       return { partner: saved, newWebhookSecret }
     }
@@ -105,16 +104,16 @@ export class PartnerAdminRestApiService {
   // Row 150: a changed pickup address gets a Location row of its own, and the restaurant points at it. The
   // old row is never written: a Location can be shared (quotes and deliveries find or create one by address
   // and point), so an update in place would move every quote and delivery on it too, as row 102 found for
-  // drop offs. An edit that changes nothing keeps the row.
-  private async pickupLocationIdAfterEdit(
+  // drop offs. An edit that changes nothing keeps the row, and this answers null.
+  // Row 302: only what the new row holds; it is made with the restaurant's own write, all or nothing.
+  private async newPickupOf(
     partner: PartnerEntity,
     pickupAddress: PartnerUpdateAdminInput['pickupAddress'],
-  ): Promise<string | null> {
-    if (!pickupAddress) return partner.pickupLocationId
+  ): Promise<ILocationCreate | null> {
+    if (!pickupAddress) return null
     const current = partner.pickupLocationId ? await this.locationDomainService.getById(partner.pickupLocationId) : null
-    if (current && this.isSamePickup(current, pickupAddress)) return partner.pickupLocationId
-    const newLocation = await this.locationDomainService.create(this.toLocationCreate(pickupAddress))
-    return newLocation.id
+    if (current && this.isSamePickup(current, pickupAddress)) return null
+    return this.toLocationCreate(pickupAddress)
   }
 
   // Answers the restaurant's new API key when it had one, else null (spec 0037, AC-1).
