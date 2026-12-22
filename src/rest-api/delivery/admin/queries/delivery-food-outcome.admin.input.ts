@@ -10,6 +10,8 @@ import { RefuseIfNotSentAsString } from 'src/decorators/refuseIfNotSentAsString.
 export class DeliveryFoodOutcomeAdminInput {
   @ApiProperty({ enum: EnumFoodOutcome, required: true })
   @IsEnum(EnumFoodOutcome)
+  // Without it a list with one word, ["RETURNED"], is turned into the word itself and accepted.
+  @RefuseIfNotSentAsString()
   outcome: EnumFoodOutcome
 
   // AC-9: the admin's own words, required, 1 to 500 characters after trimming. The checks and the single transform are
