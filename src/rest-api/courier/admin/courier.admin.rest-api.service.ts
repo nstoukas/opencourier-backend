@@ -4,10 +4,13 @@ import * as errors from 'src/errors'
 import { PasswordService } from 'src/domains/auth/password.service'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { UserDomainService } from 'src/domains/user/user.domain.service'
+import { CourierAccountRepository } from 'src/persistence/repositories/courier-account.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { isUniqueConstraintError } from 'src/prisma.util'
 import { CourierCutOffService } from 'src/services/courier-cut-off/courier-cut-off.service'
 import { CourierCreateAdminInput } from './queries/courier-create.admin.input'
+
+const NO_RIDER_LOGIN = 'This rider has no login.'
 
 // Rider accounts issued by the co-op (spec 0013): an admin creates a rider with their login, and
 // sets a new password, which cuts the old phone off. Mirrors PartnerAdminRestApiService.
@@ -20,7 +23,8 @@ export class CourierAdminRestApiService {
     private readonly userDomainService: UserDomainService,
     private readonly passwordService: PasswordService,
     private readonly courierRepository: CourierRepository,
-    private readonly courierCutOffService: CourierCutOffService
+    private readonly courierCutOffService: CourierCutOffService,
+    private readonly courierAccountRepository: CourierAccountRepository
   ) {}
 
   async createCourier(input: CourierCreateAdminInput, adminUserId: string): Promise<CourierEntity> {
@@ -74,7 +78,7 @@ export class CourierAdminRestApiService {
     const user = await this.userDomainService.findById(courier.userId)
     if (!user.email) {
       // A dev script account with no email: a password would never let it log in.
-      throw new errors.NotFoundException('This rider has no login.')
+      throw new errors.NotFoundException(NO_RIDER_LOGIN)
     }
     if (user.role.includes(EnumUserRole.ADMIN)) {
       // These routes never sign an admin out (spec 0013, AC-10). A login that is both rider and
@@ -85,7 +89,11 @@ export class CourierAdminRestApiService {
     const hashedPassword = await this.passwordService.hash(newPassword)
     // One update: the new password and the time every older token stops working. `new Date()` is
     // Node's clock, the one that signs each token's `iat`.
-    await this.userDomainService.update(user.id, { password: hashedPassword, credentialsChangedAt: new Date() })
+    const saved = await this.courierAccountRepository.setPassword(courierId, user.id, hashedPassword, new Date(), {
+      onlyIfActive: false,
+    })
+    // Row 323: the login was erased since it was read above, so it gets the same refusal.
+    if (!saved) throw new errors.NotFoundException(NO_RIDER_LOGIN)
     this.logger.log(`Admin ${adminUserId} set a new password for courier ${courierId}`)
 
     // Sockets closed, devices removed, set Offline (spec 0013, AC-5), shared with the reset by email.

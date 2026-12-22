@@ -1,15 +1,20 @@
-import { Injectable } from '@nestjs/common'
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common'
 import { EnumUserRole, Prisma, User } from '@prisma/types'
 import { Language } from 'src/localization/translate'
 import { ADMIN_LABEL_SELECT, AdminLabelSource } from 'src/domains/user/admin-label'
+import { RESTAURANT_ERASED_SENTENCE, RESTAURANT_NEEDS_EMAIL_SENTENCE } from 'src/domains/partner/partner-availability'
 import { assign } from 'lodash'
 import { UserEntity } from '../../domains/user/entities/user.entity'
-import { IUserRepository } from '../../domains/user/interfaces/IUserRepository'
+import { IUserRepository, RestaurantLogin } from '../../domains/user/interfaces/IUserRepository'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 import { Exact } from 'src/types'
 import { IUserUpdate } from 'src/domains/user/interfaces/IUserUpdate'
 import { IUserCreate } from 'src/domains/user/interfaces/IUserCreate'
+
+// The last erase of a restaurant can hold its row for up to 2 minutes. A password or a key waits it out, so the admin reads
+// why it was refused and not a plain error (row 323). Prisma alone would give up after 5 seconds.
+const WAIT_FOR_ERASE = { timeout: 125_000 }
 
 @Injectable()
 export class UserRepository extends EntityRepository implements IUserRepository {
@@ -44,25 +49,45 @@ export class UserRepository extends EntityRepository implements IUserRepository 
     return result ? this.toDomain(result) : null
   }
 
+  // Row 323 (spec 0078, AC-19): a restaurant's login as stored now, for a password or a key about to be written in `tx`.
+  // Takes the lock every erase of a restaurant takes, so none can land between this read and the write. The restaurant
+  // first, then its login: the erases' own order, so the two can't deadlock.
+  // NO KEY: still waits for the erases, but lets a new order that points at this restaurant be saved meanwhile.
+  private async lockRestaurantLogin(partnerId: string, tx: Prisma.TransactionClient) {
+    await tx.$queryRaw`SELECT "id" FROM "Partner" WHERE "id" = ${partnerId} FOR NO KEY UPDATE`
+    return tx.partner.findUniqueOrThrow({
+      where: { id: partnerId },
+      select: { personalErasedAt: true, user: { select: { email: true } } },
+    })
+  }
+
+  // For the admin's two writes below: refuses when an erase landed since the admin's page was checked. A restaurant that
+  // had no email then already was erased at its own request, and may still be given a key or a password on purpose.
+  private async refuseIfErasedSince(login: RestaurantLogin, tx: Prisma.TransactionClient): Promise<void> {
+    const stored = await this.lockRestaurantLogin(login.partnerId, tx)
+    if (stored.personalErasedAt) throw new ConflictException(RESTAURANT_ERASED_SENTENCE)
+    if (login.hadEmail && !stored.user?.email) throw new BadRequestException(RESTAURANT_NEEDS_EMAIL_SENTENCE)
+  }
+
   // An admin's New API key (spec 0037): the hash and its time are always written together. Answers
   // whether a key was there before, for the log line. The first write only matches a login that has a
-  // key; if it matched nothing, the second gives the login its first key. No read before the write.
+  // key; if it matched nothing, the second gives the login its first key.
   // A Remove landing between the two writes is overwritten by the new key: the last admin action wins,
   // as spec 0037 accepts (the admin did ask for a new key). Both writes clear row 162's reset note: the page
   // then shows the key, not why an older one went.
-  async replaceApiKeyHash(userId: string, apiKeyHash: string, apiKeyCreatedAt: Date): Promise<{ replaced: boolean }> {
-    const replaced = await this.prisma.user.updateMany({
-      where: { id: userId, apiKeyHash: { not: null } },
-      data: { apiKeyHash, apiKeyCreatedAt, apiKeyRemovedByResetAt: null },
-    })
-    if (replaced.count > 0) {
-      return { replaced: true }
-    }
-    await this.prisma.user.update({
-      where: { id: userId },
-      data: { apiKeyHash, apiKeyCreatedAt, apiKeyRemovedByResetAt: null },
-    })
-    return { replaced: false }
+  async replaceApiKeyHash(
+    login: RestaurantLogin,
+    apiKeyHash: string,
+    apiKeyCreatedAt: Date
+  ): Promise<{ replaced: boolean }> {
+    const data = { apiKeyHash, apiKeyCreatedAt, apiKeyRemovedByResetAt: null }
+    return this.prisma.$transaction(async (tx) => {
+      await this.refuseIfErasedSince(login, tx)
+      const replaced = await tx.user.updateMany({ where: { id: login.userId, apiKeyHash: { not: null } }, data })
+      if (replaced.count > 0) return { replaced: true }
+      await tx.user.update({ where: { id: login.userId }, data })
+      return { replaced: false }
+    }, WAIT_FOR_ERASE)
   }
 
   // An admin's Remove key (spec 0037). Answers whether there was a key to remove, for the log line.
@@ -79,25 +104,25 @@ export class UserRepository extends EntityRepository implements IUserRepository 
   // Row 153: a restaurant's own reset by emailed code. The password, the time older sessions stop
   // working, and the API key switched off (row 110's rule: whoever had the old password loses the key too).
   // No new key: only an admin makes one, shown once to them (spec 0037). Answers whether a key was removed.
+  // Null: the login was erased since the code was claimed, and nothing was saved (row 323).
   async setPasswordAndRemoveApiKey(
-    userId: string,
+    login: { partnerId: string; userId: string },
     password: string,
     credentialsChangedAt: Date
-  ): Promise<{ apiKeyRemoved: boolean }> {
+  ): Promise<{ apiKeyRemoved: boolean } | null> {
     // One transaction, like setPasswordAndReplaceApiKey below: the key is switched off only where one exists,
     // and the count says whether it was. Only then is the time noted for the admin page (row 162): a reset of a
     // login with no key leaves the note as it was.
-    const [, keyWrite] = await this.prisma.$transaction([
-      this.prisma.user.update({
-        where: { id: userId },
-        data: { password, credentialsChangedAt },
-      }),
-      this.prisma.user.updateMany({
-        where: { id: userId, apiKeyHash: { not: null } },
+    return this.prisma.$transaction(async (tx) => {
+      const stored = await this.lockRestaurantLogin(login.partnerId, tx)
+      if (!stored.user?.email) return null
+      await tx.user.update({ where: { id: login.userId }, data: { password, credentialsChangedAt } })
+      const keyWrite = await tx.user.updateMany({
+        where: { id: login.userId, apiKeyHash: { not: null } },
         data: { apiKeyHash: null, apiKeyCreatedAt: null, apiKeyRemovedByResetAt: credentialsChangedAt },
-      }),
-    ])
-    return { apiKeyRemoved: keyWrite.count > 0 }
+      })
+      return { apiKeyRemoved: keyWrite.count > 0 }
+    }, WAIT_FOR_ERASE)
   }
 
   // An admin's Set New Password (specs 0013 and 0037). One database transaction (both writes land or
@@ -105,22 +130,20 @@ export class UserRepository extends EntityRepository implements IUserRepository 
   // password never works beside the old key, and a Remove made at the same moment is never undone:
   // whichever lands second sees the other's result. Answers whether the new key was stored.
   async setPasswordAndReplaceApiKey(
-    userId: string,
+    login: RestaurantLogin,
     password: string,
     credentialsChangedAt: Date,
     apiKeyHash: string
   ): Promise<{ apiKeyReplaced: boolean }> {
-    const [, keyWrite] = await this.prisma.$transaction([
-      this.prisma.user.update({
-        where: { id: userId },
-        data: { password, credentialsChangedAt },
-      }),
-      this.prisma.user.updateMany({
-        where: { id: userId, apiKeyHash: { not: null } },
+    return this.prisma.$transaction(async (tx) => {
+      await this.refuseIfErasedSince(login, tx)
+      await tx.user.update({ where: { id: login.userId }, data: { password, credentialsChangedAt } })
+      const keyWrite = await tx.user.updateMany({
+        where: { id: login.userId, apiKeyHash: { not: null } },
         data: { apiKeyHash, apiKeyCreatedAt: credentialsChangedAt, apiKeyRemovedByResetAt: null },
-      }),
-    ])
-    return { apiKeyReplaced: keyWrite.count > 0 }
+      })
+      return { apiKeyReplaced: keyWrite.count > 0 }
+    }, WAIT_FOR_ERASE)
   }
 
   async findByIdWithCourier(userId: string) {

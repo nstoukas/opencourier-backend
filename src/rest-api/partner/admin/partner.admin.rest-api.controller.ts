@@ -140,6 +140,8 @@ export class PartnerAdminRestApiController {
   @swagger.ApiResponse({ status: 200, type: PartnerRotatePasswordAdminDto })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiBadRequestResponse({ description: "The restaurant's login was erased in this moment" })
+  @swagger.ApiConflictResponse({ description: "The restaurant's details were erased" })
   @swagger.ApiOperation({ summary: 'Rotate partner password' })
   @common.HttpCode(200)
   @Roles(EnumUserRole.ADMIN)
@@ -158,6 +160,8 @@ export class PartnerAdminRestApiController {
   @swagger.ApiResponse({ status: 201, type: PartnerApiKeyAdminDto })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiBadRequestResponse({ description: "The restaurant's login was erased in this moment" })
+  @swagger.ApiConflictResponse({ description: "The restaurant's details were erased" })
   @swagger.ApiOperation({ summary: "Make a new API key for a restaurant (shown once)" })
   @Roles(EnumUserRole.ADMIN)
   async createPartnerApiKey(

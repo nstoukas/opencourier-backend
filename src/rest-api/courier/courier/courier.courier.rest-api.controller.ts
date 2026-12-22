@@ -84,7 +84,7 @@ export class CourierCourierRestApiController {
     @CurrentUserCourier() courier: CourierEntity,
     @common.Body() body: EmergencyContactCourierInput
   ): Promise<EmergencyContactCourierDto> {
-    await this.accounts.setOwnEmergencyContact(courier.id, body.name ?? null, body.phone ?? null)
+    await this.accounts.setOwnEmergencyContact(courier, body.name ?? null, body.phone ?? null)
     return new EmergencyContactCourierDto(await this.accounts.emergencyContactOf(courier.id))
   }
 

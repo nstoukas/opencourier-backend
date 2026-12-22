@@ -1,11 +1,11 @@
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
+import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { AuthDomainService } from 'src/domains/auth/auth.domain.service'
 import { PasswordService } from 'src/domains/auth/password.service'
 import {
   PasswordResetService,
   RESET_BY_EMAIL_OFF_MESSAGE,
+  RESET_CODE_REFUSED_MESSAGE,
 } from 'src/domains/auth/password-reset.service'
-import { UserDomainService } from 'src/domains/user/user.domain.service'
 import { CourierCutOffService } from 'src/services/courier-cut-off/courier-cut-off.service'
 import { UserInfoCourierDto } from './dtos/user-info.courier.dto'
 import { EnumCourierAccountChangeKind } from '@prisma/types'
@@ -22,11 +22,9 @@ export class PasswordResetCourierRestApiService {
   constructor(
     private readonly passwordResetService: PasswordResetService,
     private readonly passwordService: PasswordService,
-    private readonly userDomainService: UserDomainService,
     private readonly authDomainService: AuthDomainService,
     private readonly courierCutOffService: CourierCutOffService,
-    // Spec 0051. Optional only so tests that build this service by hand keep compiling; Nest injects it.
-    private readonly courierAccountRepository?: CourierAccountRepository
+    private readonly courierAccountRepository: CourierAccountRepository
   ) {}
 
   // AC-7 and AC-12. Answers at once; the lookup, the limits, the code and the mail run afterwards in
@@ -49,13 +47,17 @@ export class PasswordResetCourierRestApiService {
 
     const hashedPassword = await this.passwordService.hash(password)
     // `new Date()` is Node's clock, the one that signs each token's `iat` (spec 0013).
-    await this.userDomainService.update(user.id, { password: hashedPassword, credentialsChangedAt: new Date() })
+    const saved = await this.courierAccountRepository.setPassword(courier.id, user.id, hashedPassword, new Date(), {
+      onlyIfActive: true,
+    })
+    // Row 323: the rider left after the code was claimed. The answer a rider who left gets for any code.
+    if (!saved) throw new BadRequestException(RESET_CODE_REFUSED_MESSAGE)
     await this.courierCutOffService.cutOff(courier)
     this.logger.log(`Courier ${courier.id} reset their password by email`)
     // Spec 0051 (AC-5, cross check 10): the rider's own record shows the change. Logged, never thrown:
     // the new password is already saved.
     try {
-      await this.courierAccountRepository?.record([
+      await this.courierAccountRepository.record([
         {
           courierId: courier.id,
           actorUserId: null,

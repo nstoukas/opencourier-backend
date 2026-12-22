@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common'
 import { Language } from 'src/localization/translate'
 import { UserRepository } from 'src/persistence/repositories/user.repository'
 import { UserEntity } from './entities/user.entity'
+import { RestaurantLogin } from './interfaces/IUserRepository'
 import { IUserUpdate } from './interfaces/IUserUpdate'
 import { IUserCreate } from './interfaces/IUserCreate'
 import { adminLabel, storedDisplayName } from './admin-label'
@@ -39,8 +40,8 @@ export class UserDomainService {
     return await this.userRepository.findByApiKeyHash(apiKeyHash)
   }
 
-  async replaceApiKeyHash(userId: string, apiKeyHash: string, apiKeyCreatedAt: Date) {
-    return this.userRepository.replaceApiKeyHash(userId, apiKeyHash, apiKeyCreatedAt)
+  async replaceApiKeyHash(login: RestaurantLogin, apiKeyHash: string, apiKeyCreatedAt: Date) {
+    return this.userRepository.replaceApiKeyHash(login, apiKeyHash, apiKeyCreatedAt)
   }
 
   async removeApiKey(userId: string) {
@@ -48,12 +49,21 @@ export class UserDomainService {
   }
 
   // Row 153: a restaurant's own reset; see the repository.
-  async setPasswordAndRemoveApiKey(userId: string, password: string, credentialsChangedAt: Date) {
-    return this.userRepository.setPasswordAndRemoveApiKey(userId, password, credentialsChangedAt)
+  async setPasswordAndRemoveApiKey(
+    login: { partnerId: string; userId: string },
+    password: string,
+    credentialsChangedAt: Date
+  ) {
+    return this.userRepository.setPasswordAndRemoveApiKey(login, password, credentialsChangedAt)
   }
 
-  async setPasswordAndReplaceApiKey(userId: string, password: string, credentialsChangedAt: Date, apiKeyHash: string) {
-    return this.userRepository.setPasswordAndReplaceApiKey(userId, password, credentialsChangedAt, apiKeyHash)
+  async setPasswordAndReplaceApiKey(
+    login: RestaurantLogin,
+    password: string,
+    credentialsChangedAt: Date,
+    apiKeyHash: string
+  ) {
+    return this.userRepository.setPasswordAndReplaceApiKey(login, password, credentialsChangedAt, apiKeyHash)
   }
 
   async findByIdWithCourier(userId: string) {
@@ -74,10 +84,6 @@ export class UserDomainService {
 
   async findByUsername(username: string) {
     return await this.userRepository.findByUsername(username)
-  }
-
-  async update(userId: string, data: IUserUpdate) {
-    return this.userRepository.updateById(userId, data)
   }
 
   async updateMe(user: UserEntity, data: IUserUpdate) {

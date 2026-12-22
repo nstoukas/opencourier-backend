@@ -11,6 +11,7 @@ import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availabi
 import { IPartnerUpdate } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { PartnerDomainService } from 'src/domains/partner/partner.domain.service'
 import { freeLoginEmail } from 'src/domains/user/login-email'
+import { RestaurantLogin } from 'src/domains/user/interfaces/IUserRepository'
 import { UserDomainService } from 'src/domains/user/user.domain.service'
 import { PartnerCreateAdminInput } from './queries/partner-create.admin.input'
 import { PartnerUpdateAdminInput } from './queries/partner-update.admin.input'
@@ -118,7 +119,7 @@ export class PartnerAdminRestApiService {
 
   // Answers the restaurant's new API key when it had one, else null (spec 0037, AC-1).
   async rotatePassword(partnerId: string, newPassword: string, adminUserId: string): Promise<string | null> {
-    const userId = await this.restaurantLoginNotAdmin(partnerId)
+    const login = await this.restaurantLoginNotAdmin(partnerId)
 
     const hashedPassword = await this.passwordService.hash(newPassword)
     // Spec 0037: a password change also replaces the restaurant's API key, if it has one, so whoever
@@ -127,7 +128,7 @@ export class PartnerAdminRestApiService {
     // The time is set with the password, so every older restaurant session is refused (spec 0013,
     // AC-9). `new Date()` is Node's clock, the one that signs each token's issue time.
     const { apiKeyReplaced } = await this.userDomainService.setPasswordAndReplaceApiKey(
-      userId,
+      login,
       hashedPassword,
       new Date(),
       hashApiKey(apiKey)
@@ -142,10 +143,10 @@ export class PartnerAdminRestApiService {
   // An admin's New API key (spec 0037, AC-3): a new key, shown once in the answer; any earlier key of
   // this restaurant stops working in the same write.
   async createApiKey(partnerId: string, adminUserId: string): Promise<{ apiKey: string; apiKeyCreatedAt: Date }> {
-    const userId = await this.restaurantLoginNotAdmin(partnerId)
+    const login = await this.restaurantLoginNotAdmin(partnerId)
     const apiKey = makeApiKey()
     const apiKeyCreatedAt = new Date()
-    const { replaced } = await this.userDomainService.replaceApiKeyHash(userId, hashApiKey(apiKey), apiKeyCreatedAt)
+    const { replaced } = await this.userDomainService.replaceApiKeyHash(login, hashApiKey(apiKey), apiKeyCreatedAt)
     // Ids only, never the key or its hash (AC-12).
     this.logger.log(
       replaced
@@ -174,10 +175,11 @@ export class PartnerAdminRestApiService {
     if (partner.personalErasedAt) throw new ConflictException(RESTAURANT_ERASED_SENTENCE)
   }
 
-  // The restaurant's login id, refusing an erased restaurant (409), one with no login (404) and a login that is also an
+  // The restaurant's login, refusing an erased restaurant (409), one with no login (404) and a login that is also an
   // admin (403). A password change ends every older session (spec 0013) and these routes never sign
   // an admin out (AC-10); a key is never made for an admin login either (spec 0037, AC-11).
-  private async restaurantLoginNotAdmin(partnerId: string): Promise<string> {
+  // Row 323: the write asks again about the erase, which is why it also gets the restaurant's id and `hadEmail`.
+  private async restaurantLoginNotAdmin(partnerId: string): Promise<RestaurantLogin> {
     const partner = await this.partnerDomainService.getByIdOrThrow(partnerId)
     this.refuseIfErased(partner)
     if (!partner.userId) {
@@ -187,7 +189,7 @@ export class PartnerAdminRestApiService {
     if (user.role.includes(EnumUserRole.ADMIN)) {
       throw new errors.ForbiddenException('This login also belongs to an admin.')
     }
-    return partner.userId
+    return { partnerId, userId: partner.userId, hadEmail: !!user.email }
   }
 
   // AIFLOW-NOTE: countryCode is included in formattedAddress for multi-country compatibility across the backend

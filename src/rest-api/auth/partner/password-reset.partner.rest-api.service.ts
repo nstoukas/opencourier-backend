@@ -1,6 +1,10 @@
-import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
+import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
 import { PasswordService } from 'src/domains/auth/password.service'
-import { PasswordResetService, RESET_BY_EMAIL_OFF_MESSAGE } from 'src/domains/auth/password-reset.service'
+import {
+  PasswordResetService,
+  RESET_BY_EMAIL_OFF_MESSAGE,
+  RESET_CODE_REFUSED_MESSAGE,
+} from 'src/domains/auth/password-reset.service'
 import { UserDomainService } from 'src/domains/user/user.domain.service'
 import { describeError } from 'src/utils/errorForLog'
 
@@ -36,11 +40,14 @@ export class PasswordResetPartnerRestApiService {
     const { user, partnerId } = await this.passwordResetService.claimRestaurantCode(email, code)
     const hashedPassword = await this.passwordService.hash(password)
     // `new Date()` is Node's clock, the one that signs each token's `iat` (spec 0013).
-    const { apiKeyRemoved } = await this.userDomainService.setPasswordAndRemoveApiKey(
-      user.id,
+    const saved = await this.userDomainService.setPasswordAndRemoveApiKey(
+      { partnerId, userId: user.id },
       hashedPassword,
       new Date()
     )
+    // Row 323: the login was erased after the code was claimed. The answer an erased login gets for any code.
+    if (!saved) throw new BadRequestException(RESET_CODE_REFUSED_MESSAGE)
+    const { apiKeyRemoved } = saved
     // Ids only, never the email, the code or the password (spec 0039, AC-13).
     this.logger.log(`Partner ${partnerId} reset its password by email${apiKeyRemoved ? ' and lost its API key' : ''}`)
     return { apiKeyRemoved }

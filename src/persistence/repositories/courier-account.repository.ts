@@ -167,11 +167,11 @@ export class CourierAccountRepository extends EntityRepository {
     })
   }
 
-  // Row 302 (spec 0078, AC-11, AC-18): the rider as stored now, for an admin's edit about to be written in `tx`. Takes the
-  // lock every erase of a rider takes, so none can land between this read and the edit's writes. The values are the ones
-  // the edit's record keeps as "before": an older read could put erased ones back into the history.
+  // Rows 302 and 323 (spec 0078, AC-11, AC-18): the rider as stored now, for an edit or a password about to be written in
+  // `tx`. Takes the lock a deactivation and every erase of a rider take, so none can land between this read and the
+  // writes. Always taken before the rider's login is written, the erases' own order, so the two can't deadlock.
+  // The values are the ones the edit's record keeps as "before": an older read could put erased ones back into the history.
   // NO KEY: still waits for the erases' FOR UPDATE, but lets another transaction save a row that points at this rider.
-  // Without it, this could deadlock with the rider's own password change, which holds the login and then records itself.
   async lockForEdit(courierId: string, tx: Prisma.TransactionClient) {
     await tx.$queryRaw`SELECT "id" FROM "Courier" WHERE "id" = ${courierId} FOR NO KEY UPDATE`
     const { user, ...courier } = await tx.courier.findUniqueOrThrow({
@@ -189,6 +189,23 @@ export class CourierAccountRepository extends EntityRepository {
       },
     })
     return { ...courier, email: user.email }
+  }
+
+  // Row 323: a new password for a rider's login, set by an admin or by an emailed code. False when the login was erased
+  // since the caller read it, or with `onlyIfActive` when the rider was deactivated: then nothing was saved.
+  async setPassword(
+    courierId: string,
+    userId: string,
+    password: string,
+    credentialsChangedAt: Date,
+    { onlyIfActive }: { onlyIfActive: boolean }
+  ): Promise<boolean> {
+    return this.prisma.$transaction(async (tx) => {
+      const stored = await this.lockForEdit(courierId, tx)
+      if (!stored.email || (onlyIfActive && stored.deactivatedAt)) return false
+      await tx.user.update({ where: { id: userId }, data: { password, credentialsChangedAt } })
+      return true
+    })
   }
 
   // AC-5: one row per change. `tx` lets a caller write it in its own transaction.

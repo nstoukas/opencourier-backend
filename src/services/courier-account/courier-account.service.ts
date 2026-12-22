@@ -11,6 +11,7 @@ import {
 import * as errors from 'src/errors'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { AuthDomainService } from 'src/domains/auth/auth.domain.service'
+import { accountDeactivatedMessage } from 'src/domains/auth/credentials-change'
 import { resetKeys } from 'src/domains/auth/password-reset.service'
 import { PasswordService } from 'src/domains/auth/password.service'
 import { ACCOUNT_SENTENCES, RIDER_DEACTIVATED_SENTENCE } from 'src/domains/courier/account-upkeep'
@@ -294,8 +295,6 @@ export class CourierAccountService {
       if (newEmail && stored.deactivatedAt && !stored.email) throw new BadRequestException(ACCOUNT_SENTENCES.needsEmail)
 
       // A changed email ends every session (AC-4); the password stays.
-      // The login first, then the rider: a new phone is a unique value, so Postgres locks the rider harder for it, and
-      // could then deadlock with the rider's own password change (see `lockForEdit`).
       if (newEmail)
         await tx.user.update({ where: { id: userId }, data: { email: newEmail, credentialsChangedAt: new Date() } })
       if (Object.keys(courierData).length > 0) await tx.courier.update({ where: { id: courierId }, data: courierData })
@@ -350,8 +349,16 @@ export class CourierAccountService {
       throw new BadRequestException(ACCOUNT_SENTENCES.samePassword)
     }
     const hashed = await this.passwordService.hash(input.newPassword)
-    await this.prisma.$transaction(async (tx) => {
-      await tx.user.update({ where: { id: user.id }, data: { password: hashed, credentialsChangedAt: new Date() } })
+    const saved = await this.prisma.$transaction(async (tx) => {
+      // Row 323: asked again under the lock, for a rider deactivated since they signed in. `password: user.password` in
+      // the condition: an admin's new password saved in this moment is never overwritten.
+      const stored = await this.accounts.lockForEdit(courier.id, tx)
+      if (stored.deactivatedAt) return false
+      const { count } = await tx.user.updateMany({
+        where: { id: user.id, password: user.password },
+        data: { password: hashed, credentialsChangedAt: new Date() },
+      })
+      if (count === 0) return false
       await this.accounts.record(
         [
           {
@@ -363,7 +370,12 @@ export class CourierAccountService {
         ],
         tx
       )
+      return true
     })
+    if (!saved) {
+      await this.authDomainService.refuseIfDeactivated(user)
+      throw new BadRequestException(ACCOUNT_SENTENCES.wrongCurrentPassword)
+    }
     await this.cacheService.delete(triesKey)
     // Other phones: their pushes stop now and their tokens at the next request. Each step logged, never thrown.
     try {
@@ -392,13 +404,18 @@ export class CourierAccountService {
   // Cross check 12: the rider's own emergency contact, saved on the server; not recorded (the rider's own).
   // Row 227: the phone must be + and the country code (400, coded EMERGENCY_PHONE_NOT_INTERNATIONAL), stored
   // without spaces, dashes, dots or brackets; an empty phone still clears it. Checked before anything is written.
-  async setOwnEmergencyContact(courierId: string, name: string | null, phone: string | null): Promise<void> {
+  // Row 323: a deactivation erases the contact, so a save that lands just after it is refused, as their sign in is.
+  async setOwnEmergencyContact(courier: CourierEntity, name: string | null, phone: string | null): Promise<void> {
     const storedPhone = normalizeEmergencyContactPhone(phone ?? '')
     if (storedPhone === null) throw new BadRequestException(EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE)
-    await this.prisma.courier.update({
-      where: { id: courierId },
+    const { count } = await this.prisma.courier.updateMany({
+      where: { id: courier.id, deactivatedAt: null },
       data: { emergencyContactName: blankToNull(name) ?? null, emergencyContactPhone: storedPhone || null },
     })
+    if (count > 0) return
+    await this.authDomainService.refuseIfDeactivated({ id: courier.userId, role: [EnumUserRole.COURIER] })
+    // Only if the rider was reactivated between the two lines above: still not saved, so still refused.
+    throw new errors.AccountDeactivatedException(accountDeactivatedMessage(null))
   }
 
   // The rider's own emergency contact, and an admin's view of it (never on the courier list).
