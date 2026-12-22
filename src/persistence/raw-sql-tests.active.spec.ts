@@ -9,6 +9,10 @@ import * as ts from 'typescript'
 //    `<same name>.db.spec.ts` (run by `yarn test:db`), and never raises `untested`.
 //  - You wrote such a test for an old call: lower that file's `untested`, and UNTESTED_IN_ALL with it.
 //  - A new file with raw SQL gets a line of its own. A file with none left loses its line.
+//
+// Limit (row 304): this list counts calls, not queries. A new query sent through an existing call (a helper such as
+// `count()` in `cleaned-copy.repository.ts`, or a new `Prisma.sql` piece) changes no number here and still needs its
+// own database test.
 
 interface RawSql {
   // Raw calls in the file.

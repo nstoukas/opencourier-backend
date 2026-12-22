@@ -6,6 +6,7 @@ import {
   columnsUnder,
   ERASED_MARKERS,
   formerRiderName,
+  PICKUP_ADDRESS_COLUMNS,
   tablesUnder,
 } from 'src/domains/privacy/cleaned-copy'
 import { CleanedCopyService } from 'src/domains/privacy/cleaned-copy.service'
@@ -17,6 +18,7 @@ import {
   namesACustomer,
   textCode,
 } from 'src/domains/privacy/kept-text'
+import { PERSONAL_DATA_REGISTER } from 'src/domains/privacy/personal-data-register'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { freshDatabase } from '../test-database.spec'
 import {
@@ -34,6 +36,7 @@ import {
   addDispatchStop,
   addEvent,
   addLocation,
+  addMessage,
   addOfferReason,
   addPayment,
   addPayout,
@@ -55,6 +58,7 @@ import {
   addTransfer,
   addUser,
   daysAgo,
+  minutesAgo,
   NOW,
 } from '../test-rows.spec'
 import {
@@ -107,6 +111,105 @@ async function readInformationSchema(prisma: PrismaService): Promise<SchemaColum
   `
 }
 
+// Primary key column of every public base table (so Config's `key`, spatial_ref_sys's `srid` and every `id` table work
+// without typing a list by hand).
+async function readPrimaryKeys(prisma: PrismaService): Promise<Map<string, string>> {
+  const rows = await prisma.$queryRaw<{ table: string; column: string }[]>`
+    SELECT kcu.table_name AS "table", kcu.column_name AS "column"
+    FROM information_schema.table_constraints tc
+    JOIN information_schema.key_column_usage kcu
+      ON tc.constraint_schema = kcu.constraint_schema
+     AND tc.constraint_name = kcu.constraint_name
+     AND tc.table_name = kcu.table_name
+    WHERE tc.table_schema = 'public'
+      AND tc.constraint_type = 'PRIMARY KEY'
+    ORDER BY kcu.table_name, kcu.ordinal_position
+  `
+  return new Map(rows.map((row) => [row.table, row.column]))
+}
+
+// Tables whose rows vanish because a parent in ROWS_DELETED cascades to them (e.g. LocationNoteReaction -> LocationNote).
+async function readDeletedTables(prisma: PrismaService): Promise<Set<string>> {
+  const deleted = new Set<string>(tablesUnder('ROWS_DELETED'))
+  const edges = await prisma.$queryRaw<{ childTable: string; parentTable: string }[]>`
+    SELECT child.relname AS "childTable", parent.relname AS "parentTable"
+    FROM pg_constraint con
+    JOIN pg_class child ON child.oid = con.conrelid
+    JOIN pg_class parent ON parent.oid = con.confrelid
+    JOIN pg_namespace ns ON ns.oid = child.relnamespace
+    WHERE ns.nspname = 'public' AND con.contype = 'f' AND con.confdeltype = 'c'
+  `
+  let added = true
+  while (added) {
+    added = false
+    for (const { childTable, parentTable } of edges) {
+      if (deleted.has(parentTable) && !deleted.has(childTable)) {
+        deleted.add(childTable)
+        added = true
+      }
+    }
+  }
+  return deleted
+}
+
+// Every column that must stay as it was after cleaning, taken straight from CLEANED_COPY_RULES (KEEP) and
+// PERSONAL_DATA_REGISTER (RECORD and PERSON_ID) so any new column joins by itself (row 304).
+function keptColumnsByTable(deletedTables: Set<string>): Map<Prisma.ModelName, string[]> {
+  const result = new Map<Prisma.ModelName, string[]>()
+  for (const table of (Object.keys(PERSONAL_DATA_REGISTER) as Prisma.ModelName[]).sort()) {
+    if (deletedTables.has(table)) continue
+    const register = PERSONAL_DATA_REGISTER[table]
+    const columns = [
+      ...new Set([
+        ...columnsUnder(table, 'KEEP'),
+        ...(register.RECORD ?? []),
+        ...(register.PERSON_ID ?? []),
+      ]),
+    ]
+    if (columns.length > 0) result.set(table, columns)
+  }
+  return result
+}
+
+// True when a column's serialized Postgres text value is real, non-null and telling for its type (so comparing before
+// and after catches a cleaning step that blanks, zeroes or drops it).
+function hasTellingValue(dataType: string, value: string | null): boolean {
+  if (value === null) return false
+  if (dataType === 'text' || dataType === 'character varying') return value !== ''
+  if (['integer', 'bigint', 'smallint', 'double precision', 'real', 'numeric'].includes(dataType)) {
+    return Number(value) !== 0
+  }
+  if (dataType === 'ARRAY') return value !== '{}'
+  if (dataType === 'json' || dataType === 'jsonb') return !['null', '{}', '[]'].includes(value)
+  if (dataType === 'boolean') return value === 'true'
+  return true
+}
+
+// Reads every requested column of one table as text, keyed by its primary key.
+async function snapshotTable(
+  prisma: PrismaService,
+  table: string,
+  pkColumn: string,
+  columns: string[]
+): Promise<Map<string, Record<string, string | null>>> {
+  const selectList = Prisma.join(
+    [
+      Prisma.sql`${Prisma.raw(`"${pkColumn}"`)}::text AS "__pk"`,
+      ...columns.map((col) => Prisma.sql`${Prisma.raw(`"${col}"`)}::text AS ${Prisma.raw(`"${col}"`)}`),
+    ],
+    ', '
+  )
+  const rows = await prisma.$queryRaw<Record<string, string | null>[]>(
+    Prisma.sql`SELECT ${selectList} FROM ${Prisma.raw(`"${table}"`)} ORDER BY ${Prisma.raw(`"${pkColumn}"`)}`
+  )
+  const byPk = new Map<string, Record<string, string | null>>()
+  for (const row of rows) {
+    const pk = row.__pk!
+    byPk.set(pk, row)
+  }
+  return byPk
+}
+
 // Seeds one coherent database story with a unique lower-case ASCII planted value in every column that
 // CLEANED_COPY_RULES clears, deletes, recodes or rounds, plus one customer-naming row and one safe row for every entry
 // of KEPT_TYPED_TEXT. Returns the planted texts that must vanish and the ids/values of what must remain.
@@ -131,9 +234,18 @@ async function seedDatabase(prisma: PrismaService) {
     username: plant('plant-user-username'),
     apiKeyHash: plant('plant-user-apikeyhash'),
     displayName: adminDisplayName,
+    language: 'el',
+    apiKeyCreatedAt: daysAgo(20),
+    apiKeyRemovedByResetAt: daysAgo(15),
+    credentialsChangedAt: daysAgo(12),
+  })
+  const partnerUser = await addUser(prisma, {
+    role: ['PARTNER'],
+    language: 'el',
   })
 
-  // Three distinct pickup locations (one per PICKUP_ADDRESS_COLUMNS entry) plus one customer dropoff location.
+  // Three distinct pickup locations (one per PICKUP_ADDRESS_COLUMNS entry), one customer dropoff location,
+  // and one already area-only location (so Location.isAreaOnly is compared unchanged as both false and true).
   const partnerPickupLocation = await addLocation(prisma, {
     addressLine1: 'Keep Partner Pickup 1',
     addressLine2: 'Suite A',
@@ -143,6 +255,8 @@ async function seedDatabase(prisma: PrismaService) {
     formattedAddress: 'Dimitriados 11, Volos 38221',
     area: 'KeepPartnerArea',
     city: 'Volos',
+    state: 'Thessaly',
+    stateCode: 'TH',
     latitude: 39.351234,
     longitude: 22.931234,
     isAreaOnly: false,
@@ -153,6 +267,10 @@ async function seedDatabase(prisma: PrismaService) {
     houseNumber: '22',
     zipCode: '38221',
     formattedAddress: 'Iasonos 22, Volos 38221',
+    area: 'KeepDeliveryPickupArea',
+    city: 'Volos',
+    state: 'Thessaly',
+    stateCode: 'TH',
     latitude: 39.352345,
     longitude: 22.932345,
     isAreaOnly: false,
@@ -163,6 +281,10 @@ async function seedDatabase(prisma: PrismaService) {
     houseNumber: '33',
     zipCode: '38221',
     formattedAddress: 'Argonafton 33, Volos 38221',
+    area: 'KeepQuotePickupArea',
+    city: 'Volos',
+    state: 'Thessaly',
+    stateCode: 'TH',
     latitude: 39.353456,
     longitude: 22.933456,
     isAreaOnly: false,
@@ -176,9 +298,26 @@ async function seedDatabase(prisma: PrismaService) {
     formattedAddress: plant('plant-loc-formatted'),
     area: 'KeepCustomerArea',
     city: 'KeepCustomerCity',
+    state: 'Thessaly',
+    stateCode: 'TH',
     latitude: 39.361234,
     longitude: 22.944321,
     isAreaOnly: false,
+  })
+  await addLocation(prisma, {
+    addressLine1: null,
+    addressLine2: null,
+    street: null,
+    houseNumber: null,
+    zipCode: null,
+    formattedAddress: null,
+    area: 'KeepAlreadyAreaOnly',
+    city: 'Volos',
+    state: 'Thessaly',
+    stateCode: 'TH',
+    latitude: 39.36,
+    longitude: 22.94,
+    isAreaOnly: true,
   })
 
   // Restaurant: KEEP name & logo, CLEAR phone/webhook/disabledReason.
@@ -191,10 +330,21 @@ async function seedDatabase(prisma: PrismaService) {
     webhookPreviousSecretEncrypted: plant('plant-partner-webhookprevsecret'),
     disabledReason: plant('plant-partner-disabledreason'),
     pickupLocationId: partnerPickupLocation.id,
+    userId: partnerUser.id,
+    usualPrepMinutes: 20,
+    busyExtraMinutes: 15,
+    pausedUntil: daysAgo(1),
+    disabledAt: daysAgo(2),
+    personalErasedAt: daysAgo(3),
+    webhookSecretCreatedAt: daysAgo(4),
+    webhookPreviousSecretUntil: daysAgo(1),
   })
 
   await addAvailabilityChange(prisma, {
     partnerId: partner.id,
+    actorUserId: adminUser.id,
+    extraMinutes: 15,
+    pausedUntil: daysAgo(1),
     reason: plant('plant-pac-reason'),
   })
 
@@ -202,6 +352,11 @@ async function seedDatabase(prisma: PrismaService) {
   const currentRider = await addRider(prisma, {
     firstName: 'KeepCurrentFirst',
     lastName: 'KeepCurrentLast',
+    node_uri: 'https://volos.example.test',
+    status: 'ONLINE',
+    deliverySetting: 'AUTO_ACCEPT',
+    rejectedOffers: ['keep-rejected-offer'],
+    stripeAccountStatus: 'ENABLED',
     phoneNumber: plant('+306910000001'),
     emergencyContactName: plant('plant-courier-emergname'),
     emergencyContactPhone: plant('+306910000002'),
@@ -221,6 +376,19 @@ async function seedDatabase(prisma: PrismaService) {
     position: { latitude: 39.371234, longitude: 22.954321 },
     currentLocationAt: daysAgo(10),
     deactivatedAt: daysAgo(10),
+    deactivatedByUserId: adminUser.id,
+    personalErasedAt: daysAgo(5),
+  })
+
+  const statusChange = await prisma.courierStatusChange.create({
+    data: {
+      courierId: currentRider.id,
+      fromStatus: 'OFFLINE',
+      toStatus: 'ONLINE',
+      cause: 'ADMIN',
+      adminUserId: adminUser.id,
+      createdAt: daysAgo(2),
+    },
   })
 
   // ROWS_DELETED tables: every ruled column populated.
@@ -246,6 +414,9 @@ async function seedDatabase(prisma: PrismaService) {
   })
   await addRiderAccountChange(prisma, {
     courierId: currentRider.id,
+    actorUserId: adminUser.id,
+    actorIsRider: true,
+    field: 'phoneNumber',
     oldValue: plant('plant-cac-oldvalue'),
     newValue: plant('plant-cac-newvalue'),
     reason: plant('plant-cac-reason'),
@@ -271,6 +442,15 @@ async function seedDatabase(prisma: PrismaService) {
     partnerId: partner.id,
     pickupLocationId: quotePickupLocation.id,
     dropoffLocationId: customerLocation.id,
+    quote: 495,
+    feePercentage: 10,
+    expiresAt: daysAgo(1),
+    pickupReadyAt: daysAgo(2),
+    pickupDeadlineAt: daysAgo(2),
+    dropoffReadyAt: daysAgo(2),
+    dropoffEta: daysAgo(2),
+    dropoffDeadlineAt: daysAgo(2),
+    orderTotalValue: 1850,
     dropoffName: plant('plant-quote-dropoffname'),
     dropoffPhoneNumber: plant('+306910000009'),
     pickupName: plant('plant-quote-pickupname'),
@@ -280,6 +460,15 @@ async function seedDatabase(prisma: PrismaService) {
     partnerId: partner.id,
     pickupLocationId: quotePickupLocation.id,
     dropoffLocationId: customerLocation.id,
+    quote: 400,
+    feePercentage: 10,
+    expiresAt: daysAgo(1),
+    pickupReadyAt: daysAgo(2),
+    pickupDeadlineAt: daysAgo(2),
+    dropoffReadyAt: daysAgo(2),
+    dropoffEta: daysAgo(2),
+    dropoffDeadlineAt: daysAgo(2),
+    orderTotalValue: 1200,
   })
 
   // Deliveries:
@@ -294,9 +483,38 @@ async function seedDatabase(prisma: PrismaService) {
   const dirtyDelivery = await addDelivery(prisma, {
     partnerId: partner.id,
     courierId: currentRider.id,
+    matchedCourierId: currentRider.id,
+    rejectedByCouriers: [formerRider.id],
     pickupLocationId: deliveryPickupLocation.id,
     dropoffLocationId: customerLocation.id,
     deliveryQuoteId: dirtyQuote.id,
+    pickupReadyAt: minutesAgo(90),
+    pickupDeadlineAt: minutesAgo(75),
+    dropoffReadyAt: minutesAgo(60),
+    dropoffEta: minutesAgo(50),
+    dropoffDeadlineAt: minutesAgo(40),
+    dropoffPointCorrectedAt: minutesAgo(45),
+    acceptedAt: minutesAgo(85),
+    handBackUntil: minutesAgo(80),
+    readyAt: minutesAgo(70),
+    foodReadyAt: minutesAgo(68),
+    promisedReadyAt: minutesAgo(72),
+    arrivedAtPickupAt: minutesAgo(69),
+    undispatchedAt: minutesAgo(82),
+    waitPayOwedAt: minutesAgo(65),
+    boxSize: 'MEDIUM',
+    boxUnits: 50,
+    boxSizeAssumed: true,
+    deliverableAction: 'MEET_AT_DOOR',
+    undeliverableAction: 'RETURN',
+    deliveryTypes: ['FOOD'],
+    pickupTypes: ['HOT'],
+    requiresDropoffSignature: true,
+    requiresId: true,
+    orderTotalValue: 1850,
+    legNumber: 1,
+    legCount: 2,
+    status: 'DROPPED_OFF',
     dropoffName: customerFullName,
     dropoffPhoneNumber: plant('+306910000007'),
     dropoffBusinessName: plant('plant-del-dropoffbiz'),
@@ -326,11 +544,27 @@ async function seedDatabase(prisma: PrismaService) {
     pickupBusinessName: dirtyKeptPickupBiz,
     pay: 450,
     fee: 45,
+    feePercentage: 10,
+    tips: 125,
     totalCost: 495,
+    totalCompensation: 575,
+    offeredAt: minutesAgo(88),
+    offerExpiresAt: minutesAgo(86),
+    offerGroupId: 'keep-offer-group-1',
+    stopSequence: [{ kind: 'PICKUP', stop: 1 }],
+    addOnExtraMetres: 320,
+    addOnExtraSeconds: 95,
+    cancelledBy: 'RESTAURANT',
+    cancelledFromStatus: 'ACCEPTED',
+    cancelledAt: minutesAgo(30),
+    cancellationPayoutPolicy: 'FULL_COMPENSATION',
+    foodOutcome: 'RETURNED',
+    foodOutcomeAt: minutesAgo(25),
     customerErasedAt: null,
   })
 
-  // 2) cleanDelivery holds "names nobody" texts in all 5 Delivery KEPT_TYPED_TEXT columns, which must stay unchanged.
+  // 2) cleanDelivery holds "names nobody" texts in all 5 Delivery KEPT_TYPED_TEXT columns, plus an already-set
+  //    customerErasedAt so Delivery.customerErasedAt is also compared unchanged before and after cleaning.
   const safeOrderRef = 'safe-order-ref-101'
   const safeExtId = 'safe-ext-id-102'
   const safeExtStore = 'safe-ext-store-103'
@@ -346,8 +580,9 @@ async function seedDatabase(prisma: PrismaService) {
     externalStoreId: safeExtStore,
     idempotencyKey: safeIdempKey,
     pickupBusinessName: restaurantName,
-    customerErasedAt: null,
+    customerErasedAt: daysAgo(2),
   })
+  await prisma.deliveryQuote.update({ where: { id: cleanQuote.id }, data: { deliveryId: cleanDelivery.id } })
 
   // Events covering every EVENT_TEXT branch (admin, note, from/to, legacy sentence without code)
   // plus both KEPT_TYPED_TEXT rows for DeliveryEvent.messageParams.itemName.
@@ -399,6 +634,9 @@ async function seedDatabase(prisma: PrismaService) {
   const safeEventItem = 'safe-event-item-spanakopita'
   const eventWithSafeItem = await addEvent(prisma, {
     deliveryId: cleanDelivery.id,
+    courierId: currentRider.id,
+    oldStatus: 'ASSIGNING_COURIER',
+    newStatus: 'ACCEPTED',
     type: 'PRODUCT_REPORTED',
     messageCode: 'PRODUCT_REPORTED_ITEM',
     messageParams: { kind: 'WRONG_ITEM', itemName: safeEventItem, source: 'COURIER' },
@@ -416,11 +654,17 @@ async function seedDatabase(prisma: PrismaService) {
   })
   const offerReason = await addOfferReason(prisma, {
     deliveryEventId: offerEvent.id,
+    weights: { fairness: 0.6, distance: 0.4 },
     values: { keepMetric: 42 },
+    score: 0.85,
+    candidateCount: 5,
+    ridersInRange: 4,
+    leftOutNoRecentPosition: 1,
+    kind: 'SINGLE',
     candidates: [{ note: plant('plant-offerreason-cand') }],
   })
 
-  // Address notes and flags (ROWS_DELETED).
+  // Address notes, flags, reactions (deleted with LocationNote) and deletion log (kept).
   const addressNote = await addAddressNote(prisma, {
     locationId: customerLocation.id,
     deliveryId: dirtyDelivery.id,
@@ -434,8 +678,23 @@ async function seedDatabase(prisma: PrismaService) {
     courierId: currentRider.id,
     reason: plant('plant-locnoteflag-reason'),
   })
+  await prisma.locationNoteReaction.create({
+    data: {
+      locationNoteId: addressNote.id,
+      courierId: currentRider.id,
+      reaction: 'UPVOTE',
+    },
+  })
+  await prisma.addressNoteDeletion.create({
+    data: {
+      adminUserId: adminUser.id,
+      locationNoteId: addressNote.id,
+      createdAt: daysAgo(1),
+    },
+  })
 
-  // Cases with CLEAR + ERASED_MARKERS (textErasedAt null before cleaning).
+  // Cases with CLEAR + ERASED_MARKERS: each table has a row with textErasedAt null (cleaned by make())
+  // and a pre-erased row with textErasedAt set (so textErasedAt itself is also compared unchanged).
   // Complaint.photoKey requires filedBy RIDER (CHECK constraint Complaint_photo_only_from_rider).
   const complaint = await addComplaint(prisma, {
     deliveryId: dirtyDelivery.id,
@@ -446,33 +705,94 @@ async function seedDatabase(prisma: PrismaService) {
     finding: 'UPHELD',
     text: plant('plant-complaint-text'),
     riderReply: plant('plant-complaint-reply'),
+    repliedAt: daysAgo(3),
+    replyEnteredByUserId: adminUser.id,
+    replyEnteredForRider: true,
     outcome: plant('plant-complaint-outcome'),
+    decidedAt: daysAgo(2),
+    decidedByUserId: adminUser.id,
     withdrawnReason: plant('plant-complaint-withdrawn'),
+    withdrawnAt: daysAgo(1),
+    withdrawnByUserId: adminUser.id,
     photoKey: plant('plant-complaint-photokey'),
     textErasedAt: null,
+  })
+  // Additional rows cover mutually exclusive filer/about columns (CHECK Complaint_filer_matches_filedBy / about_rider).
+  await addComplaint(prisma, {
+    deliveryId: cleanDelivery.id,
+    filedBy: 'RESTAURANT',
+    filerPartnerId: partner.id,
+    about: 'RIDER',
+    aboutCourierId: currentRider.id,
+    status: 'OPEN',
+    openFor: 'keep-open-complaint',
+    text: '',
+    textErasedAt: daysAgo(1),
+  })
+  await addComplaint(prisma, {
+    deliveryId: cleanDelivery.id,
+    filedBy: 'ADMIN',
+    filerAdminId: adminUser.id,
+    about: 'RESTAURANT',
+    status: 'OPEN',
+    text: '',
+    textErasedAt: daysAgo(1),
   })
 
   const reviewRequest = await addReviewRequest(prisma, {
     courierId: currentRider.id,
     deliveryId: dirtyDelivery.id,
+    openFor: 'keep-open-review',
+    answeredAt: daysAgo(2),
+    outcome: 'STANDS',
+    answeredByUserId: adminUser.id,
+    withdrawnAt: daysAgo(1),
     note: plant('plant-review-note'),
     answer: plant('plant-review-answer'),
     textErasedAt: null,
+  })
+  await addReviewRequest(prisma, {
+    courierId: currentRider.id,
+    deliveryId: cleanDelivery.id,
+    note: '',
+    textErasedAt: daysAgo(1),
   })
 
   const removalRequest = await addRemovalRequest(prisma, {
     deliveryId: dirtyDelivery.id,
     courierId: currentRider.id,
+    labelEl: 'Άλλο',
+    paidToRider: true,
+    chargedToRestaurant: true,
+    openFor: 'keep-open-removal',
+    decidedAt: daysAgo(2),
+    decidedByUserId: adminUser.id,
+    payAmount: 250,
+    payPolicy: 'FULL_COMPENSATION',
+    afterPickup: true,
+    settledAt: daysAgo(1),
     note: plant('plant-removal-note'),
     decisionNote: plant('plant-removal-decision'),
     textErasedAt: null,
+  })
+  await addRemovalRequest(prisma, {
+    deliveryId: cleanDelivery.id,
+    courierId: currentRider.id,
+    textErasedAt: daysAgo(1),
   })
 
   const deliveryIssue = await addDeliveryIssue(prisma, {
     deliveryId: dirtyDelivery.id,
     courierId: currentRider.id,
+    handledAt: daysAgo(1),
+    handledByUserId: adminUser.id,
     note: plant('plant-issue-note'),
     textErasedAt: null,
+  })
+  await addDeliveryIssue(prisma, {
+    deliveryId: cleanDelivery.id,
+    courierId: currentRider.id,
+    textErasedAt: daysAgo(1),
   })
 
   // ProductReport: CLEAR note/resolution + KEPT_TYPED_TEXT itemName (one naming customer, one naming nobody).
@@ -483,26 +803,52 @@ async function seedDatabase(prisma: PrismaService) {
     itemName: dirtyKeptProductItem,
     note: plant('plant-pr-note'),
     resolution: plant('plant-pr-resolution'),
+    resolvedAt: daysAgo(1),
+    resolvedByUserId: adminUser.id,
     textErasedAt: null,
   })
   const cleanProductReport = await addProductReport(prisma, {
     deliveryId: cleanDelivery.id,
     itemName: safeProductItem,
-    textErasedAt: null,
+    textErasedAt: daysAgo(1),
   })
 
   const splitRequest = await addSplitRequest(prisma, {
     deliveryId: dirtyDelivery.id,
     courierId: currentRider.id,
+    proposedLegs: ['SMALL', 'MEDIUM'],
+    finalLegs: ['SMALL', 'LARGE'],
+    openFor: 'keep-open-split',
+    answeredAt: daysAgo(2),
+    answeredByUserId: adminUser.id,
+    waitOwedAt: daysAgo(1),
     adminNote: plant('plant-split-adminnote'),
     textErasedAt: null,
+  })
+  await addSplitRequest(prisma, {
+    deliveryId: cleanDelivery.id,
+    courierId: currentRider.id,
+    proposedLegs: ['SMALL'],
+    textErasedAt: daysAgo(1),
   })
 
   const sosIncident = await addSos(prisma, {
     courierId: currentRider.id,
     deliveryId: dirtyDelivery.id,
+    safeAt: daysAgo(3),
+    falseAlarmAt: daysAgo(2),
+    closedAt: daysAgo(1),
+    closedByUserId: adminUser.id,
+    outcome: 'RIDER_SAFE',
+    pointsDeletedAt: daysAgo(1),
     note: plant('plant-sos-note'),
     textErasedAt: null,
+  })
+  await addSos(prisma, {
+    courierId: currentRider.id,
+    clientId: 'test-phone-pre-erased',
+    deliveryId: cleanDelivery.id,
+    textErasedAt: daysAgo(1),
   })
   await addSosPoint(prisma, {
     incidentId: sosIncident.id,
@@ -512,8 +858,14 @@ async function seedDatabase(prisma: PrismaService) {
     recordedAt: NOW,
   })
 
-  // ChatMessage and Comment (ROWS_DELETED).
-  const chatThread = await prisma.chatThread.create({ data: { courierId: currentRider.id } })
+  // ChatThread (kept; one courier thread and one partner thread cover CHECK ChatThread_exactly_one_party),
+  // plus ChatMessage and Comment (ROWS_DELETED).
+  const chatThread = await prisma.chatThread.create({
+    data: { courierId: currentRider.id, lastMessageAt: NOW, dispatchLastReadAt: NOW },
+  })
+  await prisma.chatThread.create({
+    data: { partnerId: partner.id, lastMessageAt: NOW, dispatchLastReadAt: NOW },
+  })
   await addChatMessage(prisma, {
     threadId: chatThread.id,
     deliveryId: dirtyDelivery.id,
@@ -524,10 +876,65 @@ async function seedDatabase(prisma: PrismaService) {
     text: plant('plant-comment-text'),
   })
 
+  // Shifts (kept whole).
+  const shiftSlot = await prisma.shiftSlot.create({
+    data: {
+      weekday: 3,
+      startMinute: 600,
+      endMinute: 900,
+      riderCap: 4,
+      removedAt: daysAgo(1),
+    },
+  })
+  await prisma.shiftSlotChange.create({
+    data: {
+      shiftSlotId: shiftSlot.id,
+      action: 'UPDATED',
+      changedByUserId: adminUser.id,
+      before: { riderCap: 3 },
+      after: { riderCap: 4 },
+    },
+  })
+  const shiftBooking = await prisma.shiftBooking.create({
+    data: {
+      shiftSlotId: shiftSlot.id,
+      courierId: currentRider.id,
+      date: '2026-12-17',
+      startsAt: minutesAgo(180),
+      endsAt: minutesAgo(60),
+      capAtBooking: 4,
+      swapOfferedAt: minutesAgo(200),
+      endedAt: minutesAgo(60),
+    },
+  })
+  await prisma.shiftBookingEvent.create({
+    data: {
+      shiftBookingId: shiftBooking.id,
+      type: 'WENT_OFFLINE_MID_SHIFT',
+      courierId: currentRider.id,
+      otherCourierId: formerRider.id,
+      adminUserId: adminUser.id,
+      courierStatusChangeId: statusChange.id,
+      cause: 'ADMIN',
+      offlineAt: minutesAgo(120),
+      followedUpAt: minutesAgo(110),
+      followedUpByUserId: adminUser.id,
+    },
+  })
+
   // Money records.
   await addCompensation(prisma, {
     deliveryId: dirtyDelivery.id,
     courierId: currentRider.id,
+    cancellationOf: dirtyDelivery.id,
+    waitOf: dirtyDelivery.id,
+    removalOf: removalRequest.id,
+    returnOf: dirtyDelivery.id,
+    reviewOf: reviewRequest.id,
+    splitWaitOf: splitRequest.id,
+    waitMinutes: 12,
+    stopReturnOf: dirtyDelivery.id,
+    settledAt: daysAgo(1),
     message: plant('plant-comp-message'),
   })
 
@@ -537,18 +944,67 @@ async function seedDatabase(prisma: PrismaService) {
   const safeBillRef = 'safe-bill-ref-2026-12'
   const dirtyBill = await addBill(prisma, {
     partnerId: partner.id,
+    billedByUserId: adminUser.id,
     billedByLabel: billBilledBy,
+    undoneByUserId: adminUser.id,
     undoneByLabel: billUndoneBy,
+    undoneAt: daysAgo(1),
     undoReason: plant('plant-bill-undoreason'),
     reference: dirtyKeptBillRef,
   })
   const cleanBill = await addBill(prisma, {
     partnerId: partner.id,
+    billedByUserId: adminUser.id,
     billedByLabel: billBilledBy,
     reference: safeBillRef,
   })
 
-  const payment = await addPayment(prisma, { deliveryId: cleanDelivery.id })
+  const partnerCharge = await prisma.partnerCharge.create({
+    data: {
+      partnerId: partner.id,
+      deliveryId: cleanDelivery.id,
+      cancellationOf: cleanDelivery.id,
+      waitOf: cleanDelivery.id,
+      removalOf: removalRequest.id,
+      splitLegOf: cleanDelivery.id,
+      splitWaitOf: splitRequest.id,
+      amount: 350,
+      currencyCode: 'EUR',
+      reason: 'CANCELLATION',
+      invoicedAt: daysAgo(1),
+      billId: cleanBill.id,
+      waitMinutes: 12,
+    },
+  })
+  await prisma.partnerBillLine.create({
+    data: {
+      billId: cleanBill.id,
+      chargeId: partnerCharge.id,
+    },
+  })
+  await prisma.statementDownload.create({
+    data: {
+      adminUserId: adminUser.id,
+      courierId: currentRider.id,
+      month: '2026-12',
+      format: 'CSV',
+    },
+  })
+  await prisma.earning.create({
+    data: {
+      courierId: currentRider.id,
+      total: 5000,
+      pending: 1000,
+      received: 4000,
+      payoutMethod: 'BANK',
+    },
+  })
+
+  const payment = await addPayment(prisma, {
+    deliveryId: cleanDelivery.id,
+    capturedAt: daysAgo(2),
+    canceledAt: daysAgo(1),
+  })
 
   const dirtyKeptPayoutDesc = plant(`plantkept-payoutdesc ${customerFullName}`)
   const dirtyKeptPayoutStmt = plant(`plantkept-payoutstmt ${customerFullName}`)
@@ -571,32 +1027,137 @@ async function seedDatabase(prisma: PrismaService) {
   const safeRefundDesc = 'safe-refund-desc-dec'
   const dirtyRefund = await addRefund(prisma, {
     paymentId: payment.id,
+    refundId: 're_keep_dirty_1',
+    reason: 'REQUESTED_BY_CUSTOMER',
+    status: 'SUCCEEDED',
     description: dirtyKeptRefundDesc,
   })
   const cleanRefund = await addRefund(prisma, {
     paymentId: payment.id,
+    refundId: 're_keep_clean_2',
+    reason: 'DUPLICATE',
+    status: 'SUCCEEDED',
     description: safeRefundDesc,
   })
 
   await addTransfer(prisma, {
     paymentId: payment.id,
     courierId: currentRider.id,
+    amountReversed: 25,
+    reversed: true,
     destination: plant('plant-transfer-dest'),
     destinationPayment: plant('plant-transfer-destpay'),
   })
   await addStripePaymentData(prisma, {
     paymentId: payment.id,
+    latestChargeId: 'ch_keep_1',
     paymentMethodId: plant('plant-stripe-pm'),
   })
 
-  // DispatchStop and DataRequest (DataRequest.phone is only allowed while OPEN and CUSTOMER).
+  // Co-op settings, records, privacy and webhooks (kept whole except DispatchStop.reasonText and DataRequest.phone).
+  await prisma.config.create({
+    data: { key: 'keep_config_key', type: 'STRING', value: 'keep-config-value' },
+  })
+  await prisma.settingChange.create({
+    data: {
+      key: 'keep_config_key',
+      subject: 'volos',
+      oldValue: { v: 1 },
+      newValue: { v: 2 },
+      changedByUserId: adminUser.id,
+      reason: 'co-op vote',
+    },
+  })
+  await prisma.removalReason.create({
+    data: {
+      label: 'Keep test reason',
+      labelEl: 'Δοκιμαστικός λόγος',
+      paidToRider: true,
+      chargedToRestaurant: true,
+      needsNote: true,
+      position: 99,
+      removedAt: daysAgo(1),
+    },
+  })
   await addDispatchStop(prisma, {
+    endsAt: NOW,
+    createdByUserId: adminUser.id,
+    startedAt: minutesAgo(60),
+    endedAt: minutesAgo(10),
+    endedByUserId: adminUser.id,
+    cancelledAt: minutesAgo(5),
+    cancelledByUserId: adminUser.id,
+    endWorkDoneAt: minutesAgo(8),
     reasonText: plant('plant-stop-reasontext'),
   })
-  await addDataRequest(prisma, {
+  await prisma.privacyNoticeVersion.create({
+    data: {
+      audience: 'RIDER',
+      contentEl: 'Κείμενο ενημέρωσης',
+      contentEn: 'Privacy notice text',
+      approvedAt: daysAgo(5),
+      approvedByUserId: adminUser.id,
+      showAgain: true,
+    },
+  })
+  // DataRequest.phone is only allowed while OPEN and CUSTOMER; two closed rows cover courierId, partnerId, and closure columns.
+  const openCustomerRequest = await addDataRequest(prisma, {
     subjectKind: 'CUSTOMER',
     status: 'OPEN',
+    identityConfirmedAt: daysAgo(1),
     phone: plant('+306910000011'),
+  })
+  await addDataRequest(prisma, {
+    subjectKind: 'RIDER',
+    courierId: currentRider.id,
+    status: 'CLOSED',
+    outcome: 'REFUSED',
+    refusalReason: 'IDENTITY_NOT_CONFIRMED',
+    identityConfirmedAt: daysAgo(2),
+    closedAt: daysAgo(1),
+    closedByUserId: adminUser.id,
+  })
+  await addDataRequest(prisma, {
+    subjectKind: 'RESTAURANT',
+    partnerId: partner.id,
+    status: 'CLOSED',
+    outcome: 'DONE',
+    closedAt: daysAgo(1),
+    closedByUserId: adminUser.id,
+  })
+  await prisma.dataRequestAction.create({
+    data: {
+      requestId: openCustomerRequest.id,
+      adminUserId: adminUser.id,
+      action: 'SEARCHED',
+      counts: { deliveries: 2 },
+    },
+  })
+  await prisma.erasedRecord.create({
+    data: {
+      requestId: openCustomerRequest.id,
+      recordType: 'DELIVERY',
+      recordId: cleanDelivery.id,
+      erasedAt: daysAgo(1),
+    },
+  })
+  await prisma.retentionRun.create({
+    data: {
+      job: 'customer-erasure',
+      startedAt: daysAgo(1),
+      finishedAt: NOW,
+      succeeded: true,
+      erasedCount: 7,
+    },
+  })
+  await addMessage(prisma, cleanDelivery, {
+    tries: 2,
+    lastTryAt: minutesAgo(30),
+    lastAnswer: '200 OK',
+    deliveredAt: minutesAgo(30),
+    givenUpAt: minutesAgo(20),
+    resentAt: minutesAgo(10),
+    resentByUserId: adminUser.id,
   })
 
   return {
@@ -1010,6 +1571,125 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       expect(second.left).toEqual([])
       expect(second.changed.length).toBeGreaterThan(0)
       expect(second.changed.filter((step) => step.rows !== 0)).toEqual([])
+    })
+
+    test('leaves every KEEP, RECORD, and PERSON_ID column unchanged across every surviving table (row 304)', async () => {
+      const { prisma } = database
+      await seedDatabase(prisma)
+      const repository = new CleanedCopyRepository(prisma)
+      const service = new CleanedCopyService(repository)
+
+      const schema = await readInformationSchema(prisma)
+      const schemaByName = new Map(schema.map((col) => [`${col.table}.${col.column}`, col]))
+      const primaryKeys = await readPrimaryKeys(prisma)
+      const deletedTables = await readDeletedTables(prisma)
+      const keptByTable = keptColumnsByTable(deletedTables)
+
+      // Work out which individual cells make() is defined to change (purely from the rules, before make() runs):
+      // 1) Customer-naming rows of plain KEPT_TYPED_TEXT columns (replaced by Ref <code>).
+      const expectedChanges = new Set<string>()
+      const known = knownCustomers(await repository.findCustomers(CUSTOMER_SOURCES))
+      const restaurants = new Set(await repository.findRestaurantNames())
+      for (const entry of KEPT_TYPED_TEXT) {
+        if (entry.param) continue
+        const stays = entry.restaurantNamesStay ? restaurants : new Set<string>()
+        const rows = await repository.findKeptText(entry, null, 1000)
+        for (const row of rows) {
+          if (!stays.has(row.text) && namesACustomer(row.text, row.customer, known)) {
+            expectedChanges.add(`${entry.table}.${row.id}.${entry.column}`)
+          }
+        }
+      }
+
+      // 2) Pickup location ids from PICKUP_ADDRESS_COLUMNS (their isAreaOnly must stay false; non-pickup false flips to true).
+      const pickupUnion = Prisma.join(
+        PICKUP_ADDRESS_COLUMNS.map(
+          ([table, col]) =>
+            Prisma.sql`SELECT ${Prisma.raw(`"${col}"`)}::text AS "id" FROM ${Prisma.raw(`"${table}"`)} WHERE ${Prisma.raw(
+              `"${col}"`
+            )} IS NOT NULL`
+        ),
+        ' UNION '
+      )
+      const pickupIds = new Set((await prisma.$queryRaw<{ id: string }[]>(pickupUnion)).map((row) => row.id))
+
+      // Snapshot every KEEP, RECORD, and PERSON_ID column of every surviving table BEFORE cleaning.
+      const before = new Map<Prisma.ModelName, Map<string, Record<string, string | null>>>()
+      const comparedColumns = new Set<string>()
+      const unpopulatedColumns: string[] = []
+
+      for (const [table, columns] of keptByTable) {
+        const pkColumn = primaryKeys.get(table)
+        expect(pkColumn).toBeDefined()
+        const rows = await snapshotTable(prisma, table, pkColumn!, columns)
+        before.set(table, rows)
+
+        const marker = ERASED_MARKERS[table]
+        for (const column of columns) {
+          const info = schemaByName.get(`${table}.${column}`)
+          expect(info).toBeDefined()
+          let sawTellingUnchangedValue = false
+
+          for (const [pk, row] of rows) {
+            const value = row[column] ?? null
+            // 3) NULL erased markers are populated by clear(); non-pickup Location.isAreaOnly=false is set to true.
+            if (column === marker && value === null) {
+              expectedChanges.add(`${table}.${pk}.${column}`)
+              continue
+            }
+            if (table === 'Location' && column === 'isAreaOnly' && !pickupIds.has(pk) && value === 'false') {
+              expectedChanges.add(`${table}.${pk}.${column}`)
+              continue
+            }
+            if (expectedChanges.has(`${table}.${pk}.${column}`)) continue
+
+            comparedColumns.add(`${table}.${column}`)
+            if (hasTellingValue(info!.dataType, value)) {
+              sawTellingUnchangedValue = true
+            }
+          }
+
+          if (!sawTellingUnchangedValue) {
+            unpopulatedColumns.push(`${table}.${column} (${info!.dataType})`)
+          }
+        }
+      }
+
+      // Must fail if the rules produced no column to compare, or if any kept column lacked a telling non-null value.
+      expect(comparedColumns.size).toBeGreaterThan(0)
+      expect(unpopulatedColumns).toEqual([])
+
+      const report = await service.make()
+      expect(report.left).toEqual([])
+
+      // Re-read every surviving table AFTER cleaning and verify every compared cell is unchanged.
+      const changes: string[] = []
+      for (const [table, columns] of keptByTable) {
+        const pkColumn = primaryKeys.get(table)!
+        const beforeRows = before.get(table)!
+        const afterRows = await snapshotTable(prisma, table, pkColumn, columns)
+
+        if (afterRows.size !== beforeRows.size) {
+          changes.push(`${table}: row count changed from ${beforeRows.size} to ${afterRows.size}`)
+        }
+        for (const [pk, beforeRow] of beforeRows) {
+          const afterRow = afterRows.get(pk)
+          if (!afterRow) {
+            changes.push(`${table} [${pk}]: row disappeared`)
+            continue
+          }
+          for (const column of columns) {
+            if (expectedChanges.has(`${table}.${pk}.${column}`)) continue
+            const prev = beforeRow[column] ?? null
+            const next = afterRow[column] ?? null
+            if (prev !== next) {
+              changes.push(`${table}.${column} [${pk}]: ${JSON.stringify(prev)} -> ${JSON.stringify(next)}`)
+            }
+          }
+        }
+      }
+
+      expect(changes).toEqual([])
     })
   })
 

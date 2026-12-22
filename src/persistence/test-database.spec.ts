@@ -35,23 +35,39 @@ export interface FreshDatabase {
 // `suffix` ends the database's name, for code that asks what it is called.
 export function freshDatabase({ suffix = '' }: { suffix?: string } = {}): FreshDatabase {
   const database = {} as FreshDatabase
-  let name: string
+  // Per-test state: reset before each test so a failed start never trips afterEach with a second error
+  // or touches the previous test's client or database (row 304).
+  let createdName: string | undefined
+  let currentClient: PrismaService | undefined
 
   beforeEach(async () => {
-    name = `test_${randomBytes(8).toString('hex')}${suffix}`
+    createdName = undefined
+    currentClient = undefined
+    database.prisma = undefined as unknown as PrismaService
+    const name = `test_${randomBytes(8).toString('hex')}${suffix}`
     await onServer(`CREATE DATABASE "${name}" TEMPLATE "${template}"`)
+    createdName = name
     const address = testDatabaseAddress()
     address.pathname = `/${name}`
     // Few connections per test, so two test processes stay far below the server's limit.
     address.searchParams.set('connection_limit', '5')
-    database.prisma = clientFor(address.toString())
-    await database.prisma.$connect()
+    currentClient = clientFor(address.toString())
+    database.prisma = currentClient
+    await currentClient.$connect()
   })
 
   afterEach(async () => {
-    await database.prisma.$disconnect()
-    // FORCE closes any connection a test left open.
-    await onServer(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
+    const client = currentClient
+    const name = createdName
+    currentClient = undefined
+    createdName = undefined
+    database.prisma = undefined as unknown as PrismaService
+    try {
+      if (client) await client.$disconnect()
+    } finally {
+      // FORCE closes any connection a test left open.
+      if (name) await onServer(`DROP DATABASE IF EXISTS "${name}" WITH (FORCE)`)
+    }
   })
 
   return database
