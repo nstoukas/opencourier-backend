@@ -57,6 +57,12 @@ import {
   daysAgo,
   NOW,
 } from '../test-rows.spec'
+import {
+  EMAIL_SHOULD_MATCH,
+  EMAIL_SHOULD_NOT_MATCH,
+  GREEK_MOBILE_SHOULD_MATCH,
+  GREEK_MOBILE_SHOULD_NOT_MATCH,
+} from './cleaned-copy-patterns.spec'
 import { CleanedCopyRepository, ColumnInfo } from './cleaned-copy.repository'
 
 // Spec 0080 (AC-8, AC-9): the real CleanedCopyService on the real CleanedCopyRepository against a throwaway Postgres.
@@ -1662,6 +1668,149 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
 
       expect(await repository.countNotCleared('Delivery', dropoffNotesCol)).toBe(2)
       expect(await repository.countNotCleared('Delivery', dropoffNameCol)).toBe(1)
+    })
+
+    test('replaceAdminLabel changes only rows holding the given label and leaves other labels and nulls untouched', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+
+      const firstEleni = await addBill(prisma, { undoneByLabel: 'Eleni' })
+      const secondEleni = await addBill(prisma, { undoneByLabel: 'Eleni' })
+      const otherAdmin = await addBill(prisma, { undoneByLabel: 'Nikos' })
+      const noLabel = await addBill(prisma, { undoneByLabel: null })
+
+      const changed = await repository.replaceAdminLabel('PartnerBill', 'undoneByLabel', 'Eleni', 'Admin 0a1b2c3d')
+      expect(changed).toBe(2)
+
+      expect((await prisma.partnerBill.findUniqueOrThrow({ where: { id: firstEleni.id } })).undoneByLabel).toBe(
+        'Admin 0a1b2c3d'
+      )
+      expect((await prisma.partnerBill.findUniqueOrThrow({ where: { id: secondEleni.id } })).undoneByLabel).toBe(
+        'Admin 0a1b2c3d'
+      )
+      expect((await prisma.partnerBill.findUniqueOrThrow({ where: { id: otherAdmin.id } })).undoneByLabel).toBe('Nikos')
+      expect((await prisma.partnerBill.findUniqueOrThrow({ where: { id: noLabel.id } })).undoneByLabel).toBeNull()
+    })
+
+    test('countEmails matches an email address written in CAPITALS (case-insensitive ~*)', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+
+      await addDelivery(prisma, { orderReference: 'ELENI@EXAMPLE.GR' })
+      await addDelivery(prisma, { orderReference: 'ORDER-1042' })
+
+      expect(await repository.countEmails('Delivery', 'orderReference')).toBe(1)
+    })
+
+    test('findEventsHolding returns only events whose param equals the exact text, not prefix matches', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const delivery = await addDelivery(prisma)
+
+      const exact = await addEvent(prisma, {
+        id: 'ev-exact',
+        deliveryId: delivery.id,
+        messageCode: 'PRODUCT_REPORTED_ITEM',
+        messageParams: { kind: 'WRONG_ITEM', itemName: 'Pizza Eleni', source: 'COURIER' },
+        message: 'Reported WRONG_ITEM: Pizza Eleni (COURIER)',
+      })
+      // Starts with the exact text and has more after it; must not match.
+      await addEvent(prisma, {
+        id: 'ev-longer',
+        deliveryId: delivery.id,
+        messageCode: 'PRODUCT_REPORTED_ITEM',
+        messageParams: { kind: 'WRONG_ITEM', itemName: 'Pizza Eleni Special', source: 'COURIER' },
+        message: 'Reported WRONG_ITEM: Pizza Eleni Special (COURIER)',
+      })
+      await addEvent(prisma, {
+        id: 'ev-null',
+        deliveryId: delivery.id,
+        messageCode: 'HANDED_BACK',
+        messageParams: Prisma.DbNull,
+        message: 'Handed back',
+      })
+
+      const found = await repository.findEventsHolding('itemName', 'Pizza Eleni')
+      expect(found.map((event) => event.id)).toEqual([exact.id])
+      expect(found[0]).toMatchObject({
+        id: exact.id,
+        messageCode: 'PRODUCT_REPORTED_ITEM',
+        messageParams: { kind: 'WRONG_ITEM', itemName: 'Pizza Eleni', source: 'COURIER' },
+      })
+    })
+
+    test('eventTextLeft finds, counts, and cleans an event whose messageCode is empty string (not null) with an English sentence', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const service = new CleanedCopyService(repository)
+      const delivery = await addDelivery(prisma)
+
+      // Empty string (not NULL) must count as having no messageCode, just like NULL.
+      const dirty = await addEvent(prisma, {
+        deliveryId: delivery.id,
+        messageCode: '',
+        messageParams: Prisma.DbNull,
+        message: 'Legacy sentence with empty messageCode',
+      })
+      // Empty string code with an already-empty message is clean and must not be counted.
+      await addEvent(prisma, {
+        deliveryId: delivery.id,
+        messageCode: '',
+        messageParams: Prisma.DbNull,
+        message: '',
+      })
+
+      expect(await repository.countEventTextLeft()).toBe(1)
+      const found = await repository.findEventsToClean(null, 10)
+      expect(found.map((event) => event.id)).toEqual([dirty.id])
+
+      const report = await service.make()
+      expect(report.left).toEqual([])
+      expect(await repository.countEventTextLeft()).toBe(0)
+      expect(await repository.findEventsToClean(null, 10)).toEqual([])
+
+      const cleaned = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: dirty.id } })
+      expect(cleaned.message).toBe('')
+    })
+
+    test('countEmails in Postgres agrees with the shared email pattern list', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const delivery = await addDelivery(prisma, { orderReference: '' })
+
+      const cases = [
+        ...EMAIL_SHOULD_MATCH.map((text) => ({ text, expected: 1 })),
+        ...EMAIL_SHOULD_NOT_MATCH.map((text) => ({ text, expected: 0 })),
+      ]
+
+      // Each text runs on a real row through countEmails so Postgres uses the shipped ~* operator and EMAIL_PATTERN.
+      const mismatches: { text: string; expected: number; actual: number }[] = []
+      for (const { text, expected } of cases) {
+        await prisma.delivery.update({ where: { id: delivery.id }, data: { orderReference: text } })
+        const actual = await repository.countEmails('Delivery', 'orderReference')
+        if (actual !== expected) mismatches.push({ text, expected, actual })
+      }
+      expect(mismatches).toEqual([])
+    })
+
+    test('countMobiles in Postgres agrees with the shared Greek mobile pattern list', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const delivery = await addDelivery(prisma, { orderReference: '' })
+
+      const cases = [
+        ...GREEK_MOBILE_SHOULD_MATCH.map((text) => ({ text, expected: 1 })),
+        ...GREEK_MOBILE_SHOULD_NOT_MATCH.map((text) => ({ text, expected: 0 })),
+      ]
+
+      // Each text runs on a real row through countMobiles so Postgres uses the shipped ~ operator and GREEK_MOBILE_PATTERN.
+      const mismatches: { text: string; expected: number; actual: number }[] = []
+      for (const { text, expected } of cases) {
+        await prisma.delivery.update({ where: { id: delivery.id }, data: { orderReference: text } })
+        const actual = await repository.countMobiles('Delivery', 'orderReference')
+        if (actual !== expected) mismatches.push({ text, expected, actual })
+      }
+      expect(mismatches).toEqual([])
     })
   })
 })

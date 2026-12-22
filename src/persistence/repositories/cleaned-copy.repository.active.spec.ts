@@ -4,6 +4,12 @@ import { Prisma } from '@prisma/types'
 import { PICKUP_ADDRESS_COLUMNS } from 'src/domains/privacy/cleaned-copy'
 import { EMAIL_PATTERN, GREEK_MOBILE_PATTERN } from 'src/domains/privacy/kept-text'
 import { PrismaService } from 'src/services/prisma/prisma.service'
+import {
+  EMAIL_SHOULD_MATCH,
+  EMAIL_SHOULD_NOT_MATCH,
+  GREEK_MOBILE_SHOULD_MATCH,
+  GREEK_MOBILE_SHOULD_NOT_MATCH,
+} from './cleaned-copy-patterns.spec'
 import { CleanedCopyRepository, ColumnInfo, hasEmptyValue, isNumber } from './cleaned-copy.repository'
 
 // Spec 0078 (AC-27) & spec 0080 (AC-8, AC-9): the checks of CleanedCopyRepository that need no database (guards on
@@ -91,46 +97,25 @@ describe('CleanedCopyRepository, non-database guards (spec 0078, AC-27)', () => 
   describe('the email pattern in JavaScript', () => {
     const emailPattern = new RegExp(EMAIL_PATTERN, 'i')
 
-    test.each([
-      'eleni@example.gr',
-      'ELENI.Papadaki+tips@mail.example.co.uk',
-      'order for a.b-c_d@sub.example.com please',
-    ])('matches the ordinary address in "%s"', (text) => expect(emailPattern.test(text)).toBe(true))
+    test.each(EMAIL_SHOULD_MATCH)('matches the ordinary address in "%s"', (text) =>
+      expect(emailPattern.test(text)).toBe(true)
+    )
 
-    test.each([
-      'N-1042',
-      'Iasonos 12, Volos 38221',
-      'ring @ the door',
-      '@example.gr',
-      'someone@localhost',
-      '+306912345678',
-    ])('does not match the ordinary text "%s"', (text) => expect(emailPattern.test(text)).toBe(false))
+    test.each(EMAIL_SHOULD_NOT_MATCH)('does not match the ordinary text "%s"', (text) =>
+      expect(emailPattern.test(text)).toBe(false)
+    )
   })
 
   describe('the Greek mobile pattern in JavaScript (clause D)', () => {
     const mobilePattern = new RegExp(GREEK_MOBILE_PATTERN)
 
-    test.each([
-      '6987654321',
-      '+30 698 765 4321',
-      '0030 6987654321',
-      '30-698-765-4321',
-      'call 698 7654321 now',
-      '691-234-5678',
-      '\u03876987654321',
-    ])('matches the Greek mobile in "%s"', (text) => expect(mobilePattern.test(text)).toBe(true))
+    test.each(GREEK_MOBILE_SHOULD_MATCH)('matches the Greek mobile in "%s"', (text) =>
+      expect(mobilePattern.test(text)).toBe(true)
+    )
 
-    test.each([
-      '2421012345',
-      '5987654321',
-      '16987654321',
-      '69876543210',
-      '698765432',
-      'N-1042',
-      '18/12/2026',
-      '\u03866987654321',
-      '6987654321\u0386',
-    ])('does not match "%s"', (text) => expect(mobilePattern.test(text)).toBe(false))
+    test.each(GREEK_MOBILE_SHOULD_NOT_MATCH)('does not match "%s"', (text) =>
+      expect(mobilePattern.test(text)).toBe(false)
+    )
   })
 
   describe('the folded search copy', () => {
