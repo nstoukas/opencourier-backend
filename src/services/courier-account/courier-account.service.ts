@@ -29,6 +29,7 @@ import {
   AccountChangeWithActor,
   CourierAccountRepository,
   ReactivateOutcome,
+  WAIT_FOR_RIDER_ERASE,
 } from 'src/persistence/repositories/courier-account.repository'
 import { CourierDeviceRepository } from 'src/persistence/repositories/courier-device.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
@@ -371,7 +372,7 @@ export class CourierAccountService {
         tx
       )
       return true
-    })
+    }, WAIT_FOR_RIDER_ERASE)
     if (!saved) {
       await this.authDomainService.refuseIfDeactivated(user)
       throw new BadRequestException(ACCOUNT_SENTENCES.wrongCurrentPassword)

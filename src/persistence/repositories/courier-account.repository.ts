@@ -15,6 +15,10 @@ import { EntityRepository } from '../EntityRepository'
 import { activeSosCourierSubQuery, heldBoxDeliveriesWhere } from './courier.repository'
 import { settleErasedPerson } from './data-request.repository'
 
+// An erase of a rider at their request can hold their row for up to a minute (LISTING_TIMEOUT_MS). A password waits it out, so
+// the answer says why it was refused and not a plain error (row 323). Prisma alone would give up after 5 seconds.
+export const WAIT_FOR_RIDER_ERASE = { timeout: 65_000 }
+
 // One account change to write (spec 0051, AC-5). A password is never passed here, only that it changed.
 export interface AccountChangeInput {
   courierId: string
@@ -193,19 +197,21 @@ export class CourierAccountRepository extends EntityRepository {
 
   // Row 323: a new password for a rider's login, set by an admin or by an emailed code. False when the login was erased
   // since the caller read it, or with `onlyIfActive` when the rider was deactivated: then nothing was saved.
+  // `onlyIfEmail`: a code proves its mailbox, so it sets nothing once an admin gave the login another email.
   async setPassword(
     courierId: string,
     userId: string,
     password: string,
     credentialsChangedAt: Date,
-    { onlyIfActive }: { onlyIfActive: boolean }
+    { onlyIfActive, onlyIfEmail }: { onlyIfActive: boolean; onlyIfEmail?: string }
   ): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
       const stored = await this.lockForEdit(courierId, tx)
       if (!stored.email || (onlyIfActive && stored.deactivatedAt)) return false
+      if (onlyIfEmail !== undefined && stored.email !== onlyIfEmail) return false
       await tx.user.update({ where: { id: userId }, data: { password, credentialsChangedAt } })
       return true
-    })
+    }, WAIT_FOR_RIDER_ERASE)
   }
 
   // AC-5: one row per change. `tx` lets a caller write it in its own transaction.

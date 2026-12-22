@@ -49,8 +49,9 @@ export class PasswordResetCourierRestApiService {
     // `new Date()` is Node's clock, the one that signs each token's `iat` (spec 0013).
     const saved = await this.courierAccountRepository.setPassword(courier.id, user.id, hashedPassword, new Date(), {
       onlyIfActive: true,
+      onlyIfEmail: user.email ?? undefined,
     })
-    // Row 323: the rider left after the code was claimed. The answer a rider who left gets for any code.
+    // Row 323: the rider left, or got another email, after the code was claimed. The answer a rider who left gets for any code.
     if (!saved) throw new BadRequestException(RESET_CODE_REFUSED_MESSAGE)
     await this.courierCutOffService.cutOff(courier)
     this.logger.log(`Courier ${courier.id} reset their password by email`)

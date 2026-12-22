@@ -8,7 +8,6 @@ import { isRecordNotFoundError } from '../../prisma.util'
 import { CourierDomainService } from '../courier/courier.domain.service'
 import { PartnerDomainService } from '../partner/partner.domain.service'
 import { UserEntity } from '../user/entities/user.entity'
-import { IUserUpdate } from '../user/interfaces/IUserUpdate'
 import { UserDomainService } from '../user/user.domain.service'
 import { IEmailLogin } from './interfaces/IEmailLogin'
 import { PasswordService } from './password.service'
@@ -184,14 +183,6 @@ export class AuthDomainService {
       user,
       courier,
     }
-  }
-
-  async updateMe(user: UserEntity, data: IUserUpdate) {
-    return this.userDomainService.updateMe(user, data)
-  }
-
-  async deleteMe(user: UserEntity) {
-    return this.userDomainService.deleteMe(user)
   }
 
   async userForAuthorizationHeader(authorization = '') {

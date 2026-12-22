@@ -9,10 +9,9 @@ import { IUserRepository, RestaurantLogin } from '../../domains/user/interfaces/
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 import { Exact } from 'src/types'
-import { IUserUpdate } from 'src/domains/user/interfaces/IUserUpdate'
 import { IUserCreate } from 'src/domains/user/interfaces/IUserCreate'
 
-// The last erase of a restaurant can hold its row for up to 2 minutes. A password or a key waits it out, so the admin reads
+// The last erase of a restaurant can hold its row for up to 2 minutes. A password or a key waits that long, so the admin reads
 // why it was refused and not a plain error (row 323). Prisma alone would give up after 5 seconds.
 const WAIT_FOR_ERASE = { timeout: 125_000 }
 
@@ -205,22 +204,6 @@ export class UserRepository extends EntityRepository implements IUserRepository 
     throw new Error('Not implemented')
   }
 
-  async updateById(userId: string, data: Exact<IUserUpdate>) {
-    const result = await this.prisma.user.update({
-      where: {
-        id: userId,
-      },
-      data: {
-        ...data,
-      },
-      include: {
-        courier: true,
-      },
-    })
-
-    return assign(this.toDomain(result))
-  }
-
   // Spec 0054 (AC-1, AC-2): the language a person chose. Only this column, nothing else from a request.
   // The data goes through a plain record because the generated client learns the column only at the
   // `prisma generate` after its migration; until then the typed input has no `language` field.
@@ -232,15 +215,6 @@ export class UserRepository extends EntityRepository implements IUserRepository 
   // Row 268: stores the admin's own display name (already trimmed; null clears it).
   async setDisplayName(userId: string, displayName: string | null): Promise<void> {
     await this.prisma.user.update({ where: { id: userId }, data: { displayName }, select: { id: true } })
-  }
-
-  async deleteById(userId: string) {
-    const result = await this.prisma.user.delete({
-      where: {
-        id: userId,
-      },
-    })
-    return this.toDomain(result)
   }
 
   async countAll() {
