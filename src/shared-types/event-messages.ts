@@ -102,6 +102,9 @@ export const EVENT_MESSAGE_CODES = {
   CANCELED_BY_ADMIN_WITH_NOTE: ['cancelledBy', 'note'],
   CANCELLATION_PAY: ['courierId', 'amount', 'currency', 'policy', 'cancelledBy'],
   FOOD_RETURNED: [],
+  // Spec 0081: an admin recorded it for the rider; `note` is the admin's words, never translated.
+  FOOD_RETURNED_BY_ADMIN: ['admin', 'note'],
+  FOOD_NOT_RETURNED_BY_ADMIN: ['admin', 'note'],
 
   // An admin's or rider's own words, nothing else (cross check 5)
   ADMIN_NOTE: ['note'],

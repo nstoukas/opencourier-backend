@@ -18,7 +18,9 @@ import type {
   DeliveryBoxSizeChangedEvent,
   DeliveryBoxSizeConfirmedEvent,
   DeliveryBoxOverCapacityConfirmedEvent,
+  DeliveryFoodNotReturnedEvent,
   DeliveryFoodReadyEvent,
+  DeliveryFoodReturnedEvent,
   DeliveryReadyDelayedEvent,
   DeliveryRejectedEvent,
 } from 'src/shared-types/delivery-events'
@@ -46,6 +48,7 @@ import {
   EnumCancelledBy,
   EnumCourierStatus,
   EnumCourierStatusChangeCause,
+  EnumFoodOutcome,
   Prisma,
 } from '@prisma/types'
 import { DELIVERY_PICKED_UP_STATUSES } from 'src/shared-types/stateMachine'
@@ -73,6 +76,11 @@ import {
   FINISH_NOT_AFTER_PICKUP_MESSAGE,
   FINISH_TIME_OUT_OF_RANGE_MESSAGE,
   FinishAlreadyMovedException,
+  FOOD_ALREADY_RECORDED_MESSAGE,
+  FOOD_NO_RIDER_MESSAGE,
+  FOOD_NOT_AFTER_PICKUP_MESSAGE,
+  FOOD_NOTHING_TO_CORRECT_MESSAGE,
+  FOOD_TIME_OUT_OF_RANGE_MESSAGE,
   DeliveryCantBeAcceptedException,
   OfferHasEndedException,
 } from 'src/errors'
@@ -118,6 +126,10 @@ export function arrivalCode(detected?: boolean): 'DETECTED' | 'TAPPED' {
 
 // A restaurant row always has its own usual prep time; this covers a test delivery with no partner.
 const DEFAULT_USUAL_PREP_MINUTES = 15
+
+const ONE_MINUTE_MS = 60_000
+// Spec 0081 (operator, 324.7): how long after the cancellation an admin may say the food came back.
+const FOOD_RETURN_LIMIT_MS = 24 * 60 * ONE_MINUTE_MS
 
 // Spec 0043: the admin who acted, as much as a record needs to name them (adminLabel).
 // Row 268: with their display name when the caller has it, which the label then prefers.
@@ -1446,6 +1458,128 @@ export class DeliveryDomainService {
     return this.getByIdOrThrow(deliveryId)
   }
 
+  // Spec 0081: an admin records what happened to food cancelled after pickup, for a rider who can't. Returned pays the
+  // trip back through settleReturnTrip, the same code as the rider's own answer, once per delivery. `replaces` is sent
+  // only to correct a Not returned to Returned; nothing turns Returned into anything else.
+  async recordFoodOutcomeForRider(
+    deliveryId: string,
+    input: { outcome: EnumFoodOutcome; note: string; happenedAt?: Date; replaces?: 'NOT_RETURNED' },
+    admin: AdminRef
+  ): Promise<DeliveryEntity> {
+    const { outcome, note, happenedAt, replaces } = input
+    // AC-10: mistakes only another client can make, so these sentences carry no code.
+    if (replaces && outcome === EnumFoodOutcome.NOT_RETURNED) {
+      throw new BadRequestException('Only a correction to RETURNED can be sent with replaces')
+    }
+    if (replaces && happenedAt) {
+      throw new BadRequestException('happenedAt cannot be sent with a correction')
+    }
+    if (outcome === EnumFoodOutcome.NOT_RETURNED && happenedAt) {
+      throw new BadRequestException('happenedAt cannot be sent with NOT_RETURNED')
+    }
+    if (outcome === EnumFoodOutcome.RETURNED && !replaces && !happenedAt) {
+      throw new BadRequestException('happenedAt is required with RETURNED')
+    }
+
+    const delivery = await this.deliveryRepository.findByIdOrThrow(deliveryId)
+    const { courierId, cancelledAt } = this.cancelledFoodOrRefuse(delivery, replaces)
+    const now = new Date()
+    const occurredAt = await this.foodOutcomeOccurredAt(deliveryId, cancelledAt, now, happenedAt, replaces)
+
+    const base = {
+      deliveryId,
+      courierId,
+      actor: EnumEventActor.ADMIN,
+      source: EnumDeliveryEventSource.OPENCOURIER,
+      occurredAt,
+    }
+    const params = { admin: adminLabel(admin), note }
+    // Two separate objects, because each event type has its own interface.
+    const returned: DeliveryFoodReturnedEvent = {
+      ...base,
+      type: EnumDeliveryEventType.FOOD_RETURNED,
+      ...eventText('FOOD_RETURNED_BY_ADMIN', params),
+    }
+    const notReturned: DeliveryFoodNotReturnedEvent = {
+      ...base,
+      type: EnumDeliveryEventType.FOOD_NOT_RETURNED,
+      ...eventText('FOOD_NOT_RETURNED_BY_ADMIN', params),
+    }
+    // AC-2, AC-8: the outcome and its event commit together, and only over the answer the admin saw.
+    // AC-3: foodOutcomeAt is now, never the typed time, because the sweep that retries a failed payout counts from it.
+    const written = await this.deliveryEventService.writeWithEvent(
+      deliveryId,
+      { courierId, foodOutcome: replaces ?? null },
+      { foodOutcome: outcome, foodOutcomeAt: now },
+      outcome === EnumFoodOutcome.RETURNED ? returned : notReturned,
+      unchangedStatusOutcome(delivery.status)
+    )
+    if (!written) {
+      // Someone answered between the read and the write: say what, from a fresh read.
+      this.cancelledFoodOrRefuse(await this.deliveryRepository.findByIdOrThrow(deliveryId), replaces)
+      throw new ConflictException(FOOD_ALREADY_RECORDED_MESSAGE)
+    }
+
+    // AC-4: never throws; the sweep completes a payout that failed.
+    if (outcome === EnumFoodOutcome.RETURNED) {
+      await this.deliveryEventService.settleReturnTrip(deliveryId)
+    }
+    // AC-13: the rider's phone is told; never fails the route.
+    await this.deliveryEventService.notifyFoodOutcomeByDispatch(deliveryId, courierId, outcome)
+    return this.getByIdOrThrow(deliveryId)
+  }
+
+  // Spec 0081 (AC-1, AC-8, AC-10): throws the refusal that fits this delivery, or answers its rider and when it was
+  // cancelled. The status is not read: a cancelled delivery may have become FAILED since.
+  private cancelledFoodOrRefuse(
+    delivery: DeliveryEntity,
+    replaces?: 'NOT_RETURNED'
+  ): { courierId: string; cancelledAt: Date } {
+    const { courierId, cancelledAt, cancelledFromStatus, foodOutcome } = delivery
+    if (!cancelledAt || !cancelledFromStatus || !DELIVERY_PICKED_UP_STATUSES.includes(cancelledFromStatus)) {
+      throw new ConflictException(FOOD_NOT_AFTER_PICKUP_MESSAGE)
+    }
+    if (!courierId) {
+      throw new ConflictException(FOOD_NO_RIDER_MESSAGE)
+    }
+    if (replaces && !foodOutcome) {
+      throw new ConflictException(FOOD_NOTHING_TO_CORRECT_MESSAGE)
+    }
+    if (foodOutcome !== (replaces ?? null)) {
+      throw new ConflictException(FOOD_ALREADY_RECORDED_MESSAGE)
+    }
+    return { courierId, cancelledAt }
+  }
+
+  // Spec 0081 (AC-5 to AC-7): the time the food event is stamped with, which ends the job in the rider's time worked.
+  private async foodOutcomeOccurredAt(
+    deliveryId: string,
+    cancelledAt: Date,
+    now: Date,
+    happenedAt?: Date,
+    replaces?: 'NOT_RETURNED'
+  ): Promise<Date> {
+    // AC-7: the first answer's event already ended the job, so a correction is stamped with now. If that event was
+    // never saved, the correction ends the job itself, at the cancellation, not days late.
+    if (replaces && (await this.deliveryEventService.hasFoodOutcomeEvent(deliveryId))) return now
+
+    const cancellation = (await this.deliveryEventService.cancellationOccurredAt(deliveryId)) ?? cancelledAt
+    // AC-6: no time is taken for Not returned: the job ends at the cancellation.
+    if (!happenedAt) return cancellation
+
+    // AC-5: from the cancellation's own minute (the typed time has no seconds) to 24 hours after its exact time, and
+    // not more than a minute ahead of the server's clock. A time that does not parse is NaN, refused by its own check.
+    const at = happenedAt.getTime()
+    const cancelled = cancellation.getTime()
+    const earliest = Math.floor(cancelled / ONE_MINUTE_MS) * ONE_MINUTE_MS
+    const latest = Math.min(cancelled + FOOD_RETURN_LIMIT_MS, now.getTime() + ONE_MINUTE_MS)
+    if (Number.isNaN(at) || at < earliest || at > latest) {
+      throw new BadRequestException(FOOD_TIME_OUT_OF_RANGE_MESSAGE)
+    }
+    // The food never comes back before the order was cancelled.
+    return at < cancelled ? cancellation : happenedAt
+  }
+
   // Row 254: a step only a rider takes (DISPATCHED, PICKED_UP) is refused with a coded 400 while no rider holds the
   // delivery. The state machine allows DISPATCHED from ASSIGNING_COURIER (an offered order has no rider yet), and its side
   // effect then failed on the missing rider: the admin route answered 200 with nothing moved and a failed row on the
@@ -1580,6 +1714,12 @@ export class DeliveryDomainService {
       // Spec 0055 (AC-6): an admin finishes a delivery only through its own route, with a reason and a time.
       case EnumDeliveryEventType.DROPPED_OFF:
         throw new BadRequestException('Use POST /api/admin/v1/deliveries/:id/finish-for-rider to finish a delivery')
+      // Spec 0081 (AC-10): the food's outcome has its own route too, with a note and, for Returned, a time.
+      case EnumDeliveryEventType.FOOD_RETURNED:
+      case EnumDeliveryEventType.FOOD_NOT_RETURNED:
+        throw new BadRequestException(
+          'Use POST /api/admin/v1/deliveries/:id/food-outcome to record what happened to the food'
+        )
       case EnumDeliveryEventType.FAILED:
         const failedEvent: DeliveryFailedEvent = {
           deliveryId: event.deliveryId,

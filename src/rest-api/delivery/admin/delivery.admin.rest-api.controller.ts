@@ -23,6 +23,7 @@ import { DeliveryIssueDomainService } from 'src/domains/delivery-issue/delivery-
 import { DeliverySubmitEventAdminInput } from './queries/delivery-submit-event.admin.input'
 import { DeliveryWithdrawOfferAdminInput } from './queries/delivery-withdraw-offer.admin.input'
 import { DeliveryFinishForRiderAdminInput } from './queries/delivery-finish-for-rider.admin.input'
+import { DeliveryFoodOutcomeAdminInput } from './queries/delivery-food-outcome.admin.input'
 import { DeliveryReassignAdminInput } from './queries/delivery-reassign.admin.input'
 import { PartnerWebhookAdminService } from 'src/rest-api/partner/admin/partner-webhook.admin.service'
 import { PartnerWebhookMessageAdminDto } from 'src/rest-api/partner/admin/dtos/partner-webhook.admin.dto'
@@ -283,6 +284,35 @@ export class DeliveryAdminRestApiController {
     const result = await this.deliveryDomainService.finishForRider(
       id,
       { reason: data.reason, deliveredAt: new Date(data.deliveredAt), setRiderOffline: data.setRiderOffline },
+      admin
+    )
+    return new DeliveryAdminDto(result)
+  }
+
+  // Spec 0081: an admin records what happened to food cancelled after pickup, for a rider who can't.
+  @common.Post(':id/food-outcome')
+  @swagger.ApiBody({ type: DeliveryFoodOutcomeAdminInput })
+  @swagger.ApiOkResponse({ type: DeliveryAdminDto })
+  @swagger.ApiBadRequestResponse({ type: errors.BadRequestException })
+  @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiConflictResponse({
+    description: 'FOOD_NOT_AFTER_PICKUP, FOOD_NO_RIDER, FOOD_ALREADY_RECORDED or FOOD_NOTHING_TO_CORRECT',
+  })
+  @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
+  @Roles(EnumUserRole.ADMIN)
+  async recordFoodOutcome(
+    @common.Param('id') id: string,
+    @common.Body() data: DeliveryFoodOutcomeAdminInput,
+    @CurrentUser() admin: UserEntity
+  ): Promise<DeliveryAdminDto> {
+    const result = await this.deliveryDomainService.recordFoodOutcomeForRider(
+      id,
+      {
+        outcome: data.outcome,
+        note: data.note,
+        happenedAt: data.happenedAt === undefined ? undefined : new Date(data.happenedAt),
+        replaces: data.replaces,
+      },
       admin
     )
     return new DeliveryAdminDto(result)

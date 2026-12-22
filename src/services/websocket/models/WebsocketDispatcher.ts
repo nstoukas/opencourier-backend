@@ -6,6 +6,7 @@ import {
   ChatReadByDispatchMessage,
   ChatThreadReadMessage,
   DispatchStopNoticeMessage, CourierStatusChangedMessage,
+  FoodOutcomeByDispatchMessage,
   JobEditedMessage,
   JobFinishedByDispatchMessage,
   JobReadyUpdatedMessage,
@@ -30,6 +31,8 @@ export abstract class WebsocketDispatcher {
   abstract sendJobEdited(courierUserId: string, message: JobEditedMessage): Promise<void> | void
   // Tells the rider that dispatch marked their job delivered for them (spec 0055).
   abstract sendJobFinishedByDispatch(courierUserId: string, message: JobFinishedByDispatchMessage): Promise<void> | void
+  // Tells the rider that dispatch recorded what happened to cancelled food (spec 0081).
+  abstract sendFoodOutcomeByDispatch(courierUserId: string, message: FoodOutcomeByDispatchMessage): Promise<void> | void
   // Tells a rider dispatch's answer to their removal request (spec 0035).
   abstract sendRemovalRequestDecided(courierUserId: string, message: RemovalRequestDecidedMessage): Promise<void> | void
   // Tells a rider dispatch's answer to their split request (spec 0047).

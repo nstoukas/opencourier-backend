@@ -97,6 +97,8 @@ export const el: Translations = {
       CANCELLATION_PAY:
         'Ο διανομέας {{courierId}} πληρώθηκε {{amount, money}} με τον κανόνα {{policy}} για ακύρωση από $t(server.enum.cancelledBy.{{cancelledBy}})',
       FOOD_RETURNED: 'Το φαγητό επιστράφηκε στο κατάστημα',
+      FOOD_RETURNED_BY_ADMIN: '{{admin}} σημείωσε ότι το φαγητό επιστράφηκε: {{note}}',
+      FOOD_NOT_RETURNED_BY_ADMIN: '{{admin}} σημείωσε ότι το φαγητό δεν επιστράφηκε: {{note}}',
 
       ADMIN_NOTE: '{{note}}',
       RIDER_NOTE: '{{note}}',
@@ -372,6 +374,11 @@ export const el: Translations = {
       FINISH_ALREADY_MOVED: 'Η παραγγελία έχει ήδη προχωρήσει.',
       OFFER_NOT_OPEN: 'Αυτή η πρόταση έχει ήδη λήξει ή αλλάξει.',
       FINISH_FAILED: 'Η ολοκλήρωση δεν αποθηκεύτηκε. Ελέγξτε την παραγγελία πριν δοκιμάσετε ξανά.',
+      FOOD_TIME_OUT_OF_RANGE: 'Η ώρα πρέπει να είναι από την ακύρωση έως 24 ώρες μετά, και όχι στο μέλλον.',
+      FOOD_NOT_AFTER_PICKUP: 'Η παραγγελία δεν ακυρώθηκε μετά την παραλαβή.',
+      FOOD_NO_RIDER: 'Η παραγγελία δεν έχει διανομέα.',
+      FOOD_ALREADY_RECORDED: 'Έχει ήδη καταγραφεί τι έγινε το φαγητό.',
+      FOOD_NOTHING_TO_CORRECT: 'Δεν υπάρχει ακόμη καταγραφή για διόρθωση.',
       ADMIN_REJECTED_REFUSED:
         'Η απόρριψη είναι απάντηση του διανομέα. Για να μετακινήσετε την πρόταση, δώστε τη σε άλλον διανομέα.',
       ADMIN_REASON_ONLY_ON_CANCEL: 'Γραπτός λόγος στέλνεται μόνο με ακύρωση.',

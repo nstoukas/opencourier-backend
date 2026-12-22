@@ -197,6 +197,17 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
     return row ? this.toDomain(row) : null
   }
 
+  // Spec 0081: when the newest successful event of these types happened, or null. Unlike findLatestOfTypes above, a
+  // refused try (saved as failed) never counts.
+  async findLatestSuccessfulOccurredAt(deliveryId: string, types: EnumDeliveryEventType[]): Promise<Date | null> {
+    const row = await this.prisma.deliveryEvent.findFirst({
+      where: { deliveryId, type: { in: types }, transitionSuccessful: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { occurredAt: true },
+    })
+    return row ? row.occurredAt : null
+  }
+
   // Spec 0061 (AC-4): when each of these deliveries last had an event saved (`createdAt`, when it arrived, not
   // `occurredAt`). One grouped query, done by the database (a Prisma `groupBy` is SQL GROUP BY, unlike its
   // `distinct`), on the deliveryId index. A delivery with no event is not in the map.

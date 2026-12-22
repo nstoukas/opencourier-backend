@@ -27,6 +27,7 @@ import type {
 import { splitWaitMinutes } from 'src/domains/split/split'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import type {
+  FoodOutcomeByDispatchMessage,
   JobEditedField,
   JobEditedMessage,
   JobFinishedByDispatchMessage,
@@ -4132,6 +4133,38 @@ export class DeliveryEventService {
       )
     }
     this.offerPushService.jobFinishedByDispatch(courierId, message)
+  }
+
+  // Spec 0081 (Value sourcing): when the delivery was cancelled, as its record says, or null with no such record.
+  async cancellationOccurredAt(deliveryId: string): Promise<Date | null> {
+    return this.deliveryEventRepository.findLatestSuccessfulOccurredAt(deliveryId, [EnumDeliveryEventType.CANCELED])
+  }
+
+  // Spec 0081 (AC-7): whether an answer about the food is on the record. The rider's own route can save the answer
+  // and lose its event.
+  async hasFoodOutcomeEvent(deliveryId: string): Promise<boolean> {
+    const occurredAt = await this.deliveryEventRepository.findLatestSuccessfulOccurredAt(deliveryId, [
+      EnumDeliveryEventType.FOOD_RETURNED,
+      EnumDeliveryEventType.FOOD_NOT_RETURNED,
+    ])
+    return occurredAt !== null
+  }
+
+  // Spec 0081 (AC-13): tells the rider that dispatch recorded what happened to the food, over the live connection and
+  // by push. Never throws: the outcome is already on the record.
+  async notifyFoodOutcomeByDispatch(deliveryId: string, courierId: string, outcome: EnumFoodOutcome): Promise<void> {
+    const message: FoodOutcomeByDispatchMessage = { deliveryId, shortId: deliveryId.slice(0, 8), outcome }
+    try {
+      const courier = await this.courierRepository.findById(courierId)
+      if (courier?.userId) {
+        await this.websocketDispatcher.sendFoodOutcomeByDispatch(courier.userId, message)
+      }
+    } catch (error) {
+      this.logger.error(
+        `Could not tell the rider of delivery ${deliveryId} the food outcome: ${errorSummaryForLog(error)}`
+      )
+    }
+    this.offerPushService.foodOutcomeByDispatch(courierId, message)
   }
 
   // Row 164: tells the rider holding this job that its restaurant changed the notes or the times, over the live

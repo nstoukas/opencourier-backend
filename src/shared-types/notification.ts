@@ -26,6 +26,8 @@ export enum NotificationEventType {
   JOB_EDITED = 'JOB_EDITED',
   // Spec 0055: dispatch marked a job this rider held delivered for them (their phone had died).
   JOB_FINISHED_BY_DISPATCH = 'JOB_FINISHED_BY_DISPATCH',
+  // Spec 0081: dispatch recorded for this rider what happened to food cancelled after pickup.
+  FOOD_OUTCOME_BY_DISPATCH = 'FOOD_OUTCOME_BY_DISPATCH',
   // A rider's removal request was answered (spec 0035): the app refetches and shows the outcome.
   REMOVAL_REQUEST_DECIDED = 'REMOVAL_REQUEST_DECIDED',
   // Spec 0047: dispatch confirmed or refused this rider's split request.
@@ -89,6 +91,14 @@ export interface JobFinishedByDispatchMessage {
   finishedAt: string
   // Whether dispatch also set the rider Offline, so the notice can say so.
   setOffline: boolean
+}
+
+// Spec 0081 (AC-13): what the rider is told when dispatch recorded the food's outcome for them. No note, no admin
+// name, no money. `shortId` is the first 8 characters of the id.
+export interface FoodOutcomeByDispatchMessage {
+  deliveryId: string
+  shortId: string
+  outcome: 'RETURNED' | 'NOT_RETURNED'
 }
 
 // Spec 0023 (AC-6): what a rider holding a job is told when its readiness changes. Ids, the

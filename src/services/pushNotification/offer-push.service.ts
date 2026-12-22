@@ -6,6 +6,7 @@ import { CourierDeviceRepository } from 'src/persistence/repositories/courier-de
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import {
   DispatchStopNoticeMessage, CourierStatusChangedMessage,
+  FoodOutcomeByDispatchMessage,
   JobEditedMessage,
   JobFinishedByDispatchMessage,
   JobReadyUpdatedMessage,
@@ -57,7 +58,8 @@ const offerInsistJobId = (deliveryId: string, offeredAt: Date) => `offer-insist-
 // - Nothing is stored about a push being sent, delivered, opened or answered (AC-13, value 5). The
 //   only writes are deleting tokens FCM reports dead, and the one insist timer below.
 // - With push off (no service account, AC-11) both return before reading anything.
-// Spec 0055 (decision 182.5): how long the push that dispatch finished a job waits for a phone that is off.
+// Spec 0055 (decision 182.5): how long the push that dispatch finished a job waits for a phone that is off. The push that
+// dispatch recorded cancelled food waits as long (spec 0081).
 export const JOB_FINISHED_PUSH_TTL_SECONDS = 24 * 60 * 60
 
 @Injectable()
@@ -219,6 +221,27 @@ export class OfferPushService {
     } catch (error) {
       this.logger.error(`Job finished push for delivery ${message.deliveryId} failed: ${errorSummaryForLog(error)}`)
     }
+  }
+
+  // Spec 0081 (AC-13): dispatch recorded for this rider what happened to cancelled food. Fire and forget, never throws.
+  foodOutcomeByDispatch(courierId: string, message: FoodOutcomeByDispatchMessage): void {
+    if (!this.pushNotificationService.isEnabled()) return
+    void this.sendFoodOutcomeByDispatch(courierId, message).catch((error) =>
+      this.logger.error(`Food outcome push for delivery ${message.deliveryId} failed: ${errorSummaryForLog(error)}`)
+    )
+  }
+
+  private async sendFoodOutcomeByDispatch(courierId: string, message: FoodOutcomeByDispatchMessage): Promise<void> {
+    const tokens = await this.courierDeviceRepository.findTokensForCourier(courierId)
+    if (tokens.length === 0) return
+    const data: Record<string, string> = {
+      type: NotificationEventType.FOOD_OUTCOME_BY_DISPATCH,
+      deliveryId: message.deliveryId,
+      shortId: message.shortId,
+      outcome: message.outcome,
+    }
+    const result = await this.pushNotificationService.sendData(tokens, data, JOB_FINISHED_PUSH_TTL_SECONDS)
+    await this.handleSendResult(message.deliveryId, NotificationEventType.FOOD_OUTCOME_BY_DISPATCH, result)
   }
 
   // Spec 0047 (cross check 12): dispatch's answer to a split request, as removal answers are sent. Data only.

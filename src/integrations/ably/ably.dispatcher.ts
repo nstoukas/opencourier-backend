@@ -6,6 +6,7 @@ import { DeliveryCourierDto } from 'src/rest-api/delivery/courier/dtos/delivery.
 import {
   EnumDeliveryStatus,
   NotificationEventType,
+  FoodOutcomeByDispatchMessage,
   DispatchStopNoticeMessage, CourierStatusChangedMessage, JobEditedMessage, JobFinishedByDispatchMessage, JobReadyUpdatedMessage, OfferEndedMessage, RemovalRequestDecidedMessage, SplitRequestDecidedMessage,
   ChatMessageToCourier, ChatReadByDispatchMessage,
   courierNotificationChannel,
@@ -77,6 +78,16 @@ export class AblyDispatcher extends WebsocketDispatcher {
     await this.publishMessage(
       courierNotificationChannel(userId),
       NotificationEventType.JOB_FINISHED_BY_DISPATCH,
+      message
+    )
+  }
+
+  // Spec 0081. Logged by delivery id only.
+  async sendFoodOutcomeByDispatch(userId: string, message: FoodOutcomeByDispatchMessage) {
+    this.logger.log(`emitting ${NotificationEventType.FOOD_OUTCOME_BY_DISPATCH} for delivery ${message.deliveryId}`)
+    await this.publishMessage(
+      courierNotificationChannel(userId),
+      NotificationEventType.FOOD_OUTCOME_BY_DISPATCH,
       message
     )
   }

@@ -93,6 +93,8 @@ export const en = {
       CANCELLATION_PAY:
         'Courier {{courierId}} paid {{amount}} {{currency}} (cents) under {{policy}} for cancellation by $t(server.enum.cancelledBy.{{cancelledBy}})',
       FOOD_RETURNED: 'Food returned to the restaurant',
+      FOOD_RETURNED_BY_ADMIN: '{{admin}} marked the food returned: {{note}}',
+      FOOD_NOT_RETURNED_BY_ADMIN: '{{admin}} marked the food not returned: {{note}}',
 
       ADMIN_NOTE: '{{note}}',
       RIDER_NOTE: '{{note}}',
@@ -351,6 +353,11 @@ export const en = {
       FINISH_ALREADY_MOVED: 'This delivery has already moved on.',
       OFFER_NOT_OPEN: 'This offer has already ended or changed.',
       FINISH_FAILED: 'The finish could not be saved. Check the delivery before trying again.',
+      FOOD_TIME_OUT_OF_RANGE: 'The time must be from the cancellation to 24 hours after it, and not in the future.',
+      FOOD_NOT_AFTER_PICKUP: 'This delivery was not cancelled after pickup.',
+      FOOD_NO_RIDER: 'This delivery has no rider.',
+      FOOD_ALREADY_RECORDED: 'What happened to the food is already recorded.',
+      FOOD_NOTHING_TO_CORRECT: 'Nothing is recorded yet to correct.',
       ADMIN_REJECTED_REFUSED: "Declining is the rider's answer to an offer. To move it, hand it to another rider.",
       ADMIN_REASON_ONLY_ON_CANCEL: 'A written reason can only be sent with a cancel.',
       ADMIN_STEP_NEEDS_RIDER: 'This step needs a rider on the delivery. Give it to a rider first.',

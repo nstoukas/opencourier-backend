@@ -411,6 +411,14 @@ export const FINISH_ALREADY_MOVED_MESSAGE = 'This delivery has already moved on.
 // agy GA review: the finish's own write broke (a database failure), so the rider may not be paid yet.
 export const FINISH_FAILED_MESSAGE = 'The finish could not be saved. Check the delivery before trying again.'
 
+// Spec 0081: the refusals of an admin's record of cancelled food (POST admin/v1/deliveries/:id/food-outcome).
+export const FOOD_TIME_OUT_OF_RANGE_MESSAGE =
+  'The time must be from the cancellation to 24 hours after it, and not in the future.'
+export const FOOD_NOT_AFTER_PICKUP_MESSAGE = 'This delivery was not cancelled after pickup.'
+export const FOOD_NO_RIDER_MESSAGE = 'This delivery has no rider.'
+export const FOOD_ALREADY_RECORDED_MESSAGE = 'What happened to the food is already recorded.'
+export const FOOD_NOTHING_TO_CORRECT_MESSAGE = 'Nothing is recorded yet to correct.'
+
 // Spec 0055 (AC-7): the finish lost its race (the rider's own drop off, a cancel or another admin landed first).
 // `riderSetOffline` says the rider was already set Offline by this request, so the admin page can say so.
 export class FinishAlreadyMovedException extends common.ConflictException {
