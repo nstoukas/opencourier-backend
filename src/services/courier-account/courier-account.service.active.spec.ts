@@ -80,6 +80,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     deactivate: jest.Mock
     reactivate: jest.Mock
     hasLogin: jest.Mock
+    lockForEdit: jest.Mock
     record: jest.Mock
     listFor: jest.Mock
   }
@@ -123,6 +124,22 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       reactivate: noting('accounts.reactivate', { outcome: 'DONE', userId: USER_ID }),
       // Spec 0078 (AC-18): true while the rider's login is kept.
       hasLogin: jest.fn().mockResolvedValue(true),
+      // Row 302: mirrors the row findUnique just returned unless a test overrides lockForEdit to simulate a race.
+      lockForEdit: jest.fn().mockImplementation(async () => {
+        const lastRead = prisma.courier.findUnique.mock.results.at(-1)?.value
+        const row = (await lastRead) ?? storedRow()
+        return {
+          deactivatedAt: row.deactivatedAt ?? null,
+          personalErasedAt: row.personalErasedAt ?? null,
+          firstName: row.firstName,
+          lastName: row.lastName,
+          phoneNumber: row.phoneNumber,
+          emergencyContactName: row.emergencyContactName,
+          emergencyContactPhone: row.emergencyContactPhone,
+          deliverySetting: row.deliverySetting,
+          email: row.user.email,
+        }
+      }),
       record: noting('accounts.record'),
       listFor: jest.fn().mockResolvedValue([]),
     }
@@ -1977,6 +1994,115 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       expect(el.server.error.EMERGENCY_PHONE_NOT_INTERNATIONAL).not.toBe(
         en.server.error.EMERGENCY_PHONE_NOT_INTERNATIONAL
       )
+    })
+  })
+
+  // Scope row 302 (spec 0078, AC-11, AC-18): saveEdit locks the rider and checks erase state again under the lock,
+  // taking history oldValues from the locked row and dropping no-op rows when another admin already saved the value.
+  describe('editByAdmin: race with an erase or another admin between read and write (row 302)', () => {
+    const lockedSnapshot = (overrides: Record<string, unknown> = {}) => ({
+      deactivatedAt: null,
+      personalErasedAt: null,
+      firstName: 'Nikos',
+      lastName: 'Rider',
+      phoneNumber: '+306900000000',
+      emergencyContactName: null,
+      emergencyContactPhone: null,
+      deliverySetting: EnumCourierDeliverySetting.MANUAL,
+      email: 'nikos@coop.gr',
+      ...overrides,
+    })
+
+    test('clause (3): personalErasedAt set between read and lock answers 409 ACCOUNT_ERASED, writes nothing and leaves no history or log', async () => {
+      accounts.lockForEdit.mockResolvedValueOnce(
+        lockedSnapshot({
+          deactivatedAt: new Date('2021-01-01T00:00:00Z'),
+          personalErasedAt: new Date('2026-12-22T02:40:00Z'),
+        })
+      )
+
+      const call = service.editByAdmin(
+        COURIER_ID,
+        { firstName: 'Nikolaos', email: 'nikos.new@coop.gr' },
+        ADMIN_ID
+      )
+      await expect(call).rejects.toBeInstanceOf(ConflictException)
+      await expect(call).rejects.toMatchObject({ status: 409, message: ACCOUNT_SENTENCES.erased })
+
+      expect(accounts.lockForEdit).toHaveBeenCalledWith(COURIER_ID, tx)
+      expect(tx.courier.update).not.toHaveBeenCalled()
+      expect(tx.user.update).not.toHaveBeenCalled()
+      expect(accounts.record).not.toHaveBeenCalled()
+      expect(cacheService.delete).not.toHaveBeenCalled()
+      expect(mailService.send).not.toHaveBeenCalled()
+      expect(logged).toEqual([])
+    })
+
+    test('clause (3): deactivated rider whose login email was erased between read and lock refuses a new email with 400 ACCOUNT_NEEDS_EMAIL', async () => {
+      prisma.courier.findUnique.mockResolvedValue(
+        storedRow({ deactivatedAt: new Date('2026-11-21T09:00:00Z') })
+      )
+      accounts.lockForEdit.mockResolvedValueOnce(
+        lockedSnapshot({ deactivatedAt: new Date('2026-11-21T09:00:00Z'), email: null })
+      )
+
+      const call = service.editByAdmin(
+        COURIER_ID,
+        { firstName: 'Nikolaos', email: 'nikos.back@coop.gr' },
+        ADMIN_ID
+      )
+      await expect(call).rejects.toBeInstanceOf(BadRequestException)
+      await expect(call).rejects.toMatchObject({ status: 400, message: ACCOUNT_SENTENCES.needsEmail })
+
+      expect(tx.courier.update).not.toHaveBeenCalled()
+      expect(tx.user.update).not.toHaveBeenCalled()
+      expect(accounts.record).not.toHaveBeenCalled()
+      expect(cacheService.delete).not.toHaveBeenCalled()
+      expect(mailService.send).not.toHaveBeenCalled()
+      expect(logged).toEqual([])
+    })
+
+    test('clause (4): history oldValue comes from lockForEdit so an erased emergency contact is never written back', async () => {
+      // First read still saw the old emergency contact; under the lock it has been erased to null.
+      prisma.courier.findUnique.mockResolvedValue(
+        storedRow({ emergencyContactName: 'Maria Secret', emergencyContactPhone: '+306922222222' })
+      )
+      accounts.lockForEdit.mockResolvedValueOnce(
+        lockedSnapshot({ emergencyContactName: null, emergencyContactPhone: null })
+      )
+
+      await service.editByAdmin(
+        COURIER_ID,
+        { emergencyContactName: 'Eleni New', emergencyContactPhone: '+306933333333' },
+        ADMIN_ID
+      )
+
+      expect(recordedRows()).toEqual([
+        expect.objectContaining({
+          field: 'emergencyContactName',
+          oldValue: null,
+          newValue: 'Eleni New',
+        }),
+        expect.objectContaining({
+          field: 'emergencyContactPhone',
+          oldValue: null,
+          newValue: '+306933333333',
+        }),
+      ])
+    })
+
+    test('clause (4): when another admin saved the same value between read and lock, no history row is passed for that field', async () => {
+      accounts.lockForEdit.mockResolvedValueOnce(lockedSnapshot({ firstName: 'Nikolaos' }))
+
+      await service.editByAdmin(COURIER_ID, { firstName: 'Nikolaos', lastName: 'Papadopoulos' }, ADMIN_ID)
+
+      expect(recordedRows()).toEqual([
+        expect.objectContaining({
+          field: 'lastName',
+          oldValue: 'Rider',
+          newValue: 'Papadopoulos',
+        }),
+      ])
     })
   })
 })

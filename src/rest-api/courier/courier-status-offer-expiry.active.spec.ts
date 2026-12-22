@@ -15,26 +15,32 @@ function accountServiceOverFakes(
   deliveryEventService: unknown,
   fieldSave: jest.Mock
 ): { service: CourierAccountService; prisma: unknown } {
+  const stored = {
+    id: 'stored-rider',
+    firstName: 'Stored',
+    lastName: 'Rider',
+    phoneNumber: '+306900000000',
+    status: EnumCourierStatus.ONLINE,
+    deliverySetting: 'MANUAL',
+    deactivatedAt: null,
+    personalErasedAt: null,
+    emergencyContactName: null,
+    emergencyContactPhone: null,
+    user: { id: 'stored-user', email: 'stored@coop.gr' },
+  }
   const tx = { courier: { update: fieldSave }, user: { update: jest.fn() } }
   const prisma = {
     courier: {
-      findUnique: jest.fn().mockResolvedValue({
-        id: 'stored-rider',
-        firstName: 'Stored',
-        lastName: 'Rider',
-        phoneNumber: '+306900000000',
-        status: EnumCourierStatus.ONLINE,
-        deliverySetting: 'MANUAL',
-        deactivatedAt: null,
-        emergencyContactName: null,
-        emergencyContactPhone: null,
-        user: { id: 'stored-user', email: 'stored@coop.gr' },
-      }),
+      findUnique: jest.fn().mockResolvedValue(stored),
     },
     $transaction: jest.fn().mockImplementation((work: (client: typeof tx) => unknown) => work(tx)),
   }
   const service = new CourierAccountService(
-    { record: jest.fn().mockResolvedValue(undefined) } as any, // accounts
+    {
+      // Row 302: saveEdit locks and re-reads the rider inside the transaction before writing.
+      lockForEdit: jest.fn().mockResolvedValue({ ...stored, email: stored.user.email }),
+      record: jest.fn().mockResolvedValue(undefined),
+    } as any, // accounts
     { findByPhoneNumber: jest.fn().mockResolvedValue(null) } as any, // courierRepository
     courierDomainService as any,
     { findUserWithEmailIgnoringCase: jest.fn().mockResolvedValue(null) } as any, // userDomainService

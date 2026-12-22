@@ -358,22 +358,24 @@ describe('CourierAdminRestApiController (scope row 97 & row 16 Spec 0013)', () =
       fieldSave: jest.Mock,
       stored: Record<string, unknown> = {}
     ) => {
+      const storedRow = {
+        id: 'courier-volos-1',
+        firstName: 'Giorgos',
+        lastName: 'Papadopoulos',
+        phoneNumber: '+306900000000',
+        status: EnumCourierStatus.ONLINE,
+        deliverySetting: EnumCourierDeliverySetting.AUTO_ACCEPT,
+        deactivatedAt: null,
+        personalErasedAt: null,
+        emergencyContactName: null,
+        emergencyContactPhone: null,
+        user: { id: 'user-volos-1', email: 'giorgos@coop.gr' },
+        ...stored,
+      }
       const tx = { courier: { update: fieldSave }, user: { update: jest.fn() } }
       const prisma = {
         courier: {
-          findUnique: jest.fn().mockResolvedValue({
-            id: 'courier-volos-1',
-            firstName: 'Giorgos',
-            lastName: 'Papadopoulos',
-            phoneNumber: '+306900000000',
-            status: EnumCourierStatus.ONLINE,
-            deliverySetting: EnumCourierDeliverySetting.AUTO_ACCEPT,
-            deactivatedAt: null,
-            emergencyContactName: null,
-            emergencyContactPhone: null,
-            user: { id: 'user-volos-1', email: 'giorgos@coop.gr' },
-            ...stored,
-          }),
+          findUnique: jest.fn().mockResolvedValue(storedRow),
         },
         $transaction: jest.fn().mockImplementation((work: (client: typeof tx) => unknown) => work(tx)),
       }
@@ -386,7 +388,11 @@ describe('CourierAdminRestApiController (scope row 97 & row 16 Spec 0013)', () =
         callOrder.push('handleCourierStatusChanged')
       })
       const accountService = new CourierAccountService(
-        { record: jest.fn().mockResolvedValue(undefined) } as any, // accounts
+        {
+          // Row 302: saveEdit locks and re-reads the rider inside the transaction before writing.
+          lockForEdit: jest.fn().mockResolvedValue({ ...storedRow, email: storedRow.user.email }),
+          record: jest.fn().mockResolvedValue(undefined),
+        } as any, // accounts
         { findByPhoneNumber: jest.fn().mockResolvedValue(null) } as any, // courierRepository
         mockCourierDomainService,
         { findUserWithEmailIgnoringCase: jest.fn().mockResolvedValue(null) } as any, // userDomainService

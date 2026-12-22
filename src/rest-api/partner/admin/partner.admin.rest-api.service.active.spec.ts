@@ -282,8 +282,13 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
-      // Row 150: creates a NEW Location row for the restaurant
-      expect(mockLocationDomainService.create).toHaveBeenCalledWith(
+      // Row 302: no Location row is made outside the restaurant's own transaction, and the old row is never updated in place.
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
+      expect(mockLocationDomainService.update).not.toHaveBeenCalled()
+      // Partner is updated with the changed fields and the new pickup address payload for the repository transaction.
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith(
+        'partner-100',
+        { name: 'Taverna Volos Updated' },
         expect.objectContaining({
           street: 'Iasonos Updated',
           city: 'Volos',
@@ -292,13 +297,6 @@ describe('PartnerAdminRestApiService', () => {
           longitude: 22.944,
         })
       )
-      // Row 150: the old location row is NEVER updated in place so shared orders/quotes do not move
-      expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-      // Partner is updated with the new location ID and other changed fields
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
-        name: 'Taverna Volos Updated',
-        pickupLocationId: 'loc-new',
-      })
     })
 
     test('5. creates new location when existing pickupLocationId is null and includes new ID in partner update', async () => {
@@ -309,7 +307,6 @@ describe('PartnerAdminRestApiService', () => {
       })
 
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(partnerWithoutLocation)
-      mockLocationDomainService.create.mockResolvedValue(mockCreatedLocation)
       mockPartnerDomainService.update.mockResolvedValue(mockPartnerEntity)
 
       const updateInput = {
@@ -325,17 +322,25 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
-      expect(mockLocationDomainService.create).toHaveBeenCalled()
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
-        pickupLocationId: 'loc-new',
-      })
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith(
+        'partner-100',
+        {},
+        expect.objectContaining({
+          street: 'Ermou',
+          houseNumber: '5',
+          city: 'Volos',
+          countryCode: EnumCountryCode.GR,
+          latitude: 39.363,
+          longitude: 22.945,
+        })
+      )
     })
 
     test('6. location creation payload has no streetAddress property and propagates street field correctly (Row 150)', async () => {
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
       mockLocationDomainService.getById.mockResolvedValue(mockCurrentLocation)
-      mockLocationDomainService.create.mockResolvedValue(mockCreatedLocation)
       mockPartnerDomainService.update.mockResolvedValue(mockPartnerEntity)
 
       const updateInput = {
@@ -351,10 +356,11 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
-      // Row 150: new location is created, old location is never updated
+      // Row 150 & Row 302: old location is never updated, and new location payload goes into partner update's transaction
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-      expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
-      const createPayload = mockLocationDomainService.create.mock.calls[0]?.[0] as unknown as Record<string, unknown>
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
+      expect(mockPartnerDomainService.update).toHaveBeenCalledTimes(1)
+      const createPayload = mockPartnerDomainService.update.mock.calls[0]?.[2] as unknown as Record<string, unknown>
       // Verify streetAddress key is completely undefined / omitted and street is passed through
       expect('streetAddress' in createPayload).toBe(false)
       // Spec 0072 invariant: pickup location creation never sends an area key.
@@ -413,8 +419,9 @@ describe('PartnerAdminRestApiService', () => {
       await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-      expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
-      const createPayload = mockLocationDomainService.create.mock.calls[0]?.[0] as unknown as Record<string, unknown>
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
+      expect(mockPartnerDomainService.update).toHaveBeenCalledTimes(1)
+      const createPayload = mockPartnerDomainService.update.mock.calls[0]?.[2] as unknown as Record<string, unknown>
       expect(createPayload.formattedAddress).toBe('Ermou 45, Volos, GR')
       expect(createPayload.formattedAddress).not.toBe('Iasonos 12, Volos')
     })
@@ -422,7 +429,6 @@ describe('PartnerAdminRestApiService', () => {
     test('6f. creates a new location and repoints partner when only map coordinates change (Row 150)', async () => {
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
       mockLocationDomainService.getById.mockResolvedValue(mockCurrentLocation)
-      mockLocationDomainService.create.mockResolvedValue(mockCreatedLocation)
       mockPartnerDomainService.update.mockResolvedValue(mockPartnerEntity)
 
       const updateInputOnlyCoordChange = {
@@ -441,22 +447,21 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', updateInputOnlyCoordChange, 'admin-1')
 
-      expect(mockLocationDomainService.create).toHaveBeenCalledWith(
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
+      expect(mockLocationDomainService.update).not.toHaveBeenCalled()
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith(
+        'partner-100',
+        {},
         expect.objectContaining({
           latitude: 39.37,
           longitude: 22.944,
         })
       )
-      expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
-        pickupLocationId: 'loc-new',
-      })
     })
 
     test('6g. creates a new location when partner pickupLocationId points to a missing location row (Row 150)', async () => {
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
       mockLocationDomainService.getById.mockResolvedValue(null)
-      mockLocationDomainService.create.mockResolvedValue(mockCreatedLocation)
       mockPartnerDomainService.update.mockResolvedValue(mockPartnerEntity)
 
       const updateInput = {
@@ -475,11 +480,17 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
-      expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
-        pickupLocationId: 'loc-new',
-      })
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith(
+        'partner-100',
+        {},
+        expect.objectContaining({
+          street: 'Iasonos',
+          houseNumber: '12',
+          city: 'Volos',
+        })
+      )
     })
 
     test('6h. matches null and undefined fields without creating an unnecessary location row (Row 150)', async () => {
@@ -570,23 +581,22 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', updateInputMovedPoint, 'admin-1')
 
-      // New point gets a new Location row and repoints the partner; old location is never updated
-      expect(mockLocationDomainService.create).toHaveBeenCalledWith(
+      // New point passes a new pickup payload into the transaction; old location is never updated
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
+      expect(mockLocationDomainService.update).not.toHaveBeenCalled()
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith(
+        'partner-100',
+        {},
         expect.objectContaining({
           latitude: 39.3621,
           longitude: 22.944,
         })
       )
-      expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
-        pickupLocationId: 'loc-new',
-      })
     })
 
     test('6k. creates a new location when latitude or longitude is missing (Row 150)', async () => {
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
       mockLocationDomainService.getById.mockResolvedValue(mockCurrentLocation)
-      mockLocationDomainService.create.mockResolvedValue(mockCreatedLocation)
       mockPartnerDomainService.update.mockResolvedValue(mockPartnerEntity)
 
       // Missing latitude (undefined)
@@ -605,18 +615,21 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', updateInputMissingLat, 'admin-1')
 
-      // A missing coordinate is never 'the same', so a new location row is created
-      expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
+      // A missing coordinate is never 'the same', so a new pickup payload is sent to the transaction
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
-        pickupLocationId: 'loc-new',
-      })
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith(
+        'partner-100',
+        {},
+        expect.objectContaining({
+          longitude: 22.944,
+        })
+      )
     })
 
     test('6l. creates a new location when longitude is missing (Row 150)', async () => {
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
       mockLocationDomainService.getById.mockResolvedValue(mockCurrentLocation)
-      mockLocationDomainService.create.mockResolvedValue(mockCreatedLocation)
       mockPartnerDomainService.update.mockResolvedValue(mockPartnerEntity)
 
       // Missing longitude (undefined)
@@ -635,18 +648,21 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', updateInputMissingLng, 'admin-1')
 
-      // A missing coordinate is never 'the same', so a new location row is created
-      expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
+      // A missing coordinate is never 'the same', so a new pickup payload is sent to the transaction
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
-        pickupLocationId: 'loc-new',
-      })
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith(
+        'partner-100',
+        {},
+        expect.objectContaining({
+          latitude: 39.362,
+        })
+      )
     })
 
     test('6m. creates a new location when coordinates move just over SAME_POINT_DEGREES threshold (Row 150)', async () => {
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
       mockLocationDomainService.getById.mockResolvedValue(mockCurrentLocation)
-      mockLocationDomainService.create.mockResolvedValue(mockCreatedLocation)
       mockPartnerDomainService.update.mockResolvedValue(mockPartnerEntity)
 
       // Moved by 2e-9 degrees, which exceeds SAME_POINT_DEGREES (1e-9 degrees)
@@ -666,11 +682,16 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', updateInputSlightlyOverThreshold, 'admin-1')
 
-      expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
-        pickupLocationId: 'loc-new',
-      })
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith(
+        'partner-100',
+        {},
+        expect.objectContaining({
+          latitude: 39.362 + 2e-9,
+          longitude: 22.944,
+        })
+      )
     })
 
     test('6d. updates only scalar fields when no pickupAddress is provided and skips location service', async () => {
@@ -685,9 +706,11 @@ describe('PartnerAdminRestApiService', () => {
 
       expect(mockLocationDomainService.create).not.toHaveBeenCalled()
       expect(mockLocationDomainService.update).not.toHaveBeenCalled()
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
-        name: 'New Restaurant Name',
-      })
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith(
+        'partner-100',
+        { name: 'New Restaurant Name' },
+        null
+      )
     })
 
     test('6e. propagates nullable fields (e.g. phoneNumber: null) to partnerDomainService.update', async () => {
@@ -700,9 +723,11 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', updateInput, 'admin-1')
 
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
-        phoneNumber: null,
-      })
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith(
+        'partner-100',
+        { phoneNumber: null },
+        null
+      )
     })
   })
 
@@ -745,7 +770,7 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', { usualPrepMinutes: 0 }, 'admin-1')
 
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', { usualPrepMinutes: 0 })
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', { usualPrepMinutes: 0 }, null)
     })
 
     test('update without it leaves it alone', async () => {
@@ -754,7 +779,7 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', { name: 'Renamed' }, 'admin-1')
 
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', { name: 'Renamed' })
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', { name: 'Renamed' }, null)
       expect(mockPartnerDomainService.update.mock.calls[0]?.[1]).not.toHaveProperty('usualPrepMinutes')
     })
 
@@ -776,7 +801,7 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', { name: 'Renamed', usualPrepMinutes: null as any }, 'admin-1')
 
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', { name: 'Renamed' })
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', { name: 'Renamed' }, null)
       expect(mockPartnerDomainService.update.mock.calls[0]?.[1]).not.toHaveProperty('usualPrepMinutes')
     })
 
@@ -1155,30 +1180,43 @@ describe('PartnerAdminRestApiService', () => {
       for (const never of ['T0KEN', 'own.example', newWebhookSecret!]) expect(all).not.toContain(never)
     })
 
-    describe('pickupLocationIdAfterEdit (row 150, moved by the row 291 review)', () => {
-      const pickupAfter = (partner: PartnerEntity, pickupAddress: PickupAddressAdminInput | undefined) =>
-        (service as any).pickupLocationIdAfterEdit(partner, pickupAddress) as Promise<string | null>
+    describe('newPickupOf (row 150, moved into the write transaction by row 302)', () => {
+      const newPickupOf = (partner: PartnerEntity, pickupAddress: PickupAddressAdminInput | undefined) =>
+        (service as any).newPickupOf(partner, pickupAddress)
 
-      test('an unchanged address keeps the id and makes no Location', async () => {
-        await expect(pickupAfter(mockPartnerEntity, samePickup as PickupAddressAdminInput)).resolves.toBe('loc-300')
+      test('an unchanged address answers null and makes no Location', async () => {
+        await expect(newPickupOf(mockPartnerEntity, samePickup as PickupAddressAdminInput)).resolves.toBeNull()
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
       })
 
-      test('a changed address makes a new Location and answers its id', async () => {
-        await expect(pickupAfter(mockPartnerEntity, changedPickup as PickupAddressAdminInput)).resolves.toBe('loc-new')
-        expect(mockLocationDomainService.create).toHaveBeenCalledTimes(1)
+      test('a changed address answers the Location payload without creating a row outside the transaction', async () => {
+        await expect(newPickupOf(mockPartnerEntity, changedPickup as PickupAddressAdminInput)).resolves.toEqual(
+          expect.objectContaining({
+            street: 'Ermou',
+            houseNumber: '5',
+            city: 'Volos',
+            countryCode: EnumCountryCode.GR,
+            latitude: 39.363,
+            longitude: 22.945,
+          })
+        )
+        expect(mockLocationDomainService.create).not.toHaveBeenCalled()
       })
 
-      test('no current Location (none set, or its row is gone) makes a new one', async () => {
+      test('no current Location (none set, or its row is gone) answers the Location payload', async () => {
         const without = new PartnerEntity({ ...mockPartnerEntity, pickupLocationId: null, pickupLocation: null })
-        await expect(pickupAfter(without, samePickup as PickupAddressAdminInput)).resolves.toBe('loc-new')
+        await expect(newPickupOf(without, samePickup as PickupAddressAdminInput)).resolves.toEqual(
+          expect.objectContaining({ street: 'Iasonos', city: 'Volos' })
+        )
         mockLocationDomainService.getById.mockResolvedValue(null)
-        await expect(pickupAfter(mockPartnerEntity, samePickup as PickupAddressAdminInput)).resolves.toBe('loc-new')
-        expect(mockLocationDomainService.create).toHaveBeenCalledTimes(2)
+        await expect(newPickupOf(mockPartnerEntity, samePickup as PickupAddressAdminInput)).resolves.toEqual(
+          expect.objectContaining({ street: 'Iasonos', city: 'Volos' })
+        )
+        expect(mockLocationDomainService.create).not.toHaveBeenCalled()
       })
 
-      test('no pickupAddress keeps the id and reads nothing', async () => {
-        await expect(pickupAfter(mockPartnerEntity, undefined)).resolves.toBe('loc-300')
+      test('no pickupAddress answers null and reads nothing', async () => {
+        await expect(newPickupOf(mockPartnerEntity, undefined)).resolves.toBeNull()
         expect(mockLocationDomainService.getById).not.toHaveBeenCalled()
         expect(mockLocationDomainService.create).not.toHaveBeenCalled()
       })
@@ -1260,9 +1298,54 @@ describe('PartnerAdminRestApiService', () => {
 
       await service.updateRestaurant('partner-100', { name: 'Taverna Volos Renamed' }, 'admin-1')
 
-      expect(mockPartnerDomainService.update).toHaveBeenCalledWith('partner-100', {
-        name: 'Taverna Volos Renamed',
-      })
+      expect(mockPartnerDomainService.update).toHaveBeenCalledWith(
+        'partner-100',
+        { name: 'Taverna Volos Renamed' },
+        null
+      )
+    })
+
+    test('row 302: when an erase lands between read and write, propagates 409 RESTAURANT_ERASED with no Location created and no webhook log line', async () => {
+      const logged: string[] = []
+      for (const level of ['log', 'warn', 'error'] as const) {
+        jest
+          .spyOn(Logger.prototype, level)
+          .mockImplementation(((line: unknown) => void logged.push(String(line))) as never)
+      }
+      const signingService = new PartnerAdminRestApiService(
+        mockPartnerDomainService,
+        mockLocationDomainService,
+        mockUserDomainService,
+        mockPasswordService,
+        new PartnerWebhookAdminService({} as any, {} as any, secretService(makeKey()), {} as any)
+      )
+      mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
+      mockLocationDomainService.getById.mockResolvedValue(mockCurrentLocation)
+      // Simulate the repository's guarded write refusing because personalErasedAt was set meanwhile.
+      mockPartnerDomainService.update.mockRejectedValue(new ConflictException(RESTAURANT_ERASED_SENTENCE))
+
+      await expectErasedConflict(
+        signingService.updateRestaurant(
+          'partner-100',
+          {
+            name: 'Typed During Erase',
+            webhookUrl: 'https://own.example/hook',
+            pickupAddress: {
+              street: 'Ermou',
+              houseNumber: '5',
+              city: 'Volos',
+              countryCode: EnumCountryCode.GR,
+              latitude: 39.363,
+              longitude: 22.945,
+            },
+          },
+          'admin-1'
+        )
+      )
+
+      expect(mockLocationDomainService.create).not.toHaveBeenCalled()
+      expect(mockLocationDomainService.update).not.toHaveBeenCalled()
+      expect(logged).toEqual([])
     })
   })
 

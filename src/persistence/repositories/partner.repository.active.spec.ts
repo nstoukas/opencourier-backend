@@ -1,5 +1,8 @@
+import { ConflictException } from '@nestjs/common'
 import { PrismaService } from 'src/services/prisma/prisma.service'
-import { Prisma } from '@prisma/types'
+import { EnumCountryCode, Prisma } from '@prisma/types'
+import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
+import { codeForSentence } from 'src/localization/error-sentences'
 import { PartnerRepository } from './partner.repository'
 
 describe('PartnerRepository.findPickupPoints (Spec 0018 AC-4)', () => {
@@ -87,10 +90,14 @@ describe('PartnerRepository usualPrepMinutes (spec 0023, AC-9)', () => {
   beforeEach(() => {
     mockPrisma = {
       user: { create: jest.fn().mockResolvedValue({ id: 'user-1', partner: row }) },
+      location: { create: jest.fn() },
       partner: {
-        update: jest.fn().mockResolvedValue(row),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue(row),
         findUnique: jest.fn().mockResolvedValue(row),
       },
+      // Row 302: update runs inside $transaction so a refused write rolls back any new Location row too.
+      $transaction: jest.fn().mockImplementation((work: (tx: typeof mockPrisma) => unknown) => work(mockPrisma)),
     }
     repository = new PartnerRepository(mockPrisma as unknown as PrismaService)
   })
@@ -117,10 +124,17 @@ describe('PartnerRepository usualPrepMinutes (spec 0023, AC-9)', () => {
 
   test('update writes it when given and leaves it out when not', async () => {
     await repository.update('partner-1', { usualPrepMinutes: 30 })
-    expect(mockPrisma.partner.update.mock.calls[0][0].data).toEqual({ usualPrepMinutes: 30 })
+    expect(mockPrisma.partner.updateMany.mock.calls[0][0]).toEqual({
+      where: { id: 'partner-1', personalErasedAt: null },
+      data: { usualPrepMinutes: 30 },
+    })
 
     await repository.update('partner-1', { name: 'Renamed' })
-    expect(mockPrisma.partner.update.mock.calls[1][0].data).toEqual({ name: 'Renamed' })
+    expect(mockPrisma.partner.updateMany.mock.calls[1][0]).toEqual({
+      where: { id: 'partner-1', personalErasedAt: null },
+      data: { name: 'Renamed' },
+    })
+    expect(mockPrisma.partner.updateMany.mock.calls[1][0].data.usualPrepMinutes).toBeUndefined()
   })
 
   test('findByUserId looks the restaurant up by userId, or answers null', async () => {
@@ -295,12 +309,14 @@ describe('PartnerRepository (Spec 0037, AC-5; Row 162)', () => {
 
   beforeEach(() => {
     mockPrisma = {
+      location: { create: jest.fn() },
       partner: {
         findUniqueOrThrow: jest.fn(),
-        update: jest.fn(),
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
         findMany: jest.fn(),
         count: jest.fn(),
       },
+      $transaction: jest.fn().mockImplementation((work: (tx: typeof mockPrisma) => unknown) => work(mockPrisma)),
     }
     repository = new PartnerRepository(mockPrisma as unknown as PrismaService)
   })
@@ -365,13 +381,16 @@ describe('PartnerRepository (Spec 0037, AC-5; Row 162)', () => {
       },
       pickupLocation: null,
     }
-    mockPrisma.partner.update.mockResolvedValue(row)
+    mockPrisma.partner.findUniqueOrThrow.mockResolvedValue(row)
 
     const result = await repository.update('partner-3', { name: 'Updated Name' })
 
-    expect(mockPrisma.partner.update).toHaveBeenCalledWith({
-      where: { id: 'partner-3' },
+    expect(mockPrisma.partner.updateMany).toHaveBeenCalledWith({
+      where: { id: 'partner-3', personalErasedAt: null },
       data: { name: 'Updated Name' },
+    })
+    expect(mockPrisma.partner.findUniqueOrThrow).toHaveBeenCalledWith({
+      where: { id: 'partner-3' },
       include: {
         user: { select: { email: true, apiKeyCreatedAt: true, apiKeyRemovedByResetAt: true } },
         pickupLocation: true,
@@ -549,5 +568,87 @@ describe('PartnerRepository.saveNewWebhookSecret (spec 0079, AC-8)', () => {
         webhookPreviousSecretUntil: null,
       },
     })
+  })
+})
+
+// Scope row 302 (spec 0078, AC-19): the restaurant edit's write itself refuses an erased restaurant with
+// 409 RESTAURANT_ERASED, and creates any new pickup Location inside the same transaction so a refusal rolls it back.
+describe('PartnerRepository.update erase guard (row 302, spec 0078 AC-19)', () => {
+  const newPickup = {
+    street: 'Ermou',
+    houseNumber: '5',
+    city: 'Volos',
+    state: 'Magnesia',
+    stateCode: 'Magnesia',
+    zipCode: '38221',
+    countryCode: EnumCountryCode.GR,
+    latitude: 39.363,
+    longitude: 22.945,
+    formattedAddress: 'Ermou 5, Volos',
+  }
+
+  let tx: {
+    location: { create: jest.Mock }
+    partner: { updateMany: jest.Mock; findUniqueOrThrow: jest.Mock }
+  }
+  let mockPrisma: {
+    location: { create: jest.Mock }
+    partner: { updateMany: jest.Mock; findUniqueOrThrow: jest.Mock }
+    $transaction: jest.Mock
+  }
+  let repository: PartnerRepository
+
+  beforeEach(() => {
+    tx = {
+      location: { create: jest.fn().mockResolvedValue({ id: 'loc-new' }) },
+      partner: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        findUniqueOrThrow: jest.fn().mockResolvedValue({
+          id: 'partner-1',
+          name: 'Renamed',
+          pickupLocationId: 'loc-new',
+          user: { email: 'r@volos.gr', apiKeyCreatedAt: null, apiKeyRemovedByResetAt: null },
+          pickupLocation: { id: 'loc-new', street: 'Ermou' },
+        }),
+      },
+    }
+    mockPrisma = {
+      // Top-level location.create must NEVER be called: creating outside tx would leave an orphan row on refusal.
+      location: { create: jest.fn() },
+      partner: { updateMany: jest.fn(), findUniqueOrThrow: jest.fn() },
+      $transaction: jest.fn().mockImplementation((work: (client: typeof tx) => unknown) => work(tx)),
+    }
+    repository = new PartnerRepository(mockPrisma as unknown as PrismaService)
+  })
+
+  test('creates newPickup inside the transaction and guards updateMany with personalErasedAt: null', async () => {
+    const result = await repository.update('partner-1', { name: 'Renamed' }, newPickup)
+
+    expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
+    expect(mockPrisma.location.create).not.toHaveBeenCalled()
+    expect(tx.location.create).toHaveBeenCalledWith({ data: newPickup })
+    expect(tx.partner.updateMany).toHaveBeenCalledWith({
+      where: { id: 'partner-1', personalErasedAt: null },
+      data: expect.objectContaining({ name: 'Renamed', pickupLocationId: 'loc-new' }),
+    })
+    expect(result.pickupLocationId).toBe('loc-new')
+  })
+
+  test('throws 409 RESTAURANT_ERASED inside the transaction when updateMany matches 0 rows (erased between read and write)', async () => {
+    tx.partner.updateMany.mockResolvedValueOnce({ count: 0 })
+
+    let caught: unknown
+    try {
+      await repository.update('partner-1', { name: 'Back From Erased' }, newPickup)
+    } catch (error) {
+      caught = error
+    }
+
+    expect(caught).toBeInstanceOf(ConflictException)
+    expect((caught as ConflictException).getStatus()).toBe(409)
+    expect((caught as ConflictException).message).toBe(RESTAURANT_ERASED_SENTENCE)
+    expect(codeForSentence((caught as ConflictException).message)).toBe('RESTAURANT_ERASED')
+    expect(mockPrisma.location.create).not.toHaveBeenCalled()
+    expect(tx.partner.findUniqueOrThrow).not.toHaveBeenCalled()
   })
 })
