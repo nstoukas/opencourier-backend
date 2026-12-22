@@ -37,6 +37,7 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   `src/persistence/raw-sql-tests.active.spec.ts`; `untested` there never goes up. A new table with a cleaned copy rule needs a row maker.
 - Every connection to our database is on UTC, whatever the server is set to: `UtcPrismaClient`
   (`src/services/prisma/utc-prisma-client.ts`) sets it, and the server, scripts and seeds all use it, never `new PrismaClient()`.
+  The server asks once as it starts and refuses to run on another zone (`PrismaService`).
   The `yarn test:db` server runs on Greek time on purpose, so a lost UTC fails there. Migrations don't go through it
   (`prisma migrate` connects by itself): one that writes a time into a `timestamp` column uses `now() AT TIME ZONE 'UTC'`.
 - `data-copy.active.spec.ts` reads a PDF's text back with the system program `pdftotext` (package `poppler-utils`); without it those tests fail.
