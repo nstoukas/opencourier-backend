@@ -287,10 +287,12 @@ export class CourierAccountService {
       if (stored.personalErasedAt) throw new ConflictException(ACCOUNT_SENTENCES.erased)
       if (newEmail && stored.deactivatedAt && !stored.email) throw new BadRequestException(ACCOUNT_SENTENCES.needsEmail)
 
-      if (Object.keys(courierData).length > 0) await tx.courier.update({ where: { id: courierId }, data: courierData })
       // A changed email ends every session (AC-4); the password stays.
+      // The login first, then the rider: a new phone is a unique value, so Postgres locks the rider harder for it, and
+      // could then deadlock with the rider's own password change (see `lockForEdit`).
       if (newEmail)
         await tx.user.update({ where: { id: userId }, data: { email: newEmail, credentialsChangedAt: new Date() } })
+      if (Object.keys(courierData).length > 0) await tx.courier.update({ where: { id: courierId }, data: courierData })
       // `keyof typeof stored` is TypeScript for "one of the names in `stored`".
       const before = (field: string) => stored[field as keyof typeof stored] as string | null
       const recorded = changes.map((change) => (change.field ? { ...change, oldValue: before(change.field) } : change))
