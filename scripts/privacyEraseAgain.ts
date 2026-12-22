@@ -47,6 +47,7 @@ async function main() {
   console.log(`The list was written ${utc(writtenAt)}`)
   const db = new PrismaService()
   try {
+    await db.refuseUnlessOnUtc()
     const configs = new ConfigRepository(db)
     const env = new ConfigService()
     const service = new EraseAgainService(

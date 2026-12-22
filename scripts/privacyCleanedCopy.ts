@@ -22,6 +22,7 @@ import { errorForConsole } from 'src/utils/errorForLog'
 async function main() {
   const db = new PrismaService()
   try {
+    await db.refuseUnlessOnUtc()
     const report = await new CleanedCopyService(new CleanedCopyRepository(db)).make()
     for (const { step, rows } of report.changed) console.log(`${step}: ${rows}`)
     if (report.left.length === 0) {

@@ -40,4 +40,8 @@ process
     process.exit(1)
   })
 
-module.exports = main().catch((error) => console.error(`The chain watcher did not start: ${errorForConsole(error)}`))
+module.exports = main().catch((error) => {
+  console.error(`The chain watcher did not start: ${errorForConsole(error)}`)
+  // Without this, connections already open keep the process alive but deaf, and nothing restarts it (scope row 303).
+  process.exit(1)
+})

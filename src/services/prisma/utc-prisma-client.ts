@@ -23,6 +23,9 @@ function addressFromEnv(): string {
   return process.env.DB_URL
 }
 
+// Postgres's names for UTC that never have summer time. Not Europe/London: it equals UTC only in winter.
+const UTC_NAMES = ['UTC', 'Etc/UTC', 'GMT']
+
 // The one client that talks to our database: the server uses it through PrismaService, the scripts and seeds directly.
 // It is a parent class because NestJS would try to inject the constructor's argument if PrismaService had this one.
 export class UtcPrismaClient extends PrismaClient {
@@ -30,5 +33,15 @@ export class UtcPrismaClient extends PrismaClient {
     // "postgres" is the datasource's name in schema.prisma.
     const address = options.datasources?.postgres?.url ?? addressFromEnv()
     super({ ...options, datasources: { postgres: { url: withUtc(address) } } })
+  }
+
+  // We ask for UTC in the address, but something between us and Postgres, such as a connection pooler, may drop that.
+  // Stored times would then be read hours wrong with no error anywhere. Asked by the server as it starts and by the
+  // privacy scripts before they decide what is erased.
+  async refuseUnlessOnUtc(): Promise<void> {
+    const [session] = await this.$queryRaw<{ zone: string }[]>`SELECT current_setting('TimeZone') AS "zone"`
+    if (!session || !UTC_NAMES.includes(session.zone)) {
+      throw new Error(`The database connection is on ${session?.zone ?? 'an unknown time zone'}, not UTC`)
+    }
   }
 }

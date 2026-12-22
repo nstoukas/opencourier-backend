@@ -47,6 +47,7 @@ function listed(counts: Record<string, number>): string {
 async function main() {
   const db = new PrismaService()
   try {
+    await db.refuseUnlessOnUtc()
     const configs = new ConfigRepository(db)
     const env = new ConfigService()
     const settings = new ConfigDomainService(configs, new InstanceConfigDomainService(configs, env))

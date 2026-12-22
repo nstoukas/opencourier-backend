@@ -42,6 +42,7 @@ async function main() {
   const last = isFirst ? [] : parseErasedList(readFileSync(file, 'utf8')).records
   const db = new PrismaService()
   try {
+    await db.refuseUnlessOnUtc()
     const now = new Date()
     const known = await new DataRequestRepository(db).findErasedSince(erasedListSince(now))
     const records = mergedErasedList(known, last, now)
