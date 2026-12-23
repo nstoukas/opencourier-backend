@@ -7,12 +7,13 @@ import * as errors from 'src/errors'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { firstKeptMonth } from 'src/domains/time-worked/time-worked-kept'
 import { StatementLang } from 'src/domains/statement/statement-labels'
-import { buildStatement, StatementModel } from 'src/domains/statement/statement-model'
+import { buildStatement, moneyOfDays, StatementModel } from 'src/domains/statement/statement-model'
 import { statementCsv } from 'src/domains/statement/statement-csv'
 import { statementPdf } from 'src/domains/statement/statement-pdf'
 import { CourierAccountRepository } from 'src/persistence/repositories/courier-account.repository'
 import { PrismaService } from 'src/services/prisma/prisma.service'
-import { TimeWorkedService, parseMonth, todayIn } from 'src/services/time-worked/time-worked.service'
+import { EarningsView, TimeWorkedService, parseMonth, todayIn } from 'src/services/time-worked/time-worked.service'
+import { errorSummaryForLog } from 'src/utils/errorForLog'
 
 export type StatementFormat = 'pdf' | 'csv'
 
@@ -33,6 +34,13 @@ export interface StatementDownloadRow {
   adminEmail: string | null
   // Row 268: the admin's display name, null when not set (the email shows).
   adminName: string | null
+}
+
+// Row 352: what the rider earned in one offered month.
+export interface StatementAmount {
+  month: string
+  amountCents: number
+  currencyCode: string
 }
 
 export function formatOf(value: unknown): StatementFormat {
@@ -93,6 +101,34 @@ export class StatementService {
     return first > last ? [] : monthsBetween(first, last)
   }
 
+  // Row 352: the amount of each offered month, newest first, from the days its statement adds up, so the two agree. One
+  // month after another, not all at once, to go easy on the database. A month that can't be read is left out: no
+  // amount is better than a wrong one.
+  async amounts(courierId: string, now = new Date()): Promise<StatementAmount[]> {
+    const amounts: StatementAmount[] = []
+    for (const month of await this.offeredMonths(courierId, now)) {
+      try {
+        const { first, last } = parseMonth(month)
+        const view = await this.monthView(courierId, first, last, 'en', now)
+        amounts.push({ month, amountCents: moneyOfDays(view.days), currencyCode: view.currencyCode })
+      } catch (error) {
+        this.logger.warn(`No amount for the ${month} statement of courier ${courierId}: ${errorSummaryForLog(error)}`)
+      }
+    }
+    return amounts
+  }
+
+  // Cross check 6: no reach for a statement; the screen's own function over the whole month.
+  private monthView(courierId: string, first: string, last: string, lang: StatementLang, now: Date): Promise<EarningsView> {
+    return this.timeWorkedService.earnings(
+      courierId,
+      { from: first, to: last, reachFrom: null },
+      // Spec 0072 (AC-5): the statement's own language choice writes the area column, whoever downloads it.
+      { withAdminLabels: false, language: lang },
+      now
+    )
+  }
+
   // Spec 0078 (AC-9): the first day whose hours are still kept, for admin.
   async keptFrom(): Promise<string> {
     return this.timeWorkedService.keptFrom()
@@ -110,14 +146,7 @@ export class StatementService {
       select: { firstName: true, lastName: true },
     })
     if (!courier) throw new errors.NotFoundException('Courier not found')
-    // Cross check 6: no reach for a statement; the screen's own function over the whole month.
-    const view = await this.timeWorkedService.earnings(
-      courierId,
-      { from: first, to: last, reachFrom: null },
-      // Spec 0072 (AC-5): the statement's own language choice writes the area column, whoever downloads it.
-      { withAdminLabels: false, language: lang },
-      now
-    )
+    const view = await this.monthView(courierId, first, last, lang, now)
     const jobsInShifts = view.shifts.flatMap((shift) => shift.jobs)
     const ids = [...jobsInShifts, ...view.jobsInNoShift].map((job) => job.deliveryId)
     const tips = ids.length
