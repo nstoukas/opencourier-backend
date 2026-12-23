@@ -419,7 +419,7 @@ export const SEARCH_THROTTLE: Parameters<typeof Throttle>[0] = {
   },
 }
 
-// Spec 0073 (AC-7): a restaurant's address searches, 20 a minute on that route alone. The throttler counts each route
+// Spec 0073 (AC-7), spec 0105 (AC-1): address searches of a restaurant or an admin, 20 a minute on that route alone. The throttler counts each route
 // apart, so searching never uses up the order page's polling, and the polling never uses up the searches.
 export const ADDRESS_SEARCH_THROTTLE: Parameters<typeof Throttle>[0] = {
   default: {
