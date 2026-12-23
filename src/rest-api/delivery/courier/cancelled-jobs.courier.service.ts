@@ -22,6 +22,7 @@ import { streetLine } from 'src/domains/location/street-line'
 import { DeliveryNotFoundException } from 'src/errors'
 import { CancelledJobCourierDto } from './dtos/cancelled-job.courier.dto'
 import { FoodOutcomeCourierInput } from './queries/food-outcome.courier.input'
+import { withoutUnstorable } from 'src/utils/storableText'
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
 
@@ -92,7 +93,8 @@ export class CancelledJobsCourierService {
     courierId: string,
     input: FoodOutcomeCourierInput
   ): Promise<CancelledJobCourierDto> {
-    const note = input.note?.trim() ?? ''
+    // Cleaned, not refused (spec 0106, AC-9): a note the database can't keep would fail on every tap.
+    const note = withoutUnstorable(input.note ?? '').trim()
     if (input.outcome === EnumFoodOutcome.NOT_RETURNED && note === '') {
       throw new BadRequestException('Say what happened to the food when it was not returned.')
     }
