@@ -236,6 +236,8 @@ describe('search-fold (spec 0025)', () => {
     const ALLOWED = new Set([
       'rest-api/common/search-fold.ts',
       'rest-api/delivery/admin/queries/delivery-list-filter.ts',
+      // Spec 0097: the restaurant's search reads the column (never writes it).
+      'rest-api/delivery/partner/partner-delivery-list-filter.ts',
       'rest-api/courier/admin/queries/courier-list-filter.ts',
       'domains/delivery/entities/delivery.entity.ts',
       'domains/delivery/entities/delivery-with-locations.entity.ts',
