@@ -5,8 +5,9 @@
 // what gets dialled. Nothing else is checked: the rider is trusted with whose number it is.
 
 // + then the country code (which never starts with 0) and the rest: 7 to 15 digits in all, the
-// international limit (E.164). "123" and a number without its country code are refused.
-const INTERNATIONAL_NUMBER = /^\+[1-9][0-9]{6,14}$/
+// international limit (E.164). "123" and a number without its country code are refused. `(?!300)`: so is any other
+// Greek number that starts with 0, since none does (row 349). Italian ones do, and stay as typed.
+const INTERNATIONAL_NUMBER = /^\+(?!300)[1-9][0-9]{6,14}$/
 
 // The refusal (400), coded EMERGENCY_PHONE_NOT_INTERNATIONAL in src/localization/error-sentences.ts.
 export const EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE =
@@ -15,7 +16,9 @@ export const EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE =
 // Returns the number as it will be stored: '' clears it (an empty or blank value stays allowed), null
 // means it is not an international number.
 export function normalizeEmergencyContactPhone(typed: string): string | null {
-  const compact = typed.replace(/[\s().-]/g, '')
+  // Row 349: a Greek number written with a 0 before it, "+30 (0)691 234 5678", loses that 0, because no phone can dial it so.
+  // `(?=...)` looks ahead without taking: the 0 goes only when a whole Greek number, 10 digits, follows it.
+  const compact = typed.replace(/[\s().-]/g, '').replace(/^\+300(?=[0-9]{10}$)/, '+30')
   if (compact === '') {
     return ''
   }
@@ -40,5 +43,6 @@ export function emergencyPhoneEdit(typed: string | null | undefined, stored: str
   if (strip(trimmed) === strip(stored ?? '')) return { kind: 'unchanged' }
   const normalized = normalizeEmergencyContactPhone(trimmed)
   if (normalized === null) return { kind: 'refused' }
+  if (normalized === (stored ?? '')) return { kind: 'unchanged' } // the stored number, typed with the extra 0
   return { kind: 'set', phone: normalized || null }
 }
