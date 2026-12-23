@@ -37,7 +37,7 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
 
   @ApiProperty({
     required: true,
-    type: String,
+    type: DeliveryAddressInput,
   })
   pickupAddress: DeliveryAddressInput
 
@@ -59,7 +59,7 @@ export class DeliveryCreatePartnerInput implements DeliveryCreationDetails {
 
   @ApiProperty({
     required: true,
-    type: String,
+    type: DeliveryAddressInput,
   })
   dropoffAddress: DeliveryAddressInput
 

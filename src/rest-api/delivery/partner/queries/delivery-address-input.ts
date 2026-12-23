@@ -10,7 +10,7 @@ export class DeliveryAddressInput implements DeliveryAddress {
     required: false,
     oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
     description:
-      'The street, as text or as a list of texts (joined with commas). Left out, empty or only spaces: no street. The house number may be in it, or in houseNumber.',
+      'The street, as text or as a list of texts (joined with commas), 255 characters at most. Left out, empty or only spaces: no street. The house number may be in it, or in houseNumber.',
     example: ['Κοραή'],
   })
   @StreetAsList()
