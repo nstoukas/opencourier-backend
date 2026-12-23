@@ -249,15 +249,15 @@ describe('Row 202: TestDeliveryCreateAdminInput text fields must be sent as text
       expect(withOmitted[slot].houseNumber).toBeUndefined()
     })
 
-    it('leaves streetAddress unchanged (no @RefuseIfNotSentAsString guard) on nested address', async () => {
+    // Row 332: streetAddress uses @StreetAsList() and refuses non-text values with its own plain sentence.
+    it('refuses a number for streetAddress on nested address via @StreetAsList()', async () => {
       const messages = await messagesOf(
         transformAdmin({
           ...validAdminBody,
           pickupAddress: { ...validAddress, streetAddress: 10 },
         })
       )
-      expect(messages).not.toContain('streetAddress must be sent as text')
-      expect(messages.some((message) => message.includes('streetAddress must be a string'))).toBe(true)
+      expect(messages).toEqual(['streetAddress must be sent as text, or as a list of texts'])
     })
   })
 

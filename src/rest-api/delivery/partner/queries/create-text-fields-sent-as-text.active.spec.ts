@@ -307,20 +307,16 @@ describe('Row 202: partner delivery create and nested text fields must be sent a
       expect(withOmitted.houseNumber).toBeUndefined()
     })
 
-    // streetAddress is intentionally left without @RefuseIfNotSentAsString() in row 202.
-    it('leaves streetAddress unchanged (no @RefuseIfNotSentAsString guard)', async () => {
-      const accepted = await transformAddress({ ...validAddress, streetAddress: 'Iasonos 10' })
-      expect(accepted.streetAddress).toBe('Iasonos 10')
+    // Row 332: streetAddress now uses @StreetAsList() (accepts text or list of texts, refuses anything else).
+    it('normalizes streetAddress via @StreetAsList() and refuses non-text values with its own sentence', async () => {
+      const fromText = await transformAddress({ ...validAddress, streetAddress: 'Iasonos 10' })
+      expect(fromText.streetAddress).toEqual(['Iasonos 10'])
 
-      // Because streetAddress has no @RefuseIfNotSentAsString guard, a non-string fails @IsString()
-      // rather than throwing "streetAddress must be sent as text".
+      const fromList = await transformAddress({ ...validAddress, streetAddress: ['Iasonos 10'] })
+      expect(fromList.streetAddress).toEqual(['Iasonos 10'])
+
       const numberMessages = await messagesOf(transformAddress({ ...validAddress, streetAddress: 10 }))
-      expect(numberMessages).not.toContain('streetAddress must be sent as text')
-      expect(numberMessages).toContain('streetAddress must be a string')
-
-      const listMessages = await messagesOf(transformAddress({ ...validAddress, streetAddress: ['Iasonos 10'] }))
-      expect(listMessages).not.toContain('streetAddress must be sent as text')
-      expect(listMessages).toContain('streetAddress must be a string')
+      expect(numberMessages).toEqual(['streetAddress must be sent as text, or as a list of texts'])
     })
   })
 

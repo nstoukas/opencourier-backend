@@ -357,3 +357,62 @@ describe('LocationDomainService.findOrCreate (Row 331: an order with no street n
     )
   })
 })
+
+// Row 332: missing or empty streetAddress stores null on both the lookup and the newly created row,
+// and never crashes when streetAddress is omitted.
+describe('LocationDomainService.findOrCreate (Row 332: street stored whole or null on search and create)', () => {
+  const basePoint: Omit<ILocationFindOrCreate, 'streetAddress'> = {
+    city: 'Volos',
+    zipCode: '38221',
+    state: 'Thessaly',
+    countryCode: EnumCountryCode.GR,
+    latitude: 39.3611,
+    longitude: 22.9427,
+  }
+
+  it.each([
+    ['omitted (undefined)', undefined],
+    ['empty list', []],
+    ['empty text in list', ['']],
+  ])('passes street: null to both findByAddress and create when streetAddress is %s', async (_label, streetAddress) => {
+    const mockRepo = {
+      findByAddress: jest.fn().mockResolvedValue(null),
+      claimForUse: jest.fn(),
+      create: jest.fn().mockImplementation((data) => Promise.resolve({ id: 'loc-1', ...data })),
+    }
+    const service = new LocationDomainService(mockRepo as unknown as LocationRepository)
+
+    const result = await service.findOrCreate({ ...basePoint, streetAddress })
+
+    expect(mockRepo.findByAddress).toHaveBeenCalledWith(expect.objectContaining({ street: null }))
+    expect(mockRepo.create).toHaveBeenCalledWith(expect.objectContaining({ street: null }))
+    expect(result.street).toBeNull()
+  })
+
+  it('passes the full street string to both findByAddress and create (never a single character)', async () => {
+    const mockRepo = {
+      findByAddress: jest.fn().mockResolvedValue(null),
+      claimForUse: jest.fn(),
+      create: jest.fn().mockImplementation((data) => Promise.resolve({ id: 'loc-2', ...data })),
+    }
+    const service = new LocationDomainService(mockRepo as unknown as LocationRepository)
+
+    const result = await service.findOrCreate({ ...basePoint, streetAddress: ['Κοραή 5'] })
+
+    expect(mockRepo.findByAddress).toHaveBeenCalledWith(expect.objectContaining({ street: 'Κοραή 5' }))
+    expect(mockRepo.create).toHaveBeenCalledWith(expect.objectContaining({ street: 'Κοραή 5' }))
+    expect(result.street).toBe('Κοραή 5')
+  })
+
+  it('omitted streetAddress does not crash and never inherits an existing street at the same point', async () => {
+    const table = new FakeLocationTable()
+    const service = new LocationDomainService(new LocationRepository({ location: table } as unknown as PrismaService))
+
+    const withStreet = await service.findOrCreate({ ...basePoint, streetAddress: ['Κοραή 5'] })
+    const withoutStreet = await service.findOrCreate({ ...basePoint })
+
+    expect(withoutStreet.id).not.toBe(withStreet.id)
+    expect(withoutStreet.street).toBeNull()
+    expect(table.rows).toHaveLength(2)
+  })
+})
