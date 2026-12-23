@@ -530,12 +530,7 @@ export class DeliveryDomainService {
   // that. Of an open pair it accepts this order only (spec 0048, decision 80.5); the other stays offered to the same
   // rider as a single offer (the release rule in saveDeliveryEvent runs on its ACCEPTED). Only the rider accepts a
   // pair, after seeing both.
-  async acceptDelivery(
-    deliveryId: string,
-    courierId: string,
-    automatic = false,
-    byAdmin?: { admin?: AdminRef }
-  ) {
+  async acceptDelivery(deliveryId: string, courierId: string, automatic = false, byAdmin?: AdminRef) {
     // No rider takes work during a heat or storm stop (spec 0014; row 29 review): an offer that
     // slipped past the stop's start cannot be accepted.
     await this.deliveryEventService.refuseIfDispatchStopped()
@@ -604,7 +599,7 @@ export class DeliveryDomainService {
     const words = { courierId, deliveryId: delivery.id }
     let text = eventText(automatic ? 'ACCEPTED_AUTOMATICALLY' : 'ACCEPTED', words)
     if (byAdmin) {
-      text = eventText('ACCEPTED_BY_ADMIN', { ...words, admin: byAdmin.admin ? adminLabel(byAdmin.admin) : '' })
+      text = eventText('ACCEPTED_BY_ADMIN', { ...words, admin: adminLabel(byAdmin) })
     }
     await this.deliveryEventService.processDeliveryEvent({
       deliveryId: delivery.id,
@@ -1655,8 +1650,10 @@ export class DeliveryDomainService {
           delivery.matchedCourierId === event.courierId
         ) {
           // Spec 0048 (decision 80.5): this order alone, even when it is one of a pair offered together.
-          // Row 334: recorded as this admin's act, not as the rider's tap.
-          await this.acceptDelivery(event.deliveryId, event.courierId, false, { admin })
+          // Row 334: recorded as this admin's act, not as the rider's tap. Without an admin to name it is refused, never
+          // recorded as anybody's; the route always sends one.
+          if (!admin) throw new BadRequestException('An admin is required to accept an offer for a rider')
+          await this.acceptDelivery(event.deliveryId, event.courierId, false, admin)
         } else {
           // Spec 0043 (AC-6, cross check 1): a hand offer that would put the rider past a full box
           // answers 409 with the numbers, unless the admin confirmed it. Accepting the offer already
