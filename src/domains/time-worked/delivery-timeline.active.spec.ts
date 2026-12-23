@@ -311,4 +311,13 @@ describe('Delivery Timeline (spec 0042 AC-11, decisions 75.7, 75.27, 75.32)', ()
     expect(dropOffLine.anotherRider).toBe(false)
     expect(dropOffLine.at).toEqual(new Date(deliveredAt))
   })
+
+  test('an accept an admin made for the rider shows as dispatch, not as the rider (row 334)', () => {
+    const at = '2026-12-23T18:00:00Z'
+    const events = [makeEvent(EnumDeliveryEventType.ACCEPTED, EnumEventActor.ADMIN, thisCourierId, at)]
+
+    expect(buildTimeline(thisCourierId, events, [])).toEqual([
+      { type: EnumDeliveryEventType.ACCEPTED, at: new Date(at), who: EnumTimelineWho.DISPATCH, anotherRider: false },
+    ])
+  })
 })
