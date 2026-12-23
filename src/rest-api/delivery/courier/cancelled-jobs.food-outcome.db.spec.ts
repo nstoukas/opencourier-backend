@@ -7,8 +7,9 @@ import {
   EnumEventActor,
   EnumFoodOutcome,
 } from '@prisma/types'
+import { pairJobs } from 'src/domains/time-worked/worked-shifts'
 import { freshDatabase } from 'src/persistence/test-database.spec'
-import { addDelivery, addQuote, addRider } from 'src/persistence/test-rows.spec'
+import { addDelivery, addEvent, addQuote, addRider } from 'src/persistence/test-rows.spec'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
@@ -169,7 +170,7 @@ describe("Spec 0106: the rider's food answer on real Postgres", () => {
   })
 
   it.each([EnumDeliveryStatus.CANCELED, EnumDeliveryStatus.FAILED])(
-    "the event row names the rider, keeps the status %s and is stamped with the tap (AC-6, AC-7)",
+    'the event row names the rider, keeps the status %s and is stamped with the tap (AC-6, AC-7)',
     async (status) => {
       const { service } = buildServices()
       const { riderId, deliveryId } = await seed(status)
@@ -192,6 +193,125 @@ describe("Spec 0106: the rider's food answer on real Postgres", () => {
         expect(time.getTime()).toBeGreaterThanOrEqual(before - 1000)
         expect(time.getTime()).toBeLessThanOrEqual(after + 1000)
       }
+    }
+  )
+
+  // ---- AC-7: when the job ends ----
+
+  const HOUR_MS = 60 * 60 * 1000
+
+  // Yesterday evening's job, answered now: accepted and picked up, then cancelled 12 hours ago. The CANCELED event's time
+  // is a minute before the delivery's cancelledAt, so a test can tell which of the two was used.
+  async function seedLastNight({ withCancelEvent }: { withCancelEvent: boolean }) {
+    const { prisma } = database
+    const now = Date.now()
+    const acceptedAt = new Date(now - 13 * HOUR_MS)
+    const pickedUpAt = new Date(now - 12.5 * HOUR_MS)
+    const canceledEventAt = new Date(now - 12 * HOUR_MS - 60 * 1000)
+    const cancelledAt = new Date(now - 12 * HOUR_MS)
+
+    const rider = await addRider(prisma)
+    const delivery = await addDelivery(prisma, {
+      status: EnumDeliveryStatus.CANCELED,
+      courierId: rider.id,
+      cancelledAt,
+      cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+    })
+    const step = { deliveryId: delivery.id }
+    await addEvent(prisma, {
+      ...step,
+      type: EnumDeliveryEventType.ACCEPTED,
+      courierId: rider.id,
+      occurredAt: acceptedAt,
+      createdAt: acceptedAt,
+    })
+    await addEvent(prisma, {
+      ...step,
+      type: EnumDeliveryEventType.PICKED_UP,
+      occurredAt: pickedUpAt,
+      createdAt: pickedUpAt,
+    })
+    if (withCancelEvent) {
+      await addEvent(prisma, {
+        ...step,
+        type: EnumDeliveryEventType.CANCELED,
+        oldStatus: EnumDeliveryStatus.PICKED_UP,
+        occurredAt: canceledEventAt,
+        createdAt: cancelledAt,
+      })
+      // A later cancel that did not take: only a successful one counts.
+      await addEvent(prisma, {
+        ...step,
+        type: EnumDeliveryEventType.CANCELED,
+        transitionSuccessful: false,
+        occurredAt: new Date(now - HOUR_MS),
+        createdAt: new Date(now - HOUR_MS),
+      })
+    }
+    return { riderId: rider.id, deliveryId: delivery.id, acceptedAt, canceledEventAt, cancelledAt }
+  }
+
+  // The rider's job as time worked reads it: the stored successful events, through the real pairing.
+  async function workedJob(riderId: string, deliveryId: string) {
+    const { prisma } = database
+    const events = await prisma.deliveryEvent.findMany({ where: { deliveryId, transitionSuccessful: true } })
+    const delivery = await prisma.delivery.findUniqueOrThrow({ where: { id: deliveryId } })
+    const jobs = pairJobs(riderId, events, [delivery], null)
+    expect(jobs).toHaveLength(1)
+    return jobs[0]!
+  }
+
+  it.each([
+    ["the CANCELED event's time", true],
+    ['cancelledAt, with no CANCELED event', false],
+  ])(
+    'Not returned answered the next morning: the event row and the job end at %s (AC-7)',
+    async (_, withCancelEvent) => {
+      const { service } = buildServices()
+      const seeded = await seedLastNight({ withCancelEvent })
+      const expected = withCancelEvent ? seeded.canceledEventAt : seeded.cancelledAt
+
+      const before = Date.now()
+      await service.recordFoodOutcome(seeded.deliveryId, seeded.riderId, {
+        outcome: EnumFoodOutcome.NOT_RETURNED,
+        note: 'Customer took it',
+      })
+      const after = Date.now()
+
+      const { events, outcomeAt } = await stored(seeded.deliveryId)
+      expect(events).toHaveLength(1)
+      expect(events[0]!.occurredAt).toEqual(expected)
+      // The answer itself, and the row, are still from this morning.
+      for (const time of [outcomeAt!, events[0]!.createdAt]) {
+        expect(time.getTime()).toBeGreaterThanOrEqual(before - 1000)
+        expect(time.getTime()).toBeLessThanOrEqual(after + 1000)
+      }
+
+      const job = await workedJob(seeded.riderId, seeded.deliveryId)
+      expect(job.start).toBe(seeded.acceptedAt.getTime())
+      expect(job.end).toBe(expected.getTime())
+      expect(job.cancelledAfterPickup).toBe(true)
+    }
+  )
+
+  it.each([
+    ['with', true],
+    ['without', false],
+  ])(
+    'Returned answered the next morning, %s a CANCELED event: the job ends at the tap (AC-7)',
+    async (_, withCancelEvent) => {
+      const { service } = buildServices()
+      const seeded = await seedLastNight({ withCancelEvent })
+
+      const before = Date.now()
+      await service.recordFoodOutcome(seeded.deliveryId, seeded.riderId, { outcome: EnumFoodOutcome.RETURNED })
+      const after = Date.now()
+
+      const { events } = await stored(seeded.deliveryId)
+      const job = await workedJob(seeded.riderId, seeded.deliveryId)
+      expect(job.end).toBe(events[0]!.occurredAt.getTime())
+      expect(job.end).toBeGreaterThanOrEqual(before - 1000)
+      expect(job.end).toBeLessThanOrEqual(after + 1000)
     }
   )
 
