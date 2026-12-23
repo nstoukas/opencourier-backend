@@ -10,6 +10,17 @@ import { LocationEntity } from 'src/domains/location/entities/location.entity'
 // The list's rows are read with their locations. `&` joins two types: a delivery that may also carry its drop off.
 type ListedDelivery = DeliveryEntity & { dropoffLocation?: LocationEntity | null }
 
+// Spec 0097 (AC-5): how many orders the search finds in each tab, or all of them without a search.
+export class PartnerDeliveryCountsDto {
+  @ApiProperty({ required: true, type: Number })
+  @Expose()
+  open: number
+
+  @ApiProperty({ required: true, type: Number })
+  @Expose()
+  ended: number
+}
+
 export class DeliveryPartnerPaginatedDto implements PaginatedResult<DeliveryPartnerDto> {
   @ApiProperty({
     required: true,
@@ -35,7 +46,18 @@ export class DeliveryPartnerPaginatedDto implements PaginatedResult<DeliveryPart
   @Expose()
   historyDays: number
 
-  constructor(data: { data: ListedDelivery[]; pagination?: PaginationDto }, historyDays: number) {
+  // Only when the list was asked for a tab or a search.
+  @ApiProperty({ required: false, type: () => PartnerDeliveryCountsDto })
+  @Type(() => PartnerDeliveryCountsDto)
+  @IsOptional()
+  @Expose()
+  counts?: PartnerDeliveryCountsDto
+
+  constructor(
+    data: { data: ListedDelivery[]; pagination?: PaginationDto },
+    historyDays: number,
+    counts?: PartnerDeliveryCountsDto
+  ) {
     // Row 325: who each order is for, the same drop off as the order's own page (GET /deliveries/:id).
     this.data = data.data.map(
       (delivery) =>
@@ -43,5 +65,6 @@ export class DeliveryPartnerPaginatedDto implements PaginatedResult<DeliveryPart
     )
     this.pagination = data.pagination
     this.historyDays = historyDays
+    if (counts) this.counts = counts
   }
 }

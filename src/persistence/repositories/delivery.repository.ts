@@ -962,6 +962,31 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     }
   }
 
+  // Spec 0097 (AC-5): how many orders match, where the legs of one order (same reference) are one order. Meant for one
+  // restaurant's deliveries: another restaurant may use the same reference.
+  async countOrders(where: DeliveryWhereArgs): Promise<number> {
+    const single = await this.prisma.delivery.count({
+      where: { AND: [where, { OR: [{ legNumber: null }, { orderReference: null }] }] },
+    })
+    // `distinct` gives one row per reference.
+    const inLegs = await this.prisma.delivery.findMany({
+      where: { AND: [where, { legNumber: { not: null }, orderReference: { not: null } }] },
+      distinct: ['orderReference'],
+      select: { orderReference: true },
+    })
+    return single + inLegs.length
+  }
+
+  // The references of the orders in legs that match, each once.
+  async findOrderReferences(where: DeliveryWhereArgs): Promise<string[]> {
+    const rows = await this.prisma.delivery.findMany({
+      where,
+      distinct: ['orderReference'],
+      select: { orderReference: true },
+    })
+    return rows.flatMap((row) => (row.orderReference === null ? [] : [row.orderReference]))
+  }
+
   private toDomain(data: Delivery) {
     return new DeliveryEntity(data)
   }

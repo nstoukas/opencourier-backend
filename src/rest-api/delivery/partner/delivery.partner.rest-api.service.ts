@@ -48,6 +48,13 @@ import {
 import type { DeliveryDropoffPointCorrectedEvent, DeliveryTipChangedEvent } from 'src/shared-types/delivery-events'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { partnerHistoryWhere, refuseIfNotVisibleToPartner } from './partner-history'
+import {
+  openLegsWhere,
+  partnerDeliverySearchWhere,
+  partnerDeliveryStateWhere,
+  type PartnerDeliveryListFilter,
+  type PartnerDeliveryState,
+} from './partner-delivery-list-filter'
 import { readPartnerDeliveryRelations } from './partner-delivery-answer'
 import { DispatchStopRepository } from 'src/persistence/repositories/dispatch-stop.repository'
 import { stoppedSentence } from 'src/domains/dispatch-stop/dispatch-stop-time'
@@ -65,7 +72,7 @@ import { LocationDomainService } from 'src/domains/location/location.domain.serv
 import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { describeError } from 'src/utils/errorForLog'
-import { EnumDeliverableAction, EnumUndeliverableAction, ProductReport } from '@prisma/types'
+import { EnumDeliverableAction, EnumUndeliverableAction, Prisma, ProductReport } from '@prisma/types'
 import { JsonValue } from 'src/shared-types/index'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { PARTNER_DELIVERY_PAGE_SIZE_DEFAULT } from './queries/delivery-find-many.partner.args'
@@ -121,15 +128,39 @@ export class DeliveryPartnerRestApiService {
   // Spec 0017: the restaurant's deliveries within the co-op's period, or still open, and the period
   // itself, which the page shows ("your orders from the last 30 days").
   // Row 325 review. `= …` is a default: it is used when perPage is left out. The paginator sends every row when it gets no page and no size.
-  async getManyByPartnerId(partnerId: string, page?: number, perPage: number = PARTNER_DELIVERY_PAGE_SIZE_DEFAULT) {
+  // Spec 0097: with a tab or a search, the answer also says how many orders each tab holds for that search.
+  async getManyByPartnerId(
+    partnerId: string,
+    page?: number,
+    perPage: number = PARTNER_DELIVERY_PAGE_SIZE_DEFAULT,
+    filter?: PartnerDeliveryListFilter
+  ) {
     const historyDays = await this.configDomainService.instanceConfig.getRestaurantHistoryDays()
+    const visible = partnerHistoryWhere(partnerId, historyDays, new Date())
+    if (!filter) {
+      const deliveries = await this.deliveryDomainService.getMany(visible, page, perPage)
+      return { ...deliveries, historyDays }
+    }
+
+    // AND keeps the restaurant and its period around whatever the search adds: each part has an OR of its own.
+    const found: Prisma.DeliveryWhereInput = {
+      AND: [visible, ...(filter.search ? [partnerDeliverySearchWhere(filter.search)] : [])],
+    }
+    const openReferences = await this.deliveryDomainService.getOrderReferences(openLegsWhere(partnerId))
+    const inTab = (state: PartnerDeliveryState): Prisma.DeliveryWhereInput => ({
+      AND: [found, partnerDeliveryStateWhere(state, openReferences)],
+    })
+
     const deliveries = await this.deliveryDomainService.getMany(
-      partnerHistoryWhere(partnerId, historyDays, new Date()),
+      filter.state ? inTab(filter.state) : found,
       page,
       perPage
     )
-
-    return { ...deliveries, historyDays }
+    const counts = {
+      open: await this.deliveryDomainService.countOrders(inTab('open')),
+      ended: await this.deliveryDomainService.countOrders(inTab('ended')),
+    }
+    return { ...deliveries, historyDays, counts }
   }
 
   // Spec 0017 (AC-3): every route that takes a delivery id. Ownership first, so another restaurant's

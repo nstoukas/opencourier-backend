@@ -194,6 +194,15 @@ export class DeliveryDomainService {
     return deliveries
   }
 
+  // Spec 0097: orders, not deliveries; the legs of one order count once.
+  async countOrders(args: DeliveryWhereArgs): Promise<number> {
+    return this.deliveryRepository.countOrders(args)
+  }
+
+  async getOrderReferences(args: DeliveryWhereArgs): Promise<string[]> {
+    return this.deliveryRepository.findOrderReferences(args)
+  }
+
   // The admin Offer column (spec 0002, AC-11), for many deliveries in two queries. Only deliveries
   // still looking for a rider get anything: an open offer gets its rider's name, a delivery nobody
   // is offered gets the start of its wait. Keyed by delivery id; every delivery gets an entry.

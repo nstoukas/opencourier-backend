@@ -12,4 +12,6 @@ export interface IDeliveryRepository {
   findByDeliveryQuoteId(deliveryQuoteId: string): Promise<DeliveryEntity | null>
   findByIdOrThrow(deliveryId: string, otherFilters?: DeliveryWhereUniqueArgs): Promise<DeliveryEntity>
   findManyPaginated(data: DeliveryWhereArgs, page?: number, perPage?: number): Promise<PaginatedResult<DeliveryEntity>>
+  countOrders(where: DeliveryWhereArgs): Promise<number>
+  findOrderReferences(where: DeliveryWhereArgs): Promise<string[]>
 }

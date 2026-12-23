@@ -4,6 +4,7 @@ import { DeliveryReadyDelayPartnerInput } from './queries/delivery-ready-delay.p
 import * as common from '@nestjs/common'
 import * as swagger from '@nestjs/swagger'
 import * as errors from 'src/errors'
+import { Request } from 'express'
 import { EnumUserRole } from '@prisma/types'
 import { Roles } from 'src/decorators/roles.decorator'
 import { PARTNER_API_V1_PREFIX } from 'src/constants'
@@ -20,6 +21,7 @@ import { DeliveryCancelPartnerInput } from './queries/delivery-cancel.partner.in
 import { DeliveryPartnerPaginatedDto } from './dtos/delivery.partner.paginated.dto'
 import { DeliveryUpdatePartnerInput } from './queries/delivery-update.partner.input'
 import { fillCancellationCharges, fillSplitOutcomes, partnerDeliveryAnswer } from './partner-delivery-answer'
+import { PARTNER_DELIVERY_STATES, readPartnerListFilter } from './partner-delivery-list-filter'
 import { ApiKeyAuth } from 'src/decorators/api-key-auth.decorator'
 
 @swagger.ApiBearerAuth()
@@ -44,15 +46,28 @@ export class DeliveryPartnerRestApiController {
     type: errors.ForbiddenException,
   })
   @swagger.ApiOperation({ summary: 'List deliveries' })
+  // Spec 0097. Not fields of the args class: they are read from the address as typed (see readPartnerListFilter).
+  @swagger.ApiQuery({ name: 'state', required: false, enum: PARTNER_DELIVERY_STATES })
+  @swagger.ApiQuery({ name: 'search', required: false, type: String })
   @ApiKeyAuth()
   @Roles(EnumUserRole.PARTNER)
   async listDeliveries(
     @common.Query() args: DeliveryFindManyPartnerArgs,
-    @CurrentUserPartner() partner: PartnerEntity
+    @CurrentUserPartner() partner: PartnerEntity,
+    // @Req() hands over the whole request; optional for the tests that call this method by hand.
+    @common.Req() request?: Request
   ): Promise<DeliveryPartnerPaginatedDto> {
-    const result = await this.deliveryPartnerRestApiService.getManyByPartnerId(partner.id, args.page, args.perPage)
+    const filter = readPartnerListFilter(request?.originalUrl ?? '')
+    const result = await this.deliveryPartnerRestApiService.getManyByPartnerId(
+      partner.id,
+      args.page,
+      args.perPage,
+      ...(filter ? [filter] : [])
+    )
 
-    const dto = new DeliveryPartnerPaginatedDto(result, result.historyDays)
+    // `in` asks whether the answer has the field: without a filter it carries no counts.
+    const counts = 'counts' in result ? result.counts : undefined
+    const dto = new DeliveryPartnerPaginatedDto(result, result.historyDays, counts)
     await fillSplitOutcomes(dto.data, this.splitRequestRepository)
     await fillCancellationCharges(dto.data, partner.id, this.partnerChargeRepository)
 
