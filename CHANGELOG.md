@@ -9,6 +9,8 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 330 (a cancelled job with a missing event ends at the cancellation, GA) was built on the branch `fix/cancelled-job-missing-event` on 23 December. When a cancelled order's `CANCELED` event was never saved, its job ran on to the order's last event, which can be a payout days later. Time worked now reads the cancellation from the delivery itself, so the job ends at the food's return or at the cancellation. Nothing is written, and jobs with all their events count as before.
+
 Scope row 334 (an offer an admin accepts for a rider is recorded as the admin's, GA) was built on the branch `feat/admin-accept-on-record` on 23 December. When an admin gives an order to the rider it is already offered to, the server accepts it for them. The `ACCEPTED` event now has the actor `ADMIN` and its own sentence with the admin's name (`ACCEPTED_BY_ADMIN`), not the rider's. The rider's timeline says dispatch did it. Pay, time worked and the rider's own accepts are as before.
 
 Scope row 341 (a rider with no location hears that the co-op closed the SOS, backend half) was built on the branch `feat/sos-own-state` on 23 December. New route `GET courier/v1/sos/:id`: a rider's own SOS and its state (`ACTIVE`, `AWAITING_CLOSE`, `CLOSED`), never a position; another rider's is the same 404 as none.

@@ -1998,4 +1998,128 @@ describe('WorkedShifts (spec 0040, AC-4 to AC-7)', () => {
       }
     })
   })
+
+  describe('Row 330: a cancelled job whose CANCELED event was never saved', () => {
+    const at = (clock: string, day = '19') => makeDate(`2026-11-${day}T${clock}:00+02:00`)
+
+    const event = (id: string, type: EnumDeliveryEventType, when: Date, oldStatus: EnumDeliveryStatus): JobEventRow => ({
+      id,
+      deliveryId: 'del-330',
+      type,
+      oldStatus,
+      courierId,
+      occurredAt: when,
+      createdAt: when,
+    })
+    const accepted = event('e1', EnumDeliveryEventType.ACCEPTED, at('18:00'), EnumDeliveryStatus.ASSIGNING_COURIER)
+    const canceled = (from: EnumDeliveryStatus) => event('e2', EnumDeliveryEventType.CANCELED, at('18:20'), from)
+    const returned = event('e3', EnumDeliveryEventType.FOOD_RETURNED, at('18:35'), EnumDeliveryStatus.CANCELED)
+    // The trip's pay, written two days later.
+    const paidLate = event(
+      'e4',
+      EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
+      at('18:20', '21'),
+      EnumDeliveryStatus.CANCELED
+    )
+    const failedLate = event('e5', EnumDeliveryEventType.FAILED, at('19:00', '20'), EnumDeliveryStatus.CANCELED)
+
+    const cancelledDelivery = (from: EnumDeliveryStatus): JobDeliveryRow => ({
+      id: 'del-330',
+      status: EnumDeliveryStatus.CANCELED,
+      courierId,
+      totalCompensation: 800,
+      tips: 0,
+      pickupName: 'Restaurant',
+      // The delivery is written just before its CANCELED event is saved, with the same moment here.
+      cancelledAt: at('18:20'),
+      cancelledFromStatus: from,
+    })
+
+    // Online 17:50 to 18:40, paid 600 cents for the cancellation.
+    const shiftsFor = (events: JobEventRow[], from: EnumDeliveryStatus) =>
+      buildWorkedShifts(
+        createInput({
+          windowEnd: at('00:00', '22'),
+          rangeEnd: at('00:00', '22'),
+          now: at('10:00', '22'),
+          statusChanges: [
+            {
+              id: 'sc-1',
+              createdAt: at('17:50'),
+              fromStatus: EnumCourierStatus.OFFLINE,
+              toStatus: EnumCourierStatus.ONLINE,
+              cause: EnumCourierStatusChangeCause.RIDER,
+              adminUserId: null,
+            },
+            {
+              id: 'sc-2',
+              createdAt: at('18:40'),
+              fromStatus: EnumCourierStatus.ONLINE,
+              toStatus: EnumCourierStatus.OFFLINE,
+              cause: EnumCourierStatusChangeCause.RIDER,
+              adminUserId: null,
+            },
+          ],
+          events,
+          deliveries: [cancelledDelivery(from)],
+          compensations: [
+            {
+              id: 'comp-1',
+              deliveryId: 'del-330',
+              amount: 600,
+              currencyCode,
+              reason: EnumCourierCompensationReason.CANCELLATION,
+              waitMinutes: null,
+              createdAt: at('18:20', '21'),
+              settledAt: null,
+            },
+          ],
+          deliveriesWithAnyJob: new Set(['del-330']),
+        })
+      )
+
+    test.each([
+      ['after pickup, no return', EnumDeliveryStatus.PICKED_UP, [], [paidLate], '18:20', 'CANCELLED_AFTER_PICKUP'],
+      ['after pickup, returned', EnumDeliveryStatus.PICKED_UP, [returned], [paidLate], '18:35', 'CANCELLED_AFTER_PICKUP'],
+      ['after pickup, FAILED later', EnumDeliveryStatus.PICKED_UP, [], [failedLate, paidLate], '18:20', 'CANCELLED_AFTER_PICKUP'],
+      ['before pickup', EnumDeliveryStatus.DISPATCHED, [], [failedLate, paidLate], '18:20', 'CANCELLED'],
+    ] as const)('%s: counts the same with and without the CANCELED event', (_name, from, back, later, end, label) => {
+      const withEvent = shiftsFor([accepted, canceled(from), ...back, ...later], from)
+      const without = shiftsFor([accepted, ...back, ...later], from)
+
+      // Worked time, job times, end labels and cents per hour: the whole answer.
+      expect(without).toEqual(withEvent)
+      expect(without.shifts).toHaveLength(1)
+      const shift = without.shifts[0]!
+      expect(shift.jobs[0]!.endedAt).toEqual(at(end))
+      expect(shift.jobs[0]!.endLabel).toBe(label)
+      expect(shift.endedAt).toEqual(at('18:40'))
+      expect(shift.workSeconds).toBe(3000) // 17:50 to 18:40
+      expect(shift.jobSeconds).toBe(end === '18:35' ? 2100 : 1200)
+      expect(shift.centsPerHour).toBe(720) // 600 cents in 50 minutes
+    })
+
+    // The delivery's cancelledAt is written a moment before the event: the saved event must still decide.
+    test.each([EnumDeliveryStatus.DISPATCHED, EnumDeliveryStatus.PICKED_UP])(
+      'a job with its CANCELED event (from %s) ends at the event, not at the delivery\'s cancelledAt',
+      (from) => {
+        const delivery = { ...cancelledDelivery(from), cancelledAt: at('18:19') }
+
+        const [job] = pairJobs(courierId, [accepted, canceled(from)], [delivery], null)
+
+        expect(job!.end).toBe(at('18:20').getTime())
+      }
+    )
+
+    test('a rider the order was taken from before the cancel is not touched', () => {
+      const lastOfTheirs = event('e2', EnumDeliveryEventType.PICKED_UP, at('18:10'), EnumDeliveryStatus.DISPATCHED)
+      const events = [accepted, lastOfTheirs]
+      const elsewhere = { ...cancelledDelivery(EnumDeliveryStatus.PICKED_UP), courierId: 'courier-other' }
+      const notCancelled = { ...elsewhere, cancelledAt: null, cancelledFromStatus: null }
+
+      expect(pairJobs(courierId, events, [elsewhere], null)).toEqual(
+        pairJobs(courierId, events, [notCancelled], null)
+      )
+    })
+  })
 })
