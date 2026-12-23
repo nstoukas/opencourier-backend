@@ -86,8 +86,8 @@ export class CancelledJobsCourierService {
   }
 
   // Records what happened to the food, once, by the rider who held the job (AC-8). The write is conditional (only while
-  // no outcome exists), so two taps or two phones cannot both record one. The event is stamped with the tap, which ends
-  // the job in the rider's time worked (spec 0106, AC-7).
+  // no outcome exists), so two taps or two phones cannot both record one. The event's time ends the job in the rider's
+  // time worked (spec 0106, AC-7): Returned ends it at the tap, Not returned at the cancellation.
   async recordFoodOutcome(
     deliveryId: string,
     courierId: string,
@@ -119,25 +119,26 @@ export class CancelledJobsCourierService {
     }
     // The rider's own words, if any, untranslated (spec 0054, cross check 5).
     const ownWords = note === '' ? {} : eventText('RIDER_NOTE', { note })
-    // Two separate objects, because each event type has its own interface.
-    const returned: DeliveryFoodReturnedEvent = {
-      ...base,
-      type: EnumDeliveryEventType.FOOD_RETURNED,
-      ...eventText('FOOD_RETURNED', {}),
-      ...ownWords,
-    }
-    const notReturned: DeliveryFoodNotReturnedEvent = {
-      ...base,
-      type: EnumDeliveryEventType.FOOD_NOT_RETURNED,
-      ...ownWords,
-    }
+    // Each event type has its own interface, so the two are written out apart.
+    const event: DeliveryFoodReturnedEvent | DeliveryFoodNotReturnedEvent =
+      input.outcome === EnumFoodOutcome.RETURNED
+        ? { ...base, type: EnumDeliveryEventType.FOOD_RETURNED, ...eventText('FOOD_RETURNED', {}), ...ownWords }
+        : {
+            ...base,
+            type: EnumDeliveryEventType.FOOD_NOT_RETURNED,
+            ...ownWords,
+            // Decision 329.1: with no trip back the work ended at the cancellation, however late the rider answers.
+            // The time dispatch's route uses too (spec 0081, AC-6): the CANCELED event's, or the delivery's own when
+            // that event was never saved.
+            occurredAt: (await this.deliveryEventService.cancellationOccurredAt(deliveryId)) ?? delivery.cancelledAt,
+          }
     // Spec 0106 (AC-1, AC-2): the answer and its event commit together or not at all, so an answer that pays is always on
     // the record. A failure goes on to the rider, who taps again.
     const written = await this.deliveryEventService.writeWithEvent(
       deliveryId,
       { courierId, foodOutcome: null },
       { foodOutcome: input.outcome, foodOutcomeAt: new Date() },
-      input.outcome === EnumFoodOutcome.RETURNED ? returned : notReturned,
+      event,
       unchangedStatusOutcome(delivery.status)
     )
     if (!written) {
