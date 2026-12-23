@@ -67,6 +67,10 @@ describe('HttpLoggingMiddleware - Spec 0003 R1 Sensitive Path Redaction in Logs'
       ).toBe('/api/partner/v1/address-search')
       expect(redactSensitivePath('/address-search?q=Iasonos+15&limit=1')).toBe('/address-search')
       expect(redactSensitivePath('/api/partner/v1/address-search')).toBe('/api/partner/v1/address-search')
+      // The admin's search is the same text, a restaurant's address (spec 0105, AC-1).
+      expect(redactSensitivePath('/api/admin/v1/address-search?q=Iasonos+15&limit=10')).toBe(
+        '/api/admin/v1/address-search'
+      )
       // Boundary check: another path that merely starts with /address-search keeps its query string.
       expect(redactSensitivePath('/api/partner/v1/address-search-status?ok=1')).toBe(
         '/api/partner/v1/address-search-status?ok=1'

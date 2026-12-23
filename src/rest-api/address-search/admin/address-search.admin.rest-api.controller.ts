@@ -13,7 +13,7 @@ import { ADDRESS_SEARCH_DEFAULT_LIMIT, AddressSearchArgs } from '../partner/quer
 // (spec 0105, AC-1). It asks the co-op's own address service, never a public one. HttpLoggingMiddleware drops the
 // query string of every `/address-search` path, so what was typed is in no log.
 @swagger.ApiBearerAuth()
-@swagger.ApiTags('location')
+@swagger.ApiTags('address-search')
 @common.Controller(`${ADMIN_API_V1_PREFIX}/address-search`)
 export class AddressSearchAdminRestApiController {
   constructor(private readonly geocoderService: GeocoderService) {}
