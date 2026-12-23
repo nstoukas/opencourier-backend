@@ -25,7 +25,7 @@ const QUERY_STRING_DROPPED_PATHS: RegExp[] = [
   // audiences: `/chat/messages` (courier, partner) and `/chat/threads/:id/messages` (admin). A bare
   // `GET .../chat/messages` line per fetch remains, as for every other request.
   /\/chat\/(threads\/[^/?#]+\/)?messages(\/|\?|#|$)/,
-  // Address search (spec 0073, AC-7): `?q=` is what a restaurant typed, a customer's address.
+  // Address search (spec 0073, AC-7): `?q=` is what a restaurant or an admin typed, a customer's address.
   /\/address-search(\/|\?|#|$)/,
 ]
 
