@@ -24,7 +24,9 @@ export interface PartnerDeliveryListFilter {
  */
 export function readPartnerListFilter(originalUrl: string): PartnerDeliveryListFilter | undefined {
   // URLSearchParams reads "a=1&b=2" into names and values, undoing the %20 kind of writing. `get` gives the first or null.
-  const params = new URLSearchParams(originalUrl.split('?')[1] ?? '')
+  // Everything after the first "?": a second one belongs to what was typed.
+  const queryStart = originalUrl.indexOf('?')
+  const params = new URLSearchParams(queryStart === -1 ? '' : originalUrl.slice(queryStart + 1))
 
   const state = params.get('state')
   // `find` gives back the array's own value, so the type is one of the two words and not any text.
@@ -62,9 +64,22 @@ export function partnerDeliverySearchWhere(search: string): Prisma.DeliveryWhere
   // those by chance, and the restaurant never sees them, so only the typed part counts.
   const typedReference: Prisma.DeliveryWhereInput = {
     searchFold: { contains: `${literal}%\n%\n` },
-    NOT: [{ searchFold: { startsWith: `${SYSTEM_ID}\n` } }, { searchFold: { contains: `#${SYSTEM_ID}\n` } }],
+    // Asked of the reference alone and not of `searchFold`: `_` matches a newline too, so there the 24 characters could
+    // run on into the customer's name. "Begins with 25, but not with 26" is exactly 25 characters.
+    NOT: [
+      {
+        AND: [
+          { orderReference: { startsWith: SYSTEM_ID } },
+          { NOT: { orderReference: { startsWith: `${SYSTEM_ID}_` } } },
+        ],
+      },
+      { orderReference: { endsWith: `#${SYSTEM_ID}` } },
+    ],
   }
-  const typedBeforeId: Prisma.DeliveryWhereInput = { searchFold: { contains: `${literal}%#${SYSTEM_ID}\n%\n` } }
+  const typedBeforeId: Prisma.DeliveryWhereInput = {
+    orderReference: { endsWith: `#${SYSTEM_ID}` },
+    searchFold: { contains: `${literal}%#${SYSTEM_ID}\n%\n` },
+  }
 
   const code = text.replace(/^#/, '').trim()
   const byCode: Prisma.DeliveryWhereInput[] = code ? [{ id: { endsWith: escapeLikeText(code) } }] : []

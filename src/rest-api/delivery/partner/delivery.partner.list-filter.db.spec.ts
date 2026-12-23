@@ -129,6 +129,48 @@ describe('Spec 0097: tabs and search of My Orders, on Postgres', () => {
       }
     })
 
+    // LIKE's `_` also matches the newline between the fields of `searchFold`, so a short reference and the customer's
+    // name together must not pass for a system id.
+    it('finds "cafe-12" by its reference when the name makes the two 25 characters', async () => {
+      // 7 characters, a newline and 17.
+      const id = await order({ orderReference: 'cafe-12', dropoffName: 'Maria Papadopoulo' })
+
+      expect(await found('cafe-12')).toEqual([id])
+      expect(await found('maria')).toEqual([id])
+    })
+
+    it.each([24, 26])('finds an own reference of %i characters that starts with c', async (length) => {
+      const reference = 'catering-'.padEnd(length, '7')
+      const unnamed = await order({ orderReference: reference })
+      const named = await order({ orderReference: reference, dropoffName: 'Maria' })
+
+      expect(await found('catering')).toEqual(sorted(unnamed, named))
+      expect(await found(reference)).toEqual(sorted(unnamed, named))
+    })
+
+    it('finds a reference with "#c" in it when the name makes 24 characters after the c', async () => {
+      // After "#c": "afe" (3), a newline and a name of 20.
+      const id = await order({ orderReference: 'a#cafe', dropoffName: 'Maria Papadopoulou A' })
+
+      expect(await found('a#cafe')).toEqual([id])
+      expect(await found('cafe')).toEqual([id])
+    })
+
+    it('still finds "typed#id" by the typed part only, beside a customer name', async () => {
+      const typed = await order({ orderReference: `cafe#${QUOTE_ID}`, dropoffName: 'Maria Papadopoulou A' })
+
+      expect(await found('cafe')).toEqual([typed])
+      for (const text of [QUOTE_ID.slice(0, 2), QUOTE_ID.slice(8, 16), QUOTE_ID]) {
+        expect([text, await found(text)]).toEqual([text, []])
+      }
+    })
+
+    it('finds an order with no reference by its name', async () => {
+      const id = await order({ orderReference: null, dropoffName: 'Maria' })
+
+      expect(await found('maria')).toEqual([id])
+    })
+
     it('finds by the code, whole, with #, and by its first 3 to 5 characters', async () => {
       const coded = await order({ code: 'k7m2p9' })
       await order({ code: 'zzzzzz' })

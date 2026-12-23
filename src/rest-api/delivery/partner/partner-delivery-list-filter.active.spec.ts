@@ -50,6 +50,11 @@ describe('readPartnerListFilter (spec 0097)', () => {
     expect(read('search=%23abc%26d')).toStrictEqual({ search: '#abc&d' })
   })
 
+  it('keeps a second "?" that was typed (only the first one starts the query)', () => {
+    expect(read('search=a?b')).toStrictEqual({ search: 'a?b' })
+    expect(read('search=??&state=open')).toStrictEqual({ state: 'open', search: '??' })
+  })
+
   it('accepts 100 characters and refuses 101', () => {
     const longest = 'α'.repeat(PARTNER_DELIVERY_SEARCH_MAX)
     expect(PARTNER_DELIVERY_SEARCH_MAX).toBe(100)

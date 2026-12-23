@@ -94,6 +94,7 @@ describe('Spec 0097: GET /api/partner/v1/deliveries with state and search', () =
     ['Greek', `search=${encodeURIComponent('Νίκος')}`, 'Νίκος'],
     ['%20', 'search=Maria%20P', 'Maria P'],
     ['+', 'search=Maria+P', 'Maria P'],
+    ['a literal second ?', 'search=a?b', 'a?b'],
   ])('hands the service the text as typed: %s', async (_label, query, text) => {
     const res = await get(query)
 
