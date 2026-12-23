@@ -9,6 +9,8 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 329 (the rider's own food answer is saved in one step, spec 0106, GA) was built on the branch `feat/food-answer-one-step` on 23 December. The rider's answer about food cancelled after pickup and its event are saved in one transaction, so an answer that pays is always on the record. If the save fails the rider gets an error and taps again; before, the answer was kept without its event. The job still ends at the tap, and the trip is still paid once.
+
 Scope row 330 (a cancelled job with a missing event ends at the cancellation, GA) was built on the branch `fix/cancelled-job-missing-event` on 23 December. When a cancelled order's `CANCELED` event was never saved, its job ran on to the order's last event, which can be a payout days later. Time worked now reads the cancellation from the delivery itself, so the job ends at the food's return or at the cancellation. Nothing is written, and jobs with all their events count as before.
 
 Scope row 334 (an offer an admin accepts for a rider is recorded as the admin's, GA) was built on the branch `feat/admin-accept-on-record` on 23 December. When an admin gives an order to the rider it is already offered to, the server accepts it for them. The `ACCEPTED` event now has the actor `ADMIN` and its own sentence with the admin's name (`ACCEPTED_BY_ADMIN`), not the rider's. The rider's timeline says dispatch did it. Pay, time worked and the rider's own accepts are as before.
