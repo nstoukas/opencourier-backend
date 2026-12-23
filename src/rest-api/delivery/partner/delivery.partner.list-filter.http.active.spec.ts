@@ -113,6 +113,7 @@ describe('Spec 0097: GET /api/partner/v1/deliveries with state and search', () =
     ['state=null', 'state=null'],
     ['an unknown state', 'state=finished'],
     ['an empty state', 'state='],
+    ['a NUL character', 'search=ab%00cd'],
     ['101 characters', `search=${'a'.repeat(101)}`],
     ['101 digits, which read as a number', `search=${'1'.repeat(101)}`],
   ])('answers 400 for %s and reads nothing', async (_label, query) => {

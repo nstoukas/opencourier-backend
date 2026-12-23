@@ -184,6 +184,22 @@ describe('Spec 0097: tabs and search of My Orders, on Postgres', () => {
       }
     })
 
+    it('looks for a code from 3 characters, or fewer after a "#"', async () => {
+      const coded = await order({ code: 'wwwwab' })
+      const named = await order({ dropoffName: 'Abba', code: 'zzzzzz' })
+
+      // One or two letters of a name must not find an order by the end of its id, nor count it.
+      for (const text of ['b', 'ab']) {
+        const answer = await list({ search: text })
+        expect([text, answer.ids, answer.counts]).toEqual([text, [named], { open: 1, ended: 0 }])
+      }
+      // With "#" a code is meant, so the name is not what is looked for.
+      for (const text of ['#b', '#ab', '# ab', 'wab', '#wab']) {
+        const answer = await list({ search: text })
+        expect([text, answer.ids, answer.counts]).toEqual([text, [coded], { open: 1, ended: 0 }])
+      }
+    })
+
     it('matches %, _ and \\ only as themselves', async () => {
       const percent = await order({ orderReference: '50% off' })
       const underscore = await order({ orderReference: 'a_b' })

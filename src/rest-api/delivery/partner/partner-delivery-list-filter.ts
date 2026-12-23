@@ -39,12 +39,17 @@ export function readPartnerListFilter(originalUrl: string): PartnerDeliveryListF
   if (search.length > PARTNER_DELIVERY_SEARCH_MAX) {
     throw new BadRequestException(`search must be at most ${PARTNER_DELIVERY_SEARCH_MAX} characters`)
   }
+  // Postgres takes no NUL character in a text and would fail with a 500.
+  if (search.includes('\u0000')) {
+    throw new BadRequestException('search must not contain a NUL character')
+  }
 
   if (!knownState && !search) return undefined
   return { ...(knownState ? { state: knownState } : {}), ...(search ? { search } : {}) }
 }
 
 const CODE_LENGTH = 6
+const MIN_CODE_PART = 3
 
 // In SQL's LIKE `_` is any one character and `%` any run of them. An id the system made: "c" and 24 characters.
 const SYSTEM_ID = `c${'_'.repeat(24)}`
@@ -82,7 +87,10 @@ export function partnerDeliverySearchWhere(search: string): Prisma.DeliveryWhere
   }
 
   const code = text.replace(/^#/, '').trim()
-  const byCode: Prisma.DeliveryWhereInput[] = code ? [{ id: { endsWith: escapeLikeText(code) } }] : []
+  // An id's last characters are random: one or two typed letters of a name would find other people's orders by chance.
+  // A typed "#" says a code is meant.
+  const meansCode = code.length >= MIN_CODE_PART || (code !== '' && text.startsWith('#'))
+  const byCode: Prisma.DeliveryWhereInput[] = meansCode ? [{ id: { endsWith: escapeLikeText(code) } }] : []
   // The first letters of the code, so it is found while it is typed. An id holds only these characters.
   if (/^[a-z0-9]{3,5}$/.test(code)) {
     byCode.push({ id: { endsWith: code + '_'.repeat(CODE_LENGTH - code.length) } })

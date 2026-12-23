@@ -55,6 +55,10 @@ describe('readPartnerListFilter (spec 0097)', () => {
     expect(read('search=??&state=open')).toStrictEqual({ state: 'open', search: '??' })
   })
 
+  it.each(['%00', 'ab%00cd', 'maria%00'])('refuses a NUL character (search=%s)', (query) => {
+    expect(() => read(`search=${query}`)).toThrow(BadRequestException)
+  })
+
   it('accepts 100 characters and refuses 101', () => {
     const longest = 'α'.repeat(PARTNER_DELIVERY_SEARCH_MAX)
     expect(PARTNER_DELIVERY_SEARCH_MAX).toBe(100)
