@@ -1,6 +1,7 @@
-import { EnumDeliveryStatus } from '@prisma/types'
+import { EnumDeliveryEventType, EnumDeliveryStatus } from '@prisma/types'
+import { PARTNER_ENDED_STATUSES } from 'src/domains/delivery/ready-signals'
 import { STATE_MACHINE } from 'src/shared-types/stateMachine'
-import { athensMonthsBefore, endedBefore, ERASABLE_NOW, WAITING_ON_A_CASE } from './erasable-deliveries'
+import { athensMonthsBefore, endedBefore, ENDING_EVENTS, ERASABLE_NOW, WAITING_ON_A_CASE } from './erasable-deliveries'
 import { addDelivery, addEvent, FakeDatabase } from './privacy-fixtures.spec'
 
 const CUTOFF = new Date('2026-06-16T01:40:00Z')
@@ -123,6 +124,32 @@ describe('Which deliveries may be erased (spec 0078, AC-1, AC-3)', () => {
       addEvent(db, 'failed-tap', 'd', AFTER, { newStatus: 'DROPPED_OFF', transitionSuccessful: false })
       expect(old('d')).toBe(true)
     })
+
+    // Row 328: read from the state machine, so a new way of ending a delivery cannot be left out of the list.
+    const ENDING_TYPES = new Set<EnumDeliveryEventType>(
+      Object.values(EnumDeliveryStatus).flatMap((from) =>
+        Object.entries(STATE_MACHINE[from].on)
+          .filter(([, to]) => to !== from && PARTNER_ENDED_STATUSES.includes(to as EnumDeliveryStatus))
+          .map(([type]) => type as EnumDeliveryEventType)
+      )
+    )
+
+    test('the ending types are exactly those by which the state machine moves a delivery into an ended status', () => {
+      const listed = (ENDING_EVENTS.type as { in: EnumDeliveryEventType[] }).in
+      expect([...listed].sort()).toEqual([...ENDING_TYPES].sort())
+    })
+
+    test.each(Object.values(EnumDeliveryEventType))(
+      '%s recorded later with an ended status restarts the period only if it ends deliveries (row 328)',
+      (type) => {
+        for (const newStatus of PARTNER_ENDED_STATUSES) {
+          db = new FakeDatabase()
+          addDelivery(db, 'd', BEFORE, { status: newStatus })
+          addEvent(db, 'later', 'd', AFTER, { type, newStatus })
+          expect(`${newStatus} ${old('d')}`).toBe(`${newStatus} ${!ENDING_TYPES.has(type)}`)
+        }
+      }
+    )
 
     test('the event wins over cancelledAt and updatedAt, whichever way they differ', () => {
       addDelivery(db, 'old', BEFORE, { cancelledAt: AFTER, updatedAt: AFTER })
