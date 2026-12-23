@@ -179,17 +179,19 @@ export class CancelledJobsCourierService {
     const address =
       location?.formattedAddress ||
       [location && streetLine(location), location?.city, location?.state].filter(Boolean).join(', ')
+    const pickedUp = row.cancelledFromStatus !== null && DELIVERY_PICKED_UP_STATUSES.includes(row.cancelledFromStatus)
     return new CancelledJobCourierDto({
       id: row.id,
       orderReference: row.orderReference,
       pickupName: row.pickupName,
       pickupBusinessName: row.pickupBusinessName,
       pickupAddress: address,
+      pickupPoint: pickedUp && location ? { latitude: location.latitude, longitude: location.longitude } : null,
       pickupPhoneNumber: row.pickupPhoneNumber,
       cancelledBy: row.cancelledBy ?? EnumCancelledBy.COOP,
       // The query only returns rows with cancelledAt set.
       cancelledAt: row.cancelledAt as Date,
-      pickedUp: row.cancelledFromStatus !== null && DELIVERY_PICKED_UP_STATUSES.includes(row.cancelledFromStatus),
+      pickedUp,
       // Null tells the app the pay is still being written. An unpaid removal never gets a row, so it is 0.
       payAmount: row.courierCompensations[0]?.amount ?? (row.removalRequests.length > 0 ? 0 : null),
       currencyCode: row.currencyCode,

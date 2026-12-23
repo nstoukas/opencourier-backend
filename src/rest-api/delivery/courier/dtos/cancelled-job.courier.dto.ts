@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger'
 import { EnumCancelledBy, EnumFoodOutcome } from '@prisma/types'
+import { DeliveryRoutePointCourierDto } from './delivery-route.courier.dto'
 
 // A job the rider held that was cancelled (spec 0015). An allow list: nothing about the customer
 // (AC-11). The restaurant's name, address and number tell the rider where the food goes back.
@@ -18,6 +19,10 @@ export class CancelledJobCourierDto {
 
   @ApiProperty({ type: String })
   pickupAddress: string
+
+  // Where the food goes back (spec 0094); null when nothing does, or the delivery has no pickup location.
+  @ApiProperty({ type: DeliveryRoutePointCourierDto, nullable: true })
+  pickupPoint: DeliveryRoutePointCourierDto | null
 
   @ApiProperty({ type: String })
   pickupPhoneNumber: string
@@ -48,6 +53,7 @@ export class CancelledJobCourierDto {
     this.pickupName = data.pickupName
     this.pickupBusinessName = data.pickupBusinessName
     this.pickupAddress = data.pickupAddress
+    this.pickupPoint = data.pickupPoint
     this.pickupPhoneNumber = data.pickupPhoneNumber
     this.cancelledBy = data.cancelledBy
     this.cancelledAt = data.cancelledAt
