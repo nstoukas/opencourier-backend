@@ -8,7 +8,7 @@ import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import * as errors from 'src/errors'
 import { TimeWorkedService } from 'src/services/time-worked/time-worked.service'
 import type { Response } from 'express'
-import { StatementService, formatOf } from 'src/services/statement/statement.service'
+import { StatementAmount, StatementService, formatOf } from 'src/services/statement/statement.service'
 import { langOf } from 'src/domains/statement/statement-labels'
 import { statementResponse } from 'src/rest-api/statement/statement-response'
 import { CurrentUser } from 'src/decorators/currentUser.decorator'
@@ -45,6 +45,15 @@ export class EarningsCourierRestApiController {
   @Roles(EnumUserRole.COURIER)
   async statementMonths(@CurrentUserCourier() courier: CourierEntity): Promise<{ months: string[] }> {
     return { months: await this.statements.offeredMonths(courier.id) }
+  }
+
+  // Row 352: each of those months' amount. A route of its own, because working them out takes longer than the list, which
+  // the app also asks before every download. It must stay above 'statements/:month', or 'amounts' is read as a month.
+  @common.Get('statements/amounts')
+  @swagger.ApiOkResponse({ description: '{ amounts: [{ month: "2026-10", amountCents: 84210, currencyCode: "EUR" }, ...] }' })
+  @Roles(EnumUserRole.COURIER)
+  async statementAmounts(@CurrentUserCourier() courier: CourierEntity): Promise<{ amounts: StatementAmount[] }> {
+    return { amounts: await this.statements.amounts(courier.id) }
   }
 
   // Spec 0050 (AC-2 to AC-6, cross check 1): the rider's own statement, streamed (no link, no token). A

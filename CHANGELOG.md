@@ -13,6 +13,8 @@ Scope row 348 (a restaurant isn't told to have food ready that already left, bac
 
 Scope row 349 (a Greek number with an extra 0 is saved so it can be dialled) was built on the branch `fix/greek-number-extra-zero` on 24 December. "+30 (0)691 234 5678" is saved as +306912345678, for a rider's emergency contact and the co-op's dispatch line; any other number with a 0 after +30 is refused. Numbers of other countries stay as typed.
 
+Scope row 352 (an amount per month on the rider's statements, backend half) was built on the branch `feat/statement-amounts` on 24 December. New route `GET courier/v1/earnings/statements/amounts`: the amount of each month a rider can download, from the same days its statement adds up. A month that can't be read is left out.
+
 Scope row 341 (a rider with no location hears that the co-op closed the SOS, backend half) was built on the branch `feat/sos-own-state` on 23 December. New route `GET courier/v1/sos/:id`: a rider's own SOS and its state (`ACTIVE`, `AWAITING_CLOSE`, `CLOSED`), never a position; another rider's is the same 404 as none.
 
 Scope row 332 (a restaurant's address is checked before it is stored) was built on the branch `fix/street-checked-before-stored` on 23 December. The docs said `streetAddress` is text while the server read a list, so "Κοραή 5" sent as text was stored as "Κ". **On quotes, orders and the admin test route the street is now taken as text or as a list of texts and stored whole**; left out, empty or only spaces means no street. Anything else, or more than 255 characters, is a 400 with a plain sentence (a missing street and a long one were a 500). The API docs say so, and the order route's docs now show the address's fields.
