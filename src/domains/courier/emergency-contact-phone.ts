@@ -25,6 +25,12 @@ export function normalizeEmergencyContactPhone(typed: string): string | null {
   return INTERNATIONAL_NUMBER.test(compact) ? compact : null
 }
 
+// Row 349: a stored number as it is shown and dialled. One saved with the extra 0 before this rule comes out without it;
+// any other old number is given as it is stored.
+export function dialableEmergencyPhone(stored: string | null): string | null {
+  return stored?.startsWith('+300') ? normalizeEmergencyContactPhone(stored) ?? stored : stored
+}
+
 // Row 269: what an admin's edit of the rider page does to the emergency phone. The page sends the whole form, so the phone
 // usually comes back as it was: that is never refused, even when the stored number is an old one that is not
 // international (an unrelated edit, such as the rider's name, must still save; decision run8.21). Only a changed number
