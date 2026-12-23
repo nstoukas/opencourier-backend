@@ -1,5 +1,6 @@
 import {
   EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE,
+  dialableEmergencyPhone,
   emergencyPhoneEdit,
   normalizeEmergencyContactPhone,
 } from './emergency-contact-phone'
@@ -214,4 +215,18 @@ describe("emergencyPhoneEdit: the admin's edit, with an extra 0 (row 349)", () =
   test('any other +30 0… is refused', () => {
     expect(emergencyPhoneEdit('+30 (0)691 234 567', '+306912345678')).toEqual({ kind: 'refused' })
   })
+})
+
+// Row 349's review: numbers saved before the rule are read without the extra 0, since this is what gets dialled in an SOS.
+describe('dialableEmergencyPhone: a stored number as it is shown and dialled (row 349)', () => {
+  test('a Greek number saved with the extra 0 comes out without it', () => {
+    expect(dialableEmergencyPhone('+3006912345678')).toBe('+306912345678')
+  })
+
+  test.each([['+306912345678'], ['+390669821234'], ['123'], ['6912345678'], ['691 234 5678'], ['+300691'], [''], [null]])(
+    'any other comes out as stored: %p',
+    (stored) => {
+      expect(dialableEmergencyPhone(stored)).toBe(stored)
+    }
+  )
 })
