@@ -115,3 +115,45 @@ describe('CustomerErasureRepository: what is recorded later does not restart the
     expect(await due(prisma, daysAgo(180))).toEqual({ ids: [], count: 0 })
   })
 })
+
+describe('CustomerErasureRepository: one erase (spec 0078)', () => {
+  const database = freshDatabase()
+
+  // The delivery is locked, its events are locked and the address note is changed by raw SQL, so only a real Postgres
+  // can show that the three statements work.
+  test('the customer goes, and the address note and the moved pin no longer lead to their door', async () => {
+    const { prisma } = database
+    const delivery = await addDelivery(prisma, {
+      status: 'CANCELED',
+      cancelledAt: ENDED,
+      dropoffName: 'Μαρία',
+      dropoffPhoneNumber: '+306900000000',
+    })
+    await record(prisma, delivery.id, 'CANCELED', ENDED)
+    await addEvent(prisma, {
+      deliveryId: delivery.id,
+      type: 'DROPOFF_POINT_CORRECTED',
+      messageCode: 'DROPOFF_POINT_CORRECTED',
+      messageParams: { from: '39.36001, 22.94001', to: '39.36002, 22.94002' },
+      message: 'moved to 39.36002, 22.94002',
+    })
+    const written = daysAgo(200)
+    const about = { actor: 'COURIER' as const, note: 'Στενή σκάλα', latitude: 39.36, longitude: 22.94 }
+    const note = await prisma.locationNote.create({ data: { ...about, deliveryId: delivery.id, updatedAt: written } })
+    const other = await addDelivery(prisma)
+    const otherNote = await prisma.locationNote.create({ data: { ...about, deliveryId: other.id } })
+
+    expect(await repository(prisma).eraseCustomer(delivery.id, 'Βόλος', NOW)).toBe(true)
+
+    const erased = await prisma.delivery.findUniqueOrThrow({ where: { id: delivery.id } })
+    expect(erased).toMatchObject({ dropoffName: '', dropoffPhoneNumber: '', customerErasedAt: NOW })
+    const move = await prisma.deliveryEvent.findFirstOrThrow({ where: { type: 'DROPOFF_POINT_CORRECTED' } })
+    expect(move.messageParams).toMatchObject({ from: '', to: '', pointErased: true })
+    expect(move.message).not.toContain('39.36')
+    // The note stays for the next rider and must not read as edited.
+    const kept = await prisma.locationNote.findUniqueOrThrow({ where: { id: note.id } })
+    expect(kept).toMatchObject({ note: 'Στενή σκάλα', deliveryId: null, updatedAt: written })
+    const untouched = await prisma.locationNote.findUniqueOrThrow({ where: { id: otherNote.id } })
+    expect(untouched.deliveryId).toBe(other.id)
+  })
+})
