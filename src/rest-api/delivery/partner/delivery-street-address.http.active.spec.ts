@@ -7,6 +7,7 @@ import request from 'supertest'
 import { LocationDomainService } from 'src/domains/location/location.domain.service'
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { LocationRepository } from 'src/persistence/repositories/location.repository'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
@@ -133,6 +134,7 @@ describe('Row 332: streetAddress validation, normalization, storage, and API doc
         { provide: DeliveryEventService, useValue: {} },
         { provide: SplitRequestRepository, useValue: {} },
         { provide: PartnerChargeRepository, useValue: { findCancellationChargesForPartner: async () => new Map() } },
+        { provide: DeliveryEventRepository, useValue: { findPickedUpIds: async () => new Set() } },
       ],
     }).compile()
 

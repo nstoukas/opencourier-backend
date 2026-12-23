@@ -11,6 +11,7 @@ import { LocationDomainService } from 'src/domains/location/location.domain.serv
 import { ERASED_COURIER_VALUES, NO_EMERGENCY_CONTACT } from 'src/domains/privacy/former-people'
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { LocationRepository } from 'src/persistence/repositories/location.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
@@ -92,6 +93,8 @@ const DELIVERY_FIELDS = [
   ).filter((name) => !/^(pickup|dropoff)(Name|PhoneNumber|BusinessName|Notes|SellerNotes|Floor|Doorbell)$/.test(name)),
   'quoteId',
   'splitOutcome',
+  // Row 348: whether a rider already picked the food up.
+  'foodLeftShop',
   ...SHOWN_CHARGE.map((name) => `partnerCharge.${name}`),
   ...COURIER_FIELDS.map((name) => `courier.${name}`),
   ...ADDRESS_FIELDS.map((name) => `pickup.${name}`),
@@ -170,6 +173,7 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
     partner: table('partner'),
     partnerCharge: table('partnerCharge'),
     splitRequest: table('splitRequest'),
+    deliveryEvent: table('deliveryEvent'),
     deliveryQuote: table('deliveryQuote'),
   } as unknown as PrismaService
 
@@ -205,6 +209,7 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
     const locations = new LocationDomainService(new LocationRepository(prisma))
     const splits = new SplitRequestRepository(prisma)
     const charges = new PartnerChargeRepository(prisma)
+    const events = new DeliveryEventRepository(prisma)
     const config = { instanceConfig: { getRestaurantHistoryDays: async () => historyDays } } as any as ConfigDomainService
 
     // The outbox is read through this getter: each test has its own.
@@ -213,7 +218,7 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
       messages,
       new PartnerRepository(prisma),
       deliveries,
-      new PartnerWebhookPayloadService(locations, couriers, config, splits, charges),
+      new PartnerWebhookPayloadService(locations, couriers, config, splits, charges, events),
       // No key: the restaurant below has no secret, so its messages go unsigned.
       secretService(undefined),
       { axiosRef: { post } } as any as HttpService
@@ -237,6 +242,7 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
         { provide: DeliveryPartnerRestApiService, useValue: restApiService },
         { provide: SplitRequestRepository, useValue: splits },
         { provide: PartnerChargeRepository, useValue: charges },
+        { provide: DeliveryEventRepository, useValue: events },
       ],
     }).compile()
     app = moduleRef.createNestApplication()
@@ -280,6 +286,7 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
       ],
       partnerCharge: [],
       splitRequest: [],
+      deliveryEvent: [],
       deliveryQuote: [plantedRow('DeliveryQuote', 'quote', { id: 'quote-1', partnerId: PARTNER_ID, source: 'PARTNER' })],
     }
   })
@@ -472,6 +479,26 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
     expect(message.delivery.splitOutcome).toBe('SPLIT')
     await expectSameAsPartnerApi(message)
   })
+
+  // Row 348: the order went to another rider after its pickup, so its status alone reads as if the food were still here.
+  test.each([
+    { transitionSuccessful: true, foodLeftShop: true },
+    { transitionSuccessful: false, foodLeftShop: false },
+  ])(
+    'looking for a rider again, with a PICKED_UP event that went through: $transitionSuccessful, says foodLeftShop $foodLeftShop',
+    async ({ transitionSuccessful, foodLeftShop }) => {
+      tables.delivery = [order({ status: EnumDeliveryStatus.ASSIGNING_COURIER, courierId: null })]
+      tables.deliveryEvent = [
+        plantedRow('DeliveryEvent', 'event', { deliveryId: 'del-1', type: 'PICKED_UP', transitionSuccessful }),
+      ]
+
+      const message = await sentMessage()
+
+      expect(message.delivery.foodLeftShop).toBe(foodLeftShop)
+      expect(JSON.stringify(message)).not.toContain('PLANT-event')
+      await expectSameAsPartnerApi(message)
+    }
+  )
 
   test('another restaurant charged on the same order is never shown', async () => {
     tables.delivery = [order({ status: EnumDeliveryStatus.CANCELED, cancelledAt: new Date() })]

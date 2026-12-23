@@ -23,6 +23,7 @@ import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { UnknownErrorsFilter } from 'src/filters/UnknownErrors.filter'
 import { ResponseFormatMiddleware } from 'src/middleware/ResponseFormatMiddleware'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { ComplaintPartnerRestApiController } from 'src/rest-api/complaint/partner/complaint.partner.rest-api.controller'
@@ -216,6 +217,7 @@ describe('Row 292: ORDER_OLDER_THAN_HISTORY across every partner route through H
         { provide: ComplaintService, useValue: complaintService },
         { provide: SplitRequestRepository, useValue: { findOutcomesForDeliveries: async () => new Map() } },
         { provide: PartnerChargeRepository, useValue: { findCancellationChargesForPartner: async () => new Map() } },
+        { provide: DeliveryEventRepository, useValue: { findPickedUpIds: async () => new Set() } },
       ],
     })
     class PartnerOrderTooOldHttpTestModule implements NestModule {
