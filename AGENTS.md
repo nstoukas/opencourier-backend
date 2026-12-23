@@ -352,5 +352,6 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
 - Declined: `davidcastagnetoa/skills@fcm-push-notifications` (2026-10-26; another app's Expo guide, its advice contradicts this repo's data only push)
 - Declined: an Agent Skill or MCP search for Nodemailer and Mailpit (decision 17.19, 2026-11-19)
 - MCP servers: Firebase MCP, `npx -y firebase-tools@latest mcp` (recommended, not connected; useful for row 1's live push check once the co-op has its own Firebase project)
+- The partner list's `state` and `search` (spec 0097) are read from the raw address in `partner-delivery-list-filter.ts`, because `QueryMiddleware` turns a value that reads as JSON (`1e5`) into a number. In a `searchFold` pattern `_` also matches the line break between its fields: ask `orderReference` itself about an id.
 
 _Drafted by /audit from the repo, worth a quick human pass. Edit freely: once a line stops matching this draft, later runs treat it as curated and will flag rather than overwrite it._
