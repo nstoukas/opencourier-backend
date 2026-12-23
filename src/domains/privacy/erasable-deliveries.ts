@@ -1,5 +1,6 @@
 import {
   EnumComplaintStatus,
+  EnumDeliveryEventType,
   EnumRemovalRequestStatus,
   EnumReviewRequestStatus,
   EnumSplitRequestStatus,
@@ -12,8 +13,11 @@ import { PARTNER_ENDED_STATUSES } from 'src/domains/delivery/ready-signals'
 // Spec 0078: which deliveries the customer eraser may touch. Written as Prisma conditions, so the nightly list, the
 // check made again under the lock, the dry run and the admin page's count all ask the same question.
 
-// The events that ended a delivery: the ones that moved it into an ended status.
+// The events that ended a delivery: the ones that moved it into an ended status. The type is asked too (row 328): what is
+// recorded on a delivery later (a return trip's pay, dispatch's food answer, a product report) also carries its ended
+// status, and must not start the period again.
 export const ENDING_EVENTS: Prisma.DeliveryEventWhereInput = {
+  type: { in: [EnumDeliveryEventType.DROPPED_OFF, EnumDeliveryEventType.CANCELED, EnumDeliveryEventType.FAILED] },
   newStatus: { in: PARTNER_ENDED_STATUSES },
   transitionSuccessful: true,
 }
