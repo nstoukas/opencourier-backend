@@ -46,6 +46,20 @@ export class SosCourierRestApiController {
     return incident ? new SosIncidentCourierDto(incident) : null
   }
 
+  // How this one SOS stands now (row 341): a phone with its location off sends no positions, so it hears of a close only
+  // by asking. It must stay below the 'active' route, or 'active' would be read as an id.
+  @common.Get(':id')
+  @swagger.ApiOkResponse({ type: SosIncidentCourierDto })
+  @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiOperation({ summary: 'One of the rider’s own SOS' })
+  @Roles(EnumUserRole.COURIER)
+  async one(
+    @common.Param('id') id: string,
+    @CurrentUserCourier() courier: CourierEntity
+  ): Promise<SosIncidentCourierDto> {
+    return new SosIncidentCourierDto(await this.sosService.findOwn(courier.id, id))
+  }
+
   // The positions taken while the SOS is active (AC-5). 409 SOS_NOT_ACTIVE once it ended.
   @common.Post(':id/points')
   @common.HttpCode(200)

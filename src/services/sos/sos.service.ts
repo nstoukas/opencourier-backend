@@ -114,7 +114,7 @@ export class SosService implements OnModuleInit {
     points: SosPointInput[],
     receivedAt: Date
   ): Promise<{ accepted: number }> {
-    const incident = await this.findOwnOrThrow(courierId, incidentId)
+    const incident = await this.findOwn(courierId, incidentId)
     const rows = points.map((point) => ({
       latitude: point.latitude,
       longitude: point.longitude,
@@ -138,7 +138,7 @@ export class SosService implements OnModuleInit {
     tapAgeMs: number | undefined,
     receivedAt: Date
   ): Promise<SosIncident> {
-    const incident = await this.findOwnOrThrow(courierId, incidentId)
+    const incident = await this.findOwn(courierId, incidentId)
     if (incident.closedAt) {
       throw new SosClosedException()
     }
@@ -222,7 +222,7 @@ export class SosService implements OnModuleInit {
   }
 
   // A rider reaches only their own incidents: anyone else's is the same 404 as none at all.
-  private async findOwnOrThrow(courierId: string, incidentId: string): Promise<SosIncident> {
+  async findOwn(courierId: string, incidentId: string): Promise<SosIncident> {
     const incident = await this.sosIncidentRepository.findById(incidentId)
     if (!incident || incident.courierId !== courierId) {
       throw new NotFoundException(SOS_SENTENCES.notFound)
