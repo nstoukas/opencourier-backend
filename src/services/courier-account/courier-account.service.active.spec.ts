@@ -913,6 +913,33 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       ])
     })
 
+    test('row 349: the stored number typed with an extra 0 is no change: nothing written, nothing in the history', async () => {
+      prisma.courier.findUnique.mockResolvedValue(storedRow({ emergencyContactPhone: '+306912345678' }))
+
+      await service.editByAdmin(COURIER_ID, { emergencyContactPhone: '+30 (0)691 234 5678' }, ADMIN_ID)
+
+      expect(prisma.$transaction).not.toHaveBeenCalled()
+      expect(accounts.record).not.toHaveBeenCalled()
+    })
+
+    test('row 349: a new number typed with an extra 0 is stored and recorded without it', async () => {
+      prisma.courier.findUnique.mockResolvedValue(storedRow({ emergencyContactPhone: '+306922222222' }))
+
+      await service.editByAdmin(COURIER_ID, { emergencyContactPhone: '+30 (0)691 234 5678' }, ADMIN_ID)
+
+      expect(tx.courier.update).toHaveBeenCalledWith({
+        where: { id: COURIER_ID },
+        data: { emergencyContactPhone: '+306912345678' },
+      })
+      expect(recordedRows()).toEqual([
+        expect.objectContaining({
+          field: 'emergencyContactPhone',
+          oldValue: '+306922222222',
+          newValue: '+306912345678',
+        }),
+      ])
+    })
+
     test('a good number typed with spaces over the same number stored compact is unchanged', async () => {
       prisma.courier.findUnique.mockResolvedValue(storedRow({ emergencyContactPhone: '+306912345678' }))
 
@@ -1959,6 +1986,20 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
         where: { id: COURIER_ID, deactivatedAt: null },
         data: { emergencyContactName: 'Maria Rider', emergencyContactPhone: '+306912345678' },
       })
+    })
+
+    test('row 349: a Greek number with an extra 0 is stored without it, and any other +30 0… is refused', async () => {
+      await service.setOwnEmergencyContact(rider, 'Maria Rider', '+30 (0)691 234 5678')
+      expect(prisma.courier.updateMany).toHaveBeenLastCalledWith({
+        where: { id: COURIER_ID, deactivatedAt: null },
+        data: { emergencyContactName: 'Maria Rider', emergencyContactPhone: '+306912345678' },
+      })
+
+      prisma.courier.updateMany.mockClear()
+      await expect(service.setOwnEmergencyContact(rider, 'Maria Rider', '+30 (0)691 234 567')).rejects.toThrow(
+        EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE
+      )
+      expect(prisma.courier.updateMany).not.toHaveBeenCalled()
     })
 
     test('clearing the phone with "", spaces only, or null stores null and does not throw', async () => {

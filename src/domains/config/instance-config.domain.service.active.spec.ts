@@ -2037,6 +2037,23 @@ describe('InstanceConfigDomainService', () => {
         )
       })
 
+      it('row 349: saves a Greek number typed with an extra 0 without it, and refuses any other +30 0…', async () => {
+        configRepository.getByKey.mockRejectedValue(notFoundError)
+
+        await service.setInstanceConfigSettings({ dispatchPhoneNumber: '+30 (0)24210 12345' })
+        expect(configRepository.saveByKey).toHaveBeenCalledWith(
+          ConfigKey.DISPATCH_PHONE_NUMBER,
+          '+302421012345',
+          mockTx
+        )
+
+        configRepository.saveByKey.mockClear()
+        await expect(service.setInstanceConfigSettings({ dispatchPhoneNumber: '+30 (0)24210 1234' })).rejects.toThrow(
+          DISPATCH_PHONE_NUMBER_REFUSAL
+        )
+        expect(configRepository.saveByKey).not.toHaveBeenCalled()
+      })
+
       it('saves empty string "" when passed "" or whitespace "   " (truthy check would drop it)', async () => {
         configRepository.getByKey.mockRejectedValue(notFoundError)
 
