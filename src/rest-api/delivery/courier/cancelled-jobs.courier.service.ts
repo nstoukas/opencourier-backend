@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, Logger } from '@nestjs/common'
+import { BadRequestException, ConflictException, Injectable } from '@nestjs/common'
 import { eventText } from 'src/domains/delivery-event/event-text'
 import {
   EnumCancelledBy,
@@ -11,21 +11,23 @@ import { DeliveryRepository } from 'src/persistence/repositories/delivery.reposi
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
 import { TakenAwayJobCourierDto } from './dtos/taken-away-job.courier.dto'
-import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
-import { DELIVERY_ONGOING_STATUSES, DELIVERY_PICKED_UP_STATUSES } from 'src/shared-types'
+import { DeliveryEventService, unchangedStatusOutcome } from 'src/services/delivery-event/delivery-event.service'
+import {
+  DELIVERY_ONGOING_STATUSES,
+  DELIVERY_PICKED_UP_STATUSES,
+  DeliveryFoodNotReturnedEvent,
+  DeliveryFoodReturnedEvent,
+} from 'src/shared-types'
 import { streetLine } from 'src/domains/location/street-line'
 import { DeliveryNotFoundException } from 'src/errors'
 import { CancelledJobCourierDto } from './dtos/cancelled-job.courier.dto'
 import { FoodOutcomeCourierInput } from './queries/food-outcome.courier.input'
-import { errorSummaryForLog } from 'src/utils/errorForLog'
 
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
 
 // Spec 0015: what a rider sees and does after a job they held was cancelled.
 @Injectable()
 export class CancelledJobsCourierService {
-  private readonly logger = new Logger(CancelledJobsCourierService.name)
-
   constructor(
     private readonly deliveryRepository: DeliveryRepository,
     private readonly deliveryEventService: DeliveryEventService,
@@ -82,9 +84,9 @@ export class CancelledJobsCourierService {
     return rows.map((row) => this.toDto(row))
   }
 
-  // Records what happened to the food, once, by the rider who held the job (AC-8). The column is
-  // written first, conditionally (only while no outcome exists), so two taps or two phones cannot
-  // both record one; then the event.
+  // Records what happened to the food, once, by the rider who held the job (AC-8). The write is conditional (only while
+  // no outcome exists), so two taps or two phones cannot both record one. The event is stamped with the tap, which ends
+  // the job in the rider's time worked (spec 0106, AC-7).
   async recordFoodOutcome(
     deliveryId: string,
     courierId: string,
@@ -107,50 +109,37 @@ export class CancelledJobsCourierService {
       throw new ConflictException('Nothing to return: this job was cancelled before pickup.')
     }
 
-    const written = await this.deliveryRepository.updateIfMatches(
+    const base = {
+      deliveryId,
+      actor: EnumEventActor.COURIER,
+      source: EnumDeliveryEventSource.OPENCOURIER,
+      courierId,
+    }
+    // The rider's own words, if any, untranslated (spec 0054, cross check 5).
+    const ownWords = note === '' ? {} : eventText('RIDER_NOTE', { note })
+    // Two separate objects, because each event type has its own interface.
+    const returned: DeliveryFoodReturnedEvent = {
+      ...base,
+      type: EnumDeliveryEventType.FOOD_RETURNED,
+      ...eventText('FOOD_RETURNED', {}),
+      ...ownWords,
+    }
+    const notReturned: DeliveryFoodNotReturnedEvent = {
+      ...base,
+      type: EnumDeliveryEventType.FOOD_NOT_RETURNED,
+      ...ownWords,
+    }
+    // Spec 0106 (AC-1, AC-2): the answer and its event commit together or not at all, so an answer that pays is always on
+    // the record. A failure goes on to the rider, who taps again.
+    const written = await this.deliveryEventService.writeWithEvent(
       deliveryId,
       { courierId, foodOutcome: null },
-      { foodOutcome: input.outcome, foodOutcomeAt: new Date() }
+      { foodOutcome: input.outcome, foodOutcomeAt: new Date() },
+      input.outcome === EnumFoodOutcome.RETURNED ? returned : notReturned,
+      unchangedStatusOutcome(delivery.status)
     )
     if (!written) {
       throw new ConflictException('The food outcome is already recorded.')
-    }
-
-    try {
-      if (input.outcome === EnumFoodOutcome.RETURNED) {
-        await this.deliveryEventService.recordCancellationEvent(
-          {
-            deliveryId,
-            type: EnumDeliveryEventType.FOOD_RETURNED,
-            actor: EnumEventActor.COURIER,
-            source: EnumDeliveryEventSource.OPENCOURIER,
-            courierId,
-            // The rider's own words, if any, untranslated (spec 0054, cross check 5).
-            ...(note === '' ? eventText('FOOD_RETURNED', {}) : eventText('RIDER_NOTE', { note })),
-          },
-          delivery.status
-        )
-      } else {
-        await this.deliveryEventService.recordCancellationEvent(
-          {
-            deliveryId,
-            type: EnumDeliveryEventType.FOOD_NOT_RETURNED,
-            actor: EnumEventActor.COURIER,
-            source: EnumDeliveryEventSource.OPENCOURIER,
-            courierId,
-            ...(note === '' ? {} : eventText('RIDER_NOTE', { note })),
-          },
-          delivery.status
-        )
-      }
-    } catch (error) {
-      // The outcome is saved on the delivery; only its event is missing. Ids only: the note is the
-      // rider's own words.
-      this.logger.error(
-        `FOOD_OUTCOME_EVENT_FAILED {"deliveryId":"${deliveryId}","courierId":"${courierId}"}: ${errorSummaryForLog(
-          error
-        )}`
-      )
     }
 
     // Spec 0035 (AC-16): food brought back pays the trip. Never throws; the sweep completes a miss.
