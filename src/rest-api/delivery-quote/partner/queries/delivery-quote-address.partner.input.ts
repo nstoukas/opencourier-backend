@@ -2,14 +2,19 @@ import { ApiProperty } from '@nestjs/swagger'
 import { DeliveryAddress } from 'src/shared-types/index'
 import { EnumCountryCode } from '@prisma/types'
 import { IsEnum, IsOptional, IsString } from 'class-validator'
+import { StreetAsList } from 'src/decorators/streetAsList.decorator'
 
 export class DeliveryQuoteAddressInput implements DeliveryAddress {
   @ApiProperty({
-    required: true,
-    type: String,
+    required: false,
+    oneOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+    description:
+      'The street, as text or as a list of texts (joined with commas). Left out, empty or only spaces: no street. The house number may be in it, or in houseNumber.',
+    example: ['Κοραή'],
   })
-  @IsString()
-  streetAddress: string[]
+  @StreetAsList()
+  @IsOptional()
+  streetAddress?: string[]
 
   @ApiProperty({
     required: true,

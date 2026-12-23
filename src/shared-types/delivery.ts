@@ -31,7 +31,7 @@ export const COURIER_STATUS_TO_HUMAN: Record<EnumCourierStatus, string> = {
 }
 
 export interface DeliveryAddress {
-  streetAddress: string[]
+  streetAddress?: string[]
   city: string
   state: string
   zipCode: string

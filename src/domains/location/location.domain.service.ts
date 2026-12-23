@@ -33,8 +33,9 @@ export class LocationDomainService {
   }
 
   async findOrCreate(input: ILocationFindOrCreate) {
+    const street = input.streetAddress?.[0] || null
     const location = await this.locationRepository.findByAddress({
-      street: input.streetAddress[0] ? input.streetAddress[0] : null,
+      street,
       countryCode: input.countryCode,
       zipCode: input.zipCode,
       state: input.state,
@@ -48,7 +49,7 @@ export class LocationDomainService {
     }
 
     const newLocation = await this.locationRepository.create({
-      street: input.streetAddress[0],
+      street,
       city: input.city,
       zipCode: input.zipCode,
       state: input.state,
