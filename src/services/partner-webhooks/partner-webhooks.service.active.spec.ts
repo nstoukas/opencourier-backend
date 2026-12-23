@@ -5,6 +5,7 @@ import { EnumDeliveryEventType, EnumDeliveryStatus, PartnerWebhookMessage } from
 import { PartnerWebhookService } from './partner-webhooks.service'
 import { PartnerWebhookEventType } from './enums/partner-webhook-event-type.enum'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { PartnerRepository } from 'src/persistence/repositories/partner.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { PartnerWebhookMessageRepository } from 'src/persistence/repositories/partner-webhook-message.repository'
@@ -219,7 +220,9 @@ describe('what is posted and what is logged (Spec 0016 AC-12, Decision 31.18, ro
       { findOutcomesForDeliveries: jest.fn().mockResolvedValue(new Map()) } as unknown as SplitRequestRepository,
       {
         findCancellationChargesForPartner: jest.fn().mockResolvedValue(new Map()),
-      } as unknown as PartnerChargeRepository
+      } as unknown as PartnerChargeRepository,
+      // Row 348: no order here was picked up before.
+      { findPickedUpIds: jest.fn().mockResolvedValue(new Set()) } as unknown as DeliveryEventRepository
     )
     return new PartnerWebhookSenderService(
       outbox.repository(),

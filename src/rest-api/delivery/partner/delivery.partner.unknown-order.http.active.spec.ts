@@ -6,6 +6,7 @@ import request from 'supertest'
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { UnknownErrorsFilter } from 'src/filters/UnknownErrors.filter'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { DeliveryPartnerRestApiController } from './delivery.partner.rest-api.controller'
@@ -77,6 +78,7 @@ describe("another restaurant's order looks like an unknown one on every partner 
         { provide: DeliveryPartnerRestApiService, useValue: service },
         { provide: SplitRequestRepository, useValue: {} },
         { provide: PartnerChargeRepository, useValue: { findCancellationChargesForPartner: async () => new Map() } },
+        { provide: DeliveryEventRepository, useValue: { findPickedUpIds: async () => new Set() } },
       ],
     }).compile()
     app = moduleRef.createNestApplication()

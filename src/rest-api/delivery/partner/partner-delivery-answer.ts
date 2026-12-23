@@ -1,6 +1,7 @@
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { LocationDomainService } from 'src/domains/location/location.domain.service'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { DeliveryPartnerDto, DeliveryPartnerDtoRelations } from './dtos/delivery.partner.dto'
@@ -35,12 +36,26 @@ export async function partnerDeliveryAnswer(
   order: PartnerDeliveryWithRelations,
   partnerId: string,
   splitRequestRepository?: SplitRequestRepository,
-  partnerChargeRepository?: PartnerChargeRepository
+  partnerChargeRepository?: PartnerChargeRepository,
+  deliveryEventRepository?: DeliveryEventRepository
 ): Promise<DeliveryPartnerDto> {
   const answer = new DeliveryPartnerDto(order.delivery, order)
   await fillSplitOutcomes([answer], splitRequestRepository)
   await fillCancellationCharges([answer], partnerId, partnerChargeRepository)
+  await fillFoodLeftShop([answer], deliveryEventRepository)
   return answer
+}
+
+// Row 348: an order whose status is before the pickup, or that ended, may still have been picked up earlier; its events
+// say so. Read once for a whole list, and only for the orders whose status leaves it open.
+export async function fillFoodLeftShop(
+  answers: DeliveryPartnerDto[],
+  deliveryEventRepository?: DeliveryEventRepository
+): Promise<void> {
+  if (!deliveryEventRepository) return
+  const open = answers.filter((answer) => !answer.foodLeftShop)
+  const pickedUp = await deliveryEventRepository.findPickedUpIds(open.map((answer) => answer.id))
+  for (const answer of open) answer.foodLeftShop = pickedUp.has(answer.id)
 }
 
 // Spec 0047 (AC-8, AC-10): tells the restaurant which of these orders were split at pickup or left unsplit.

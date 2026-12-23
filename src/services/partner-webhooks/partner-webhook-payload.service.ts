@@ -5,6 +5,7 @@ import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { LocationDomainService } from 'src/domains/location/location.domain.service'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { DeliveryPartnerDto } from 'src/rest-api/delivery/partner/dtos/delivery.partner.dto'
@@ -35,7 +36,8 @@ export class PartnerWebhookPayloadService {
     private readonly courierDomainService: CourierDomainService,
     private readonly configDomainService: ConfigDomainService,
     private readonly splitRequestRepository: SplitRequestRepository,
-    private readonly partnerChargeRepository: PartnerChargeRepository
+    private readonly partnerChargeRepository: PartnerChargeRepository,
+    private readonly deliveryEventRepository: DeliveryEventRepository
   ) {}
 
   // The delivery and the rider are the partner API's own answer (GET /deliveries/:id), so a restaurant's system
@@ -69,7 +71,8 @@ export class PartnerWebhookPayloadService {
       order,
       partnerId,
       this.splitRequestRepository,
-      this.partnerChargeRepository
+      this.partnerChargeRepository,
+      this.deliveryEventRepository
     )
     // `instanceToPlain` is the last step of every API answer (ClassSerializerInterceptor in main.ts): it drops what a
     // DTO hides with @Exclude(). The webhook takes the same step, so a field hidden there is hidden here too.
