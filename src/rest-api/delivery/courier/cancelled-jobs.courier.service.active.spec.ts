@@ -41,6 +41,9 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
       street: 'Argonafton 10',
       city: 'Volos',
       state: 'Thessaly',
+      id: 'loc-pickup-1',
+      latitude: 39.3622,
+      longitude: 22.9425,
     },
     courierCompensations: [{ amount: 450 }],
     removalRequests: [],
@@ -106,6 +109,7 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
         'pickupName',
         'pickupBusinessName',
         'pickupAddress',
+        'pickupPoint',
         'pickupPhoneNumber',
         'cancelledBy',
         'cancelledAt',
@@ -204,6 +208,49 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
 
       it('answers the job with an empty address when its pickup location is missing (Row 279)', async () => {
         expect(await pickupAddressOf(null)).toBe('')
+      })
+    })
+
+    // Spec 0094: where the food goes back.
+    describe('pickupPoint (spec 0094, AC-1, AC-2)', () => {
+      // A drop off with its own point, so that answering it by mistake shows.
+      const dropoffLocation = { id: 'loc-dropoff-1', latitude: 39.3999, longitude: 22.9999 }
+      const jobOf = async (changes: Record<string, unknown>) => {
+        mockDeliveryRepository.findCancelledJobsForCourier.mockResolvedValueOnce([
+          { ...sampleCancelledRow, dropoffLocation, ...changes } as any,
+        ])
+        return (await service.getMyCancelledJobs(courierId))[0]!
+      }
+
+      it.each([
+        EnumDeliveryStatus.PICKED_UP,
+        EnumDeliveryStatus.ON_THE_WAY,
+        EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+      ])("after the pickup (%s) it is the pickup location's own point", async (cancelledFromStatus) => {
+        const job = await jobOf({ cancelledFromStatus })
+        // toStrictEqual: latitude and longitude only, so no location id or street comes along (AC-2).
+        expect(job.pickupPoint).toStrictEqual({ latitude: 39.3622, longitude: 22.9425 })
+      })
+
+      it.each([
+        EnumDeliveryStatus.ACCEPTED,
+        EnumDeliveryStatus.DISPATCHED,
+        EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
+        null,
+      ])(
+        'is null when cancelled before the pickup (%s), though the location has a point',
+        async (cancelledFromStatus) => {
+          expect((await jobOf({ cancelledFromStatus })).pickupPoint).toBeNull()
+        }
+      )
+
+      it('is null when the delivery has no pickup location', async () => {
+        expect((await jobOf({ pickupLocation: null })).pickupPoint).toBeNull()
+      })
+
+      it('keeps a point of 0, 0', async () => {
+        const pickupLocation = { ...sampleCancelledRow.pickupLocation, latitude: 0, longitude: 0 }
+        expect((await jobOf({ pickupLocation })).pickupPoint).toStrictEqual({ latitude: 0, longitude: 0 })
       })
     })
 
@@ -353,6 +400,8 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
 
       expect(result.id).toBe(deliveryId)
       expect(result.foodOutcome).toBe(EnumFoodOutcome.RETURNED)
+      // Spec 0094 (AC-1): the answer of the POST carries the point too.
+      expect(result.pickupPoint).toStrictEqual({ latitude: 39.3622, longitude: 22.9425 })
     })
 
     it('records RETURNED food outcome with custom note when provided', async () => {
