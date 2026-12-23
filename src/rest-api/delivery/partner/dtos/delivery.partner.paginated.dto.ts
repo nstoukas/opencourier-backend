@@ -11,7 +11,7 @@ import { LocationEntity } from 'src/domains/location/entities/location.entity'
 type ListedDelivery = DeliveryEntity & { dropoffLocation?: LocationEntity | null }
 
 // Spec 0097 (AC-5): how many orders the search finds in each tab, or all of them without a search.
-export class PartnerDeliveryCountsDto {
+class PartnerDeliveryCountsDto {
   @ApiProperty({ required: true, type: Number })
   @Expose()
   open: number
