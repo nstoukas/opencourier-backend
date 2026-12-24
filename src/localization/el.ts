@@ -41,6 +41,8 @@ export const el: Translations = {
         'Κανένας διανομέας διαθέσιμος· η παραγγελία περιμένει και θα προταθεί ξανά μόλις βρεθεί κάποιος',
       NO_COURIER_AVAILABLE_SKIPPING:
         'Κανένας άλλος διανομέας διαθέσιμος· δεν προτείνεται ξανά {{skipped, list}}. Θα προταθεί ξανά μόλις βρεθεί διανομέας ή περάσει αυτή η ώρα',
+      NO_COURIER_AVAILABLE_WITHDRAWN:
+        'Κανένας άλλος διανομέας διαθέσιμος· δεν προτείνεται ξανά {{skipped, list}}. Θα προταθεί ξανά μόλις βρεθεί άλλος διανομέας',
       OFFER_EXPIRED_AFTER: 'Η πρόταση έληξε μετά από {{seconds}} δευτ.',
       OFFER_EXPIRED_AFTER_STACK:
         'Η πρόταση έληξε μετά από {{seconds}} δευτ. (μία από δύο παραγγελίες που προτάθηκαν μαζί)',
@@ -197,6 +199,7 @@ export const el: Translations = {
       STOP_DROPOFF: 'παράδοση {{shortId}}',
       BOX: '$t(server.enum.boxSize.{{size}})',
       SKIPPED_UNTIL: 'στον διανομέα {{courierId}} έως τις {{until, clock}}',
+      SKIPPED_FOR_GOOD: 'στον διανομέα {{courierId}} (η πρόταση αποσύρθηκε)',
     },
 
     enum: {
@@ -506,7 +509,8 @@ export const el: Translations = {
 
     board: {
       NOT_OFFERED_YET: 'Δεν έχει προταθεί ακόμα, το φαγητό είναι έτοιμο στις {{readyAt, clock}}',
-      NO_COURIER_ACCEPTED: 'Κανένας διανομέας δεν την αποδέχτηκε',
+      NO_COURIER_ACCEPTED: 'Χωρίς διανομέα ακόμα',
+      WAITING_DISPATCH_STOPPED: 'Περιμένει, οι διανομές έχουν σταματήσει',
       OFFERED: '{{rider}}: προτάθηκε, χωρίς απάντηση',
       OFFERED_PAIR: '{{rider}}: προτάθηκε μαζί με την παραγγελία {{otherOrder}}, χωρίς απάντηση',
       OFFERED_ADD_ON:

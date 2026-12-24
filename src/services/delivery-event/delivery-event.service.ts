@@ -29,12 +29,14 @@ import { SplitRequestRepository } from 'src/persistence/repositories/split-reque
 import type {
   FoodOutcomeByDispatchMessage,
   JobEditedField,
+  JobAcceptedByDispatchMessage,
   JobEditedMessage,
   JobFinishedByDispatchMessage,
   JobReadyUpdatedMessage,
   RemovalRequestDecidedMessage,
   SplitRequestDecidedMessage,
 } from 'src/shared-types/notification'
+import { orderCodeOf } from 'src/shared-types/notification'
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common'
 import { OsrmRoutingService } from 'src/services/osrm/osrm-routing.service'
 import { OnEvent } from '@nestjs/event-emitter'
@@ -3102,16 +3104,28 @@ export class DeliveryEventService {
     return count > 0 ? { leftOutNoRecentPosition: count } : {}
   }
 
-  // Row 262: the riders skipped for this order, as SKIPPED_UNTIL parts. Never throws: a skip list that cannot be read
-  // leaves the plain "no rider free" sentence, as before, and the record is still written.
-  private async skippedForRecord(deliveryId: string): Promise<EventPart[]> {
+  // Row 262: the riders skipped for this order, as SKIPPED_UNTIL parts. Row 369: a rider an admin withdrew it from is left
+  // out for the order's life (spec 0069), so they are named with no time (SKIPPED_FOR_GOOD), also when they are on the skip
+  // list as well. `anyUntil`: whether somebody's time will pass. Never throws: a list that cannot be read is left out of
+  // the sentence, and the record is still written.
+  private async skippedForRecord(deliveryId: string): Promise<{ parts: EventPart[]; anyUntil: boolean }> {
+    let withdrawn: string[] = []
+    try {
+      withdrawn = await this.deliveryEventRepository.findWithdrawnCourierIds(deliveryId)
+    } catch (error) {
+      this.logger.error(`Could not read the withdrawn riders of delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
+    }
+    let timed: EventPart[] = []
     try {
       const skipped = await getSkippedCouriersWithEnds(this.cacheService, deliveryId)
-      return skipped.map(({ courierId, until }) => eventPart('SKIPPED_UNTIL', { courierId, until: until.toISOString() }))
+      timed = skipped
+        .filter(({ courierId }) => !withdrawn.includes(courierId))
+        .map(({ courierId, until }) => eventPart('SKIPPED_UNTIL', { courierId, until: until.toISOString() }))
     } catch (error) {
       this.logger.error(`Could not read the skip list of delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
-      return []
     }
+    const forGood = withdrawn.map((courierId) => eventPart('SKIPPED_FOR_GOOD', { courierId }))
+    return { parts: [...timed, ...forGood], anyUntil: timed.length > 0 }
   }
 
   // Matching found nobody (flow 4): one NO_COURIER_AVAILABLE per waiting spell, then the backstop.
@@ -3131,12 +3145,16 @@ export class DeliveryEventService {
       const recordOnly = countLeftOut ? await this.leftOutRecord(deliveryId) : {}
       // Row 262: after a hand back (or a decline, or a missed offer) the rider who gave it up sits out this order for
       // offerSkipMinutes. "No rider free" alone read as if nobody could take it, so while anyone is skipped the record
-      // names them and says until when.
-      const skipped = await this.skippedForRecord(deliveryId)
+      // names them and says until when. Row 369: with only withdrawn riders no time will pass, so the sentence names none.
+      const { parts: skipped, anyUntil } = await this.skippedForRecord(deliveryId)
       const text =
-        skipped.length > 0
-          ? eventText('NO_COURIER_AVAILABLE_SKIPPING', { skipped }, recordOnly)
-          : eventText('NO_COURIER_AVAILABLE', {}, recordOnly)
+        skipped.length === 0
+          ? eventText('NO_COURIER_AVAILABLE', {}, recordOnly)
+          : eventText(
+              anyUntil ? 'NO_COURIER_AVAILABLE_SKIPPING' : 'NO_COURIER_AVAILABLE_WITHDRAWN',
+              { skipped },
+              recordOnly
+            )
       const noCourierEvent: DeliveryNoCourierAvailableEvent = {
         deliveryId,
         type: EnumDeliveryEventType.NO_COURIER_AVAILABLE,
@@ -4068,6 +4086,30 @@ export class DeliveryEventService {
     this.offerPushService.jobReadyUpdated(delivery.courierId, message)
   }
 
+  // Row 368: tells the rider that dispatch accepted their open offer for them, over the live connection and by push: the
+  // job is theirs and the free hand back is already running. Never throws: the accept already happened.
+  async notifyJobAcceptedByDispatch(delivery: DeliveryEntity): Promise<void> {
+    if (!delivery.courierId) return
+    const message: JobAcceptedByDispatchMessage = {
+      deliveryId: delivery.id,
+      shortId: orderCodeOf(delivery.id),
+      restaurantName: delivery.pickupBusinessName,
+      acceptedAt: (delivery.acceptedAt ?? new Date()).toISOString(),
+      handBackUntil: delivery.handBackUntil?.toISOString() ?? null,
+    }
+    try {
+      const courier = await this.courierRepository.findById(delivery.courierId)
+      if (courier?.userId) {
+        await this.websocketDispatcher.sendJobAcceptedByDispatch(courier.userId, message)
+      }
+    } catch (error) {
+      this.logger.error(
+        `Could not tell the rider of delivery ${delivery.id} that dispatch accepted it: ${errorSummaryForLog(error)}`
+      )
+    }
+    this.offerPushService.jobAcceptedByDispatch(delivery.courierId, message)
+  }
+
   // Spec 0055 (agy GA review): when an admin's finish did not land, whether its own write broke rather than lost a
   // race. Broken: the status is still the one read before the finish (nothing moved it), or it reads DROPPED_OFF with
   // no successful DROPPED_OFF event at all (the status landed and its event did not, so nobody would be paid).
@@ -4125,7 +4167,7 @@ export class DeliveryEventService {
   ): Promise<void> {
     const message: JobFinishedByDispatchMessage = {
       deliveryId,
-      shortId: deliveryId.slice(0, 8),
+      shortId: orderCodeOf(deliveryId),
       finishedAt: finishedAt.toISOString(),
       setOffline,
     }
@@ -4160,7 +4202,7 @@ export class DeliveryEventService {
   // Spec 0081 (AC-13): tells the rider that dispatch recorded what happened to the food, over the live connection and
   // by push. Never throws: the outcome is already on the record.
   async notifyFoodOutcomeByDispatch(deliveryId: string, courierId: string, outcome: EnumFoodOutcome): Promise<void> {
-    const message: FoodOutcomeByDispatchMessage = { deliveryId, shortId: deliveryId.slice(0, 8), outcome }
+    const message: FoodOutcomeByDispatchMessage = { deliveryId, shortId: orderCodeOf(deliveryId), outcome }
     try {
       const courier = await this.courierRepository.findById(courierId)
       if (courier?.userId) {

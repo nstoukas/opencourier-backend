@@ -191,7 +191,9 @@ export function waitingForRiderRows(
   live: LiveDelivery[],
   offerViews: Map<string, DeliveryOfferView>,
   offerTimingEnabled: boolean,
-  now: Date
+  now: Date,
+  // Row 369: during a dispatch stop nothing is offered to anyone, so the row says that instead.
+  dispatchStopped = false
 ): AttentionRow[] {
   return live
     .filter((d) => isLooking(d) && !d.matchedCourierId)
@@ -213,13 +215,24 @@ export function waitingForRiderRows(
         ...NO_SOURCE_IDS,
         ...deliveryFields(delivery),
         riderName: null,
-        detail: held && readyTime ? `Not offered yet, food ready ${clock(readyTime)}` : 'No courier accepted',
-        ...(held
-          ? codedDetail('NOT_OFFERED_YET', { readyAt: readyTime.toISOString() })
-          : codedDetail('NO_COURIER_ACCEPTED', {})),
+        ...waitingDetail(held ? readyTime : null, dispatchStopped),
         held,
       }
     })
+}
+
+// The words of a waiting row, in English and by code. `heldUntil`: when the food of a held order is ready, else null.
+function waitingDetail(heldUntil: Date | null, dispatchStopped: boolean) {
+  if (dispatchStopped) {
+    return { detail: 'Waiting, dispatch is stopped', ...codedDetail('WAITING_DISPATCH_STOPPED', {}) }
+  }
+  if (heldUntil) {
+    return {
+      detail: `Not offered yet, food ready ${clock(heldUntil)}`,
+      ...codedDetail('NOT_OFFERED_YET', { readyAt: heldUntil.toISOString() }),
+    }
+  }
+  return { detail: 'No rider yet', ...codedDetail('NO_COURIER_ACCEPTED', {}) }
 }
 
 // AC-5. An offer with its deadline running sends no time at all, so a normal offer never shows a

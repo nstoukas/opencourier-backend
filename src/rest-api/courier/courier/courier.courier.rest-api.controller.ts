@@ -109,6 +109,16 @@ export class CourierCourierRestApiController {
       latitude: data.latitude,
       longitude: data.longitude,
     })
+    // Row 367: matching ran when the rider went Online, but nobody without a position can be matched. So the first position
+    // (none was stored when this request came in) matches the waiting orders again, by the same rules. Later positions do
+    // not. Not awaited, for the same reason as in updateStatus below.
+    if (!courier.currentLocation) {
+      void this.deliveryEventService
+        .matchWaitingDeliveries()
+        .catch((error) =>
+          this.logger.error(`After the first position of courier ${courier.id}: ${errorSummaryForLog(error)}`)
+        )
+    }
   }
 
   @common.Patch('status')

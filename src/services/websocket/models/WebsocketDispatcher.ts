@@ -7,6 +7,7 @@ import {
   ChatThreadReadMessage,
   DispatchStopNoticeMessage, CourierStatusChangedMessage,
   FoodOutcomeByDispatchMessage,
+  JobAcceptedByDispatchMessage,
   JobEditedMessage,
   JobFinishedByDispatchMessage,
   JobReadyUpdatedMessage,
@@ -29,6 +30,8 @@ export abstract class WebsocketDispatcher {
   abstract sendJobReadyUpdated(courierUserId: string, message: JobReadyUpdatedMessage): Promise<void> | void
   // Tells the rider holding a job that its restaurant changed the notes or the times (row 164).
   abstract sendJobEdited(courierUserId: string, message: JobEditedMessage): Promise<void> | void
+  // Tells the rider that dispatch accepted their open offer for them (row 368).
+  abstract sendJobAcceptedByDispatch(courierUserId: string, message: JobAcceptedByDispatchMessage): Promise<void> | void
   // Tells the rider that dispatch marked their job delivered for them (spec 0055).
   abstract sendJobFinishedByDispatch(courierUserId: string, message: JobFinishedByDispatchMessage): Promise<void> | void
   // Tells the rider that dispatch recorded what happened to cancelled food (spec 0081).

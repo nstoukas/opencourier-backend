@@ -26,6 +26,8 @@ export enum NotificationEventType {
   JOB_EDITED = 'JOB_EDITED',
   // Spec 0055: dispatch marked a job this rider held delivered for them (their phone had died).
   JOB_FINISHED_BY_DISPATCH = 'JOB_FINISHED_BY_DISPATCH',
+  // Row 368: an admin accepted this rider's open offer for them, so the job is theirs without a tap.
+  JOB_ACCEPTED_BY_DISPATCH = 'JOB_ACCEPTED_BY_DISPATCH',
   // Spec 0081: dispatch recorded for this rider what happened to food cancelled after pickup.
   FOOD_OUTCOME_BY_DISPATCH = 'FOOD_OUTCOME_BY_DISPATCH',
   // A rider's removal request was answered (spec 0035): the app refetches and shows the outcome.
@@ -82,8 +84,25 @@ export interface JobEditedMessage {
   editedAt: string
 }
 
+// The order code riders, restaurants and admins read: the last 6 characters of the delivery's id, the same rule as the
+// courier app's `orderCodeOf` and adminweb's `shortId` (row 376).
+export function orderCodeOf(deliveryId: string): string {
+  return deliveryId.slice(-6)
+}
+
+// Row 368: what the rider is told when dispatch accepted their offer for them. Ids, the restaurant's business name and
+// times only: no admin name, no customer detail, no money. `handBackUntil` (ISO time) is the end of the free hand back,
+// null when the co-op gives none.
+export interface JobAcceptedByDispatchMessage {
+  deliveryId: string
+  shortId: string
+  restaurantName: string
+  acceptedAt: string
+  handBackUntil: string | null
+}
+
 // Spec 0055 (AC-10): what the rider is told when dispatch finished their job for them. Ids and times only: no reason,
-// no customer detail, no money. `shortId` is the first 8 characters of the id, as the job screens show it.
+// no customer detail, no money. `shortId` is the order code the job screens show (`orderCodeOf`).
 export interface JobFinishedByDispatchMessage {
   deliveryId: string
   shortId: string
@@ -94,7 +113,7 @@ export interface JobFinishedByDispatchMessage {
 }
 
 // Spec 0081 (AC-13): what the rider is told when dispatch recorded the food's outcome for them. No note, no admin
-// name, no money. `shortId` is the first 8 characters of the id.
+// name, no money. `shortId` is the order code the job screens show (`orderCodeOf`).
 export interface FoodOutcomeByDispatchMessage {
   deliveryId: string
   shortId: string

@@ -635,6 +635,12 @@ export class DeliveryDomainService {
       throw new DeliveryCantBeAcceptedException(`Delivery ${deliveryId} could not be accepted, please try again`)
     }
 
+    // Row 368: the rider tapped nothing, so their phone says the job is theirs while the hand back still runs. Only while
+    // they really hold it: a cancel may have landed since.
+    if (byAdmin && afterAccept.status === EnumDeliveryStatus.ACCEPTED && afterAccept.courierId === courierId) {
+      await this.deliveryEventService.notifyJobAcceptedByDispatch(afterAccept)
+    }
+
     return delivery
   }
 

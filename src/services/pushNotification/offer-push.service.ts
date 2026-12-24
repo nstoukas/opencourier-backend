@@ -7,6 +7,7 @@ import { DeliveryRepository } from 'src/persistence/repositories/delivery.reposi
 import {
   DispatchStopNoticeMessage, CourierStatusChangedMessage,
   FoodOutcomeByDispatchMessage,
+  JobAcceptedByDispatchMessage,
   JobEditedMessage,
   JobFinishedByDispatchMessage,
   JobReadyUpdatedMessage,
@@ -192,6 +193,30 @@ export class OfferPushService {
     } catch (error) {
       this.logger.error(`Job edited push for delivery ${message.deliveryId} failed: ${errorSummaryForLog(error)}`)
     }
+  }
+
+  // Row 368: dispatch accepted this rider's offer for them. The live message's fields as strings (`handBackUntil` is '' when
+  // there is no hand back), so a locked phone can word its notice. Fire and forget, never throws.
+  jobAcceptedByDispatch(courierId: string, message: JobAcceptedByDispatchMessage): void {
+    if (!this.pushNotificationService.isEnabled()) return
+    void this.sendJobAcceptedByDispatch(courierId, message).catch((error) =>
+      this.logger.error(`Job accepted push for delivery ${message.deliveryId} failed: ${errorSummaryForLog(error)}`)
+    )
+  }
+
+  private async sendJobAcceptedByDispatch(courierId: string, message: JobAcceptedByDispatchMessage): Promise<void> {
+    const tokens = await this.courierDeviceRepository.findTokensForCourier(courierId)
+    if (tokens.length === 0) return
+    const data: Record<string, string> = {
+      type: NotificationEventType.JOB_ACCEPTED_BY_DISPATCH,
+      deliveryId: message.deliveryId,
+      shortId: message.shortId,
+      restaurantName: message.restaurantName,
+      acceptedAt: message.acceptedAt,
+      handBackUntil: message.handBackUntil ?? '',
+    }
+    const result = await this.pushNotificationService.sendData(tokens, data, PUSH_DEFAULT_TTL_SECONDS)
+    await this.handleSendResult(message.deliveryId, NotificationEventType.JOB_ACCEPTED_BY_DISPATCH, result)
   }
 
   // Spec 0055 (AC-10): dispatch marked this rider's job delivered for them. The live message's fields as strings

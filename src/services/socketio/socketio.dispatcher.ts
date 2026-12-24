@@ -8,7 +8,7 @@ import {
   EnumDeliveryStatus,
   NotificationEventType,
   FoodOutcomeByDispatchMessage,
-  DispatchStopNoticeMessage, CourierStatusChangedMessage, JobEditedMessage, JobFinishedByDispatchMessage, JobReadyUpdatedMessage, OfferEndedMessage, RemovalRequestDecidedMessage, SplitRequestDecidedMessage,
+  DispatchStopNoticeMessage, CourierStatusChangedMessage, JobAcceptedByDispatchMessage, JobEditedMessage, JobFinishedByDispatchMessage, JobReadyUpdatedMessage, OfferEndedMessage, RemovalRequestDecidedMessage, SplitRequestDecidedMessage,
   ChatMessageToCourier, ChatMessageToDispatch, ChatReadByDispatchMessage, ChatThreadReadMessage,
   courierNotificationChannel,
 } from 'src/shared-types/index'
@@ -81,6 +81,16 @@ export class SocketIODispatcher extends WebsocketDispatcher {
   async sendJobEdited(userId: string, message: JobEditedMessage) {
     this.logger.log(`emitting ${NotificationEventType.JOB_EDITED} for delivery ${message.deliveryId}`)
     await this.publishMessage(courierNotificationChannel(userId), NotificationEventType.JOB_EDITED, message)
+  }
+
+  // Row 368. Logged by delivery id only (the message carries a business name).
+  async sendJobAcceptedByDispatch(userId: string, message: JobAcceptedByDispatchMessage) {
+    this.logger.log(`emitting ${NotificationEventType.JOB_ACCEPTED_BY_DISPATCH} for delivery ${message.deliveryId}`)
+    await this.publishMessage(
+      courierNotificationChannel(userId),
+      NotificationEventType.JOB_ACCEPTED_BY_DISPATCH,
+      message
+    )
   }
 
   // Spec 0055. Logged by delivery id only.

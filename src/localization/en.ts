@@ -41,6 +41,8 @@ export const en = {
       NO_COURIER_AVAILABLE: 'No rider free; the delivery waits and is matched again when one is',
       NO_COURIER_AVAILABLE_SKIPPING:
         'No other rider free; not offered again to {{skipped, list}}. It is matched again when a rider is free or that time passes',
+      NO_COURIER_AVAILABLE_WITHDRAWN:
+        'No other rider free; not offered again to {{skipped, list}}. It is matched again when another rider is free',
       OFFER_EXPIRED_AFTER: 'Offer expired after {{seconds}} s',
       OFFER_EXPIRED_AFTER_STACK: 'Offer expired after {{seconds}} s (one of two orders offered together)',
       RIDER_WENT_OFFLINE: 'Rider went offline',
@@ -183,6 +185,7 @@ export const en = {
       STOP_DROPOFF: 'drop off {{shortId}}',
       BOX: '$t(server.enum.boxSize.{{size}})',
       SKIPPED_UNTIL: 'courier {{courierId}} until {{until, clock}}',
+      SKIPPED_FOR_GOOD: 'courier {{courierId}} (offer withdrawn)',
     },
 
     // Enum values as words, for the templates above (and for the apps).
@@ -490,7 +493,8 @@ export const en = {
     // line as written.
     board: {
       NOT_OFFERED_YET: 'Not offered yet, food ready {{readyAt, clock}}',
-      NO_COURIER_ACCEPTED: 'No courier accepted',
+      NO_COURIER_ACCEPTED: 'No rider yet',
+      WAITING_DISPATCH_STOPPED: 'Waiting, dispatch is stopped',
       OFFERED: 'Offered to {{rider}}, unanswered',
       OFFERED_PAIR: 'Offered to {{rider}} together with {{otherOrder}}, unanswered',
       OFFERED_ADD_ON:

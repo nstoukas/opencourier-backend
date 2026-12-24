@@ -55,6 +55,9 @@ export const EVENT_MESSAGE_CODES = {
   NO_COURIER_AVAILABLE: [],
   // Row 262: nobody else free while riders are skipped for this order; `skipped` is a list of SKIPPED_UNTIL parts.
   NO_COURIER_AVAILABLE_SKIPPING: ['skipped'],
+  // Row 369: the same when an admin withdrew the offer from every rider left out, so no time will pass; `skipped` is a list
+  // of SKIPPED_FOR_GOOD parts.
+  NO_COURIER_AVAILABLE_WITHDRAWN: ['skipped'],
   OFFER_EXPIRED_AFTER: ['seconds'],
   OFFER_EXPIRED_AFTER_STACK: ['seconds'],
   RIDER_WENT_OFFLINE: [],
@@ -196,6 +199,8 @@ export const EVENT_PART_CODES = {
   BOX: ['size'],
   // Row 262: one rider skipped for an order (offerSkipMinutes after a hand back, a decline or a missed offer), and until when.
   SKIPPED_UNTIL: ['courierId', 'until'],
+  // Row 369: one rider an admin withdrew the offer from, never offered this order again by matching (spec 0069).
+  SKIPPED_FOR_GOOD: ['courierId'],
 } as const
 
 export type EventMessageCode = keyof typeof EVENT_MESSAGE_CODES
