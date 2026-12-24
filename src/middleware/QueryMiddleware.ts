@@ -1,6 +1,10 @@
 import { Request, Response, NextFunction } from 'express'
-import { Injectable, NestMiddleware } from '@nestjs/common'
+import { BadRequestException, Injectable, NestMiddleware } from '@nestjs/common'
 import { ParsedQs } from 'qs'
+
+// Row 354: what somebody typed in a search box. It stays text: read as JSON, "1e5" would be searched as 100000, "12.50"
+// as 12.5, and "null" as no search at all. A new search field uses one of these two names.
+const TYPED_TEXT = new Set(['search', 'q'])
 
 @Injectable()
 export class QueryMiddleware implements NestMiddleware {
@@ -11,7 +15,7 @@ export class QueryMiddleware implements NestMiddleware {
     for (const key of Object.keys(filteredQuery)) {
       req.query = {
         ...req.query,
-        [key]: this.parseValue(filteredQuery[key] as string | string[] | ParsedQs | ParsedQs[] | undefined),
+        [key]: TYPED_TEXT.has(key) ? this.typedText(key, filteredQuery[key]) : this.parseValue(filteredQuery[key]),
       }
     }
 
@@ -26,16 +30,23 @@ export class QueryMiddleware implements NestMiddleware {
     next()
   }
 
-  private parseValue(value: undefined | string | string[] | ParsedQs | ParsedQs[] | null): any {
+  // `?search[x]=1` arrives as an object, and would be searched as the words "[object Object]".
+  private typedText(key: string, value: Request['query'][string]) {
+    if (typeof value === 'object' && !Array.isArray(value)) throw new BadRequestException(`${key} must be text`)
+    return value
+  }
+
+  private parseValue(value: Request['query'][string]): any {
     if (typeof value === 'string') {
       return this.tryParse(value)
     }
 
-    if (typeof value === 'object' && value !== null) {
+    if (typeof value === 'object') {
       if (Array.isArray(value)) {
         return value.map((item: string | ParsedQs) => this.parseValue(item))
       }
-      return this.parseValue(value)
+      // `?a[b]=1` arrives as an object: each value inside it is read in turn.
+      return Object.fromEntries(Object.entries(value).map(([key, inner]) => [key, this.parseValue(inner)]))
     }
 
     return value

@@ -1,4 +1,5 @@
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { DeliveryReadyDelayPartnerInput } from './queries/delivery-ready-delay.partner.input'
 import * as common from '@nestjs/common'
@@ -20,7 +21,12 @@ import { DeliveryFindManyPartnerArgs } from './queries/delivery-find-many.partne
 import { DeliveryCancelPartnerInput } from './queries/delivery-cancel.partner.input'
 import { DeliveryPartnerPaginatedDto } from './dtos/delivery.partner.paginated.dto'
 import { DeliveryUpdatePartnerInput } from './queries/delivery-update.partner.input'
-import { fillCancellationCharges, fillSplitOutcomes, partnerDeliveryAnswer } from './partner-delivery-answer'
+import {
+  fillCancellationCharges,
+  fillFoodLeftShop,
+  fillSplitOutcomes,
+  partnerDeliveryAnswer,
+} from './partner-delivery-answer'
 import { PARTNER_DELIVERY_STATES, readPartnerListFilter } from './partner-delivery-list-filter'
 import { ApiKeyAuth } from 'src/decorators/api-key-auth.decorator'
 
@@ -33,7 +39,9 @@ export class DeliveryPartnerRestApiController {
     // Spec 0047: optional for the tests that build this controller by hand; Nest always injects it.
     private readonly splitRequestRepository?: SplitRequestRepository,
     // Row 243: optional for the same reason; it reads this restaurant's cancellation charges.
-    private readonly partnerChargeRepository?: PartnerChargeRepository
+    private readonly partnerChargeRepository?: PartnerChargeRepository,
+    // Row 348: optional for the same reason; it says which orders were already picked up.
+    private readonly deliveryEventRepository?: DeliveryEventRepository
   ) {}
 
   @common.Get('')
@@ -70,6 +78,7 @@ export class DeliveryPartnerRestApiController {
     const dto = new DeliveryPartnerPaginatedDto(result, result.historyDays, counts)
     await fillSplitOutcomes(dto.data, this.splitRequestRepository)
     await fillCancellationCharges(dto.data, partner.id, this.partnerChargeRepository)
+    await fillFoodLeftShop(dto.data, this.deliveryEventRepository)
 
     return dto
   }
@@ -93,7 +102,13 @@ export class DeliveryPartnerRestApiController {
   ): Promise<DeliveryPartnerDto> {
     const result = await this.deliveryPartnerRestApiService.getByIdWithRelations(deliveryId, partner.id)
 
-    return partnerDeliveryAnswer(result, partner.id, this.splitRequestRepository, this.partnerChargeRepository)
+    return partnerDeliveryAnswer(
+      result,
+      partner.id,
+      this.splitRequestRepository,
+      this.partnerChargeRepository,
+      this.deliveryEventRepository
+    )
   }
 
   // Spec 0046 (AC-3, AC-6): the order's legs, oldest leg number first, and any leg never sent, so the
@@ -121,6 +136,7 @@ export class DeliveryPartnerRestApiController {
     )
     await fillSplitOutcomes(legs, this.splitRequestRepository)
     await fillCancellationCharges(legs, partner.id, this.partnerChargeRepository)
+    await fillFoodLeftShop(legs, this.deliveryEventRepository)
     return { legs, missingLegNumbers: result.missingLegNumbers }
   }
 
@@ -149,6 +165,7 @@ export class DeliveryPartnerRestApiController {
     const dto = new DeliveryPartnerDto(delivery)
     // Row 243 review: every answer carrying a delivery reads its charge, so null always means "no charge".
     await fillCancellationCharges([dto], partner.id, this.partnerChargeRepository)
+    await fillFoodLeftShop([dto], this.deliveryEventRepository)
     return dto
   }
 
@@ -178,6 +195,7 @@ export class DeliveryPartnerRestApiController {
     const dto = new DeliveryPartnerDto(delivery)
     // Row 243 review: every answer carrying a delivery reads its charge, so null always means "no charge".
     await fillCancellationCharges([dto], partner.id, this.partnerChargeRepository)
+    await fillFoodLeftShop([dto], this.deliveryEventRepository)
     return dto
   }
 
@@ -201,6 +219,7 @@ export class DeliveryPartnerRestApiController {
     const dto = new DeliveryPartnerDto(result)
     // Row 243: the charge is written inside the cancel (spec 0015), so the answer can already carry it.
     await fillCancellationCharges([dto], partner.id, this.partnerChargeRepository)
+    await fillFoodLeftShop([dto], this.deliveryEventRepository)
 
     return dto
   }
@@ -222,6 +241,7 @@ export class DeliveryPartnerRestApiController {
     // Row 243 review: read the charge here too, so null in any partner answer always means "no charge".
     const dto = new DeliveryPartnerDto(result)
     await fillCancellationCharges([dto], partner.id, this.partnerChargeRepository)
+    await fillFoodLeftShop([dto], this.deliveryEventRepository)
     return dto
   }
 
@@ -241,6 +261,7 @@ export class DeliveryPartnerRestApiController {
     // cancelled and charged order can come back here; reading the charge keeps null meaning "no charge".
     const dto = new DeliveryPartnerDto(result)
     await fillCancellationCharges([dto], partner.id, this.partnerChargeRepository)
+    await fillFoodLeftShop([dto], this.deliveryEventRepository)
     return dto
   }
 

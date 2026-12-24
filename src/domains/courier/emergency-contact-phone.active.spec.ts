@@ -1,5 +1,6 @@
 import {
   EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE,
+  dialableEmergencyPhone,
   emergencyPhoneEdit,
   normalizeEmergencyContactPhone,
 } from './emergency-contact-phone'
@@ -158,4 +159,74 @@ describe('emergencyPhoneEdit (row 269)', () => {
       expect(emergencyPhoneEdit('   ', '123')).toEqual({ kind: 'set', phone: null })
     })
   })
+})
+
+// Row 349: a Greek number written with a 0 before it can't be dialled so. The same samples stand in the backend, adminweb
+// and the rider app, because each has its own copy of the rule.
+describe('normalizeEmergencyContactPhone: a Greek number with an extra 0 (row 349)', () => {
+  test.each([
+    ['+30 (0)691 234 5678', '+306912345678'],
+    ['+30 0691 234 5678', '+306912345678'],
+    ['+3006912345678', '+306912345678'],
+    ['(+30) (0) 24210-12.345', '+302421012345'],
+  ])('%s is kept as %s', (typed, kept) => {
+    expect(normalizeEmergencyContactPhone(typed)).toBe(kept)
+  })
+
+  test.each([
+    ['one digit short', '+30 (0)691 234 567'],
+    ['one digit long', '+30 (0)691 234 56789'],
+    ['two extra zeros', '+30 00 691 234 5678'],
+    ['still a 0 after the extra one', '+30 (0)091 234 5678'],
+    ['short', '+30 0112 3456'],
+  ])('refuses any other +30 0…: %s (%s)', (_what, typed) => {
+    expect(normalizeEmergencyContactPhone(typed)).toBeNull()
+  })
+
+  test.each([
+    ['Italian, which keeps its 0', '+39 06 6982 1234', '+390669821234'],
+    ['French with a 0', '+33 (0)6 12 34 56 78', '+330612345678'],
+    ['American, 300 inside', '+1 300 555 0199', '+13005550199'],
+    ['Greek without the extra 0', '+30 691 234 5678', '+306912345678'],
+    ['Greek with a 0 further in', '+30 690 000 0000', '+306900000000'],
+  ])('%s stays as typed: %s', (_what, typed, kept) => {
+    expect(normalizeEmergencyContactPhone(typed)).toBe(kept)
+  })
+})
+
+describe("emergencyPhoneEdit: the admin's edit, with an extra 0 (row 349)", () => {
+  test.each([['+30 (0)691 234 5678'], ['+3006912345678'], [' +30 0691-234-5678 ']])(
+    'the stored number typed as %p is no change',
+    (typed) => {
+      expect(emergencyPhoneEdit(typed, '+306912345678')).toEqual({ kind: 'unchanged' })
+    }
+  )
+
+  test('over another number, or nothing, it is stored without the 0', () => {
+    expect(emergencyPhoneEdit('+30 (0)691 234 5678', '+306922222222')).toEqual({ kind: 'set', phone: '+306912345678' })
+    expect(emergencyPhoneEdit('+30 (0)691 234 5678', null)).toEqual({ kind: 'set', phone: '+306912345678' })
+  })
+
+  test('a number already stored with the extra 0 is corrected when typed right, and never refused when sent back', () => {
+    expect(emergencyPhoneEdit('+30 691 234 5678', '+3006912345678')).toEqual({ kind: 'set', phone: '+306912345678' })
+    expect(emergencyPhoneEdit('+3006912345678', '+3006912345678')).toEqual({ kind: 'unchanged' })
+  })
+
+  test('any other +30 0… is refused', () => {
+    expect(emergencyPhoneEdit('+30 (0)691 234 567', '+306912345678')).toEqual({ kind: 'refused' })
+  })
+})
+
+// Row 349's review: numbers saved before the rule are read without the extra 0, since this is what gets dialled in an SOS.
+describe('dialableEmergencyPhone: a stored number as it is shown and dialled (row 349)', () => {
+  test('a Greek number saved with the extra 0 comes out without it', () => {
+    expect(dialableEmergencyPhone('+3006912345678')).toBe('+306912345678')
+  })
+
+  test.each([['+306912345678'], ['+390669821234'], ['123'], ['6912345678'], ['691 234 5678'], ['+300691'], [''], [null]])(
+    'any other comes out as stored: %p',
+    (stored) => {
+      expect(dialableEmergencyPhone(stored)).toBe(stored)
+    }
+  )
 })

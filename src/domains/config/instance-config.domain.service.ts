@@ -2457,8 +2457,10 @@ export class InstanceConfigDomainService {
     if (value === '' || value === null) {
       return null
     }
-    if (typeof value === 'string' && normalizeDispatchPhoneNumber(value) === value) {
-      return value
+    const dialled = typeof value === 'string' ? normalizeDispatchPhoneNumber(value) : null
+    // A number saved before row 349 may still hold the extra 0 after +30: riders get it without.
+    if (typeof value === 'string' && dialled && (dialled === value || value.startsWith('+300'))) {
+      return dialled
     }
 
     this.logger.warn(`Invalid ${ConfigKey.DISPATCH_PHONE_NUMBER} in config, showing riders no dispatch number`)

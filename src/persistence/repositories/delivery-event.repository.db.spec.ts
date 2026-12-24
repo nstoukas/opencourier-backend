@@ -147,3 +147,35 @@ describe('DeliveryEventRepository.findLatestSuccessfulOccurredAt on a real Postg
     expect(result).toEqual(secondFoodOccurred)
   })
 })
+
+// Row 348: which of a list of orders a rider ever picked up.
+describe('DeliveryEventRepository.findPickedUpIds on a real Postgres (row 348)', () => {
+  const database = freshDatabase()
+
+  test('names only the asked orders with a successful PICKED_UP, whatever happened to them afterwards', async () => {
+    const { prisma } = database
+    const repo = new DeliveryEventRepository(prisma)
+    const [pickedUpTwice, refused, neverPickedUp, notAsked] = [
+      await addDelivery(prisma, { status: 'ASSIGNING_COURIER' }),
+      await addDelivery(prisma, { status: 'DISPATCHED' }),
+      await addDelivery(prisma, { status: 'ASSIGNING_COURIER' }),
+      await addDelivery(prisma),
+    ]
+    // Picked up, given to another rider, and picked up by that one too.
+    await addEvent(prisma, { deliveryId: pickedUpTwice.id, type: EnumDeliveryEventType.PICKED_UP })
+    await addEvent(prisma, { deliveryId: pickedUpTwice.id, type: EnumDeliveryEventType.PICKED_UP })
+    await addEvent(prisma, { deliveryId: pickedUpTwice.id, type: EnumDeliveryEventType.CANCELED })
+    await addEvent(prisma, {
+      deliveryId: refused.id,
+      type: EnumDeliveryEventType.PICKED_UP,
+      transitionSuccessful: false,
+    })
+    await addEvent(prisma, { deliveryId: neverPickedUp.id, type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION })
+    await addEvent(prisma, { deliveryId: notAsked.id, type: EnumDeliveryEventType.PICKED_UP })
+
+    const found = await repo.findPickedUpIds([pickedUpTwice.id, refused.id, neverPickedUp.id])
+
+    expect([...found]).toEqual([pickedUpTwice.id])
+    expect(await repo.findPickedUpIds([])).toEqual(new Set())
+  })
+})

@@ -72,6 +72,16 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
     return row !== null
   }
 
+  // Row 348: which of these deliveries a rider ever picked up. One read on the deliveryId index for a whole list.
+  async findPickedUpIds(deliveryIds: string[]): Promise<Set<string>> {
+    if (deliveryIds.length === 0) return new Set()
+    const rows = await this.prisma.deliveryEvent.findMany({
+      where: { deliveryId: { in: deliveryIds }, type: EnumDeliveryEventType.PICKED_UP, transitionSuccessful: true },
+      select: { deliveryId: true },
+    })
+    return new Set(rows.map((row) => row.deliveryId))
+  }
+
   // Spec 0033: the messages of the wait pay already on record, which name the wait they paid.
   async findWaitPaidMessages(deliveryId: string): Promise<string[]> {
     const rows = await this.prisma.deliveryEvent.findMany({

@@ -999,6 +999,76 @@ describe('StatementService.offeredMonths (spec 0050 AC-1, cross check 2)', () =>
   })
 })
 
+// Row 352: the amount beside each month in the rider's list. Both sides come from the real service over the same records.
+describe('StatementService.amounts (row 352)', () => {
+  test("each offered month's amount is the total on that month's statement, newest first", async () => {
+    const { service } = setup({ records: octoberRecords() })
+
+    const amounts = await service.amounts(COURIER, NOW)
+
+    expect(amounts.map((amount) => amount.month)).toEqual(await service.offeredMonths(COURIER, NOW))
+    for (const { month, amountCents, currencyCode } of amounts) {
+      const { totals } = await service.model(COURIER, month, 'el', NOW)
+      expect({ month, amountCents }).toEqual({ month, amountCents: totals.moneyCents })
+      expect(currencyCode).toBe('EUR')
+    }
+    // By hand (see the top of the file). October: 2730 linked to jobs in a shift, waiting pay (80) included, 350 of a job
+    // in no shift and 120 linked to no job. September is d0. August had no work, which is a real 0.
+    expect(amounts).toEqual([
+      { month: '2026-10', amountCents: 3200, currencyCode: 'EUR' },
+      { month: '2026-09', amountCents: 999, currencyCode: 'EUR' },
+      { month: '2026-08', amountCents: 0, currencyCode: 'EUR' },
+    ])
+  })
+
+  test('a month that cannot be read is left out, never a 0, and the others stay', async () => {
+    const { service, timeWorked, earnings } = setup({ records: octoberRecords() })
+    const real = TimeWorkedService.prototype.earnings
+    earnings.mockImplementation((courierId, days, options, now) =>
+      days.from === '2026-09-01'
+        ? Promise.reject(new Error('the database went away'))
+        : real.call(timeWorked, courierId, days, options, now)
+    )
+    const warn = jest.spyOn((service as any).logger, 'warn').mockImplementation(() => undefined)
+
+    const amounts = await service.amounts(COURIER, NOW)
+
+    expect(amounts).toEqual([
+      { month: '2026-10', amountCents: 3200, currencyCode: 'EUR' },
+      { month: '2026-08', amountCents: 0, currencyCode: 'EUR' },
+    ])
+    expect(warn).toHaveBeenCalledTimes(1)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('2026-09'))
+  })
+
+  test('a rider with no complete month yet gets no amounts, and nothing is worked out', async () => {
+    const { service, earnings } = setup({ records: octoberRecords(), createdAt: at('2026-11-02T09:00:00Z') })
+
+    expect(await service.amounts(COURIER, NOW)).toEqual([])
+    expect(earnings).not.toHaveBeenCalled()
+  })
+
+  test("every read is for the asked rider only: another rider's money is not in it", async () => {
+    const { service, repository, prisma } = setup()
+    repository.findRecords.mockImplementation(async (args: { courierId?: string }) =>
+      args.courierId === COURIER ? octoberRecords() : emptyRecords()
+    )
+
+    const mine = await service.amounts(COURIER, NOW)
+    expect(mine.map((amount) => amount.amountCents)).toEqual([3200, 999, 0])
+    expect(repository.findRecords.mock.calls.map(([args]) => args.courierId)).toEqual([COURIER, COURIER, COURIER])
+
+    repository.findRecords.mockClear()
+    prisma.courier.findUnique.mockClear()
+    const theirs = await service.amounts('another-courier', NOW)
+    expect(theirs.map((amount) => amount.amountCents)).toEqual([0, 0, 0])
+    expect(prisma.courier.findUnique.mock.calls[0][0].where).toEqual({ id: 'another-courier' })
+    expect(new Set(repository.findRecords.mock.calls.map(([args]) => args.courierId))).toEqual(
+      new Set(['another-courier'])
+    )
+  })
+})
+
 describe('StatementService.file (spec 0050 AC-4, AC-5, cross check 15)', () => {
   test('the CSV: text/csv in UTF-8, a download, named for the month only, starting with the byte order mark', async () => {
     const { service } = setup({ records: octoberRecords() })

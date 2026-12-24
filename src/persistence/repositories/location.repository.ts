@@ -160,12 +160,22 @@ export class LocationRepository extends EntityRepository implements ILocationRep
   // every foreign key onto Location cascades (a quote, a delivery or a note on it would go too), and a partner's
   // pickup is set to null (Fable review of row 166, major). `findOrCreate` can hand this row to a new quote for the
   // same address and pin, so "made by this edit" is not enough. Answers whether the row was removed.
-  // `tx`: the transaction to delete in (spec 0078); left out, the delete stands on its own.
-  async deleteIfUnused(locationId: string, tx: Prisma.TransactionClient = this.prisma): Promise<boolean> {
+  // Row 355: the row is locked first, or an order saved on it at the same moment is not seen, and is deleted with it.
+  // `tx`: the transaction to delete in (spec 0078); left out, it gets one of its own, since a lock lasts as long as its
+  // transaction.
+  async deleteIfUnused(locationId: string, tx?: Prisma.TransactionClient): Promise<boolean> {
+    if (!tx) return this.prisma.$transaction((ownTx) => this.deleteIfUnused(locationId, ownTx))
+    await this.lockAddress(locationId, tx)
     const result = await tx.location.deleteMany({
       where: { id: locationId, locationNotes: { none: {} }, ...NO_ORDER_OR_RESTAURANT },
     })
     return result.count > 0
+  }
+
+  // `FOR UPDATE` locks the row until the transaction ends. Saving an order that points here needs this row too, so one
+  // being saved right now finishes first, and a later one waits.
+  private async lockAddress(locationId: string, tx: Prisma.TransactionClient): Promise<void> {
+    await tx.$queryRaw`SELECT "id" FROM "Location" WHERE "id" = ${locationId} FOR UPDATE`
   }
 
   // Spec 0078 (AC-2): removes the address an erased delivery left behind, unless something else still uses it. Its
@@ -178,7 +188,7 @@ export class LocationRepository extends EntityRepository implements ILocationRep
   // 2. Only then look whether an order or a restaurant uses it; if so, leave everything as it is.
   // 3. Detach the notes, and delete through `deleteIfUnused`, which asks the same once more.
   async removeErasedAddress(locationId: string, tx: Prisma.TransactionClient): Promise<boolean> {
-    await tx.$queryRaw`SELECT "id" FROM "Location" WHERE "id" = ${locationId} FOR UPDATE`
+    await this.lockAddress(locationId, tx)
     const unused = await tx.location.count({ where: { id: locationId, ...NO_ORDER_OR_RESTAURANT } })
     if (unused === 0) return false
     // Raw SQL on purpose: Prisma's @updatedAt would also move `updatedAt`, and the admin page reads that as "edited".
@@ -206,7 +216,7 @@ export class LocationRepository extends EntityRepository implements ILocationRep
   // unused and untouched: one that was just handed to a new quote is left alone.
   async removeUnusedAddress(locationId: string, untouchedSince: Date): Promise<boolean> {
     return this.prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`SELECT "id" FROM "Location" WHERE "id" = ${locationId} FOR UPDATE`
+      await this.lockAddress(locationId, tx)
       const unused = await tx.location.count({ where: { id: locationId, ...unusedBefore(untouchedSince) } })
       return unused === 0 ? false : this.removeErasedAddress(locationId, tx)
     })
