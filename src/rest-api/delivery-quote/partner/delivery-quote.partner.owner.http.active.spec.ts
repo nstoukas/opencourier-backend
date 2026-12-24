@@ -7,6 +7,7 @@ import { DeliveryQuoteDomainService } from 'src/domains/delivery-quote/delivery-
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { UnknownErrorsFilter } from 'src/filters/UnknownErrors.filter'
 import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { DeliveryPartnerRestApiController } from 'src/rest-api/delivery/partner/delivery.partner.rest-api.controller'
@@ -172,6 +173,7 @@ describe("Row 290: a restaurant's price quotes are its own", () => {
         { provide: DeliveryPartnerRestApiService, useValue: deliveryService },
         { provide: SplitRequestRepository, useValue: {} },
         { provide: PartnerChargeRepository, useValue: { findCancellationChargesForPartner: async () => new Map() } },
+        { provide: DeliveryEventRepository, useValue: { findPickedUpIds: async () => new Set() } },
       ],
     }).compile()
     app = moduleRef.createNestApplication()

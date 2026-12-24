@@ -2037,6 +2037,23 @@ describe('InstanceConfigDomainService', () => {
         )
       })
 
+      it('row 349: saves a Greek number typed with an extra 0 without it, and refuses any other +30 0…', async () => {
+        configRepository.getByKey.mockRejectedValue(notFoundError)
+
+        await service.setInstanceConfigSettings({ dispatchPhoneNumber: '+30 (0)24210 12345' })
+        expect(configRepository.saveByKey).toHaveBeenCalledWith(
+          ConfigKey.DISPATCH_PHONE_NUMBER,
+          '+302421012345',
+          mockTx
+        )
+
+        configRepository.saveByKey.mockClear()
+        await expect(service.setInstanceConfigSettings({ dispatchPhoneNumber: '+30 (0)24210 1234' })).rejects.toThrow(
+          DISPATCH_PHONE_NUMBER_REFUSAL
+        )
+        expect(configRepository.saveByKey).not.toHaveBeenCalled()
+      })
+
       it('saves empty string "" when passed "" or whitespace "   " (truthy check would drop it)', async () => {
         configRepository.getByKey.mockRejectedValue(notFoundError)
 
@@ -2206,6 +2223,33 @@ describe('InstanceConfigDomainService', () => {
         expect.stringContaining(`Invalid ${ConfigKey.DISPATCH_PHONE_NUMBER} in config`)
       )
 
+      warnSpy.mockRestore()
+    })
+
+    it('row 349: a number stored with the extra 0 reaches riders without it, and logs nothing', async () => {
+      const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation()
+      configRepository.getByKey.mockResolvedValueOnce(
+        new ConfigEntity({ key: ConfigKey.DISPATCH_PHONE_NUMBER, value: '+3002421012345', type: 'string' })
+      )
+
+      expect(await service.getDispatchPhoneNumber()).toBe('+302421012345')
+      expect(warnSpy).not.toHaveBeenCalled()
+      warnSpy.mockRestore()
+    })
+
+    it.each([
+      ['still undialable', '+300691'],
+      ['hand set with spaces', '+30 (0)24210 12345'],
+    ])('row 349: gives null with a warning for one that is %s (%s)', async (_what, value) => {
+      const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation()
+      configRepository.getByKey.mockResolvedValueOnce(
+        new ConfigEntity({ key: ConfigKey.DISPATCH_PHONE_NUMBER, value, type: 'string' })
+      )
+
+      expect(await service.getDispatchPhoneNumber()).toBeNull()
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`Invalid ${ConfigKey.DISPATCH_PHONE_NUMBER} in config`)
+      )
       warnSpy.mockRestore()
     })
 
