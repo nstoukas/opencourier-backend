@@ -162,6 +162,8 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
             totalCompensation: true,
             tips: true,
             pickupBusinessName: true,
+            cancelledAt: true,
+            cancelledFromStatus: true,
           },
         })
       )
@@ -169,6 +171,45 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
       const delPlain = records.deliveries[0]!
       expect(delPlain.paidKm).toBeUndefined()
       expect(delPlain.dropoffArea).toBeUndefined()
+    })
+
+    // Row 330: without these two the job of a lost CANCELED event runs on. Both reads must ask for and pass them on.
+    test('findRecords and findDeliveryPay select and return cancelledAt and cancelledFromStatus (row 330)', async () => {
+      const cancel = { cancelledAt: rangeStart, cancelledFromStatus: EnumDeliveryStatus.PICKED_UP }
+      const row = {
+        id: 'del-cancelled',
+        status: EnumDeliveryStatus.CANCELED,
+        courierId: 'c-1',
+        totalCompensation: 500,
+        tips: 0,
+        pickupBusinessName: 'Taverna',
+        delivery: { baseFee: 200, distanceFee: 300, distance: 2, distanceUnit: EnumDistanceUnit.KILOMETERS },
+        dropoffLocation: null,
+        ...cancel,
+      }
+      // Return only the two columns that were selected, as Prisma does.
+      const read = ({ select }: { select: Record<string, unknown> }) => ({
+        ...row,
+        cancelledAt: select.cancelledAt ? row.cancelledAt : undefined,
+        cancelledFromStatus: select.cancelledFromStatus ? row.cancelledFromStatus : undefined,
+      })
+      mockPrisma.deliveryEvent.findMany.mockResolvedValue([{ deliveryId: 'del-cancelled', courierId: 'c-1' }])
+      mockPrisma.delivery.findMany.mockImplementation(async (args: any) => [read(args)])
+      mockPrisma.delivery.findUnique.mockImplementation(async (args: any) => read(args))
+
+      for (const withJobDetails of [false, true]) {
+        const records = await repository.findRecords({
+          courierId: 'c-1',
+          windowStart: rangeStart,
+          windowEnd: rangeEnd,
+          rangeStart,
+          rangeEnd,
+          withAdminLabels: false,
+          withJobDetails,
+        })
+        expect(records.deliveries[0]).toMatchObject(cancel)
+      }
+      expect(await repository.findDeliveryPay('del-cancelled')).toMatchObject(cancel)
     })
 
     // Spec 0068 (AC-4): TimeWorkedRepository is the single read feeding every earnings and statement sum;

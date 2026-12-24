@@ -44,6 +44,9 @@ export interface DeliveryPayRow {
   totalCompensation: number | null
   tips: number
   pickupName: string
+  // Row 330: read only for pairJobs, as status is; never sent.
+  cancelledAt: Date | null
+  cancelledFromStatus: EnumDeliveryStatus | null
   baseFee: number
   distanceFee: number
   paidKm: number
@@ -172,6 +175,8 @@ export class TimeWorkedRepository extends EntityRepository {
               totalCompensation: true,
               tips: true,
               pickupBusinessName: true,
+              cancelledAt: true,
+              cancelledFromStatus: true,
               // `delivery` is the quote's relation name on Delivery (the schema's naming).
               ...(args.withJobDetails
                 ? {
@@ -197,6 +202,8 @@ export class TimeWorkedRepository extends EntityRepository {
         totalCompensation: d.totalCompensation,
         tips: d.tips,
         pickupName: d.pickupBusinessName,
+        cancelledAt: d.cancelledAt,
+        cancelledFromStatus: d.cancelledFromStatus,
         ...(args.withJobDetails
           ? {
               paidKm: extra.delivery ? paidKmOf(extra.delivery) : null,
@@ -267,6 +274,8 @@ export class TimeWorkedRepository extends EntityRepository {
         totalCompensation: true,
         tips: true,
         pickupBusinessName: true,
+        cancelledAt: true,
+        cancelledFromStatus: true,
         delivery: { select: { baseFee: true, distanceFee: true, distance: true, distanceUnit: true } },
         dropoffLocation: { select: { area: true } },
         customerErasedAt: true,
@@ -280,6 +289,8 @@ export class TimeWorkedRepository extends EntityRepository {
       totalCompensation: row.totalCompensation,
       tips: row.tips,
       pickupName: row.pickupBusinessName,
+      cancelledAt: row.cancelledAt,
+      cancelledFromStatus: row.cancelledFromStatus,
       baseFee: row.delivery.baseFee,
       distanceFee: row.delivery.distanceFee,
       paidKm: paidKmOf(row.delivery),
