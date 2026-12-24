@@ -2226,6 +2226,33 @@ describe('InstanceConfigDomainService', () => {
       warnSpy.mockRestore()
     })
 
+    it('row 349: a number stored with the extra 0 reaches riders without it, and logs nothing', async () => {
+      const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation()
+      configRepository.getByKey.mockResolvedValueOnce(
+        new ConfigEntity({ key: ConfigKey.DISPATCH_PHONE_NUMBER, value: '+3002421012345', type: 'string' })
+      )
+
+      expect(await service.getDispatchPhoneNumber()).toBe('+302421012345')
+      expect(warnSpy).not.toHaveBeenCalled()
+      warnSpy.mockRestore()
+    })
+
+    it.each([
+      ['still undialable', '+300691'],
+      ['hand set with spaces', '+30 (0)24210 12345'],
+    ])('row 349: gives null with a warning for one that is %s (%s)', async (_what, value) => {
+      const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation()
+      configRepository.getByKey.mockResolvedValueOnce(
+        new ConfigEntity({ key: ConfigKey.DISPATCH_PHONE_NUMBER, value, type: 'string' })
+      )
+
+      expect(await service.getDispatchPhoneNumber()).toBeNull()
+      expect(warnSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`Invalid ${ConfigKey.DISPATCH_PHONE_NUMBER} in config`)
+      )
+      warnSpy.mockRestore()
+    })
+
     it('includes dispatchPhoneNumber in getInstanceConfigSettings output when present', async () => {
       configRepository.getByKey.mockImplementation(async (key: string) => {
         if (key === ConfigKey.DISPATCH_PHONE_NUMBER) {

@@ -5,6 +5,7 @@ import { CourierUpdateAdminInput } from 'src/rest-api/courier/admin/queries/cour
 import { AccountChangeWithActor } from 'src/persistence/repositories/courier-account.repository'
 import {
   ChangePasswordCourierInput,
+  CourierAccountAdminDto,
   CourierAccountChangeAdminDto,
   CourierAccountChangeCourierDto,
   CourierDeactivateAdminInput,
@@ -49,6 +50,25 @@ describe('Rider account upkeep inputs and answers (spec 0051)', () => {
 
     test('300 characters wrapped in spaces still pass: the limit counts what is kept', async () => {
       expect(await refusedFields(CourierDeactivateAdminInput, { reason: `  ${'x'.repeat(300)}  ` })).toEqual([])
+    })
+  })
+
+  // What an admin reads on the rider's page, and calls during an SOS.
+  describe('CourierAccountAdminDto: the emergency number can be dialled (row 349)', () => {
+    test.each([
+      ['+3006912345678', '+306912345678'],
+      ['+390669821234', '+390669821234'],
+      ['123', '123'],
+      [null, null],
+    ])('stored as %p, answered as %p', (emergencyContactPhone, answered) => {
+      const dto = new CourierAccountAdminDto({
+        email: 'nikos@coop.gr',
+        deactivatedAt: null,
+        personalErasedAt: null,
+        emergencyContactName: 'Maria Rider',
+        emergencyContactPhone,
+      })
+      expect(dto.emergencyContactPhone).toBe(answered)
     })
   })
 

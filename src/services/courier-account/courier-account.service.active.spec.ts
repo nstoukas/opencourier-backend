@@ -1988,6 +1988,17 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       })
     })
 
+    test.each([
+      ['+3006912345678', '+306912345678'],
+      ['123', '123'],
+    ])('row 349: a contact stored as %s before the rule is read as %s', async (stored, read) => {
+      prisma.courier.findUnique.mockResolvedValueOnce({
+        emergencyContactName: 'Maria Rider',
+        emergencyContactPhone: stored,
+      })
+      await expect(service.emergencyContactOf(COURIER_ID)).resolves.toEqual({ name: 'Maria Rider', phone: read })
+    })
+
     test('row 349: a Greek number with an extra 0 is stored without it, and any other +30 0… is refused', async () => {
       await service.setOwnEmergencyContact(rider, 'Maria Rider', '+30 (0)691 234 5678')
       expect(prisma.courier.updateMany).toHaveBeenLastCalledWith({
