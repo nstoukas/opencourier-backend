@@ -46,12 +46,17 @@ export class ConfigCourierRestApiController {
     const shiftDropNoticeHours = await this.configDomainService.instanceConfig.getShiftDropNoticeHours()
     // Spec 0053 (AC-8): the address notes notice says how long a note lives without an upvote.
     const addressNoteRetentionDays = await this.configDomainService.instanceConfig.getAddressNoteRetentionDays()
+    // Row 363: the same rule the wait's pay itself uses (spec 0033): switched on, and a rate above 0.
+    const waitPayOn =
+      (await this.configDomainService.instanceConfig.getWaitPayEnabled()) &&
+      (await this.configDomainService.instanceConfig.getWaitPayCentsPerMinute()) > 0
     return new ContactCourierDto({
       dispatchPhoneNumber,
       arrivalRadiusMetres,
       shiftsEnabled,
       shiftDropNoticeHours,
       addressNoteRetentionDays,
+      waitPayOn,
     })
   }
 

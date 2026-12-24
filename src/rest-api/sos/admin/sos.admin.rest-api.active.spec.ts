@@ -1,6 +1,14 @@
-import { BadRequestException, ValidationPipe } from '@nestjs/common'
-import { EnumSosOutcome } from '@prisma/types'
+import { BadRequestException, INestApplication, ValidationPipe } from '@nestjs/common'
+import { APP_GUARD } from '@nestjs/core'
+import { Test } from '@nestjs/testing'
+import { ThrottlerModule } from '@nestjs/throttler'
+import { EnumSosOutcome, EnumUserRole } from '@prisma/types'
+import request from 'supertest'
+import { ADMIN_API_V1_PREFIX, REQUEST_LIMIT } from 'src/constants'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
+import { REQUEST_LIMIT_THROTTLERS } from 'src/services/request-limit/request-limit'
+import { RequestLimitGuard } from 'src/services/request-limit/request-limit.guard'
+import { RolesGuard } from 'src/guards/roles.guard'
 import { SosService } from 'src/services/sos/sos.service'
 import { SosAdminRestApiController } from './sos.admin.rest-api.controller'
 import {
@@ -232,6 +240,106 @@ describe('SosAdminRestApiController & Inputs (Pin 6, AC-9, AC-10)', () => {
       expect((dto as any).courierIncidentCount).toBeUndefined()
       expect((dto.courier as any).incidentCount).toBeUndefined()
       expect((dto.courier as any).sosCount).toBeUndefined()
+    })
+  })
+})
+
+// Row 360: every admin page polls the SOS list and the SOS page reads one record again and again, so neither may ever be
+// refused for asking too often: a refused read would hide an SOS. Runs the app's own limits and guard over HTTP.
+describe('SOS admin routes and the request limit (row 360)', () => {
+  let app: INestApplication
+  // Who the next request comes from; null for a signed out caller.
+  let caller: UserEntity | null
+
+  const userWith = (role: EnumUserRole) =>
+    new UserEntity({ id: `user-${role}`, role: [role] } as ConstructorParameters<typeof UserEntity>[0])
+
+  const SOS_URL = `/${ADMIN_API_V1_PREFIX}/sos`.replace('//', '/')
+
+  const incident = {
+    id: 'sos-1',
+    courierId: 'courier-1',
+    deliveryId: null,
+    startedAt: new Date('2026-11-03T10:00:00.000Z'),
+    createdAt: new Date('2026-11-03T10:00:02.000Z'),
+    courier: { id: 'courier-1', firstName: 'Nikos', lastName: 'Dimas' },
+  }
+
+  beforeEach(async () => {
+    caller = userWith(EnumUserRole.ADMIN)
+    const moduleRef = await Test.createTestingModule({
+      imports: [ThrottlerModule.forRoot(REQUEST_LIMIT_THROTTLERS)],
+      controllers: [SosAdminRestApiController],
+      providers: [
+        // The app's own guards, in its order.
+        { provide: APP_GUARD, useClass: RequestLimitGuard },
+        { provide: APP_GUARD, useClass: RolesGuard },
+        {
+          provide: SosService,
+          useValue: {
+            listCurrent: async () => [incident],
+            listClosed: async () => ({ data: [incident], total: 1 }),
+            findForAdmin: async () => ({ incident, points: [] }),
+            close: async () => incident,
+          },
+        },
+      ],
+    }).compile()
+    app = moduleRef.createNestApplication()
+    // Stands in for AuthMiddleware: by default one signed in admin, whose open tabs all count together.
+    app.use((req: { currentUser?: UserEntity }, _res: unknown, next: () => void) => {
+      if (caller) req.currentUser = caller
+      next()
+    })
+    await app.init()
+  })
+
+  afterEach(async () => {
+    await app.close()
+  })
+
+  // The status of every answer to more requests than the limit allows in a minute, one after the other.
+  async function statusesPastTheLimit(ask: () => request.Test): Promise<number[]> {
+    const statuses: number[] = []
+    for (let i = 0; i < REQUEST_LIMIT.limit + 5; i++) statuses.push((await ask()).status)
+    return statuses
+  }
+
+  test('the limit these tests go past is 30 a minute', () => {
+    expect(REQUEST_LIMIT.limit).toBe(30)
+  })
+
+  test.each([
+    ['the current list', `${SOS_URL}?status=current`],
+    ['the closed list', `${SOS_URL}?status=closed`],
+    ['one record', `${SOS_URL}/sos-1`],
+  ])('reading %s is never refused', async (_what, url) => {
+    const statuses = await statusesPastTheLimit(() => request(app.getHttpServer()).get(url))
+    expect(new Set(statuses)).toEqual(new Set([200]))
+  })
+
+  test('closing one is still limited: the 31st in a minute answers 429', async () => {
+    const statuses = await statusesPastTheLimit(() =>
+      request(app.getHttpServer()).post(`${SOS_URL}/sos-1/close`).send({ outcome: EnumSosOutcome.RIDER_SAFE })
+    )
+    expect(statuses.slice(0, 30)).toEqual(Array(30).fill(200))
+    expect(statuses.slice(30)).toEqual(Array(5).fill(429))
+  })
+  // Leaving a read out of the limit must not leave it open.
+  describe.each([
+    ['the current list', `${SOS_URL}?status=current`],
+    ['the closed list', `${SOS_URL}?status=closed`],
+    ['one record', `${SOS_URL}/sos-1`],
+  ])('reading %s', (_what, url) => {
+    test.each([
+      ['a signed out caller', null],
+      ['a rider', EnumUserRole.COURIER],
+      ['a restaurant', EnumUserRole.PARTNER],
+    ])('refuses %s, and shows nothing of the SOS', async (_who, role) => {
+      caller = role && userWith(role)
+      const answer = await request(app.getHttpServer()).get(url)
+      expect(answer.status).toBe(403)
+      expect(answer.text).not.toContain('Nikos')
     })
   })
 })

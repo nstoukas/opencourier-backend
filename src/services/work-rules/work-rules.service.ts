@@ -189,7 +189,8 @@ export interface WorkRulesWords {
   waitPay: (freeMinutes: number, perMinute: string) => string
   waitNotPaid: string
   leaveLate: (minutes: number) => string
-  split: (minutes: number) => string
+  // `paid`: whether waiting pay is on now. Off, a split's wait is not paid either (spec 0047, AC-3).
+  split: (minutes: number, paid: boolean) => string
   cancelled: (policy: string) => string
   takenOff: (policy: string) => string
   returnTrip: (percent: number) => string
@@ -246,8 +247,10 @@ export const EN_WORDS: WorkRulesWords = {
     `If a restaurant keeps you waiting past the time it promised, the first ${freeMinutes} minutes are not paid, then each minute pays ${perMinute}.`,
   waitNotPaid: 'Waiting at a restaurant is not paid at the moment.',
   leaveLate: (minutes) => `You may leave a restaurant that is ${minutes} minutes late.`,
-  split: (minutes) =>
-    `If an order does not fit one box, tell dispatch from the restaurant: you are paid while you wait for the split, and may leave after ${minutes} minutes without an answer.`,
+  split: (minutes, paid) =>
+    `If an order does not fit one box, tell dispatch from the restaurant: ${
+      paid ? 'you are paid while you wait for the split, and' : 'you'
+    } may leave after ${minutes} minutes without an answer.`,
   cancelled: (policy) => `If a job you accepted is cancelled, you are paid ${policy}.`,
   takenOff: (policy) => `If a job is taken off you, you are usually paid ${policy}.`,
   returnTrip: (percent) =>
@@ -326,13 +329,15 @@ export class WorkRulesService {
 
     const paid = reasons.filter((reason) => reason.paidToRider).map((reason) => words.reasonLabel(reason))
     const unpaid = reasons.filter((reason) => !reason.paidToRider).map((reason) => words.reasonLabel(reason))
+    // Spec 0033: waiting pays only while it is switched on and its rate is above 0.
+    const waitPaid = settings.waitPayEnabled && settings.waitPayCentsPerMinute > 0
     const pay = [
       words.payBase(money(settings.quoteBaseFee), money(settings.quoteRatePerDistanceUnit), unit),
-      settings.waitPayEnabled && settings.waitPayCentsPerMinute > 0
+      waitPaid
         ? words.waitPay(settings.waitPayFreeMinutes, money(settings.waitPayCentsPerMinute))
         : words.waitNotPaid,
       words.leaveLate(settings.waitLimitMinutes),
-      words.split(settings.splitAnswerMinutes),
+      words.split(settings.splitAnswerMinutes, waitPaid),
       words.cancelled(policy(settings.cancellationPayoutPolicy)),
       words.takenOff(policy(settings.reassignmentPayoutDefaultPolicy)),
       words.returnTrip(settings.returnTripPayPercent),

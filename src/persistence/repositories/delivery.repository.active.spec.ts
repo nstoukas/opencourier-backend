@@ -2,6 +2,7 @@ import { EnumDeliveryStatus, Prisma } from '@prisma/types'
 import { DeliveryRepository } from './delivery.repository'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { DELIVERY_ONGOING_STATUSES } from 'src/shared-types'
+import { LocationEntity } from 'src/domains/location/entities/location.entity'
 import { StackStop } from 'src/domains/delivery/stack'
 
 describe('DeliveryRepository - mid-job add-ons (spec 0048 row 81, rulings & decision 81.22)', () => {
@@ -767,5 +768,61 @@ describe('DeliveryRepository - mid-job add-ons (spec 0048 row 81, rulings & deci
       mockPrisma.deliveryQuote.findUnique.mockResolvedValue({ duration: null })
       await expect(repository.findRouteMinutes('quote-1')).resolves.toBeNull()
     })
+  })
+})
+
+// Row 364: the delivery page reads the order, its quote and its two places in one read.
+describe('DeliveryRepository.findByIdOrThrowWithQuote (row 364)', () => {
+  const quote = { id: 'quote-1', quoteRangeFrom: 350 }
+  // As the database rows are: `isAreaOnly` is a column no reader outside the repositories may see (spec 0078).
+  const pickupLocation = { id: 'loc-pickup', street: 'Ιάσονος', houseNumber: '12', isAreaOnly: false }
+  const dropoffLocation = { id: 'loc-dropoff', street: 'Κουμουνδούρου', houseNumber: '20', isAreaOnly: true }
+  const customerErasedAt = new Date('2026-12-20T02:00:00Z')
+  const columns = { id: 'del-1', pickupLocationId: 'loc-pickup', dropoffLocationId: 'loc-dropoff', customerErasedAt }
+  const related = { delivery: quote, pickupLocation, dropoffLocation }
+
+  // Answers as Prisma does: a related row is there only when the read asked for it.
+  const findUniqueOrThrow = jest.fn(async ({ include = {} }: { include?: Record<string, boolean> }) => ({
+    ...columns,
+    ...Object.fromEntries(Object.entries(related).filter(([name]) => include[name])),
+  }))
+  const repository = new DeliveryRepository({ delivery: { findUniqueOrThrow } } as unknown as PrismaService)
+
+  test('returns the pickup and the drop off places, each under its own name, beside the quote', async () => {
+    const found = await repository.findByIdOrThrowWithQuote('del-1')
+
+    expect(findUniqueOrThrow).toHaveBeenCalledWith(expect.objectContaining({ where: { id: 'del-1' } }))
+    expect(found.pickupLocation).toMatchObject({ id: 'loc-pickup', street: 'Ιάσονος', houseNumber: '12' })
+    expect(found.dropoffLocation).toMatchObject({ id: 'loc-dropoff', street: 'Κουμουνδούρου', houseNumber: '20' })
+    expect(found.quote.id).toBe('quote-1')
+  })
+
+  test('the places are entities, without the isAreaOnly column', async () => {
+    const found = await repository.findByIdOrThrowWithQuote('del-1')
+
+    for (const location of [found.pickupLocation, found.dropoffLocation]) {
+      expect(location).toBeInstanceOf(LocationEntity)
+      expect(location).not.toHaveProperty('isAreaOnly')
+    }
+  })
+
+  test.each(['pickupLocation', 'dropoffLocation'] as const)('a missing %s answers null, and the other stays', async (gone) => {
+    findUniqueOrThrow.mockResolvedValueOnce({ ...columns, ...related, [gone]: null })
+
+    const found = await repository.findByIdOrThrowWithQuote('del-1')
+
+    const other = gone === 'pickupLocation' ? 'dropoffLocation' : 'pickupLocation'
+    expect(found[gone]).toBeNull()
+    expect(found[other]?.id).toBe(related[other].id)
+  })
+
+  test('the delivery entity holds its own columns and none of the included rows', async () => {
+    const { delivery } = await repository.findByIdOrThrowWithQuote('del-1')
+
+    expect(delivery.id).toBe('del-1')
+    // The page needs this one to hide an erased customer's address.
+    expect(delivery.customerErasedAt).toEqual(customerErasedAt)
+    for (const name of Object.keys(related)) expect(delivery).not.toHaveProperty(name)
+    expect(JSON.stringify(delivery)).not.toContain('Κουμουνδούρου')
   })
 })

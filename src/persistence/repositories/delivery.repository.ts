@@ -17,6 +17,7 @@ import {
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 import { createPaginator } from '../../rest-api/Paginator'
+import { LocationEntity } from 'src/domains/location/entities/location.entity'
 import { IDeliveryRepository } from 'src/domains/delivery/interfaces/IDeliveryRepository'
 import { DeliveryWhereArgs } from 'src/domains/delivery/types/delivery-where-args.type'
 import { DeliveryWhereUniqueArgs } from 'src/domains/delivery/types/delivery-where-unique-args.type'
@@ -892,18 +893,25 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     return this.toDomain(delivery)
   }
 
-  // The delivery plus the quote it was priced from, for the admin price breakdown (spec 0001).
+  // The delivery plus the quote it was priced from, for the admin price breakdown (spec 0001), and its two places, for
+  // the addresses on the same page (row 364).
   async findByIdOrThrowWithQuote(deliveryId: string) {
     const delivery = await this.prisma.delivery.findUniqueOrThrow({
       where: { id: deliveryId },
       // The schema names the Delivery -> DeliveryQuote relation `delivery`; it is the quote.
-      include: { delivery: true },
+      include: { delivery: true, pickupLocation: true, dropoffLocation: true },
     })
 
-    // Split the included quote off, so the delivery entity gets only its own columns.
-    const { delivery: quote, ...deliveryFields } = delivery
+    // Split the included rows off, so the delivery entity gets only its own columns.
+    const { delivery: quote, pickupLocation, dropoffLocation, ...deliveryFields } = delivery
 
-    return { delivery: this.toDomain(deliveryFields), quote: new DeliveryQuoteEntity(quote) }
+    return {
+      delivery: this.toDomain(deliveryFields),
+      quote: new DeliveryQuoteEntity(quote),
+      // As entities, so a raw database row never leaves the repository. A broken row could still miss one.
+      pickupLocation: pickupLocation ? new LocationEntity(pickupLocation) : null,
+      dropoffLocation: dropoffLocation ? new LocationEntity(dropoffLocation) : null,
+    }
   }
 
   // What the offer card and its push are built from (spec 0003): the delivery, its drop off
