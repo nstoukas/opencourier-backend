@@ -142,18 +142,20 @@ describe('PartnerBillingRepository (Spec 0036, AC-5, AC-6, AC-7, AC-8, AC-9)', (
       expect(mockPrisma.deliveryRemovalRequest.findMany).not.toHaveBeenCalled()
     })
 
-    it('queries deliveryRemovalRequest by ids and returns Map of id to decidedAt and label', async () => {
+    it('queries deliveryRemovalRequest by ids and returns Map of id to decidedAt and both labels', async () => {
       const decidedAt = new Date('2026-11-10T14:00:00Z')
       mockPrisma.deliveryRemovalRequest.findMany.mockResolvedValue([
-        { id: 'rem-1', decidedAt, label: 'Vehicle breakdown' },
+        { id: 'rem-1', decidedAt, label: 'Vehicle breakdown', labelEl: 'Βλάβη οχήματος' },
+        { id: 'rem-2', decidedAt, label: 'Flat tyre', labelEl: null },
       ])
 
-      const map = await repository.findRemovalRequests(['rem-1'])
+      const map = await repository.findRemovalRequests(['rem-1', 'rem-2'])
 
-      expect(map.get('rem-1')).toEqual({ decidedAt, label: 'Vehicle breakdown' })
+      expect(map.get('rem-1')).toEqual({ decidedAt, label: 'Vehicle breakdown', labelEl: 'Βλάβη οχήματος' })
+      expect(map.get('rem-2')).toEqual({ decidedAt, label: 'Flat tyre', labelEl: null })
       expect(mockPrisma.deliveryRemovalRequest.findMany).toHaveBeenCalledWith({
-        where: { id: { in: ['rem-1'] } },
-        select: { id: true, decidedAt: true, label: true },
+        where: { id: { in: ['rem-1', 'rem-2'] } },
+        select: { id: true, decidedAt: true, label: true, labelEl: true },
       })
     })
   })

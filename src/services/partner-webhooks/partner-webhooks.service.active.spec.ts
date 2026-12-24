@@ -222,7 +222,11 @@ describe('what is posted and what is logged (Spec 0016 AC-12, Decision 31.18, ro
         findCancellationChargesForPartner: jest.fn().mockResolvedValue(new Map()),
       } as unknown as PartnerChargeRepository,
       // Row 348: no order here was picked up before.
-      { findPickedUpIds: jest.fn().mockResolvedValue(new Set()) } as unknown as DeliveryEventRepository
+      // Row 387: and no rider ever accepted one; `hadRider` then comes from the rider on it now.
+      {
+        findPickedUpIds: jest.fn().mockResolvedValue(new Set()),
+        hasSuccessfulEvent: jest.fn().mockResolvedValue(false),
+      } as unknown as DeliveryEventRepository
     )
     return new PartnerWebhookSenderService(
       outbox.repository(),
@@ -306,7 +310,7 @@ describe('what is posted and what is logged (Spec 0016 AC-12, Decision 31.18, ro
         partnerId: 'partner-200',
         oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
         newStatus: EnumDeliveryStatus.ACCEPTED,
-        delivery: JSON.parse(JSON.stringify(partnerAnswer(sampleDelivery))),
+        delivery: { ...JSON.parse(JSON.stringify(partnerAnswer(sampleDelivery))), hadRider: true },
         courier: JSON.parse(JSON.stringify(partnerAnswer(sampleDelivery).courier)),
         messageId: message.id,
         sequence: 1,
@@ -336,6 +340,7 @@ describe('what is posted and what is logged (Spec 0016 AC-12, Decision 31.18, ro
 
       expect(courierDomainService.getByIdWithSettings).not.toHaveBeenCalled()
       expect(postedBody().courier).toBeNull()
+      expect(postedBody().delivery.hadRider).toBe(false)
 
       const allLogs = getAllLogs()
       expect(allLogs).not.toContain(sampleDelivery.dropoffName)
@@ -392,7 +397,7 @@ describe('what is posted and what is logged (Spec 0016 AC-12, Decision 31.18, ro
         // The restaurant still receives what its own page shows.
         expect(httpService.axiosRef.post).toHaveBeenCalledTimes(2)
         const body = postedBody()
-        expect(body.delivery).toEqual(JSON.parse(JSON.stringify(partnerAnswer(fullDelivery))))
+        expect(body.delivery).toEqual({ ...JSON.parse(JSON.stringify(partnerAnswer(fullDelivery))), hadRider: true })
         expect(body.delivery.dropoff.dropoffName).toBe('Eleni Papadopoulou')
         expect(body.delivery.dropoff.street).toBe('Iasonos 123')
 

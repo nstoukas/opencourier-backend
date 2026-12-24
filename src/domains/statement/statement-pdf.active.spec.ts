@@ -219,3 +219,53 @@ describe('statementPdf (spec 0050 AC-4)', () => {
     expect(pdf.subarray(0, 5).toString('latin1')).toBe('%PDF-')
   })
 })
+
+// Row 388: the rider's statement reads fully in the rider's language, with dates written as elsewhere. The words are
+// read from pdfkit's own drawing step, as above.
+describe('statementPdf: title, month and dates (row 388)', () => {
+  async function page(model: Parameters<typeof statementPdf>[0]) {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const PDFDocument = require('pdfkit')
+    const spy = jest.spyOn(PDFDocument.prototype, '_fragment')
+    try {
+      await statementPdf(model)
+      return spy.mock.calls.map((call) => String(call[0])).join(' ')
+    } finally {
+      spy.mockRestore()
+    }
+  }
+
+  const full = (lang: 'el' | 'en') =>
+    statementModel({
+      lang,
+      month: '2026-11',
+      monthEnd: '2026-11-30',
+      // 23:30 UTC on 31 December is 01:30 on 1 January in Athens.
+      madeAt: new Date('2026-12-31T23:30:00Z'),
+      unlinked: [{ date: '2026-11-22', amountCents: 120 }],
+      addedLaterCents: 50,
+    })
+
+  test("in Greek: the app's name for it, the month in words and DD/MM/YYYY days", async () => {
+    const text = await page(full('el'))
+
+    expect(text).toContain('Μηνιαία εκκαθάριση')
+    expect(text).not.toContain('Μηνιαία κατάσταση')
+    expect(text).toContain('Νοέμβριος 2026')
+    expect(text).toContain('01/01/2027 01:30')
+    expect(text).toContain('22/11/2026')
+    expect(text).toContain('30/11/2026')
+    expect(text).not.toMatch(/\d{4}-\d{2}/)
+  })
+
+  test('in English', async () => {
+    const text = await page(full('en'))
+
+    expect(text).toContain('Monthly statement')
+    expect(text).toContain('November 2026')
+    expect(text).toContain('01/01/2027 01:30')
+    expect(text).toContain('22/11/2026')
+    expect(text).toContain('30/11/2026')
+    expect(text).not.toMatch(/\d{4}-\d{2}/)
+  })
+})

@@ -85,8 +85,14 @@ describe('ProductReportRepository (Spec 0032, AC-6, AC-7)', () => {
       })
       expect(mockPrisma.user.findMany).toHaveBeenCalledWith({
         where: { id: { in: ['user-courier-1'] } },
-        // Row 268: with the display name, sent beside the email.
-        select: { id: true, email: true, displayName: true },
+        // Row 268: with the display name, sent beside the email. Row 402: and the rider's or restaurant's own name.
+        select: {
+          id: true,
+          email: true,
+          displayName: true,
+          courier: { select: { firstName: true, lastName: true } },
+          partner: { select: { name: true } },
+        },
       })
       expect(result).toEqual([
         {
@@ -106,6 +112,28 @@ describe('ProductReportRepository (Spec 0032, AC-6, AC-7)', () => {
 
       expect(result[0]?.reporterEmail).toBe('admin@coop.gr')
       expect(result[0]?.reporterName).toBe('Maria')
+    })
+
+    // Row 402: whose name a report row carries.
+    test.each<[string, Record<string, unknown>, string | null]>([
+      ["a rider's first and last name", { courier: { firstName: 'Nikos', lastName: 'Pappas' }, partner: null }, 'Nikos Pappas'],
+      ['a rider with only a first name, with no space left over', { courier: { firstName: 'Nikos', lastName: '' } }, 'Nikos'],
+      ["a restaurant's name", { courier: null, partner: { name: ' Taverna Nosh ' } }, 'Taverna Nosh'],
+      [
+        "an admin's display name before anything else",
+        { displayName: 'Maria', courier: { firstName: 'Nikos', lastName: 'Pappas' } },
+        'Maria',
+      ],
+      ['a rider with an empty name', { courier: { firstName: '', lastName: '' }, partner: null }, null],
+      ['a restaurant with a blank name', { partner: { name: '  ' } }, null],
+      ['neither a rider nor a restaurant', { displayName: null, courier: null, partner: null }, null],
+    ])('row 402: %s', async (_who, person, name) => {
+      mockPrisma.user.findMany.mockResolvedValueOnce([{ id: 'user-courier-1', email: 'login@coop.gr', ...person }])
+
+      const result = await repository.findForDelivery('del-100')
+
+      expect(result[0]?.reporterName).toBe(name)
+      expect(result[0]?.reporterEmail).toBe('login@coop.gr')
     })
 
     test('sets reporterEmail to null if user not found in User table', async () => {

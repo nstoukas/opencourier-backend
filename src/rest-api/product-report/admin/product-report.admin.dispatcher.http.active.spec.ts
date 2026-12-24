@@ -89,6 +89,17 @@ describe('product report answers by role (spec 0108)', () => {
     expect(await emails(EnumUserRole.DISPATCHER)).toEqual({ list: expected, delivery: expected, resolved: expected })
   })
 
+  // Row 402: the email is withheld from a dispatcher, the name is not.
+  test("a dispatcher gets the reporter's name beside the withheld email", async () => {
+    reports.listPage.mockResolvedValueOnce({ data: [{ ...rider, reporterName: 'Nikos Pappas' as never }] })
+
+    const res = await request(app.getHttpServer())
+      .get(`/${ADMIN_API_V1_PREFIX}/product-reports`)
+      .set('x-test-role', EnumUserRole.DISPATCHER)
+
+    expect(res.body.data[0]).toMatchObject({ reporterName: 'Nikos Pappas', reporterEmail: null })
+  })
+
   // AC-3
   test('an admin gets all three emails on the three routes', async () => {
     const expected = ['rider@volos.gr', 'taverna@volos.gr', 'admin@coop.gr']

@@ -209,7 +209,7 @@ describe('Row 325: GET /api/partner/v1/deliveries drop off shape and page size l
         { provide: DeliveryPartnerRestApiService, useValue: service },
         { provide: SplitRequestRepository, useValue: { findOutcomesForDeliveries: async () => new Map() } },
         { provide: PartnerChargeRepository, useValue: { findCancellationChargesForPartner: async () => new Map() } },
-        { provide: DeliveryEventRepository, useValue: { findPickedUpIds: async () => new Set() } },
+        { provide: DeliveryEventRepository, useValue: { findPickedUpIds: async () => new Set(), hasSuccessfulEvent: async () => false } },
       ],
     }).compile()
 
@@ -278,9 +278,12 @@ describe('Row 325: GET /api/partner/v1/deliveries drop off shape and page size l
       expect(listRow).not.toHaveProperty('feePercentage')
       expect(listRow).not.toHaveProperty('searchFold')
       expect(listRow.courier).toBeNull()
+      // Row 387: `hadRider` is one order's own answer only; lists do not carry it.
+      expect(detailRes.body.hadRider).toBe(false)
+      expect(listRow).not.toHaveProperty('hadRider')
 
       const expectedKeys = Object.keys(detailRes.body)
-        .filter((key) => key !== 'pickup')
+        .filter((key) => key !== 'pickup' && key !== 'hadRider')
         .sort()
       expect(Object.keys(listRow).sort()).toEqual(expectedKeys)
     })

@@ -178,6 +178,9 @@ describe('Complaint Value 5 Guard (AC-8 & Cross check 12)', () => {
         .sort()
       expect(users).toEqual([
         'domains/complaint/complaint-rules.ts',
+        // Row 388: the words printed for the finding on the person's own data copy. A table of words: it reads,
+        // counts and compares nothing.
+        'domains/privacy/data-copy-words.ts',
         'persistence/repositories/complaint.repository.ts',
         'rest-api/complaint/dtos/complaint.dto.ts',
         'rest-api/complaint/dtos/complaint.inputs.ts',

@@ -1,4 +1,5 @@
-import { ConflictException } from '@nestjs/common'
+import { ArgumentsHost, ConflictException, HttpException } from '@nestjs/common'
+import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import {
   DispatchStop,
   EnumCourierCompensationReason,
@@ -271,6 +272,49 @@ describe('DispatchStopService (Spec 0014, AC-1, AC-2, AC-3, AC-5, AC-10, AC-11)'
       expect(mockDispatchStopRepository.markStarted).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.endAllOpenOffersForDispatchStop).not.toHaveBeenCalled()
       expect(result.id).toBe('stop-sched-1')
+    })
+  })
+
+  // Row 387: what the admin's browser gets for each refusal: the service's own exception through the real filter.
+  describe('row 387: every refusal of planning or ending a stop has a code', () => {
+    async function answerOf(call: Promise<unknown>) {
+      const refusal = await call.then(
+        () => {
+          throw new Error('expected a refusal')
+        },
+        (error: HttpException) => error
+      )
+      const json = jest.fn()
+      const status = jest.fn().mockReturnValue({ json })
+      const host = { getType: () => 'http', switchToHttp: () => ({ getResponse: () => ({ status }) }) }
+      new HttpExceptionFilter().catch(refusal as HttpException, host as unknown as ArgumentsHost)
+      return [status.mock.calls[0][0], json.mock.calls[0][0].code]
+    }
+    const later = () => dayjs().add(2, 'day').format('YYYY-MM-DD')
+    const plan = (startsOn?: { date: string; time: string }, endsOn?: { date: string; time: string }) =>
+      service.create({ reason: EnumDispatchStopReason.HEAT, startsOn, endsOn }, adminUserId)
+
+    test.each([
+      [400, 'DISPATCH_STOP_START_PAST', () => plan({ date: '2020-01-01', time: '12:00' }, { date: '2020-01-01', time: '17:00' })],
+      [400, 'DISPATCH_STOP_NEEDS_END', () => plan({ date: later(), time: '12:00' })],
+      [400, 'DISPATCH_STOP_END_NOT_AFTER_START', () => plan({ date: later(), time: '15:00' }, { date: later(), time: '12:00' })],
+      [409, 'DISPATCH_STOP_OVERLAP', () => plan({ date: later(), time: '12:00' }, { date: later(), time: '17:00' })],
+      [409, 'DISPATCH_STOP_ALREADY_ON', () => plan()],
+      // 28 March 2027, 03:30, is inside the hour the clocks skip.
+      [400, 'DISPATCH_STOP_START_NO_SUCH_TIME', () => plan({ date: '2027-03-28', time: '03:30' }, { date: '2027-03-28', time: '05:00' })],
+      [400, 'DISPATCH_STOP_END_NO_SUCH_TIME', () => plan({ date: later(), time: '12:00' }, { date: '2027-03-28', time: '03:30' })],
+    ])('%i %s', async (status, code, call) => {
+      mockDispatchStopRepository.createIfNoOverlap.mockResolvedValue(null)
+      await expect(answerOf(call())).resolves.toEqual([status, code])
+    })
+
+    test('409 DISPATCH_STOP_ALREADY_ENDED', async () => {
+      mockDispatchStopRepository.findById.mockResolvedValue({ id: 'stop-1' })
+      mockDispatchStopRepository.endOrCancel.mockResolvedValue(null)
+      await expect(answerOf(service.endOrCancel('stop-1', adminUserId))).resolves.toEqual([
+        409,
+        'DISPATCH_STOP_ALREADY_ENDED',
+      ])
     })
   })
 

@@ -191,4 +191,44 @@ describe('Row 281: note length on the partner delivery routes', () => {
     expect(writeWithEvents).toHaveBeenCalledTimes(1)
     expect(writeWithEvents.mock.calls[0][2]).toMatchObject({ pickupNotes: note, dropoffNotes: note })
   })
+
+  // Row 401: a restaurant's own reference is at most 150 characters. Above that the input check answers 400.
+  describe('Row 401: the length of the order reference', () => {
+    it.each([
+      ['create', CREATE, createBody],
+      ['edit', EDIT, {}],
+    ])('%s with 151 characters answers 400 and writes nothing', async (_route, url, body) => {
+      const res = await request(app.getHttpServer())
+        .post(url)
+        .send({ ...body, orderReference: 'A'.repeat(151) })
+
+      expect(res.status).toBe(400)
+      expect(JSON.stringify(res.body.message)).toContain('orderReference must be shorter than or equal to 150 characters')
+      expect(createDelivery).not.toHaveBeenCalled()
+      expect(writeWithEvents).not.toHaveBeenCalled()
+    })
+
+    // The second is what a leg stores: 100 typed characters, a # and a quote id of 25.
+    it.each([
+      ['150 characters', 'A'.repeat(150)],
+      ["a leg's stored reference", `${'A'.repeat(100)}#${'c'.repeat(25)}`],
+    ])('create and edit take %s whole', async (_name, orderReference) => {
+      const created = await request(app.getHttpServer()).post(CREATE).send({ ...createBody, orderReference })
+      const edited = await request(app.getHttpServer()).post(EDIT).send({ orderReference })
+
+      expect([created.status, edited.status]).toEqual([201, 201])
+      expect(createDelivery.mock.calls[0][0]).toMatchObject({ orderReference })
+      expect(writeWithEvents.mock.calls[0][2]).toMatchObject({ orderReference })
+    })
+
+    it.each([
+      ['left out', { pickupNotes: 'Side door' }],
+      ['empty', { orderReference: '' }],
+    ])('an edit with the reference %s is still taken', async (_name, body) => {
+      const res = await request(app.getHttpServer()).post(EDIT).send(body)
+
+      expect(res.status).toBe(201)
+      expect(writeWithEvents).toHaveBeenCalledTimes(1)
+    })
+  })
 })

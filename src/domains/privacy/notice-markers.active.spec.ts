@@ -1,3 +1,4 @@
+import { translate } from 'src/localization/translate'
 import { DETAIL_MARKERS, NoticeMarkerValues, allMarkers, approvalRefusal, fillMarkers } from './notice-markers'
 
 // Spec 0078 (AC-23): markers show the live setting, worded per language; approval is refused, naming the marker.
@@ -67,6 +68,29 @@ describe('privacy notice markers (spec 0078, AC-23)', () => {
     })
   })
 
+  // Row 402: whole hours from two up read as hours, so the notice never says "1440 minutes".
+  describe('a long period in minutes reads as hours (row 402)', () => {
+    test.each([
+      [1440, '24 ώρες', '24 hours'],
+      [120, '2 ώρες', '2 hours'],
+      [180, '3 ώρες', '3 hours'],
+      [60, '60 λεπτά', '60 minutes'],
+      [90, '90 λεπτά', '90 minutes'],
+      [150, '150 λεπτά', '150 minutes'],
+    ])('%i minutes reads "%s" and "%s"', (amount, greek, english) => {
+      const live = values({ livePositionRetentionMinutes: amount })
+      expect(fillMarkers('{{livePositionRetentionMinutes}}', live, 'el')).toBe(greek)
+      expect(fillMarkers('{{livePositionRetentionMinutes}}', live, 'en')).toBe(english)
+    })
+
+    test('days, months and years of 120 or more keep their own unit', () => {
+      const live = values({ addressNoteRetentionDays: 120, caseTextRetentionMonths: 120, recordsRetentionYears: 120 })
+      expect(
+        fillMarkers('{{addressNoteRetentionDays}}, {{caseTextRetentionMonths}}, {{recordsRetentionYears}}', live, 'en')
+      ).toBe('120 days, 120 months, 120 years')
+    })
+  })
+
   describe('the co-op details', () => {
     test('show the live setting, trimmed, the same in both languages', () => {
       const live = values({}, { privacyEmail: '  help@coop.gr ' })
@@ -107,6 +131,16 @@ describe('privacy notice markers (spec 0078, AC-23)', () => {
       expect(refusal?.code).toBe('NOTICE_MARKER_EMPTY')
       expect(refusal?.params).toEqual({ marker: 'privacyEmail' })
       expect(refusal?.message).toContain('privacyEmail')
+    })
+
+    // Row 402: the menu says Settings, so the refusal does too, the same words in the message and both languages.
+    test('the empty marker refusal sends the reader to Settings', () => {
+      const refusal = approvalRefusal('x', '{{privacyEmail}}', values({}, { privacyEmail: '' }))
+      expect(refusal?.message).toBe('The marker privacyEmail has no value yet. Fill it in under Settings first.')
+      expect(translate('en', 'server.error.NOTICE_MARKER_EMPTY', { marker: 'privacyEmail' })).toBe(refusal?.message)
+      expect(translate('el', 'server.error.NOTICE_MARKER_EMPTY', { marker: 'privacyEmail' })).toBe(
+        'Το πεδίο privacyEmail δεν έχει ακόμη τιμή. Συμπληρώστε το πρώτα στις Ρυθμίσεις.'
+      )
     })
 
     test('a detail that is only spaces counts as empty', () => {

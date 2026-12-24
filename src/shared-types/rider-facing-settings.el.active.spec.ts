@@ -119,6 +119,18 @@ describe('RIDER_FACING_SETTINGS_EL (row 137 review)', () => {
       expect(enText).not.toContain('Dispatch chooses')
     })
 
+    // Row 403: one rider is "1 διανομέας" / "1 rider", never "1 διανομείς" / "1 riders".
+    it.each([
+      [1, 'έως 1 διανομέας', 'up to 1 rider'],
+      [2, 'έως 2 διανομείς', 'up to 2 riders'],
+      [0, 'έως 0 διανομείς', 'up to 0 riders'],
+    ])('words a shift with room for %i', (riderCap, greek, english) => {
+      const slot = { weekday: 4, startMinute: 600, endMinute: 840, riderCap }
+
+      expect(format(SHIFT_SLOT_KEY, slot)).toBe(`Πέμπτη 10:00 ως 14:00, ${greek}`)
+      expect(RIDER_FACING_SETTINGS[SHIFT_SLOT_KEY]!.format(slot, context)).toBe(`Thursday 10:00 to 14:00, ${english}`)
+    })
+
     it('never answers a set value of a Config key with the "not set" wording', () => {
       const samples: Record<string, unknown> = {
         courierMatcherType: 'FAIRNESS',

@@ -3,6 +3,9 @@ import { ConfigService } from '@nestjs/config'
 import { ConfigRepository } from 'src/persistence/repositories/config.repository'
 import { ConfigEntity } from './entities/config.entity'
 import { InstanceConfigDomainService } from './instance-config.domain.service'
+import { el } from 'src/localization/el'
+import { en } from 'src/localization/en'
+import { translate } from 'src/localization/translate'
 import { emptiedPrivacyDetail, privacyDetailInUseRefusal, privacyDetailsToSave } from './privacy-details'
 
 // Spec 0078 (AC-23): the co-op's four details. A detail can't be emptied while an approved notice exists, but saving
@@ -48,6 +51,48 @@ describe('the co-op details (spec 0078, AC-23)', () => {
     test('200 characters are allowed and 201 are refused', () => {
       expect(privacyDetailsToSave({ privacyControllerName: 'a'.repeat(200) }).privacyControllerName).toHaveLength(200)
       expect(() => privacyDetailsToSave({ privacyControllerName: 'a'.repeat(201) })).toThrow(BadRequestException)
+    })
+  })
+
+  // Row 389: the refusal carries the setting's key, so each app can put the name on the box into the sentence.
+  describe('a refused email or phone names its setting (row 389)', () => {
+    const cases = [
+      [
+        'privacyEmail',
+        'abc',
+        'PRIVACY_EMAIL_INVALID',
+        'privacyEmail must be an email address, for example privacy@example.coop',
+      ],
+      [
+        'privacyPhone',
+        '12',
+        'PRIVACY_PHONE_INVALID',
+        'privacyPhone must be a phone number: digits, optionally starting with +, for example +30 24210 12345',
+      ],
+    ] as const
+
+    test.each(cases)('%s "%s" answers %s with the setting, the English message unchanged', (setting, typed, code, message) => {
+      let refusal: unknown
+      try {
+        privacyDetailsToSave({ [setting]: typed })
+      } catch (error) {
+        refusal = (error as BadRequestException).getResponse()
+      }
+      expect(refusal).toEqual({ statusCode: 400, code, params: { setting }, message })
+    })
+
+    test.each(cases)('the words for %s hold {{setting}} in both languages and no key of their own', (setting, _typed, code) => {
+      for (const words of [en, el]) {
+        const template = words.server.error[code]
+        expect(template).toContain('{{setting}}')
+        expect(template).not.toContain(setting)
+      }
+      for (const language of ['en', 'el'] as const) {
+        const text = translate(language, `server.error.${code}`, { setting: 'NAME ON THE BOX' })
+        expect(text).toContain('NAME ON THE BOX')
+        expect(text).not.toContain('{{')
+        expect(text).not.toContain(setting)
+      }
     })
   })
 

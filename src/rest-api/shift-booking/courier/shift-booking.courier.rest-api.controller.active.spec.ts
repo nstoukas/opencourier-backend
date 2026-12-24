@@ -76,7 +76,10 @@ describe('ShiftBookingCourierRestApiController (spec 0027)', () => {
             offlineAt: new Date('2026-11-20T19:10:00.000Z'),
             sentence:
               'You went Offline at 21:10 during your shift on Fri 20 Nov, 20:00 to 24:00: you switched to Offline.',
+            messageCode: 'SHIFT_WENT_OFFLINE',
+            messageParams: { offlineAt: '2026-11-20T19:10:00.000Z', cause: 'RIDER' },
             noEffect: 'This changes nothing about your offers or pay.',
+            noEffectCode: 'SHIFT_OFFLINE_NO_EFFECT',
           },
         ],
       }),
@@ -273,18 +276,23 @@ describe('ShiftBookingCourierRestApiController (spec 0027)', () => {
       expect(dto.offlineRecords).toEqual([])
     })
 
-    // Spec 0049 (AC-5, cross check 4): a record is its id, its time and the two sentences, nothing else.
+    // Spec 0049 (AC-5, cross check 4): a record is its id, its time and the two sentences (row 387: and their codes
+    // and values), nothing else.
     describe('spec 0049: an Offline record a rider reads', () => {
+      const RECORD_KEYS = ['id', 'messageCode', 'messageParams', 'noEffect', 'noEffectCode', 'offlineAt', 'sentence']
       const record = {
         id: 'event-1',
         offlineAt: new Date('2026-11-20T19:10:00.000Z'),
         sentence: 'You went Offline at 21:10 during your shift on Fri 20 Nov, 20:00 to 24:00: you switched to Offline.',
+        messageCode: 'SHIFT_WENT_OFFLINE',
+        messageParams: { offlineAt: '2026-11-20T19:10:00.000Z', cause: 'RIDER' },
         noEffect: 'This changes nothing about your offers or pay.',
+        noEffectCode: 'SHIFT_OFFLINE_NO_EFFECT',
       }
 
-      it('has exactly id, offlineAt, sentence and noEffect, with the values it was given', () => {
+      it('has exactly id, offlineAt, the two sentences and their codes and values, as it was given', () => {
         const dto = new ShiftOfflineRecordCourierDto(record)
-        expect(Object.keys(dto).sort()).toEqual(['id', 'noEffect', 'offlineAt', 'sentence'])
+        expect(Object.keys(dto).sort()).toEqual(RECORD_KEYS)
         expect(dto).toEqual(record)
       })
 
@@ -303,8 +311,10 @@ describe('ShiftBookingCourierRestApiController (spec 0027)', () => {
           type: 'WENT_OFFLINE_MID_SHIFT',
         }
         const dto = new ShiftOfflineRecordCourierDto(leaky as unknown as ShiftOfflineRecord)
-        expect(Object.keys(dto).sort()).toEqual(['id', 'noEffect', 'offlineAt', 'sentence'])
-        expect(JSON.stringify(dto)).not.toMatch(/x-|otherCourierId|followedUp|cause|WENT_OFFLINE/)
+        expect(Object.keys(dto).sort()).toEqual(RECORD_KEYS)
+        // The record's own `messageParams.cause` stays; the service object's other fields and the admin's words do not.
+        expect(dto).not.toHaveProperty('cause')
+        expect(JSON.stringify(dto)).not.toMatch(/x-|otherCourierId|followedUp|"ADMIN"|WENT_OFFLINE_MID_SHIFT/)
       })
 
       it('the schedule copies each record through that DTO, in the order given', () => {
@@ -318,7 +328,7 @@ describe('ShiftBookingCourierRestApiController (spec 0027)', () => {
         expect(dto.offlineRecords.map((r) => r.id)).toEqual(['event-1', 'event-2'])
         for (const item of dto.offlineRecords) {
           expect(item).toBeInstanceOf(ShiftOfflineRecordCourierDto)
-          expect(Object.keys(item).sort()).toEqual(['id', 'noEffect', 'offlineAt', 'sentence'])
+          expect(Object.keys(item).sort()).toEqual(RECORD_KEYS)
         }
         expect(JSON.stringify(dto)).not.toContain('x-other')
       })

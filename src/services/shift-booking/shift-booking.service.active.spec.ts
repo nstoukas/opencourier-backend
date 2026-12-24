@@ -1,3 +1,4 @@
+import { EnumCourierStatusChangeCause } from '@prisma/types'
 import { ConflictException, NotFoundException } from '@nestjs/common'
 import { EnumShiftBookingEventType, EnumShiftBookingStatus } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
@@ -139,6 +140,8 @@ describe('ShiftBookingService (spec 0027)', () => {
       }
     }
     const at = new Date('2026-11-21T10:00:00.000Z')
+    const RECORD_KEYS = ['id', 'messageCode', 'messageParams', 'noEffect', 'noEffectCode', 'offlineAt', 'sentence']
+    const PARAM_KEYS = ['cause', 'endTime', 'offlineAt', 'shiftStartsAt', 'startTime']
 
     it('is an empty list when the rider has none', async () => {
       const result = await service.schedule(RIDER, at)
@@ -151,7 +154,7 @@ describe('ShiftBookingService (spec 0027)', () => {
       expect(bookings.ownOfflineRecords).toHaveBeenCalledWith(RIDER, new Date('2026-11-14T10:00:00.000Z'))
     })
 
-    it('each record is exactly id, offlineAt, sentence and noEffect', async () => {
+    it('each record is exactly id, offlineAt, the two sentences and their codes and values', async () => {
       bookings.ownOfflineRecords.mockResolvedValue([ownRecord()])
       const result = await service.schedule(RIDER, at)
       expect(result.offlineRecords).toEqual([
@@ -160,10 +163,20 @@ describe('ShiftBookingService (spec 0027)', () => {
           offlineAt: new Date('2026-11-20T19:10:00.000Z'),
           sentence:
             'You went Offline at 21:10 during your shift on Fri 20 Nov, 20:00 to 24:00: you switched to Offline.',
+          messageCode: 'SHIFT_WENT_OFFLINE',
+          // Only the rider's own times and cause (spec 0049, cross check 4).
+          messageParams: {
+            offlineAt: '2026-11-20T19:10:00.000Z',
+            shiftStartsAt: '2026-11-20T18:00:00.000Z',
+            startTime: '20:00',
+            endTime: '24:00',
+            cause: 'RIDER',
+          },
           noEffect: 'This changes nothing about your offers or pay.',
+          noEffectCode: 'SHIFT_OFFLINE_NO_EFFECT',
         },
       ])
-      expect(Object.keys(result.offlineRecords[0]!).sort()).toEqual(['id', 'noEffect', 'offlineAt', 'sentence'])
+      expect(Object.keys(result.offlineRecords[0]!).sort()).toEqual(RECORD_KEYS)
     })
 
     it('never passes on another rider, a swap, an admin or the follow up, even if the repository row held them', async () => {
@@ -179,7 +192,8 @@ describe('ShiftBookingService (spec 0027)', () => {
         }),
       ])
       const result = await service.schedule(RIDER, at)
-      expect(Object.keys(result.offlineRecords[0]!).sort()).toEqual(['id', 'noEffect', 'offlineAt', 'sentence'])
+      expect(Object.keys(result.offlineRecords[0]!).sort()).toEqual(RECORD_KEYS)
+      expect(Object.keys(result.offlineRecords[0]!.messageParams).sort()).toEqual(PARAM_KEYS)
       expect(JSON.stringify(result.offlineRecords)).not.toMatch(/x-|followedUp|otherCourierId/)
     })
 
@@ -196,6 +210,27 @@ describe('ShiftBookingService (spec 0027)', () => {
       expect(sentence).toBe(`You went Offline at 21:10 during your shift on Fri 20 Nov, 20:00 to 24:00: ${words}.`)
       // Plain words, never the stored code.
       expect(sentence).not.toContain(cause)
+    })
+
+    it.each(Object.values(EnumCourierStatusChangeCause))(
+      'row 387: cause %s is sent as a code with the cause among its values, both sentences kept',
+      async (cause) => {
+        bookings.ownOfflineRecords.mockResolvedValue([ownRecord({ cause })])
+        const [record] = (await service.schedule(RIDER, at)).offlineRecords
+        expect(record!.messageCode).toBe('SHIFT_WENT_OFFLINE')
+        expect(Object.keys(record!.messageParams).sort()).toEqual(PARAM_KEYS)
+        expect(record!.messageParams.cause).toBe(cause)
+        expect(record!.noEffectCode).toBe('SHIFT_OFFLINE_NO_EFFECT')
+        expect(record!.sentence.length).toBeGreaterThan(0)
+        expect(record!.noEffect).toBe('This changes nothing about your offers or pay.')
+      }
+    )
+
+    it('row 387: a record with no cause takes the code without one and sends no cause', async () => {
+      bookings.ownOfflineRecords.mockResolvedValue([ownRecord({ cause: null })])
+      const [record] = (await service.schedule(RIDER, at)).offlineRecords
+      expect(record!.messageCode).toBe('SHIFT_WENT_OFFLINE_NO_CAUSE')
+      expect(Object.keys(record!.messageParams).sort()).toEqual(PARAM_KEYS.filter((key) => key !== 'cause'))
     })
 
     it('a record with no cause still gives the time and the shift', async () => {

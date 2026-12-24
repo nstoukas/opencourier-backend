@@ -1,4 +1,5 @@
-import { BadRequestException, ConflictException, NotFoundException, ValidationPipe } from '@nestjs/common'
+import { ArgumentsHost, BadRequestException, ConflictException, NotFoundException, ValidationPipe } from '@nestjs/common'
+import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import {
   EnumDeliveryEventSource,
   EnumDeliveryEventType,
@@ -1784,9 +1785,16 @@ describe('DeliveryDomainService', () => {
       mockDeliveryEventService.occurredAtForCourierTap.mockClear()
       mockDeliveryEventService.processDeliveryEvent.mockClear()
 
-      await expect(service.markAsDispatched(deliveryId, tap)).rejects.toThrow(
-        CantUpdateDeliveryStatusError
-      )
+      const refusal = await service.markAsDispatched(deliveryId, tap).catch((error: unknown) => error)
+      expect(refusal).toBeInstanceOf(CantUpdateDeliveryStatusError)
+
+      // Row 387: the rider app counts exactly this 409 on "dispatched" as already sent, so the code on the wire stays.
+      const json = jest.fn()
+      const status = jest.fn().mockReturnValue({ json })
+      const host = { getType: () => 'http', switchToHttp: () => ({ getResponse: () => ({ status }) }) }
+      new HttpExceptionFilter().catch(refusal as CantUpdateDeliveryStatusError, host as unknown as ArgumentsHost)
+      expect(status).toHaveBeenCalledWith(409)
+      expect(json.mock.calls[0][0].code).toBe('CANT_UPDATE_DELIVERY_STATUS')
 
       expect(mockDeliveryEventService.occurredAtForCourierTap).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()

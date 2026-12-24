@@ -77,9 +77,9 @@ describe('dataCopyPdf (spec 0078, AC-16)', () => {
     expect(page).toContain(COPY_LABELS.en.deliveriesByMonth)
     expect(page).toContain(COPY_LABELS.en.payByMonth)
     // Row 295: Deliveries lists how many were delivered; Pay lists delivery pay, other pay, and both together.
-    expect(page).toContain('Month: 2026-11 · Delivered: 3')
-    expect(page).toMatch(/Month: 2026-11 · For deliveries: .*8\.50 · Other pay: .*0\.00 · Total: .*8\.50/)
-    expect(page).not.toContain('2026-10')
+    expect(page).toContain('Month: November 2026 · Delivered: 3')
+    expect(page).toMatch(/Month: November 2026 · For deliveries: .*8\.50 · Other pay: .*0\.00 · Total: .*8\.50/)
+    expect(page).not.toContain('October 2026')
     for (const restaurant of ['Nosh', 'Grill House', 'Souvlaki Bar']) expect(page).not.toContain(restaurant)
     // The cases are shown row by row, and the file says the data file holds every row.
     expect(page).toContain('He took my offer')
@@ -184,17 +184,17 @@ describe('dataCopyPdf (spec 0078, AC-16)', () => {
       await dataCopyPdf(copy, 'en', 'Co-op', at('2026-12-19T08:00:00Z'))
       const page = written.join('\n')
 
-      expect(page).toContain('Month: 2026-07 · Delivered: 1')
-      expect(page).toContain('Month: 2026-08 · Delivered: 1')
-      expect(page).toContain('Month: 2026-10 · Delivered: 1')
-      expect(page).toContain('Month: 2026-11 · Delivered: 1')
-      expect(page).not.toContain('Month: 2026-06')
-      expect(page).not.toContain('Month: 2026-09')
+      expect(page).toContain('Month: July 2026 · Delivered: 1')
+      expect(page).toContain('Month: August 2026 · Delivered: 1')
+      expect(page).toContain('Month: October 2026 · Delivered: 1')
+      expect(page).toContain('Month: November 2026 · Delivered: 1')
+      expect(page).not.toContain('Month: June 2026')
+      expect(page).not.toContain('Month: September 2026')
 
-      expect(page).toMatch(/Month: 2026-07 · For deliveries: .*2\.50 · Other pay: .*0\.00 · Total: .*2\.50/)
-      expect(page).toMatch(/Month: 2026-08 · For deliveries: .*5\.00 · Other pay: .*0\.00 · Total: .*5\.00/)
-      expect(page).toMatch(/Month: 2026-10 · For deliveries: .*4\.20 · Other pay: .*0\.00 · Total: .*4\.20/)
-      expect(page).toMatch(/Month: 2026-11 · For deliveries: .*3\.50 · Other pay: .*0\.00 · Total: .*3\.50/)
+      expect(page).toMatch(/Month: July 2026 · For deliveries: .*2\.50 · Other pay: .*0\.00 · Total: .*2\.50/)
+      expect(page).toMatch(/Month: August 2026 · For deliveries: .*5\.00 · Other pay: .*0\.00 · Total: .*5\.00/)
+      expect(page).toMatch(/Month: October 2026 · For deliveries: .*4\.20 · Other pay: .*0\.00 · Total: .*4\.20/)
+      expect(page).toMatch(/Month: November 2026 · For deliveries: .*3\.50 · Other pay: .*0\.00 · Total: .*3\.50/)
     })
 
     test('clause (a): excludes cancelled/failed jobs from Delivered, ignores settled pay rows, and shows other pay and total in both EN and EL', async () => {
@@ -269,17 +269,19 @@ describe('dataCopyPdf (spec 0078, AC-16)', () => {
 
       await dataCopyPdf(copy, 'en', 'Co-op', at('2026-12-19T08:00:00Z'))
       const enPage = written.join('\n')
-      expect(enPage).toContain('Month: 2026-11 · Delivered: 1')
-      expect(enPage).not.toContain('Month: 2026-12 · Delivered:')
-      expect(enPage).toMatch(/Month: 2026-11 · For deliveries: .*4\.50 · Other pay: .*1\.25 · Total: .*5\.75/)
-      expect(enPage).toMatch(/Month: 2026-12 · For deliveries: .*0\.00 · Other pay: .*2\.00 · Total: .*2\.00/)
+      expect(enPage).toContain('Month: November 2026 · Delivered: 1')
+      expect(enPage).not.toContain('Month: December 2026 · Delivered:')
+      expect(enPage).toMatch(/Month: November 2026 · For deliveries: .*4\.50 · Other pay: .*1\.25 · Total: .*5\.75/)
+      expect(enPage).toMatch(/Month: December 2026 · For deliveries: .*0\.00 · Other pay: .*2\.00 · Total: .*2\.00/)
 
       written = []
       await dataCopyPdf(copy, 'el', 'Συνεταιρισμός', at('2026-12-19T08:00:00Z'))
       const elPage = written.join('\n')
-      expect(elPage).toContain('Μήνας: 2026-11 · Παραδόθηκαν: 1')
-      expect(elPage).toMatch(/Μήνας: 2026-11 · Για παραδόσεις: 4,50 € · Άλλες πληρωμές: 1,25 € · Σύνολο: 5,75 €/)
-      expect(elPage).toMatch(/Μήνας: 2026-12 · Για παραδόσεις: 0,00 € · Άλλες πληρωμές: 2,00 € · Σύνολο: 2,00 €/)
+      expect(elPage).toContain('Μήνας: Νοέμβριος 2026 · Παραδόθηκαν: 1')
+      expect(elPage).toMatch(/Μήνας: Νοέμβριος 2026 · Για παραδόσεις: 4,50 € · Άλλες πληρωμές: 1,25 € · Σύνολο: 5,75 €/)
+      expect(elPage).toMatch(
+        /Μήνας: Δεκέμβριος 2026 · Για παραδόσεις: 0,00 € · Άλλες πληρωμές: 2,00 € · Σύνολο: 2,00 €/
+      )
     })
 
     test('clause (a): a rider with only cancelled deliveries and no pay prints Nothing held in both sections', async () => {
@@ -304,7 +306,7 @@ describe('dataCopyPdf (spec 0078, AC-16)', () => {
 
       await dataCopyPdf(copy, 'en', 'Co-op', at('2026-12-19T08:00:00Z'))
       const page = written.join('\n')
-      expect(page).not.toContain('Month: 2026-11')
+      expect(page).not.toContain('Month: November 2026')
       expect(written.filter((line) => line === COPY_LABELS.en.empty)).toHaveLength(2)
     })
 
@@ -339,17 +341,17 @@ describe('dataCopyPdf (spec 0078, AC-16)', () => {
 
       await dataCopyPdf(copy, 'en', 'Co-op', at('2026-12-19T08:00:00Z'))
       const enPage = written.join('\n')
-      expect(enPage).toContain('Month: 2026-10 · Delivered: 1')
-      expect(enPage).toMatch(/Month: 2026-10 · For deliveries: .*0\.00 · Other pay: .*0\.00 · Total: .*0\.00/)
-      expect(enPage).not.toContain('2026-11')
+      expect(enPage).toContain('Month: October 2026 · Delivered: 1')
+      expect(enPage).toMatch(/Month: October 2026 · For deliveries: .*0\.00 · Other pay: .*0\.00 · Total: .*0\.00/)
+      expect(enPage).not.toContain('November 2026')
       expect(enPage).not.toContain(COPY_LABELS.en.empty)
 
       written = []
       await dataCopyPdf(copy, 'el', 'Συνεταιρισμός', at('2026-12-19T08:00:00Z'))
       const elPage = written.join('\n')
-      expect(elPage).toContain('Μήνας: 2026-10 · Παραδόθηκαν: 1')
-      expect(elPage).toMatch(/Μήνας: 2026-10 · Για παραδόσεις: 0,00 € · Άλλες πληρωμές: 0,00 € · Σύνολο: 0,00 €/)
-      expect(elPage).not.toContain('2026-11')
+      expect(elPage).toContain('Μήνας: Οκτώβριος 2026 · Παραδόθηκαν: 1')
+      expect(elPage).toMatch(/Μήνας: Οκτώβριος 2026 · Για παραδόσεις: 0,00 € · Άλλες πληρωμές: 0,00 € · Σύνολο: 0,00 €/)
+      expect(elPage).not.toContain('Νοέμβριος 2026')
       expect(elPage).not.toContain(COPY_LABELS.el.empty)
     })
 

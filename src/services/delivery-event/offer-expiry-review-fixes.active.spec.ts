@@ -24,7 +24,7 @@ import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CacheService } from '../cache/cache.service'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
-import { BoxOverCapacityException, CantUpdateDeliveryStatusError } from 'src/errors'
+import { BoxOverCapacityException, CantUpdateDeliveryStatusError, ORDER_CHANGED_WHILE_OFFERING_MESSAGE, ORDER_HAS_RIDER_MESSAGE } from 'src/errors'
 import { DeliveryPartnerRestApiService } from 'src/rest-api/delivery/partner/delivery.partner.rest-api.service'
 import { TestingAdminRestApiController } from 'src/rest-api/testing/admin/testing.admin.rest-api.controller'
 import { TestingAdminRestApiService } from 'src/rest-api/testing/admin/testing.admin.rest-api.service'
@@ -587,10 +587,26 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         deliveryUnits: 50,
       })
 
-      await expect(service.offerDeliveryToCourierAsAdmin(deliveryId, 'c-1')).rejects.toThrow(
-        CantUpdateDeliveryStatusError
-      )
+      const offer = service.offerDeliveryToCourierAsAdmin(deliveryId, 'c-1')
+      await expect(offer).rejects.toBeInstanceOf(CantUpdateDeliveryStatusError)
+      // Row 387: a fixed sentence with no delivery id, so it has a code and Greek words.
+      await expect(offer).rejects.toMatchObject({ status: 409, message: ORDER_CHANGED_WHILE_OFFERING_MESSAGE })
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
+    })
+
+    it('row 387: an admin offer on an order a rider already holds answers 409 with no delivery id', async () => {
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-admin-held',
+        status: EnumDeliveryStatus.ACCEPTED,
+        partnerId: 'partner-1',
+        courierId: 'c-2',
+      } as any)
+
+      const offer = service.offerDeliveryToCourierAsAdmin('del-admin-held', 'c-1')
+      await expect(offer).rejects.toBeInstanceOf(CantUpdateDeliveryStatusError)
+      await expect(offer).rejects.toMatchObject({ status: 409, message: ORDER_HAS_RIDER_MESSAGE })
+      expect(ORDER_HAS_RIDER_MESSAGE).not.toContain('del-admin-held')
+      expect(mockDeliveryRepository.claimForRiderWithinBox).not.toHaveBeenCalled()
     })
 
     // Spec 0051 (cross check 7): an admin cannot give work to a deactivated rider. The claim answers

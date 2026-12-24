@@ -113,16 +113,30 @@ function readPdfText(pdf: Buffer): string {
   return raw.replace(/\s+/g, ' ').trim()
 }
 
-// Reads every "Month: YYYY-MM ... Total: <money>" line out of the Pay section of the PDF text.
+const MONTH_NAMES = {
+  en: 'January February March April May June July August September October November December'.split(' '),
+  el: 'Ιανουάριος Φεβρουάριος Μάρτιος Απρίλιος Μάιος Ιούνιος Ιούλιος Αύγουστος Σεπτέμβριος Οκτώβριος Νοέμβριος Δεκέμβριος'.split(
+    ' '
+  ),
+}
+
+// "November 2026" → "2026-11". A name not in the list gives "…-00", which no expectation matches.
+function monthKey(named: string, language: 'en' | 'el'): string {
+  const [name = '', year] = named.split(' ')
+  return `${year}-${String(MONTH_NAMES[language].indexOf(name) + 1).padStart(2, '0')}`
+}
+
+// Reads every "Month: November 2026 ... Total: <money>" line out of the Pay section of the PDF text.
 function pdfMonthTotals(pdfText: string, language: 'en' | 'el'): Record<string, string> {
   const pattern =
     language === 'en'
-      ? /Month: (\d{4}-\d{2}) · For deliveries: [^·]+ · Other pay: [^·]+ · Total: ([^ ]+)/g
-      : /Μήνας: (\d{4}-\d{2}) · Για παραδόσεις: [^·]+ · Άλλες πληρωμές: [^·]+ · Σύνολο: ([^ ]+ €)/g
+      ? /Month: (\S+ \d{4}) · For deliveries: [^·]+ · Other pay: [^·]+ · Total: ([^ ]+)/g
+      : /Μήνας: (\S+ \d{4}) · Για παραδόσεις: [^·]+ · Άλλες πληρωμές: [^·]+ · Σύνολο: ([^ ]+ €)/g
   const totals: Record<string, string> = {}
   for (const match of pdfText.matchAll(pattern)) {
     const [, month, total] = match
-    if (month && total) totals[month] = total
+    // Row 388: the page names the month; the totals are keyed as Earnings keys them, "2026-11".
+    if (month && total) totals[monthKey(month, language)] = total
   }
   return totals
 }
@@ -1206,12 +1220,12 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
     expect(enText).toContain(COPY_LABELS.en.payByMonth)
     expect(elText).toContain(COPY_LABELS.el.deliveriesByMonth)
     expect(elText).toContain(COPY_LABELS.el.payByMonth)
-    expect(enText).toContain('Month: 2026-10 · Delivered: 1')
-    expect(enText).toContain('Month: 2026-11 · Delivered: 2')
-    expect(enText).toContain('Month: 2026-12 · Delivered: 1')
-    expect(elText).toContain('Μήνας: 2026-10 · Παραδόθηκαν: 1')
-    expect(elText).toContain('Μήνας: 2026-11 · Παραδόθηκαν: 2')
-    expect(elText).toContain('Μήνας: 2026-12 · Παραδόθηκαν: 1')
+    expect(enText).toContain('Month: October 2026 · Delivered: 1')
+    expect(enText).toContain('Month: November 2026 · Delivered: 2')
+    expect(enText).toContain('Month: December 2026 · Delivered: 1')
+    expect(elText).toContain('Μήνας: Οκτώβριος 2026 · Παραδόθηκαν: 1')
+    expect(elText).toContain('Μήνας: Νοέμβριος 2026 · Παραδόθηκαν: 2')
+    expect(elText).toContain('Μήνας: Δεκέμβριος 2026 · Παραδόθηκαν: 1')
 
     // Compare each month's Total in the PDF directly against what real Earnings computed (not written by hand).
     const expectedEn = Object.fromEntries(months.map((m) => [m, formatMoney(earningsCentsByMonth[m] ?? 0, 'EUR', 'en')]))
@@ -1495,13 +1509,13 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
     const enText = readPdfText(await dataCopyPdf(copy, 'en', 'Co-op', madeAt))
     const elText = readPdfText(await dataCopyPdf(copy, 'el', 'Συνεταιρισμός', madeAt))
 
-    expect(enText).toContain('Month: 2026-09 · Delivered: 1')
-    expect(enText).toContain('Month: 2026-09 · For deliveries: €0.00 · Other pay: €0.00 · Total: €0.00')
-    expect(enText).not.toContain('Month: 2026-10')
+    expect(enText).toContain('Month: September 2026 · Delivered: 1')
+    expect(enText).toContain('Month: September 2026 · For deliveries: €0.00 · Other pay: €0.00 · Total: €0.00')
+    expect(enText).not.toContain('Month: October 2026')
 
-    expect(elText).toContain('Μήνας: 2026-09 · Παραδόθηκαν: 1')
-    expect(elText).toContain('Μήνας: 2026-09 · Για παραδόσεις: 0,00 € · Άλλες πληρωμές: 0,00 € · Σύνολο: 0,00 €')
-    expect(elText).not.toContain('Μήνας: 2026-10')
+    expect(elText).toContain('Μήνας: Σεπτέμβριος 2026 · Παραδόθηκαν: 1')
+    expect(elText).toContain('Μήνας: Σεπτέμβριος 2026 · Για παραδόσεις: 0,00 € · Άλλες πληρωμές: 0,00 € · Σύνολο: 0,00 €')
+    expect(elText).not.toContain('Μήνας: Οκτώβριος 2026')
   })
 
   test('clause (g): score, Score/Βαθμολογία, other riders pay, scaled values, zero/unlisted/add-on weights and unlisted keys stay out of data file and PDFs, while own figures and real weights stay', async () => {
@@ -1641,17 +1655,30 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
         expect(compact).not.toContain(forbidden)
       }
 
-      // Rider's own centsPerHour (when both flags are false), real weights, and own add-on figures must stay.
-      for (const kept of [
-        String(ownRiderPay),
-        '"roadTime":50,"earnings":30,"shift":20',
-        '"roadTime":50,"earnings":30,"waiting":20',
-        'extraKm',
-        'extraMinutes',
-        'carryingFood',
-      ]) {
-        expect(compact).toContain(kept)
+    }
+
+    // Row 388: the PDF writes money as money, so a leaked figure would read as euros, and a scaled one with a comma.
+    for (const output of [enPdfText, elPdfText]) {
+      const compact = output.replace(/\s+/g, '')
+      for (const forbidden of ['173.47', '173,47', '284.59', '284,59', '0,371', '0,512', '0,245', '0,619', '0,987', '0,777']) {
+        expect(compact).not.toContain(forbidden)
       }
+      for (const forbidden of ['roadtime:65', 'χρόνοςδιαδρομής:65', 'earnings:35', 'αποδοχές:35']) {
+        expect(compact).not.toContain(forbidden)
+      }
+    }
+
+    // The data file: the rider's own centsPerHour (when both flags are false), real weights and add-on figures stay.
+    const compactJson = jsonText.replace(/\s+/g, '').replace(/\\"/g, '"')
+    for (const kept of [
+      String(ownRiderPay),
+      '"roadTime":50,"earnings":30,"shift":20',
+      '"roadTime":50,"earnings":30,"waiting":20',
+      'extraKm',
+      'extraMinutes',
+      'carryingFood',
+    ]) {
+      expect(compactJson).toContain(kept)
     }
 
     // In the parsed JSON data file, check the exact values, weights, and absence of `score` on every offer row.
@@ -1674,13 +1701,26 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
       carryingFood: true,
     })
 
-    // In the PDFs (EN and EL), the rider's own centsPerHour and add-on values appear directly as JSON text.
-    for (const pdfText of [enPdfText, elPdfText]) {
-      const compactPdf = pdfText.replace(/\s+/g, '')
-      expect(compactPdf).toContain(`"centsPerHour":${ownRiderPay}`)
-      expect(compactPdf).toContain('"extraKm":1.4')
-      expect(compactPdf).toContain('"extraMinutes":4')
-      expect(compactPdf).toContain('"carryingFood":true')
+    // In the PDFs the same figures are there, in words (row 388).
+    for (const kept of [
+      'Weights: road time: 50, earnings: 30, your booked shift: 20',
+      'Weights: road time: 50, earnings: 30, waiting: 20',
+      'earnings per hour: €13.89',
+      'extra km: 1.4',
+      'extra minutes: 4',
+      'you were carrying food: yes',
+    ]) {
+      expect(enPdfText).toContain(kept)
+    }
+    for (const kept of [
+      'Συντελεστές: χρόνος διαδρομής: 50, αποδοχές: 30, η κλεισμένη βάρδιά σας: 20',
+      'Συντελεστές: χρόνος διαδρομής: 50, αποδοχές: 30, αναμονή: 20',
+      'αποδοχές ανά ώρα: 13,89 €',
+      'επιπλέον χλμ: 1,4',
+      'επιπλέον λεπτά: 4',
+      'μεταφέρατε φαγητό: ναι',
+    ]) {
+      expect(elPdfText).toContain(kept)
     }
   })
 
@@ -1707,8 +1747,8 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
 
     const copy = await new DataCopyRepository(prismaStandIn(db)).riderCopy('rider-1')
     const pdfText = readPdfText(await dataCopyPdf(copy, 'en', 'Co-op', new Date('2026-12-19T08:00:00Z')))
-    expect(pdfText).toContain('Month: 2026-09 · Delivered: 1')
-    expect(pdfText).toContain('Month: 2026-09 · For deliveries: €4.00 · Other pay: €0.00 · Total: €4.00')
+    expect(pdfText).toContain('Month: September 2026 · Delivered: 1')
+    expect(pdfText).toContain('Month: September 2026 · For deliveries: €4.00 · Other pay: €0.00 · Total: €4.00')
   })
 
   test('clauses (b), (d), (e), (f) & (g): real repository -> real PDF text and JSON hold photos, ordered SOS times, product reports, flags and zero planted secrets', async () => {
@@ -1748,11 +1788,16 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
       expect(output).not.toContain('secret-photo-address-909.jpg')
     }
 
-    // Clause (d): SOS positions carry their time and come oldest first (10:01 before 10:05) in both PDF and JSON.
-    const posEarlier = riderPdfEn.indexOf('2026-11-11T10:01:00.000Z')
-    const posLater = riderPdfEn.indexOf('2026-11-11T10:05:00.000Z')
-    expect(posEarlier).toBeGreaterThan(-1)
-    expect(posLater).toBeGreaterThan(posEarlier)
+    // Clause (d): SOS positions carry their time and come oldest first (10:01 before 10:05) in both PDF and JSON. Row 388: the PDF writes Athens
+    // date and time; the data file keeps the ISO times.
+    for (const [output, earlier, later] of [
+      [riderPdfEn, '11/11/2026 12:01:00', '11/11/2026 12:05:00'],
+      [riderPdfEl, '11/11/2026 12:01:00', '11/11/2026 12:05:00'],
+      [riderJson, '2026-11-11T10:01:00.000Z', '2026-11-11T10:05:00.000Z'],
+    ] as const) {
+      expect(output.indexOf(earlier)).toBeGreaterThan(-1)
+      expect(output.indexOf(later)).toBeGreaterThan(output.indexOf(earlier))
+    }
 
     // Clause (f): product reports (own only) and rider address note flags appear in both PDF and JSON.
     expect(riderPdfEn).toContain('Wrong or missing items you reported')
@@ -1916,7 +1961,7 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
 
       const monthLines = async (copy: DataCopy, lang: 'en' | 'el') => {
         const page = readPdfText(await dataCopyPdf(copy, lang, 'Co-op', madeAt))
-        const counts = page.match(/(Month|Μήνας): \d{4}-\d{2} · (Delivered|Παραδόθηκαν): \d+/g) ?? []
+        const counts = page.match(/(Month|Μήνας): \S+ \d{4} · (Delivered|Παραδόθηκαν): \d+/g) ?? []
         return { counts, totals: pdfMonthTotals(page, lang) }
       }
       for (const lang of ['en', 'el'] as const) {
@@ -2064,6 +2109,64 @@ describe('DataCopy end-to-end (row 295, spec 0078 AC-16)', () => {
         repo.riderCopy('rider-1'),
         repo.restaurantCopy('partner-1'),
       ])
+    })
+
+    // Row 388: the sweep over the three real copies, with stored values the schema really allows.
+    test.each(['en', 'el'] as const)('row 388: no code, JSON or ISO date is left on any %s PDF', async (language) => {
+      const db = fullWorld()
+      const [rider] = db.courier ?? []
+      Object.assign((rider as { settings: Row }).settings, {
+        vehicleType: 'SCOOTER',
+        deliveryPreferences: ['FRAGILE', 'LARGE_ORDERS'],
+        earningGoals: { daily: 4000, weekly: 20000 },
+      })
+      db.deliveryRemovalRequest = (db.deliveryRemovalRequest ?? []).map((row) => ({ ...row, labelEl: 'Σκασμένο λάστιχο' }))
+      db.splitRequest = (db.splitRequest ?? []).map((row) => ({
+        ...row,
+        status: 'CONFIRMED',
+        proposedLegs: [{ boxSize: 'LARGE' }, { boxSize: 'SMALL' }],
+        finalLegs: null,
+      }))
+      // A bill's reference is the co-op's own text; this one carries no date of its own.
+      db.partnerBill = (db.partnerBill ?? []).map((row) => ({ ...row, reference: 'BILL-7' }))
+      const repo = new DataCopyRepository(prismaStandIn(db))
+      const copies = await Promise.all([
+        repo.customerCopy({ deliveryIds: ['d-oct-to-nov'], quoteIds: ['q-unused'], savedCustomerIds: ['sc-1'] }),
+        repo.riderCopy('rider-1'),
+        repo.restaurantCopy('partner-1'),
+      ])
+      for (const copy of copies) {
+        const page = readPdfText(await dataCopyPdf(copy, language, 'Co-op', new Date('2026-12-19T08:00:00Z')))
+        expect(page.match(/[A-Z]{2,}_[A-Z_]+/g)).toBeNull()
+        expect(page.match(/[{}[\]"]/g)).toBeNull()
+        expect(page.match(/\bnull\b|\d{4}-\d{2}(-\d{2})?/g)).toBeNull()
+        for (const code of ['ONLINE', 'OFFLINE', 'BOOKED', 'SINGLE', 'FAIRNESS', 'ADMIN', 'RUDE', 'UPHELD', 'ANSWERED']) {
+          expect([code, new RegExp(`\\b${code}\\b`).test(page)]).toEqual([code, false])
+        }
+      }
+    })
+
+    test('row 388: a removal reason is kept in both languages in the data file and printed in one', async () => {
+      const db = fullWorld()
+      db.deliveryRemovalRequest = (db.deliveryRemovalRequest ?? []).map((row) => ({ ...row, labelEl: 'Σκασμένο λάστιχο' }))
+      const rider = await new DataCopyRepository(prismaStandIn(db)).riderCopy('rider-1')
+      const madeAt = new Date('2026-12-19T08:00:00Z')
+
+      const file = copyJson(rider, madeAt).toString('utf8')
+      expect(file).toContain('"reason": "Flat tyre"')
+      expect(file).toContain('"reasonEl": "Σκασμένο λάστιχο"')
+      // The file keeps its codes and ISO dates.
+      expect(file).toContain('"status": "APPROVED"')
+      expect(file).toContain('"date": "2026-11-01"')
+
+      const greek = readPdfText(await dataCopyPdf(rider, 'el', 'Συνεταιρισμός', madeAt))
+      const english = readPdfText(await dataCopyPdf(rider, 'en', 'Co-op', madeAt))
+      expect(greek).toContain('Λόγος: Σκασμένο λάστιχο')
+      expect(greek).not.toContain('Flat tyre')
+      expect(english).toContain('Reason: Flat tyre')
+      expect(english).not.toContain('Σκασμένο λάστιχο')
+      expect(greek).not.toContain(COPY_LABELS.el.fields.reasonEl)
+      expect(english).not.toContain(COPY_LABELS.en.fields.reasonEl)
     })
 
     test('walks every field of full customer, rider and restaurant copies and verifies both EN and EL labels exist', () => {

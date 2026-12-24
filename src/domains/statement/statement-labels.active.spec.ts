@@ -1,6 +1,14 @@
 import { EnumCourierCompensationReason } from '@prisma/types'
 import { EnumJobEndLabel } from 'src/domains/time-worked/worked-shifts'
-import { STATEMENT_LABELS, STATEMENT_LANGS, formatAmount, formatMoney, langOf } from './statement-labels'
+import {
+  STATEMENT_LABELS,
+  STATEMENT_LANGS,
+  formatAmount,
+  formatMoney,
+  langOf,
+  dayText,
+  monthName,
+} from './statement-labels'
 
 // Spec 0050 (AC-6, cross checks 8, 13, 14, 16): the statement's words in Greek and English.
 
@@ -196,4 +204,28 @@ describe('langOf (spec 0050 AC-6, cross check 14)', () => {
       expect(langOf(value)).toBe('el')
     }
   )
+})
+
+// Row 388: the month and the days of the Greek statement are written as elsewhere.
+describe('monthName and dayText', () => {
+  test('a month is named in the language of the statement', () => {
+    expect(monthName('2026-11', 'el')).toBe('Νοέμβριος 2026')
+    expect(monthName('2026-05', 'el')).toBe('Μάιος 2026')
+    expect(monthName('2026-11', 'en')).toBe('November 2026')
+    expect(monthName('2027-01', 'en')).toBe('January 2027')
+  })
+
+  test.each(['2026-13', '2026-00', '', '2026-11-01', 'November'])(
+    '%p is not a month, so it stays as it came',
+    (value) => {
+      expect(monthName(value, 'el')).toBe(value)
+    }
+  )
+
+  test('a calendar day is DD/MM/YYYY; anything else stays as it came', () => {
+    expect(dayText('2026-11-01')).toBe('01/11/2026')
+    for (const other of ['', '2026-11', '01/11/2026', 'x2026-11-01', '2026-11-01T10:00:00Z']) {
+      expect(dayText(other)).toBe(other)
+    }
+  })
 })

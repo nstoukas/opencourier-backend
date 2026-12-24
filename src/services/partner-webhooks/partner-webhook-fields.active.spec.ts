@@ -95,6 +95,8 @@ const DELIVERY_FIELDS = [
   'splitOutcome',
   // Row 348: whether a rider already picked the food up.
   'foodLeftShop',
+  // Row 387: whether a rider ever took the order (the complaint button's rule).
+  'hadRider',
   ...SHOWN_CHARGE.map((name) => `partnerCharge.${name}`),
   ...COURIER_FIELDS.map((name) => `courier.${name}`),
   ...ADDRESS_FIELDS.map((name) => `pickup.${name}`),

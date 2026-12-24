@@ -1107,10 +1107,28 @@ describe('DeliveryAdminRestApiController', () => {
         status: 'GIVEN_UP',
         tries: 2,
         lastAnswer: 'HTTP 500',
+        // Row 387: "HTTP 500" reads the same in both languages, so it has no code.
+        lastAnswerCode: null,
+        lastAnswerParams: null,
         occurredAt: new Date('2026-12-17T10:00:00Z'),
         deliveredAt: null,
         givenUpAt: new Date('2026-12-17T10:17:30Z'),
         resentAt: null,
+      })
+    })
+
+    test('row 387: a fixed reason is sent unchanged, with its code and values beside it', async () => {
+      mockDeliveryDomainService.getById.mockResolvedValue({ id: mockDeliveryId } as any)
+      mockPartnerWebhookAdminService.messagesOfDelivery.mockResolvedValue([
+        { ...message(1, 'GIVEN_UP'), lastAnswer: 'no answer in 8 s' },
+      ])
+
+      const [row] = await controller.getDeliveryWebhookMessages(mockDeliveryId)
+
+      expect(row).toMatchObject({
+        lastAnswer: 'no answer in 8 s',
+        lastAnswerCode: 'WEBHOOK_NO_ANSWER',
+        lastAnswerParams: { seconds: 8 },
       })
     })
 

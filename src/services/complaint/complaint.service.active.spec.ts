@@ -23,6 +23,7 @@ import {
   COMPLAINT_CLOSED,
   COMPLAINT_FINDING_MESSAGE,
   COMPLAINT_NO_RIDER,
+  COMPLAINT_NOT_AWAITING_REPLY,
   COMPLAINT_NOT_FOUND,
   COMPLAINT_NOTE_MESSAGE,
   COMPLAINT_ORDER_NOT_ENDED,
@@ -784,6 +785,17 @@ describe('ComplaintService (Spec 0052, AC-1 to AC-7, AC-9, AC-10)', () => {
         'Rider called in and explained situation.',
         adminUserId
       )
+    })
+
+    it('row 387: refuses an admin entry on a complaint that waits for no reply with 409', async () => {
+      mockComplaintRepository.findById.mockResolvedValue(
+        makeComplaintRecord({ status: EnumComplaintStatus.OPEN, riderReply: null })
+      )
+
+      await expect(service.replyForRider(adminUserId, complaintId, 'Nobody asked')).rejects.toThrow(
+        new ConflictException(COMPLAINT_NOT_AWAITING_REPLY)
+      )
+      expect(mockComplaintRepository.reply).not.toHaveBeenCalled()
     })
 
     it('refuses admin entry if rider account is still active with 409', async () => {

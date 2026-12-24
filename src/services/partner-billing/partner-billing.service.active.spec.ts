@@ -180,7 +180,7 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
       mockRepo.findChargesWrittenBetween.mockResolvedValue([chargeWait, chargeRemoval])
       mockRepo.findEventTimes.mockResolvedValue(new Map([['evt-wait-end', waitEventTime]]))
       mockRepo.findRemovalRequests.mockResolvedValue(
-        new Map([['rem-req-1', { decidedAt: removalDecidedAt, label: 'Kitchen closed' }]])
+        new Map([['rem-req-1', { decidedAt: removalDecidedAt, label: 'Kitchen closed', labelEl: 'Η κουζίνα έκλεισε' }]])
       )
 
       const overview = await service.getMonthOverview(MONTH)
@@ -191,12 +191,14 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
       expect(waitLine.happenedAt).toEqual(waitEventTime)
       expect(waitLine.waitMinutes).toBe(12)
       expect(waitLine.removalLabel).toBeNull()
+      expect(waitLine.removalLabelEl).toBeNull()
       expect(waitLine.billId).toBe('bill-open')
       expect(waitLine.bill).toEqual({ id: 'bill-open', reference: 'INV-1', createdAt: expect.any(Date) })
 
       const remLine = overview.charges.find((c) => c.id === 'c-rem')!
       expect(remLine.happenedAt).toEqual(removalDecidedAt)
       expect(remLine.removalLabel).toBe('Kitchen closed')
+      expect(remLine.removalLabelEl).toBe('Η κουζίνα έκλεισε')
       expect(remLine.billId).toBeNull()
       expect(remLine.bill).toBeNull()
 
@@ -207,6 +209,58 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
         expect((line as any).dropoffAddress).toBeUndefined()
         expect((line as any).formattedAddress).toBeUndefined()
       }
+    })
+  })
+
+  describe("row 388: a removal's reason in both languages on every charge line", () => {
+    const removal = (id: string, removalOf: string, overrides: Partial<BillingChargeRow> = {}) =>
+      makeChargeRow({ id, reason: EnumPartnerChargeReason.REMOVAL, removalOf, ...overrides })
+    // `both` has a Greek label, `english` has none, and `gone` is a request that is not found.
+    const rows = [
+      removal('c-both', 'both'),
+      removal('c-english', 'english'),
+      removal('c-gone', 'gone'),
+      // Another reason never takes a removal's words, even with a request id on the row.
+      makeChargeRow({ id: 'c-cancel', removalOf: 'both' }),
+      makeChargeRow({ id: 'c-wait', reason: EnumPartnerChargeReason.WAITING, removalOf: 'both' }),
+      makeChargeRow({ id: 'c-split', reason: EnumPartnerChargeReason.SPLIT_LEG, removalOf: 'both' }),
+    ]
+    const expected = [
+      ['c-both', 'Kitchen closed', 'Η κουζίνα έκλεισε'],
+      ['c-english', 'Flat tyre', null],
+      ['c-gone', null, null],
+      ['c-cancel', null, null],
+      ['c-wait', null, null],
+      ['c-split', null, null],
+    ]
+    const labels = (lines: { id: string; removalLabel: string | null; removalLabelEl: string | null }[]) =>
+      lines.map((line) => [line.id, line.removalLabel, line.removalLabelEl])
+
+    beforeEach(() => {
+      mockRepo.findPartner.mockResolvedValue(mockPartner)
+      mockRepo.findChargesWrittenBetween.mockResolvedValue(rows)
+      mockRepo.findEventTimes.mockResolvedValue(new Map())
+      mockRepo.findRemovalRequests.mockResolvedValue(
+        new Map([
+          ['both', { decidedAt: null, label: 'Kitchen closed', labelEl: 'Η κουζίνα έκλεισε' }],
+          ['english', { decidedAt: null, label: 'Flat tyre', labelEl: null }],
+        ])
+      )
+    })
+
+    it('the month overview', async () => {
+      expect(labels((await service.getMonthOverview(MONTH)).charges)).toEqual(expected)
+    })
+
+    it("the restaurant's month", async () => {
+      mockRepo.findBills.mockResolvedValue([])
+      expect(labels((await service.getPartnerMonth(MONTH, PARTNER_ID)).charges)).toEqual(expected)
+    })
+
+    it('the bill statement', async () => {
+      mockRepo.findBill.mockResolvedValue(makeBillRow())
+      mockRepo.findBillCharges.mockResolvedValue(rows)
+      expect(labels((await service.getStatement('bill-1')).lines)).toEqual(expected)
     })
   })
 

@@ -1393,4 +1393,25 @@ describe('DeliveryCourierDto - Customer Phone Number Privacy (Row 33, Decision 3
       expect(atDropoff.dropoffLocationFormattedAddress).toBe(line)
     })
   })
+
+  // Row 403: the parts that are there, a comma between them, none at the start or the end.
+  describe('Row 403: an address line with a part missing', () => {
+    test.each<[string, Record<string, string | null>, string]>([
+      ['no region', { street: 'Iasonos', houseNumber: '45', city: 'Volos', state: null }, 'Iasonos 45, Volos'],
+      ['an empty region', { street: 'Iasonos 45', city: 'Volos', state: '' }, 'Iasonos 45, Volos'],
+      ['only a street', { street: 'Iasonos 45', city: null, state: null }, 'Iasonos 45'],
+      ['no street', { street: null, city: 'Volos', state: 'Thessaly' }, 'Volos, Thessaly'],
+      ['no city', { street: 'Iasonos 45', city: '', state: 'Thessaly' }, 'Iasonos 45, Thessaly'],
+      ['nothing at all', { street: null, city: null, state: null }, ''],
+    ])('%s', (_case, address, line) => {
+      const dto = new DeliveryCourierDto(
+        createMockDelivery(EnumDeliveryStatus.ACCEPTED, {
+          pickupLocation: address,
+          dropoffLocation: address,
+        } as unknown as Partial<DeliveryEntity>)
+      )
+      expect(dto.pickupLocationFormattedAddress).toBe(line)
+      expect(dto.dropoffLocationFormattedAddress).toBe(line)
+    })
+  })
 })
