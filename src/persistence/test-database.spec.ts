@@ -94,3 +94,19 @@ async function onServer(sql: string): Promise<void> {
     await client.end()
   }
 }
+
+// For a test of two transactions at once. Polls pg_locks joined with pg_stat_activity for this test's database until a transaction blocks on a row lock.
+// (A Postgres transactionid row-lock wait has pg_locks.database = NULL, so we filter by pg_stat_activity.datname.)
+export async function waitForLockWaiter(prisma: PrismaService, hasFinished: () => boolean): Promise<void> {
+  for (let tries = 0; tries < 2000; tries++) {
+    if (hasFinished()) throw new Error('Expected a transaction to wait for the open lock')
+    const rows = await prisma.$queryRaw<Array<{ waiting: number }>>`
+      SELECT count(*)::int AS waiting
+      FROM pg_locks l
+      JOIN pg_stat_activity a ON a.pid = l.pid
+      WHERE NOT l.granted AND a.datname = current_database()
+    `
+    if ((rows[0]?.waiting ?? 0) > 0) return
+  }
+  throw new Error('Timed out waiting for a transaction to block on a row lock')
+}
