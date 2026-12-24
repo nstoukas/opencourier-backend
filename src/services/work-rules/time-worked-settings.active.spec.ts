@@ -56,6 +56,7 @@ describe('Time Worked Settings (spec 0040, AC-9, AC-13, AC-17)', () => {
             shiftBreakMinutes: 30,
             reviewAnswerDays: 14,
             reassignmentPayoutPolicies: {},
+            reassignmentPayoutPolicyNames: {},
             reassignmentPayoutDefaultPolicy: 'FULL',
           }),
         },
@@ -89,6 +90,7 @@ describe('Time Worked Settings (spec 0040, AC-9, AC-13, AC-17)', () => {
         shiftBreakMinutes: 0,
         reviewAnswerDays: 14,
         reassignmentPayoutPolicies: {},
+        reassignmentPayoutPolicyNames: {},
         reassignmentPayoutDefaultPolicy: 'FULL',
       })
 

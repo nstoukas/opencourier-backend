@@ -37,6 +37,7 @@ describe('InstanceConfigSettingsDto', () => {
     updatedAt: '2026-09-30T12:00:00.000Z',
     registeredRegistries: [],
     reassignmentPayoutPolicies: { FULL: 100 },
+    reassignmentPayoutPolicyNames: {},
     reassignmentPayoutDefaultPolicy: 'FULL',
     offerExpiryEnabled: false,
     offerExpirySeconds: 60,
@@ -270,5 +271,11 @@ describe('InstanceConfigSettingsDto', () => {
       addressNoteRetentionDays: 90,
     })
     expect(dtoCustom.addressNoteRetentionDays).toBe(90)
+  })
+
+  it('exposes reassignmentPayoutPolicyNames (row 390)', () => {
+    const names = { RAIN: { el: 'Βροχή', en: 'Rain' } }
+    const dto = new InstanceConfigSettingsDto({ ...baseConfigData, reassignmentPayoutPolicyNames: names })
+    expect(dto.reassignmentPayoutPolicyNames).toEqual(names)
   })
 })

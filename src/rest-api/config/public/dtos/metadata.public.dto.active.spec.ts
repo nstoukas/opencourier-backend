@@ -36,6 +36,7 @@ describe('MetadataPublicDto (AC-5 & AC-6)', () => {
     updatedAt: '2026-09-30T12:00:00.000Z',
     registeredRegistries: [],
     reassignmentPayoutPolicies: { FULL: 100 },
+    reassignmentPayoutPolicyNames: {},
     reassignmentPayoutDefaultPolicy: 'FULL',
     offerExpiryEnabled: false,
     offerExpirySeconds: 60,
@@ -201,5 +202,16 @@ describe('MetadataPublicDto (AC-5 & AC-6)', () => {
     const dto = new MetadataPublicDto(baseData)
     expect((dto as any).addressNoteRetentionDays).toBeUndefined()
     expect((dto.config as any).addressNoteRetentionDays).toBeUndefined()
+  })
+
+  // Row 390: the policies' names are the co-op's own, not public metadata.
+  it('does NOT include reassignmentPayoutPolicyNames on public metadata (row 390)', () => {
+    const dto = new MetadataPublicDto({
+      ...baseData,
+      reassignmentPayoutPolicyNames: { RAIN: { el: 'Βροχή κρυφή', en: 'Hidden rain' } },
+    })
+    expect((dto as any).reassignmentPayoutPolicyNames).toBeUndefined()
+    expect((dto.config as any).reassignmentPayoutPolicyNames).toBeUndefined()
+    expect(JSON.stringify(dto)).not.toContain('Hidden rain')
   })
 })

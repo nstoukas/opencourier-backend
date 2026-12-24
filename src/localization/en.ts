@@ -348,6 +348,7 @@ export const en = {
       SETTING_POLICY_NOT_IN_MENU: "{{setting}} '{{policy}}' is not in the payout policy menu. Allowed: {{allowed}}",
       SETTING_MENU_DROPS_POLICY:
         "The new payout policy menu leaves out '{{policy}}', the {{setting}} in force. Allowed: {{allowed}}. Send {{setting}} in the same save.",
+      SETTING_POLICY_NAMES: '{{setting}}: each policy needs a Greek and an English name of at most {{max}} characters',
       SETTING_PRESETS_NOT_LIST: '{{setting}} must be a list of presets',
       SETTING_PRESETS_TOO_MANY: '{{setting}} can have at most {{max}} presets',
       SETTING_PRESET_SHAPE: '{{setting}} must be a list of presets, each a text or { el, en }',

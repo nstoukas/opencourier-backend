@@ -46,6 +46,7 @@ describe('How offers and pay work shows offerSkipMinutes setting (row 144, Claus
     updatedAt: '2026-11-24T10:00:00.000Z',
     registeredRegistries: [],
     reassignmentPayoutPolicies: { FULL_COMPENSATION: 100 },
+    reassignmentPayoutPolicyNames: {},
     reassignmentPayoutDefaultPolicy: 'FULL_COMPENSATION',
     offerExpiryEnabled: true,
     offerExpirySeconds: 60,

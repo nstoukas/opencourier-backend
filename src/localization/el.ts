@@ -363,6 +363,8 @@ export const el: Translations = {
         "Η πολιτική '{{policy}}' της ρύθμισης {{setting}} δεν υπάρχει στις πολιτικές αμοιβής. Επιτρέπονται: {{allowed}}.",
       SETTING_MENU_DROPS_POLICY:
         "Οι νέες πολιτικές αμοιβής αφήνουν έξω την '{{policy}}', που ισχύει για τη ρύθμιση {{setting}}. Επιτρέπονται: {{allowed}}. Στείλτε και τη ρύθμιση {{setting}} στην ίδια αποθήκευση.",
+      SETTING_POLICY_NAMES:
+        'Ρύθμιση {{setting}}: κάθε πολιτική χρειάζεται όνομα στα ελληνικά και στα αγγλικά, έως {{max}} χαρακτήρες.',
       SETTING_PRESETS_NOT_LIST: 'Η ρύθμιση {{setting}} πρέπει να είναι λίστα γρήγορων απαντήσεων.',
       SETTING_PRESETS_TOO_MANY: 'Η ρύθμιση {{setting}} μπορεί να έχει το πολύ {{max}} γρήγορες απαντήσεις.',
       SETTING_PRESET_SHAPE:

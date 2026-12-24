@@ -11,7 +11,7 @@ import { UserEntity } from 'src/domains/user/entities/user.entity'
 import { RolesGuard } from 'src/guards/roles.guard'
 import { ConfigAdminRestApiController } from './config.admin.rest-api.controller'
 
-// Spec 0108 (AC-8): a dispatcher reads five settings and never the full ones.
+// Spec 0108 (AC-8): a dispatcher reads six settings (row 390 added the policy names) and never the full ones.
 describe('GET admin/v1/config/dispatch-settings (spec 0108)', () => {
   let app: INestApplication
 
@@ -20,6 +20,7 @@ describe('GET admin/v1/config/dispatch-settings (spec 0108)', () => {
     // `details` holds more than the two values a dispatcher gets.
     getDetails: jest.fn(async () => ({ name: 'Volos Co-op', region, link: 'https://coop.example', terms: 'T' })),
     getReassignmentPayoutPolicies: jest.fn(async () => ({ FULL: 1, NONE: 0 })),
+    getReassignmentPayoutPolicyNames: jest.fn(async () => ({ FULL: { el: 'Πλήρης', en: 'Full' } })),
     getReassignmentPayoutDefaultPolicy: jest.fn(async () => 'FULL'),
     getShiftsEnabled: jest.fn(async () => true),
     getInstanceConfigSettings: jest.fn(),
@@ -50,8 +51,8 @@ describe('GET admin/v1/config/dispatch-settings (spec 0108)', () => {
 
   const base = `/${ADMIN_API_V1_PREFIX}/config`
 
-  // AC-8: exactly five keys, for both roles.
-  test.each([EnumUserRole.DISPATCHER, EnumUserRole.ADMIN])('a %s reads exactly the five settings', async (role) => {
+  // AC-8: exactly these keys, for both roles.
+  test.each([EnumUserRole.DISPATCHER, EnumUserRole.ADMIN])('a %s reads exactly the six settings', async (role) => {
     const res = await request(app.getHttpServer()).get(`${base}/dispatch-settings`).set('x-test-role', role)
 
     expect(res.status).toBe(200)
@@ -59,6 +60,7 @@ describe('GET admin/v1/config/dispatch-settings (spec 0108)', () => {
       coopName: 'Volos Co-op',
       region,
       reassignmentPayoutPolicies: { FULL: 1, NONE: 0 },
+      reassignmentPayoutPolicyNames: { FULL: { el: 'Πλήρης', en: 'Full' } },
       reassignmentPayoutDefaultPolicy: 'FULL',
       shiftsEnabled: true,
     })

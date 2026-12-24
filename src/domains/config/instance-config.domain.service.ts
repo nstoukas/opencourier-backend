@@ -173,7 +173,7 @@ import { DISPATCH_PHONE_NUMBER_REFUSAL, normalizeDispatchPhoneNumber } from './d
 import { TOWN_NAME_TOO_LONG_MESSAGE, normalizeTownName } from './town-name'
 import { emptiedPrivacyDetail, privacyDetailInUseRefusal, privacyDetailsToSave } from './privacy-details'
 import { DETAIL_MARKERS, DetailMarker } from 'src/domains/privacy/notice-markers'
-import { payoutPolicyNamesOrNull } from './payout-policy-names'
+import { payoutPolicyNamesOrNull, POLICY_NAME_MAX_LENGTH } from './payout-policy-names'
 import { checkChatQuickReplies, storedChatQuickReplies } from './chat-quick-replies'
 import { writeSettingChange } from 'src/persistence/repositories/setting-change.repository'
 import { BoxSize } from '@prisma/types'
@@ -950,13 +950,14 @@ export class InstanceConfigDomainService {
     }
 
     // Row 390: what the policies are called. Names sent are added to the stored ones, so a removed policy keeps its name.
-    // No code on the refusal: the admin's page checks first, so only another client can meet it.
     let policyNames: Record<string, PayoutPolicyName> | undefined
     if (data.reassignmentPayoutPolicyNames !== undefined) {
       const checked = payoutPolicyNamesOrNull(data.reassignmentPayoutPolicyNames)
       if (checked === null) {
-        throw new BadRequestException(
-          'reassignmentPayoutPolicyNames: each policy needs a Greek and an English name of at most 60 characters'
+        throw settingRefusal(
+          'SETTING_POLICY_NAMES',
+          { setting: 'reassignmentPayoutPolicyNames', max: POLICY_NAME_MAX_LENGTH },
+          `reassignmentPayoutPolicyNames: each policy needs a Greek and an English name of at most ${POLICY_NAME_MAX_LENGTH} characters`
         )
       }
       policyNames = { ...(await this.getReassignmentPayoutPolicyNames()), ...checked }

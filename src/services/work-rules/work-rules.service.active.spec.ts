@@ -51,6 +51,7 @@ describe('WorkRulesService (spec 0038, AC-11, AC-13)', () => {
     updatedAt: '2026-11-19T10:00:00.000Z',
     registeredRegistries: [],
     reassignmentPayoutPolicies: { FULL_COMPENSATION: 100, HALF_COMPENSATION: 50 },
+    reassignmentPayoutPolicyNames: {},
     reassignmentPayoutDefaultPolicy: 'FULL_COMPENSATION',
     offerExpiryEnabled: true,
     offerExpirySeconds: 60,
@@ -407,6 +408,74 @@ describe('WorkRulesService (spec 0038, AC-11, AC-13)', () => {
       expect(result.data[0]?.label).toBe('Pay rules for a job taken off you')
       expect(result.data[0]?.oldText).toBe('full compensation 100%, half compensation 50%')
       expect(result.data[0]?.newText).toBe('full compensation 100%, half compensation 25%')
+    })
+  })
+
+  // Row 390: the rider reads a policy by the name the co-op saved.
+  describe('saved policy names (row 390)', () => {
+    const names = {
+      FULL_COMPENSATION: { el: 'Όλη η αμοιβή', en: 'Whole pay' },
+      HALF_COMPENSATION: { el: 'SOS αμοιβή', en: 'SOS pay' },
+    }
+    const useSettings = (extra: Partial<InstanceConfigSettings>) =>
+      (mockConfigDomainService.instanceConfig.getInstanceConfigSettings as jest.Mock).mockResolvedValue({
+        ...baseSettings,
+        cancellationPayoutPolicy: 'FULL_COMPENSATION',
+        reassignmentPayoutDefaultPolicy: 'HALF_COMPENSATION',
+        ...extra,
+      })
+
+    it.each([
+      ['en', 'whole pay (100%', 'SOS pay (50%'],
+      ['el', 'όλη η αμοιβή (100%', 'SOS αμοιβή (50%'],
+    ] as const)('"How offers and pay work" (%s) uses them, in lower case but for an acronym', async (lang, cancel, reassign) => {
+      useSettings({ reassignmentPayoutPolicyNames: names })
+
+      const result = await service.howItWorks(lang)
+
+      expect(result.pay[4]).toContain(cancel)
+      expect(result.pay[5]).toContain(reassign)
+    })
+
+    it.each([
+      ['en', 'Whole pay', 'whole pay 100%, SOS pay 50%', 'whole pay 100%, SOS pay 25%'],
+      ['el', 'Όλη η αμοιβή', 'όλη η αμοιβή 100%, SOS αμοιβή 50%', 'όλη η αμοιβή 100%, SOS αμοιβή 25%'],
+    ] as const)('"What changed" (%s) words the menu and a chosen policy by them', async (lang, _n, before, after) => {
+      useSettings({ reassignmentPayoutPolicyNames: names })
+      const change = (key: string, oldValue: unknown, newValue: unknown) => ({
+        id: `change-${key}`,
+        key,
+        oldValue,
+        newValue,
+        createdAt: new Date('2026-12-24T09:00:00Z'),
+        changedBy: null,
+      })
+      mockSettingChangeRepository.findPage.mockResolvedValue({
+        data: [
+          change(
+            'reassignmentPayoutPolicies',
+            { FULL_COMPENSATION: 100, HALF_COMPENSATION: 50 },
+            { FULL_COMPENSATION: 100, HALF_COMPENSATION: 25 }
+          ),
+          change('cancellationPayoutPolicy', 'FULL_COMPENSATION', 'HALF_COMPENSATION'),
+        ] as any,
+        pagination: { totalPages: 1 } as any,
+      })
+
+      const result = await service.riderChanges({ page: 1, perPage: 20 }, lang)
+
+      expect(result.data[0]).toMatchObject({ oldText: before, newText: after })
+      expect(result.data[1]!.oldText).toBe(before.split(' 100%')[0])
+      expect(result.data[1]!.newText).toBe(lang === 'en' ? 'SOS pay' : 'SOS αμοιβή')
+    })
+
+    // A name alone changes nothing in a rider's work: the change list never asks for that key.
+    it('never asks the history for the names setting', async () => {
+      await service.riderChanges({ page: 1, perPage: 20 })
+
+      const asked = mockSettingChangeRepository.findPage.mock.calls[0]![0] as { keys: string[] }
+      expect(asked.keys).toContain('reassignmentPayoutPolicies')
+      expect(asked.keys).not.toContain('reassignmentPayoutPolicyNames')
     })
   })
 

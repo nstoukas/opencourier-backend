@@ -48,6 +48,7 @@ describe('WorkRules Greek "How offers and pay work" (row 137, problem 15)', () =
     updatedAt: '2026-11-23T10:00:00.000Z',
     registeredRegistries: [],
     reassignmentPayoutPolicies: { FULL_COMPENSATION: 100, HALF_COMPENSATION: 50 },
+    reassignmentPayoutPolicyNames: {},
     reassignmentPayoutDefaultPolicy: 'FULL_COMPENSATION',
     offerExpiryEnabled: true,
     offerExpirySeconds: 60,

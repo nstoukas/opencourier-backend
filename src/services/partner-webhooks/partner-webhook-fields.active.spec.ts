@@ -75,6 +75,8 @@ const SHOWN_DELIVERY = [
   'orderReference', 'orderTotalValue', 'orderItems', 'status', 'customerNotes', 'currencyCode', 'totalCost', 'fee',
   'tips', 'totalCompensation', 'idempotencyKey', 'externalStoreId', 'externalUserInfo', 'externalId',
   'customerErasedAt', 'createdAt', 'partnerId', 'courierId',
+  // Row 386: what happened to picked up food. Never when it was recorded (foodOutcomeAt).
+  'foodOutcome',
 ] // prettier-ignore
 const SHOWN_LOCATION = [
   'id', 'addressLine1', 'addressLine2', 'city', 'state', 'street', 'zipCode', 'countryCode', 'stateCode', 'houseNumber',
@@ -444,6 +446,51 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
     expectNothingHidden(message, [RIDER_A])
     await expectSameAsPartnerApi(message)
   })
+
+  // Row 386: the outcome reaches the restaurant; the rider's note, an admin's note and name, and the time do not.
+  test.each([null, 'RETURNED', 'NOT_RETURNED'])(
+    'row 386: a cancelled order with food outcome %s says so, and nothing about who or when',
+    async (foodOutcome) => {
+      const foodOutcomeAt = foodOutcome ? new Date('2026-12-20T11:22:33.444Z') : null
+      tables.delivery = [
+        order({
+          status: EnumDeliveryStatus.CANCELED,
+          cancelledBy: 'RESTAURANT',
+          cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+          cancelledAt: new Date(),
+          foodOutcome,
+          foodOutcomeAt,
+        }),
+      ]
+      tables.deliveryEvent = [
+        plantedRow('DeliveryEvent', 'rider-food', {
+          deliveryId: 'del-1',
+          type: EnumDeliveryEventType.FOOD_NOT_RETURNED,
+          message: 'T358 no fridge',
+          messageParams: { note: 'T358 no fridge' },
+        }),
+        plantedRow('DeliveryEvent', 'admin-food', {
+          deliveryId: 'del-1',
+          type: EnumDeliveryEventType.FOOD_RETURNED,
+          message: 'T358 admin note',
+          messageParams: { admin: 'T358-admin@coop.gr', note: 'T358 admin note' },
+        }),
+      ]
+
+      const message = await sentMessage()
+      const answer = await partnerApi()
+
+      expect(message.delivery.foodOutcome).toBe(foodOutcome)
+      expect(answer.body.foodOutcome).toBe(foodOutcome)
+      for (const json of [JSON.stringify(message), answer.text]) {
+        expect(json).not.toContain('T358')
+        expect(json).not.toContain('foodOutcomeAt')
+        expect(json).not.toContain('2026-12-20T11:22:33.444Z')
+      }
+      expectNothingHidden(message, [RIDER_A])
+      await expectSameAsPartnerApi(message)
+    }
+  )
 
   test('before an accept no rider is named, not even the one who is being offered it', async () => {
     tables.delivery = [

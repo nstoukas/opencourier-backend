@@ -44,6 +44,7 @@ describe('WorkRulesService with FAIRNESS Matcher (Spec 0044: AC-5, decision 12.4
     updatedAt: '2026-11-21T10:00:00.000Z',
     registeredRegistries: [],
     reassignmentPayoutPolicies: { FULL_COMPENSATION: 100 },
+    reassignmentPayoutPolicyNames: {},
     reassignmentPayoutDefaultPolicy: 'FULL_COMPENSATION',
     offerExpiryEnabled: true,
     offerExpirySeconds: 60,

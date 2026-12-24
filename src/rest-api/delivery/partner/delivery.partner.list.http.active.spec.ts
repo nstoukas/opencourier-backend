@@ -330,6 +330,31 @@ describe('Row 325: GET /api/partner/v1/deliveries drop off shape and page size l
     })
   })
 
+  // Row 386: the list carries the outcome too, as the single order does, and never the time it was recorded.
+  describe('picked up food in the list (row 386)', () => {
+    it.each([null, 'RETURNED', 'NOT_RETURNED'])('answers foodOutcome %s and no time', async (foodOutcome) => {
+      const row = makeRow({
+        status: EnumDeliveryStatus.CANCELED,
+        foodOutcome,
+        foodOutcomeAt: foodOutcome ? new Date('2026-12-22T13:14:15.016Z') : null,
+      })
+      prismaDeliveryFindMany.mockResolvedValue([row, activeRow])
+      prismaDeliveryFindUnique.mockResolvedValue(row)
+
+      const list = await request(app.getHttpServer()).get('/api/partner/v1/deliveries')
+      const detail = await request(app.getHttpServer()).get(`/api/partner/v1/deliveries/${row.id}`)
+
+      expect(list.body.data[0].foodOutcome).toBe(foodOutcome)
+      expect(detail.body.foodOutcome).toBe(foodOutcome)
+      // An order never cancelled says null, with the key present.
+      expect(list.body.data[1]).toHaveProperty('foodOutcome', null)
+      for (const text of [list.text, detail.text]) {
+        expect(text).not.toContain('foodOutcomeAt')
+        expect(text).not.toContain('2026-12-22T13:14:15.016Z')
+      }
+    })
+  })
+
   describe('page size limit over HTTP (ruling 325 B1)', () => {
     it.each([
       ['above max (101)', 'perPage=101'],

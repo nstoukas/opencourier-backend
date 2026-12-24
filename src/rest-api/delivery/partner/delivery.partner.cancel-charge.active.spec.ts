@@ -64,6 +64,26 @@ describe('Partner delivery cancel fields and cancellation charge (row 243)', () 
     dropoffLocation: { id: 'loc-2' },
   })
 
+  // Row 386: the legs build the same DTO as the single order.
+  describe('legs carry the food outcome (row 386)', () => {
+    it('answers each leg its own outcome, without the time', async () => {
+      const returned = makeCancelledDelivery('del-leg-1')
+      returned.foodOutcome = 'RETURNED'
+      returned.foodOutcomeAt = new Date('2026-12-12T19:00:00.000Z')
+      const controller = new DeliveryPartnerRestApiController({
+        getOrderLegsWithRelations: async () => ({
+          legs: [withRelations(returned), withRelations(makeDelivery('del-leg-2'))],
+          missingLegNumbers: [],
+        }),
+      } as any)
+
+      const answer = await controller.getOrderLegs('del-leg-1', signedInPartner)
+
+      expect(answer.legs.map((leg) => leg.foodOutcome)).toEqual(['RETURNED', null])
+      expect(JSON.stringify(answer)).not.toContain('foodOutcomeAt')
+    })
+  })
+
   describe('DeliveryPartnerDto cancel fields (clause 1) and Swagger metadata (clause 5)', () => {
     it.each([EnumCancelledBy.RESTAURANT, EnumCancelledBy.CUSTOMER, EnumCancelledBy.COOP])(
       'copies cancelledBy (%s), cancelledFromStatus and cancelledAt from a cancelled delivery, with partnerCharge defaulting to null',

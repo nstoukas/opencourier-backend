@@ -3,7 +3,7 @@ import { PayoutPolicyName } from 'src/shared-types/config'
 // Row 390: what a payout policy is called, in Greek and in English, kept beside the menu of percentages. A name never
 // decides pay: the code and its percentage do.
 const POLICY_CODE = /^[A-Z0-9_]+$/
-const POLICY_NAME_MAX_LENGTH = 60
+export const POLICY_NAME_MAX_LENGTH = 60
 
 // The names as sent or stored, trimmed, or null when anything in them is not a code with a Greek and an English name.
 export function payoutPolicyNamesOrNull(value: unknown): Record<string, PayoutPolicyName> | null {
