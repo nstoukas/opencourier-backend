@@ -37,14 +37,14 @@ function normalizePrivacyDetail(setting: DetailMarker, typed: string): string | 
   if (setting === 'privacyEmail' && !EMAIL.test(value)) {
     return {
       code: 'PRIVACY_EMAIL_INVALID',
-      params: {},
+      params: { setting },
       message: 'privacyEmail must be an email address, for example privacy@example.coop',
     }
   }
   if (setting === 'privacyPhone' && !PHONE_NUMBER.test(value.replace(/[\s().-]/g, ''))) {
     return {
       code: 'PRIVACY_PHONE_INVALID',
-      params: {},
+      params: { setting },
       message: 'privacyPhone must be a phone number: digits, optionally starting with +, for example +30 24210 12345',
     }
   }
