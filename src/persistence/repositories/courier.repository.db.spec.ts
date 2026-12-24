@@ -22,9 +22,19 @@ const EXPECTED_HELD_HOURS = 24
 const CUTOFF_MINUTES = EXPECTED_HELD_HOURS * 60
 const VOLOS_POINT = { latitude: 39.36, longitude: 22.94 }
 
-// Relative to the real clock because the query compares against Postgres's NOW().
-function minutesBeforeRealNow(minutes: number): Date {
-  return new Date(Date.now() - minutes * MINUTE_MS)
+// What Postgres's own clock says, to the millisecond, as the columns keep it. Its container can run a little ahead of or
+// behind this machine, so a time Postgres writes or compares with is only ever checked against this one.
+async function postgresNow(prisma: Pick<PrismaService, '$queryRaw'>): Promise<Date> {
+  const [row] = await prisma.$queryRaw<Array<{ now: Date }>>`
+    SELECT (clock_timestamp() AT TIME ZONE 'UTC')::timestamp(3) AS "now"
+  `
+  if (!row) throw new Error('Postgres gave no time')
+  return row.now
+}
+
+// Asked inside each test, so a slow run can't age it.
+async function minutesBeforePostgresNow(prisma: PrismaService, minutes: number): Promise<Date> {
+  return new Date((await postgresNow(prisma)).getTime() - minutes * MINUTE_MS)
 }
 
 describe('CourierRepository heldBoxDeliveriesWhere on a real Postgres (row 303)', () => {
@@ -40,7 +50,7 @@ describe('CourierRepository heldBoxDeliveriesWhere on a real Postgres (row 303)'
         cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
         foodOutcome: null,
         boxUnits: 40,
-        cancelledAt: minutesBeforeRealNow(CUTOFF_MINUTES - 30),
+        cancelledAt: await minutesBeforePostgresNow(prisma, CUTOFF_MINUTES - 30),
       })
 
       const held = await new CourierRepository(prisma).heldBoxUnits(rider.id)
@@ -57,7 +67,7 @@ describe('CourierRepository heldBoxDeliveriesWhere on a real Postgres (row 303)'
         cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
         foodOutcome: null,
         boxUnits: 40,
-        cancelledAt: minutesBeforeRealNow(CUTOFF_MINUTES + 30),
+        cancelledAt: await minutesBeforePostgresNow(prisma, CUTOFF_MINUTES + 30),
       })
 
       const held = await new CourierRepository(prisma).heldBoxUnits(rider.id)
@@ -75,7 +85,7 @@ describe('CourierRepository heldBoxDeliveriesWhere on a real Postgres (row 303)'
         cancelledFromStatus: EnumDeliveryStatus.ON_THE_WAY,
         foodOutcome: null,
         boxUnits: 35,
-        cancelledAt: minutesBeforeRealNow(CUTOFF_MINUTES - 30),
+        cancelledAt: await minutesBeforePostgresNow(prisma, CUTOFF_MINUTES - 30),
       })
       // Outside the window: no longer counts.
       await addDelivery(prisma, {
@@ -84,7 +94,7 @@ describe('CourierRepository heldBoxDeliveriesWhere on a real Postgres (row 303)'
         cancelledFromStatus: EnumDeliveryStatus.ON_THE_WAY,
         foodOutcome: null,
         boxUnits: 25,
-        cancelledAt: minutesBeforeRealNow(CUTOFF_MINUTES + 30),
+        cancelledAt: await minutesBeforePostgresNow(prisma, CUTOFF_MINUTES + 30),
       })
 
       const held = await new CourierRepository(prisma).heldBoxUnits(rider.id)
@@ -101,7 +111,7 @@ describe('CourierRepository heldBoxDeliveriesWhere on a real Postgres (row 303)'
         cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
         foodOutcome: EnumFoodOutcome.RETURNED,
         boxUnits: 45,
-        cancelledAt: minutesBeforeRealNow(CUTOFF_MINUTES - 30),
+        cancelledAt: await minutesBeforePostgresNow(prisma, CUTOFF_MINUTES - 30),
       })
 
       const held = await new CourierRepository(prisma).heldBoxUnits(rider.id)
@@ -118,12 +128,28 @@ describe('CourierRepository heldBoxDeliveriesWhere on a real Postgres (row 303)'
         cancelledFromStatus: EnumDeliveryStatus.ACCEPTED,
         foodOutcome: null,
         boxUnits: 50,
-        cancelledAt: minutesBeforeRealNow(CUTOFF_MINUTES - 30),
+        cancelledAt: await minutesBeforePostgresNow(prisma, CUTOFF_MINUTES - 30),
       })
 
       const held = await new CourierRepository(prisma).heldBoxUnits(rider.id)
 
       expect(held).toBe(0)
+    })
+
+    // Spec 0043 (cross check 3): food picked up is in the box until an outcome is recorded; before pickup there is none.
+    test.each<[EnumDeliveryStatus, number]>([
+      [EnumDeliveryStatus.ACCEPTED, 0],
+      [EnumDeliveryStatus.DISPATCHED, 0],
+      [EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION, 0],
+      [EnumDeliveryStatus.PICKED_UP, 40],
+      [EnumDeliveryStatus.ON_THE_WAY, 40],
+      [EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION, 40],
+    ])('a delivery cancelled from %s holds %i units', async (cancelledFromStatus, units) => {
+      const { prisma } = database
+      const rider = await addRider(prisma)
+      await addReturnTrip(prisma, rider.id, { cancelledFromStatus, boxUnits: 40 })
+
+      expect(await new CourierRepository(prisma).heldBoxUnits(rider.id)).toBe(units)
     })
 
     test('counts ongoing deliveries and open offers, and ignores other riders', async () => {
@@ -172,7 +198,7 @@ describe('CourierRepository heldBoxDeliveriesWhere on a real Postgres (row 303)'
         cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
         foodOutcome: null,
         boxUnits: 60,
-        cancelledAt: minutesBeforeRealNow(CUTOFF_MINUTES - 30),
+        cancelledAt: await minutesBeforePostgresNow(prisma, CUTOFF_MINUTES - 30),
       })
 
       const match = await new CourierRepository(prisma).findNearestAvailableCourier({
@@ -197,7 +223,7 @@ describe('CourierRepository heldBoxDeliveriesWhere on a real Postgres (row 303)'
         cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
         foodOutcome: null,
         boxUnits: 60,
-        cancelledAt: minutesBeforeRealNow(CUTOFF_MINUTES + 30),
+        cancelledAt: await minutesBeforePostgresNow(prisma, CUTOFF_MINUTES + 30),
       })
 
       const match = await new CourierRepository(prisma).findNearestAvailableCourier({
@@ -229,11 +255,11 @@ function kmFromPickup(north: number, east = 0) {
 type RiderFields = NonNullable<Parameters<typeof addRider>[1]>
 
 // A rider the rules call free: Online, 1 km from the pickup, a position one minute old, an empty box.
-function addFreeRider(prisma: PrismaService, fields: RiderFields = {}) {
+async function addFreeRider(prisma: PrismaService, fields: RiderFields = {}) {
   return addRider(prisma, {
     status: EnumCourierStatus.ONLINE,
     position: kmFromPickup(1),
-    currentLocationAt: minutesBeforeRealNow(1),
+    currentLocationAt: await minutesBeforePostgresNow(prisma, 1),
     ...fields,
   })
 }
@@ -249,7 +275,7 @@ const ON_A_JOB: EnumDeliveryStatus[] = [
 ]
 
 // Food this rider is taking back to the restaurant after a cancellation: in the box, but no job.
-function addReturnTrip(
+async function addReturnTrip(
   prisma: PrismaService,
   courierId: string,
   fields: Partial<Prisma.DeliveryUncheckedCreateInput> = {}
@@ -258,7 +284,7 @@ function addReturnTrip(
     courierId,
     status: EnumDeliveryStatus.CANCELED,
     cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
-    cancelledAt: minutesBeforeRealNow(10),
+    cancelledAt: await minutesBeforePostgresNow(prisma, 10),
     ...fields,
   })
 }
@@ -618,16 +644,17 @@ describe('Row 351: who is offered an order', () => {
 
   // Spec 0066 (AC-1): the same age rule in every automatic read.
   describe('the age of the position', () => {
-    const ages: Array<[string, Date | null, number | undefined, boolean]> = [
-      ['9 minutes old, limit 10', minutesBeforeRealNow(9), 10, true],
-      ['11 minutes old, limit 10', minutesBeforeRealNow(11), 10, false],
+    const ages: Array<[string, number | null, number | undefined, boolean]> = [
+      ['9 minutes old, limit 10', 9, 10, true],
+      ['11 minutes old, limit 10', 11, 10, false],
       ['of unknown age, limit 10', null, 10, false],
-      ['a day old, limit off (0)', minutesBeforeRealNow(24 * 60), 0, true],
-      ['a day old, no limit given', minutesBeforeRealNow(24 * 60), undefined, true],
+      ['a day old, limit off (0)', 24 * 60, 0, true],
+      ['a day old, no limit given', 24 * 60, undefined, true],
     ]
 
-    test.each(ages)('%s', async (_what, currentLocationAt, positionMaxAgeMinutes, offered) => {
+    test.each(ages)('%s', async (_what, age, positionMaxAgeMinutes, offered) => {
       const { prisma } = database
+      const currentLocationAt = age === null ? null : await minutesBeforePostgresNow(prisma, age)
       const free = await addFreeRider(prisma, { currentLocationAt })
       const onJob = await addFreeRider(prisma, { currentLocationAt })
       await addDelivery(prisma, { courierId: onJob.id, status: EnumDeliveryStatus.ACCEPTED })
@@ -652,7 +679,7 @@ describe('Row 351: who is offered an order', () => {
       ])
     )('%s', async (_name, situation) => {
       const rider = await addFreeRider(database.prisma, {
-        currentLocationAt: minutesBeforeRealNow(11),
+        currentLocationAt: await minutesBeforePostgresNow(database.prisma, 11),
         ...situation.rider,
       })
       const order = await theirOrder(database.prisma, rider.id, situation)
@@ -662,9 +689,9 @@ describe('Row 351: who is offered an order', () => {
 
     test('counts old and unknown positions, never a fresh one, and nobody when the limit is off', async () => {
       const { prisma } = database
-      await addFreeRider(prisma, { currentLocationAt: minutesBeforeRealNow(11) })
+      await addFreeRider(prisma, { currentLocationAt: await minutesBeforePostgresNow(prisma, 11) })
       await addFreeRider(prisma, { currentLocationAt: null })
-      await addFreeRider(prisma, { currentLocationAt: minutesBeforeRealNow(9) })
+      await addFreeRider(prisma, { currentLocationAt: await minutesBeforePostgresNow(prisma, 9) })
 
       expect(await repository().countLeftOutForPosition(ORDER)).toBe(2)
       expect(await repository().countLeftOutForPosition({ ...ORDER, positionMaxAgeMinutes: 0 })).toBe(0)
@@ -763,12 +790,26 @@ describe('Row 351: who is offered an add on', () => {
     expect(await riderIds({ ...ORDER, boxUnits: 51 }, 10)).toEqual([])
   })
 
+  // Spec 0046 (AC-4): no rider holds two legs of the same order at once.
+  test('leaves out a rider whose one job is itself another leg of the order, and offers them any other', async () => {
+    const { prisma } = database
+    const partnerId = (await addRestaurant(prisma)).id
+    const leg = { partnerId, orderReference: 'A 12', legCount: 2, boxUnits: 1 }
+    const rider = await addFreeRider(prisma)
+    await addDelivery(prisma, { ...leg, legNumber: 1, courierId: rider.id, status: EnumDeliveryStatus.ACCEPTED })
+    const secondLeg = await addDelivery(prisma, { ...leg, legNumber: 2 })
+    const otherOrder = await addDelivery(prisma, { ...leg, orderReference: 'A 13', legNumber: 2 })
+
+    expect(await riderIds({ ...ORDER, siblingOfDeliveryId: secondLeg.id }, 10)).toEqual([])
+    expect(await riderIds({ ...ORDER, siblingOfDeliveryId: otherOrder.id }, 10)).toEqual([rider.id])
+  })
+
   test('at the same restaurant: only a job from that restaurant and that pickup point', async () => {
     const { prisma } = database
     const [kitchen, otherKitchen] = [await addRestaurant(prisma), await addRestaurant(prisma)]
     const [door, otherDoor] = [await addLocation(prisma), await addLocation(prisma)]
-    const riderWithJobAt = async (partnerId: string, pickupLocationId: string) => {
-      const rider = await addFreeRider(prisma)
+    const riderWithJobAt = async (partnerId: string, pickupLocationId: string, km: number) => {
+      const rider = await addFreeRider(prisma, { position: kmFromPickup(km) })
       await addDelivery(prisma, {
         courierId: rider.id,
         status: EnumDeliveryStatus.ACCEPTED,
@@ -777,12 +818,13 @@ describe('Row 351: who is offered an add on', () => {
       })
       return rider
     }
-    // The two others are asked about first by row order, and there is one place.
-    await riderWithJobAt(otherKitchen.id, door.id)
-    await riderWithJobAt(kitchen.id, otherDoor.id)
-    const there = await riderWithJobAt(kitchen.id, door.id)
+    // The two others are nearer, so either would take the one place if the rule let them in.
+    await riderWithJobAt(otherKitchen.id, door.id, 1)
+    await riderWithJobAt(kitchen.id, otherDoor.id, 2)
+    const there = await riderWithJobAt(kitchen.id, door.id, 3)
 
     const sameRestaurantAs = { partnerId: kitchen.id, pickupLocationId: door.id }
+    expect(await riderIds({ ...ORDER, sameRestaurantAs }, 10)).toEqual([there.id])
     expect(await riderIds({ ...ORDER, sameRestaurantAs }, 1)).toEqual([there.id])
     expect(await riderIds(ORDER, 10)).toHaveLength(3)
   })
@@ -897,11 +939,14 @@ describe('Row 351: the stored position of a rider', () => {
       const rider = await addRider(database.prisma, { status })
       const other = await addRider(database.prisma, { status })
 
+      const before = await postgresNow(database.prisma)
       expect(await repository().updateCurrentLocationById(rider.id, NEW_PLACE)).toBe(true)
+      const after = await postgresNow(database.prisma)
 
       const { place, at } = await stored(rider.id)
       expect(place).toEqual(NEW_PLACE)
-      expect(Math.abs(Date.now() - (at?.getTime() ?? 0))).toBeLessThan(MINUTE_MS)
+      expect(at?.getTime()).toBeGreaterThanOrEqual(before.getTime())
+      expect(at?.getTime()).toBeLessThanOrEqual(after.getTime())
       expect(await stored(other.id)).toEqual(ERASED)
     }
   )
@@ -921,7 +966,7 @@ describe('Row 351: the stored position of a rider', () => {
     'when an Offline rider holds %s: kept %p, by the sweep and by going Offline',
     async (_what, kept, hold) => {
       const { prisma } = database
-      const position = { position: NEW_PLACE, currentLocationAt: minutesBeforeRealNow(5) }
+      const position = { position: NEW_PLACE, currentLocationAt: await minutesBeforePostgresNow(prisma, 5) }
       const offline = await addRider(prisma, { ...position, status: EnumCourierStatus.OFFLINE })
       const goingOffline = await addRider(prisma, { ...position, status: EnumCourierStatus.ONLINE })
       await hold(prisma, offline.id)
@@ -941,7 +986,7 @@ describe('Row 351: the stored position of a rider', () => {
   test('the sweep of one rider leaves the others', async () => {
     const position = {
       position: NEW_PLACE,
-      currentLocationAt: minutesBeforeRealNow(5),
+      currentLocationAt: await minutesBeforePostgresNow(database.prisma, 5),
       status: EnumCourierStatus.OFFLINE,
     }
     const one = await addRider(database.prisma, position)
@@ -956,10 +1001,10 @@ describe('Row 351: the stored position of a rider', () => {
   // Spec 0078 (AC-10): whatever the status, with or without a job.
   test('a position the phone stopped refreshing is erased, after being counted the same way', async () => {
     const { prisma } = database
-    const add = (minutes: number | null, status: EnumCourierStatus) =>
+    const add = async (minutes: number | null, status: EnumCourierStatus) =>
       addRider(prisma, {
         position: NEW_PLACE,
-        currentLocationAt: minutes === null ? null : minutesBeforeRealNow(minutes),
+        currentLocationAt: minutes === null ? null : await minutesBeforePostgresNow(prisma, minutes),
         status,
       })
     const fresh = await add(59, EnumCourierStatus.ONLINE)
@@ -969,7 +1014,7 @@ describe('Row 351: the stored position of a rider', () => {
     await addDelivery(prisma, { courierId: silentOnJob.id, status: EnumDeliveryStatus.ON_THE_WAY })
     const unknownAge = await add(null, EnumCourierStatus.ONLINE)
     // Has no position, so there is nothing to erase or count.
-    await addRider(prisma, { currentLocationAt: minutesBeforeRealNow(61) })
+    await addRider(prisma, { currentLocationAt: await minutesBeforePostgresNow(prisma, 61) })
 
     expect(await repository().countSilentPositions(60)).toBe(4)
     expect(await repository().clearSilentPositions(60)).toBe(4)
@@ -998,17 +1043,26 @@ describe('Row 351: a change of status and its record', () => {
     const other = await addRider(prisma, { status: fromStatus })
     const admin = await addUser(prisma)
 
+    const before = await postgresNow(prisma)
     const result = await repository().changeStatus(rider.id, toStatus, ADMIN, admin.id)
+    const after = await postgresNow(prisma)
 
     expect(await statusOf(rider.id)).toBe(toStatus)
     expect(await statusOf(other.id)).toBe(fromStatus)
     const rows = await prisma.courierStatusChange.findMany()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ courierId: rider.id, fromStatus, toStatus, cause: ADMIN, adminUserId: admin.id })
-    expect(Math.abs(Date.now() - (rows[0]?.createdAt.getTime() ?? 0))).toBeLessThan(MINUTE_MS)
+    expect(rows[0]?.createdAt.getTime()).toBeGreaterThanOrEqual(before.getTime())
+    expect(rows[0]?.createdAt.getTime()).toBeLessThanOrEqual(after.getTime())
     expect(result).toEqual({ changed: true, fromStatus, changedAt: rows[0]?.createdAt })
     const { updatedAt } = await prisma.courier.findUniqueOrThrow({ where: { id: rider.id } })
-    expect(Math.abs(Date.now() - updatedAt.getTime())).toBeLessThan(MINUTE_MS)
+    if (toStatus === OFFLINE) {
+      expect(updatedAt.getTime()).toBeGreaterThanOrEqual(before.getTime())
+      expect(updatedAt.getTime()).toBeLessThanOrEqual(after.getTime())
+    } else {
+      // Written by Prisma with this machine's clock, so only that it moved is checked.
+      expect(updatedAt.getTime()).toBeGreaterThan(rider.updatedAt.getTime())
+    }
   })
 
   test('the same status again leaves no row; Offline again still erases a position left behind', async () => {
@@ -1041,7 +1095,7 @@ describe('Row 351: a change of status and its record', () => {
     const rider = await addRider(prisma, { status: ONLINE })
     let second: Promise<unknown> | undefined
     let finished = false
-    let firstDoneAt = 0
+    let firstDoneAt = new Date(0)
 
     // The first change holds the rider's row until this function returns.
     await prisma.$transaction(async (tx) => {
@@ -1052,14 +1106,14 @@ describe('Row 351: a change of status and its record', () => {
       await waitForLockWaiter(prisma, () => finished)
       // Longer than a millisecond, so "later" can be told from "at its start".
       await new Promise((resolve) => setTimeout(resolve, 50))
-      firstDoneAt = Date.now()
+      firstDoneAt = await postgresNow(tx)
     })
 
     expect(await second).toMatchObject({ changed: true, fromStatus: LAST_CALL })
     const row = await prisma.courierStatusChange.findFirstOrThrow()
     expect(row.fromStatus).toBe(LAST_CALL)
-    // Both clocks are this machine's.
-    expect(row.createdAt.getTime()).toBeGreaterThanOrEqual(firstDoneAt - 5)
+    expect(firstDoneAt.getTime()).toBeGreaterThan(0)
+    expect(row.createdAt.getTime()).toBeGreaterThanOrEqual(firstDoneAt.getTime())
   })
 })
 
