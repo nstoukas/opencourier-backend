@@ -58,11 +58,15 @@ function isDetailMarker(name: string): name is DetailMarker {
   return (DETAIL_MARKERS as readonly string[]).includes(name)
 }
 
-// The text a marker stands for in one language: "6 months", «6 μήνες», or the detail as typed. '' when the detail is
+// The text a marker stands for in one language: "6 months", «6 μήνες», "24 hours", or the detail as typed. '' when the detail is
 // empty. Null for a name that is no marker.
 function markerText(name: string, values: NoticeMarkerValues, language: Language): string | null {
   if (isPeriodMarker(name)) {
     const amount = values.periods[name]
+    // Row 402: whole hours from two up read as hours ("24 hours", not "1440 minutes").
+    if (PERIOD_MARKERS[name] === 'MINUTE' && amount >= 120 && amount % 60 === 0) {
+      return `${amount / 60} ${language === 'el' ? 'ώρες' : 'hours'}`
+    }
     const words = UNIT_WORDS[PERIOD_MARKERS[name]][language]
     return `${amount} ${amount === 1 ? words.one : words.many}`
   }
@@ -123,7 +127,7 @@ export function approvalRefusal(
     return {
       code: 'NOTICE_MARKER_EMPTY',
       params: { marker: empty },
-      message: `The marker ${empty} has no value yet. Fill it in on Instance configuration first.`,
+      message: `The marker ${empty} has no value yet. Fill it in under Settings first.`,
     }
   }
   return null

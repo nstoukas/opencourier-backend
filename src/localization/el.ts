@@ -320,7 +320,7 @@ export const el: Translations = {
       NOTICE_GREEK_BLANK: 'Το ελληνικό κείμενο είναι κενό. Γράψτε και τα δύο πριν την έγκριση.',
       NOTICE_ENGLISH_BLANK: 'Το αγγλικό κείμενο είναι κενό. Γράψτε και τα δύο πριν την έγκριση.',
       NOTICE_MARKER_UNKNOWN: 'Το πεδίο {{marker}} δεν υπάρχει. Διορθώστε το ή αφαιρέστε το.',
-      NOTICE_MARKER_EMPTY: 'Το πεδίο {{marker}} δεν έχει ακόμη τιμή. Συμπληρώστε το πρώτα στις Ρυθμίσεις εγκατάστασης.',
+      NOTICE_MARKER_EMPTY: 'Το πεδίο {{marker}} δεν έχει ακόμη τιμή. Συμπληρώστε το πρώτα στις Ρυθμίσεις.',
       PRIVACY_DETAIL_TOO_LONG: 'Η ρύθμιση {{setting}} μπορεί να έχει έως {{max}} χαρακτήρες.',
       PRIVACY_EMAIL_INVALID: 'Η ρύθμιση {{setting}} πρέπει να είναι διεύθυνση email, για παράδειγμα privacy@example.coop',
       PRIVACY_PHONE_INVALID: 'Η ρύθμιση {{setting}} πρέπει να είναι αριθμός τηλεφώνου: ψηφία, προαιρετικά με + μπροστά, για παράδειγμα +30 24210 12345',

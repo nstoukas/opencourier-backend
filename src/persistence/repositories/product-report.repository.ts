@@ -7,8 +7,21 @@ import { EntityRepository } from '../EntityRepository'
 
 export type ProductReportState = 'open' | 'resolved' | 'all'
 
-// Row 268: with the reporter's display name (an admin's, null when not set).
+// With the reporter's name: an admin's display name (row 268), or the rider's or restaurant's own (row 402). Null when none.
 export type ProductReportWithReporter = ProductReport & { reporterEmail: string | null; reporterName: string | null }
+
+// Row 402: what this query reads about a reporter. Only a rider has a `courier`, only a restaurant a `partner`.
+interface Reporter {
+  displayName: string | null
+  courier?: { firstName: string; lastName: string } | null
+  partner?: { name: string } | null
+}
+
+// `?.` stops with undefined when the left side is missing, and `||` also skips an empty text, so no name is null.
+function reporterNameOf(user: Reporter | undefined): string | null {
+  const riderName = user?.courier ? `${user.courier.firstName} ${user.courier.lastName}`.trim() : ''
+  return displayNameOf(user) || riderName || user?.partner?.name.trim() || null
+}
 
 @Injectable()
 export class ProductReportRepository extends EntityRepository {
@@ -57,7 +70,11 @@ export class ProductReportRepository extends EntityRepository {
     const where: Prisma.ProductReportWhereInput =
       state === 'all' ? {} : { resolvedAt: state === 'open' ? null : { not: null } }
     const paginator = createPaginator<ProductReport, Prisma.ProductReportFindManyArgs, Prisma.ProductReportDelegate>()
-    const result = await paginator(this.prisma.productReport, { where, orderBy: { createdAt: 'desc' } }, { page, perPage })
+    const result = await paginator(
+      this.prisma.productReport,
+      { where, orderBy: { createdAt: 'desc' } },
+      { page, perPage }
+    )
     return { data: await this.withReporters(result.data), pagination: result.pagination }
   }
 
@@ -73,12 +90,18 @@ export class ProductReportRepository extends EntityRepository {
   private async withReporters(rows: ProductReport[]): Promise<ProductReportWithReporter[]> {
     const users = await this.prisma.user.findMany({
       where: { id: { in: [...new Set(rows.map((row) => row.reporterUserId))] } },
-      select: { id: true, email: true, displayName: true },
+      select: {
+        id: true,
+        email: true,
+        displayName: true,
+        courier: { select: { firstName: true, lastName: true } },
+        partner: { select: { name: true } },
+      },
     })
     const userOf = new Map(users.map((user) => [user.id, user]))
     return rows.map((row) => {
       const user = userOf.get(row.reporterUserId)
-      return { ...row, reporterEmail: user?.email ?? null, reporterName: displayNameOf(user) }
+      return { ...row, reporterEmail: user?.email ?? null, reporterName: reporterNameOf(user) }
     })
   }
 }

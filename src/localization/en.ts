@@ -306,7 +306,7 @@ export const en = {
       NOTICE_GREEK_BLANK: 'The Greek text is empty. Write both before approving.',
       NOTICE_ENGLISH_BLANK: 'The English text is empty. Write both before approving.',
       NOTICE_MARKER_UNKNOWN: 'The marker {{marker}} does not exist. Correct it or remove it.',
-      NOTICE_MARKER_EMPTY: 'The marker {{marker}} has no value yet. Fill it in on Instance configuration first.',
+      NOTICE_MARKER_EMPTY: 'The marker {{marker}} has no value yet. Fill it in under Settings first.',
       PRIVACY_DETAIL_TOO_LONG: '{{setting}} can be at most {{max}} characters.',
       PRIVACY_EMAIL_INVALID: '{{setting}} must be an email address, for example privacy@example.coop',
       PRIVACY_PHONE_INVALID: '{{setting}} must be a phone number: digits, optionally starting with +, for example +30 24210 12345',

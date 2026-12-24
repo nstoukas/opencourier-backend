@@ -19,7 +19,7 @@ export class ProductReportAdminDto {
   @ApiProperty({ type: String, nullable: true })
   reporterEmail: string | null
 
-  // Row 268: a reporting admin's display name, null when not set; the dashboard shows it before the email.
+  // The reporter's name: an admin's display name (row 268), or the rider's or restaurant's own (row 402). Null when none.
   @ApiProperty({ type: String, nullable: true })
   reporterName: string | null
 
