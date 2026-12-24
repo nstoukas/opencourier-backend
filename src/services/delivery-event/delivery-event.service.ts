@@ -3371,7 +3371,9 @@ export class DeliveryEventService {
     }
     if (dbDelivery.courierId && DELIVERY_ONGOING_STATUSES.includes(oldStatus)) {
       // The rider's phone: an alert of its own even when the app is closed (AC-7). Fire and forget.
-      this.offerPushService.jobCancelled(dbDelivery.courierId, dbDelivery.id)
+      // Row 377: a rider who left an unanswered split is not told that somebody cancelled.
+      const leftSplit = deliveryEvent.messageCode === 'SPLIT_LEFT_CANCELLED'
+      this.offerPushService.jobCancelled(dbDelivery.courierId, dbDelivery.id, leftSplit)
     }
     // A rider offered it but not yet holding it drops the offer now, rather than ringing until the
     // expiry job finds the status changed (row 32 review). Not their miss: MOVED, no skip list.

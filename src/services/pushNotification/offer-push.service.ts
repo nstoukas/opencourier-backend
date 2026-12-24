@@ -105,11 +105,11 @@ export class OfferPushService {
     )
   }
 
-  // A job this rider held was cancelled (spec 0015). Only the delivery id travels: the app reads the
-  // rest from its own route. Fire and forget, never throws.
-  jobCancelled(courierId: string, deliveryId: string): void {
+  // A job this rider held was cancelled (spec 0015). Only the delivery id travels, and that the rider left it themselves
+  // (row 377): the app reads the rest from its own route. Fire and forget, never throws.
+  jobCancelled(courierId: string, deliveryId: string, leftSplit = false): void {
     if (!this.pushNotificationService.isEnabled()) return
-    void this.sendJobCancelled(courierId, deliveryId).catch((error) =>
+    void this.sendJobCancelled(courierId, deliveryId, leftSplit).catch((error) =>
       this.logger.error(`Job cancelled push for delivery ${deliveryId} failed: ${errorSummaryForLog(error)}`)
     )
   }
@@ -436,12 +436,14 @@ export class OfferPushService {
     }
   }
 
-  async sendJobCancelled(courierId: string, deliveryId: string): Promise<void> {
+  async sendJobCancelled(courierId: string, deliveryId: string, leftSplit = false): Promise<void> {
     if (!this.pushNotificationService.isEnabled()) return
     try {
       const tokens = await this.courierDeviceRepository.findTokensForCourier(courierId)
       if (tokens.length === 0) return
       const data: Record<string, string> = { type: NotificationEventType.JOB_CANCELLED, deliveryId }
+      // Sent only when true, so every other push stays as it was.
+      if (leftSplit) data.leftSplit = 'true'
       const result = await this.pushNotificationService.sendData(tokens, data, PUSH_DEFAULT_TTL_SECONDS)
       await this.handleSendResult(deliveryId, NotificationEventType.JOB_CANCELLED, result)
     } catch (error) {

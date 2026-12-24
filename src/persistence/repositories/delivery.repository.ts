@@ -12,6 +12,7 @@ import {
   Location,
   Prisma,
   EnumRemovalRequestStatus,
+  EnumSplitRequestStatus,
 } from '@prisma/types'
 
 import { PrismaService } from '../../services/prisma/prisma.service'
@@ -591,7 +592,21 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
       take: 20,
       include: {
         pickupLocation: true,
-        courierCompensations: { where: { reason: EnumCourierCompensationReason.CANCELLATION, courierId } },
+        courierCompensations: {
+          where: {
+            courierId,
+            // Row 377: with the wait of a split the rider left, which is paid beside the cancellation.
+            OR: [
+              { reason: EnumCourierCompensationReason.CANCELLATION },
+              { reason: EnumCourierCompensationReason.WAITING, splitWaitOf: { not: null } },
+            ],
+          },
+        },
+        // Row 377: the rider left after a split request nobody answered; that is what cancelled the order.
+        splitRequests: {
+          where: { status: EnumSplitRequestStatus.LEFT, courierId },
+          select: { id: true, waitOwedAt: true },
+        },
         // Spec 0035 (decision 24.5): an approval after pickup for an unpaid reason, so no award will ever come.
         removalRequests: {
           where: { status: EnumRemovalRequestStatus.APPROVED, afterPickup: true, paidToRider: false, courierId },

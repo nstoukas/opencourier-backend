@@ -2,6 +2,7 @@ import { BadRequestException, ConflictException, Injectable } from '@nestjs/comm
 import { eventText } from 'src/domains/delivery-event/event-text'
 import {
   EnumCancelledBy,
+  EnumCourierCompensationReason,
   EnumDeliveryEventSource,
   EnumDeliveryEventType,
   EnumEventActor,
@@ -172,6 +173,9 @@ export class CancelledJobsCourierService {
       location?.formattedAddress ||
       [location && streetLine(location), location?.city, location?.state].filter(Boolean).join(', ')
     const pickedUp = row.cancelledFromStatus !== null && DELIVERY_PICKED_UP_STATUSES.includes(row.cancelledFromStatus)
+    const award = row.courierCompensations.find((pay) => pay.reason === EnumCourierCompensationReason.CANCELLATION)
+    const left = row.splitRequests[0]
+    const splitWait = left && row.courierCompensations.find((pay) => pay.splitWaitOf === left.id)
     return new CancelledJobCourierDto({
       id: row.id,
       orderReference: row.orderReference,
@@ -185,9 +189,12 @@ export class CancelledJobsCourierService {
       cancelledAt: row.cancelledAt as Date,
       pickedUp,
       // Null tells the app the pay is still being written. An unpaid removal never gets a row, so it is 0.
-      payAmount: row.courierCompensations[0]?.amount ?? (row.removalRequests.length > 0 ? 0 : null),
+      payAmount: award?.amount ?? (row.removalRequests.length > 0 ? 0 : null),
       currencyCode: row.currencyCode,
       foodOutcome: row.foodOutcome,
+      leftSplit: left !== undefined,
+      // A stamp still there means the wait's pay is not written yet.
+      splitWaitPayAmount: splitWait ? splitWait.amount : left?.waitOwedAt ? null : 0,
     })
   }
 }

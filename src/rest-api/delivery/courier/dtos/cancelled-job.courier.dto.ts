@@ -47,6 +47,14 @@ export class CancelledJobCourierDto {
   @ApiProperty({ enum: EnumFoodOutcome, nullable: true })
   foodOutcome: EnumFoodOutcome | null
 
+  // Row 377: the rider left it themselves, after a split request dispatch did not answer in time.
+  @ApiProperty({ required: true, type: Boolean })
+  leftSplit: boolean
+
+  // Cents paid for that wait, beside payAmount; 0 when none is paid, null while it is being written.
+  @ApiProperty({ required: true, type: Number, nullable: true })
+  splitWaitPayAmount: number | null
+
   constructor(data: CancelledJobCourierDto) {
     this.id = data.id
     this.orderReference = data.orderReference
@@ -61,5 +69,7 @@ export class CancelledJobCourierDto {
     this.payAmount = data.payAmount
     this.currencyCode = data.currencyCode
     this.foodOutcome = data.foodOutcome
+    this.leftSplit = data.leftSplit
+    this.splitWaitPayAmount = data.splitWaitPayAmount
   }
 }
