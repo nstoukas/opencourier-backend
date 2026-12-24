@@ -224,6 +224,24 @@ describe('Websocket dispatchers log no contact details (row 95)', () => {
       expect(logs).toContain('th-chat-1')
     })
 
+    test('sendJobAcceptedByDispatch emits JOB_ACCEPTED_BY_DISPATCH to the rider and logs no restaurant name (row 368)', async () => {
+      const msg = {
+        deliveryId: 'del-acc-368-1234',
+        shortId: '8-1234',
+        restaurantName: 'Souvlaki Stamatis',
+        acceptedAt: '2026-12-24T18:00:00.000Z',
+        handBackUntil: '2026-12-24T18:01:03.000Z',
+      }
+
+      await dispatcher.sendJobAcceptedByDispatch(USER_ID, msg)
+
+      expect(riderSocket.emit).toHaveBeenCalledTimes(1)
+      expect(riderSocket.emit).toHaveBeenCalledWith(NotificationEventType.JOB_ACCEPTED_BY_DISPATCH, msg)
+      const logs = allLogs()
+      expect(logs).toContain('del-acc-368-1234')
+      expect(logs).not.toContain('Stamatis')
+    })
+
     test('sendJobFinishedByDispatch emits JOB_FINISHED_BY_DISPATCH on courier channel and logs delivery id only (Spec 0055, AC-10)', async () => {
       const msg = {
         deliveryId: 'del-fin-0055-1234',
@@ -334,6 +352,24 @@ describe('Websocket dispatchers log no contact details (row 95)', () => {
       const logs = allLogs()
       expect(logs).not.toContain(SECRET_BODY)
       expect(logs).toContain('msg-ably-1')
+    })
+
+    test('sendJobAcceptedByDispatch publishes JOB_ACCEPTED_BY_DISPATCH to the rider and logs no restaurant name (row 368)', async () => {
+      const msg = {
+        deliveryId: 'del-acc-368-1234',
+        shortId: '8-1234',
+        restaurantName: 'Souvlaki Stamatis',
+        acceptedAt: '2026-12-24T18:00:00.000Z',
+        handBackUntil: '2026-12-24T18:01:03.000Z',
+      }
+
+      await dispatcher.sendJobAcceptedByDispatch(USER_ID, msg)
+
+      expect(getChannel).toHaveBeenCalledWith(CHANNEL)
+      expect(publish).toHaveBeenCalledWith(NotificationEventType.JOB_ACCEPTED_BY_DISPATCH, msg)
+      const logs = allLogs()
+      expect(logs).toContain('del-acc-368-1234')
+      expect(logs).not.toContain('Stamatis')
     })
 
     test('sendJobFinishedByDispatch publishes JOB_FINISHED_BY_DISPATCH on courier channel and logs delivery id only (Spec 0055, AC-10)', async () => {

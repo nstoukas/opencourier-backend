@@ -55,6 +55,8 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
       // Row 108 review: after the take the rider is read again; not deactivated in these tests.
       isCourierDeactivatedAfterTake: jest.fn().mockResolvedValue(false),
       rearmOfferExpiry: jest.fn().mockResolvedValue(undefined),
+      // Row 368: an admin's accept tells the rider.
+      notifyJobAcceptedByDispatch: jest.fn().mockResolvedValue(undefined),
       writeWithEvent: jest.fn().mockResolvedValue(true),
       followUpDecline: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<DeliveryEventService>
@@ -455,6 +457,65 @@ describe('DeliveryDomainService - Offer Expiry (AC-5, AC-11)', () => {
 
       await expect(service.acceptDelivery(deliveryId, courierId)).rejects.toThrow(OfferHasEndedException)
       expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+    })
+
+    describe('Row 368: who is told that dispatch accepted the offer', () => {
+      const admin = { id: 'admin-1', email: 'rep@coop.gr', username: null }
+      const offered = {
+        id: 'delivery-1',
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        courierId: null,
+        offerGroupId: null,
+      }
+      function reads(after: Record<string, unknown>) {
+        mockDeliveryRepository.findByIdOrThrow
+          .mockResolvedValueOnce({ ...offered, id: deliveryId, matchedCourierId: courierId, offeredAt } as any)
+          .mockResolvedValueOnce({ id: deliveryId, status: EnumDeliveryStatus.ACCEPTED, courierId, ...after } as any)
+        mockDeliveryRepository.updateIfMatches.mockResolvedValue(true)
+      }
+
+      it("an admin's accept tells the rider, with the delivery as it is after the accept", async () => {
+        reads({ pickupBusinessName: 'After The Accept' })
+
+        await service.acceptDelivery(deliveryId, courierId, false, admin)
+
+        expect(mockDeliveryEventService.notifyJobAcceptedByDispatch).toHaveBeenCalledTimes(1)
+        expect(mockDeliveryEventService.notifyJobAcceptedByDispatch).toHaveBeenCalledWith(
+          expect.objectContaining({ courierId, pickupBusinessName: 'After The Accept' })
+        )
+      })
+
+      it.each([
+        ["a rider's own tap", false],
+        ['an automatic accept', true],
+      ])('%s tells nobody', async (_label, automatic) => {
+        reads({})
+
+        await service.acceptDelivery(deliveryId, courierId, automatic as boolean)
+
+        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalled()
+        expect(mockDeliveryEventService.notifyJobAcceptedByDispatch).not.toHaveBeenCalled()
+      })
+
+      it("an admin's accept that did not take tells nobody", async () => {
+        reads({ status: EnumDeliveryStatus.ASSIGNING_COURIER })
+
+        await expect(service.acceptDelivery(deliveryId, courierId, false, admin)).rejects.toThrow(
+          DeliveryCantBeAcceptedException
+        )
+        expect(mockDeliveryEventService.notifyJobAcceptedByDispatch).not.toHaveBeenCalled()
+      })
+
+      it.each([
+        ['a cancel landed right after the accept', { status: EnumDeliveryStatus.CANCELED }],
+        ['the delivery has moved to another rider', { courierId: 'courier-other' }],
+      ])("tells nobody when %s", async (_label, after) => {
+        reads(after)
+
+        await service.acceptDelivery(deliveryId, courierId, false, admin)
+
+        expect(mockDeliveryEventService.notifyJobAcceptedByDispatch).not.toHaveBeenCalled()
+      })
     })
 
     it('rolls back offer fields and throws DeliveryCantBeAcceptedException if delivery status remains ASSIGNING_COURIER after event processing', async () => {

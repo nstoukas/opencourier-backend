@@ -6,7 +6,8 @@ import { PATH_METADATA } from '@nestjs/common/constants'
 import { EnumCourierDeliverySetting, EnumCourierStatus, EnumCourierStatusChangeCause, EnumUserRole } from '@prisma/types'
 import { ROLES_KEY } from 'src/decorators/roles.decorator'
 import { METHOD_METADATA } from '@nestjs/common/constants'
-import { RequestMethod } from '@nestjs/common'
+import { ConflictException, RequestMethod } from '@nestjs/common'
+import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { EnumCourierAccountChangeKind } from '@prisma/types'
 import { CourierAccountService } from 'src/services/courier-account/courier-account.service'
 import { UserDomainService } from 'src/domains/user/user.domain.service'
@@ -37,6 +38,8 @@ describe('CourierCourierRestApiController', () => {
 
     mockDeliveryEventService = {
       handleCourierStatusChanged: jest.fn().mockResolvedValue(undefined),
+      // Row 367: the first position matches the waiting orders.
+      matchWaitingDeliveries: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<DeliveryEventService>
 
     controller = new CourierCourierRestApiController(mockCourierDomainService, mockDeliveryEventService)
@@ -50,6 +53,82 @@ describe('CourierCourierRestApiController', () => {
         latitude: 39.36,
         longitude: 22.94,
       })
+    })
+  })
+
+  describe('first position matches the waiting orders (row 367)', () => {
+    const position = { latitude: 39.36, longitude: 22.94 }
+    const withPosition = { ...mockCourier, currentLocation: { latitude: 39.35, longitude: 22.93 } } as CourierEntity
+    const noPosition = { ...mockCourier, currentLocation: null } as CourierEntity
+
+    test.each([
+      ['null', noPosition],
+      ['missing', mockCourier],
+    ])('a position while none is stored (%s) matches once, after the position is saved', async (_label, courier) => {
+      await controller.updateCurrentLocation(position, courier)
+
+      expect(mockDeliveryEventService.matchWaitingDeliveries).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryEventService.matchWaitingDeliveries).toHaveBeenCalledWith()
+      expect(mockCourierDomainService.updateCurrentLocation.mock.invocationCallOrder[0]!).toBeLessThan(
+        mockDeliveryEventService.matchWaitingDeliveries.mock.invocationCallOrder[0]!
+      )
+    })
+
+    test('a later position matches nothing', async () => {
+      await controller.updateCurrentLocation(position, withPosition)
+
+      expect(mockCourierDomainService.updateCurrentLocation).toHaveBeenCalled()
+      expect(mockDeliveryEventService.matchWaitingDeliveries).not.toHaveBeenCalled()
+    })
+
+    test('a position the server refused (409) matches nothing', async () => {
+      mockCourierDomainService.updateCurrentLocation.mockRejectedValue(new ConflictException('offline'))
+
+      await expect(controller.updateCurrentLocation(position, noPosition)).rejects.toThrow(ConflictException)
+      expect(mockDeliveryEventService.matchWaitingDeliveries).not.toHaveBeenCalled()
+    })
+
+    test('the request answers while matching is still running', async () => {
+      mockDeliveryEventService.matchWaitingDeliveries.mockReturnValue(new Promise<void>(() => undefined))
+      let answered = false
+      void controller.updateCurrentLocation(position, noPosition).then(() => {
+        answered = true
+      })
+
+      await new Promise((resolve) => setImmediate(resolve))
+
+      expect(mockDeliveryEventService.matchWaitingDeliveries).toHaveBeenCalled()
+      expect(answered).toBe(true)
+    })
+
+    test('a matching that fails does not fail the request, and is logged without the position', async () => {
+      mockDeliveryEventService.matchWaitingDeliveries.mockRejectedValue(new Error('database away'))
+      const errorSpy = jest.spyOn((controller as any).logger, 'error').mockImplementation(() => undefined)
+
+      await expect(controller.updateCurrentLocation(position, noPosition)).resolves.toBeUndefined()
+      await new Promise((resolve) => setImmediate(resolve))
+
+      expect(errorSpy).toHaveBeenCalledTimes(1)
+      const logged = String(errorSpy.mock.calls[0]![0])
+      expect(logged).toContain('courier-777')
+      expect(logged).not.toContain('39.36')
+    })
+
+    // "None stored" rests on the signed in rider carrying the stored position, as the auth middleware loads it.
+    test.each([
+      ['a stored position', [{ currentLocation: '{"type":"Point","coordinates":[22.93,39.35]}' }], 0],
+      ['no stored position', [{ currentLocation: null }], 1],
+    ])('the signed in rider loaded from the repository with %s: %#', async (_label, rows, calls) => {
+      const prisma = {
+        courier: { findUniqueOrThrow: jest.fn().mockResolvedValue({ id: 'courier-777', userId: 'user-courier-777' }) },
+        $queryRaw: jest.fn().mockResolvedValue(rows),
+      }
+      const repository = new CourierRepository(prisma as any)
+      const signedIn = await new CourierDomainService(repository).getByUserId('user-courier-777')
+
+      await controller.updateCurrentLocation(position, signedIn)
+
+      expect(mockDeliveryEventService.matchWaitingDeliveries).toHaveBeenCalledTimes(calls as number)
     })
   })
 

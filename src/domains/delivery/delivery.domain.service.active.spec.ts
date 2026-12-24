@@ -66,6 +66,8 @@ describe('DeliveryDomainService', () => {
 
     mockDeliveryEventService = {
       processDeliveryEvent: jest.fn().mockResolvedValue(undefined),
+      // Row 368: an admin's accept tells the rider.
+      notifyJobAcceptedByDispatch: jest.fn().mockResolvedValue(undefined),
       // No dispatch stop is on in these tests (spec 0014).
       refuseIfDispatchStopped: jest.fn().mockResolvedValue(undefined),
       // No courier is in SOS by default in these tests (spec 0022).

@@ -410,13 +410,13 @@ describe('DeliveryEventService finish-for-rider (Spec 0055, AC-5, AC-7, AC-10)',
 
   describe('AC-10: notifyJobFinishedByDispatch', () => {
     test.each([true, false])(
-      'sends JOB_FINISHED_BY_DISPATCH live and by push with shortId (first 8 chars), finishedAt ISO and setOffline=%s',
+      'sends JOB_FINISHED_BY_DISPATCH live and by push with shortId (the order code, last 6 chars), finishedAt ISO and setOffline=%s',
       async (setOffline) => {
         await service.notifyJobFinishedByDispatch(deliveryId, courierId, deliveredAt, setOffline)
 
         const expectedMessage = {
           deliveryId,
-          shortId: deliveryId.slice(0, 8),
+          shortId: deliveryId.slice(-6),
           finishedAt: deliveredAt.toISOString(),
           setOffline,
         }
@@ -472,6 +472,75 @@ describe('DeliveryEventService finish-for-rider (Spec 0055, AC-5, AC-7, AC-10)',
 
       expect(websocketDispatcher.sendJobFinishedByDispatch).not.toHaveBeenCalled()
       expect(offerPushService.jobFinishedByDispatch).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  describe('Row 368: notifyJobAcceptedByDispatch', () => {
+    // The restaurant's name goes to the rider, never into a log line.
+    const RESTAURANT = 'Souvlaki Stamatis'
+    const accepted = (over: Record<string, unknown> = {}) =>
+      ({
+        id: deliveryId,
+        courierId,
+        pickupBusinessName: RESTAURANT,
+        acceptedAt: new Date('2026-12-24T18:00:00.000Z'),
+        handBackUntil: new Date('2026-12-24T18:01:03.000Z'),
+        dropoffName: 'Elena Kostopoulou',
+        totalCompensation: 450,
+        ...over,
+      }) as any
+    const told = {
+      deliveryId,
+      shortId: 'cdefgh',
+      restaurantName: RESTAURANT,
+      acceptedAt: '2026-12-24T18:00:00.000Z',
+      handBackUntil: '2026-12-24T18:01:03.000Z',
+    }
+    let logged: string[]
+
+    beforeEach(() => {
+      websocketDispatcher.sendJobAcceptedByDispatch = jest.fn().mockResolvedValue(undefined)
+      offerPushService.jobAcceptedByDispatch = jest.fn()
+      logged = []
+      for (const level of ['log', 'warn', 'error', 'debug'] as const) {
+        jest.spyOn((service as any).logger, level).mockImplementation((...args: unknown[]) => {
+          logged.push(args.map(String).join(' '))
+        })
+      }
+    })
+
+    test('tells the rider live and by push: order code, restaurant and times only', async () => {
+      await service.notifyJobAcceptedByDispatch(accepted())
+
+      expect(courierRepository.findById).toHaveBeenCalledWith(courierId)
+      expect(websocketDispatcher.sendJobAcceptedByDispatch).toHaveBeenCalledWith('user-courier-55', told)
+      expect(offerPushService.jobAcceptedByDispatch).toHaveBeenCalledWith(courierId, told)
+    })
+
+    test('with no hand back, handBackUntil is null', async () => {
+      await service.notifyJobAcceptedByDispatch(accepted({ handBackUntil: null }))
+
+      expect(offerPushService.jobAcceptedByDispatch).toHaveBeenCalledWith(courierId, { ...told, handBackUntil: null })
+    })
+
+    test('a delivery with no rider tells nobody', async () => {
+      await service.notifyJobAcceptedByDispatch(accepted({ courierId: null }))
+
+      expect(websocketDispatcher.sendJobAcceptedByDispatch).not.toHaveBeenCalled()
+      expect(offerPushService.jobAcceptedByDispatch).not.toHaveBeenCalled()
+    })
+
+    test.each([
+      ['the live send fails', () => websocketDispatcher.sendJobAcceptedByDispatch.mockRejectedValue(new Error('socket'))],
+      ['the rider cannot be read', () => courierRepository.findById.mockRejectedValue(new Error('db'))],
+    ])('when %s it never throws, still pushes, and logs no restaurant name', async (_label, breakIt) => {
+      breakIt()
+
+      await expect(service.notifyJobAcceptedByDispatch(accepted())).resolves.toBeUndefined()
+
+      expect(offerPushService.jobAcceptedByDispatch).toHaveBeenCalledWith(courierId, told)
+      expect(logged.join('\n')).toContain(deliveryId)
+      expect(logged.join('\n')).not.toContain(RESTAURANT)
     })
   })
 })

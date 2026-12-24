@@ -114,13 +114,13 @@ describe('DeliveryEventService food-outcome helpers & dispatchers (Spec 0081, AC
 
   describe('AC-13: notifyFoodOutcomeByDispatch', () => {
     test.each([EnumFoodOutcome.RETURNED, EnumFoodOutcome.NOT_RETURNED])(
-      'sends FOOD_OUTCOME_BY_DISPATCH live and by push with only deliveryId, shortId (first 8 chars) and outcome=%s',
+      'sends FOOD_OUTCOME_BY_DISPATCH live and by push with only deliveryId, shortId (the order code, last 6 chars) and outcome=%s',
       async (outcome) => {
         await service.notifyFoodOutcomeByDispatch(deliveryId, courierId, outcome)
 
         const expectedMessage: FoodOutcomeByDispatchMessage = {
           deliveryId,
-          shortId: deliveryId.slice(0, 8),
+          shortId: deliveryId.slice(-6),
           outcome,
         }
 

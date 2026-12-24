@@ -53,7 +53,7 @@ export const EVENT_MESSAGE_CODES = {
   OFFER_WITHDRAWN_BY_ADMIN: ['admin', 'courierId'],
   OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON: ['admin', 'courierId', 'note'],
   NO_COURIER_AVAILABLE: [],
-  // Row 262: nobody else free while riders are skipped for this order; `skipped` is a list of SKIPPED_UNTIL parts.
+  // Row 262: nobody else free while riders are skipped for this order; `skipped` lists SKIPPED_UNTIL and SKIPPED_FOR_GOOD parts.
   NO_COURIER_AVAILABLE_SKIPPING: ['skipped'],
   // Row 369: the same when an admin withdrew the offer from every rider left out, so no time will pass; `skipped` is a list
   // of SKIPPED_FOR_GOOD parts.
@@ -192,7 +192,7 @@ export const EVENT_PART_CODES = {
   ADD_ON_CARRYING_FOOD: [],
   ADD_ON_FREE_RIDER_FOUND: [],
   ADD_ON_NO_FREE_RIDER: [],
-  // One stop of a stacked or add on offer: the first 8 characters of the delivery id.
+  // One stop of a stacked or add on offer: the order code (the last 6 characters of the delivery id).
   STOP_PICKUP: ['shortId'],
   STOP_DROPOFF: ['shortId'],
   // One box of a split, by its size.

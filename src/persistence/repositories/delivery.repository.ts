@@ -52,6 +52,8 @@ export type ClaimOutcome =
   | 'JOB_CHANGED'
   // Row 219: only when the caller asks (`refuseIfOffline`, the admin's hand offer).
   | 'OFFLINE'
+  // Row 367: only when the caller asks (`freeRiderOnly`, the automatic single offer): the rider got something meanwhile.
+  | 'RIDER_BUSY'
 
 // Spec 0048: one half of a stacked offer's claim, the delivery and what its offer writes.
 export interface StackClaimPart {
@@ -140,13 +142,26 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
   // same rider run one after the other; then the units they hold are summed, and only if this
   // delivery still fits is the conditional write made. Two deliveries offered to one rider in the same
   // instant can therefore never overfill the box. 'NOT_WAITING': the delivery changed first.
+  // `freeRiderOnly` (row 367): the matchers offer only to a rider busy with nothing, but they read that before this write.
+  // Two matchings at once (a rider's first position and another order's retry) could both read the rider as free and give
+  // them two offers; asked again here under the lock, the second answers RIDER_BUSY.
   async claimOfferWithinBox(
     deliveryId: string,
     courierId: string,
     where: Prisma.DeliveryWhereInput,
-    data: IDeliveryUpdate
+    data: IDeliveryUpdate,
+    freeRiderOnly = false
   ): Promise<ClaimOutcome> {
-    const claim = await this.claimForRiderWithinBox(deliveryId, courierId, where, data, false)
+    const claim = await this.claimForRiderWithinBox(
+      deliveryId,
+      courierId,
+      where,
+      data,
+      false,
+      undefined,
+      false,
+      freeRiderOnly
+    )
     return claim.outcome
   }
 
@@ -185,7 +200,9 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     addOnTo?: { jobId: string; jobStatuses: EnumDeliveryStatus[] },
     // Row 219 (agy's review): the admin's hand offer refuses an Offline rider under the same lock a status change takes,
     // so a rider going Offline between the admin's check and this write never gets an offer nobody would see.
-    refuseIfOffline = false
+    refuseIfOffline = false,
+    // Row 367: see claimOfferWithinBox.
+    freeRiderOnly = false
   ): Promise<{
     outcome: ClaimOutcome
     heldUnits: number
@@ -218,6 +235,7 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
         Prisma.sql`SELECT (${liveDeliveryCountSql(Prisma.sql`${courierId}`, deliveryId)}) AS "held"`
       )
       if ((count[0]?.held ?? 0) >= MAX_DELIVERIES_HELD) return { outcome: 'TWO_HELD', heldUnits: 0, deliveryUnits: 0 }
+      if (freeRiderOnly && (count[0]?.held ?? 0) > 0) return { outcome: 'RIDER_BUSY', heldUnits: 0, deliveryUnits: 0 }
       if (addOnTo !== undefined) {
         // The one live delivery counted above must be this job, still the rider's and at a moment the co-op
         // allows (never past its drop off).

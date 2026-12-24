@@ -112,6 +112,29 @@ describe('DispatchBoardService (spec 0034)', () => {
     })
   })
 
+  describe('Row 369: the board passes the stop to the waiting rows', () => {
+    test.each([
+      [{ id: 'stop-1', endsAt: new Date('2026-11-09T18:00:00.000Z') }, 'WAITING_DISPATCH_STOPPED'],
+      [null, 'NO_COURIER_ACCEPTED'],
+    ])('stop %j gives the waiting row %s', async (current, code) => {
+      mockDispatchStopService.adminOverview.mockResolvedValue({ current, scheduled: [], history: [] } as any)
+      mockDispatchBoardRepo.findLiveDeliveries.mockResolvedValue([
+        {
+          id: 'del-waiting',
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          courierId: null,
+          matchedCourierId: null,
+          createdAt: new Date('2026-11-09T13:30:00.000Z'),
+          dropoffName: 'Elena',
+        },
+      ] as any)
+
+      const board = await service.getBoard(NOW)
+
+      expect(board.attention.map((row: any) => row.detailCode)).toEqual([code])
+    })
+  })
+
   // Full integration of repositories and attention row assembly
   describe('getBoard integration (AC-2 to AC-8, AC-11, AC-16)', () => {
     test('fetches all data in parallel, queries todayBounds for dropped off, and builds unified board', async () => {

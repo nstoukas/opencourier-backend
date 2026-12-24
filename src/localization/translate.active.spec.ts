@@ -242,4 +242,34 @@ describe('translate and formatting helpers (Spec 0054, AC-3)', () => {
       )
     })
   })
+
+  // Row 369: the words for a rider left out for good, and the board's two waiting lines.
+  describe('row 369 sentences', () => {
+    const forGood = { part: 'SKIPPED_FOR_GOOD' as const, params: { courierId: 'c-1' } }
+    const timed = { part: 'SKIPPED_UNTIL' as const, params: { courierId: 'c-2', until: '2026-12-13T12:30:00.000Z' } }
+
+    test('only withdrawn riders, in English and Greek, with no time', () => {
+      expect(renderEventMessage('en', 'NO_COURIER_AVAILABLE_WITHDRAWN', { skipped: [forGood] })).toBe(
+        'No other rider free; not offered again to courier c-1 (offer withdrawn). It is matched again when another rider is free'
+      )
+      expect(renderEventMessage('el', 'NO_COURIER_AVAILABLE_WITHDRAWN', { skipped: [forGood] })).toBe(
+        'Κανένας άλλος διανομέας διαθέσιμος· δεν προτείνεται ξανά στον διανομέα c-1 (η πρόταση αποσύρθηκε). Θα προταθεί ξανά μόλις βρεθεί άλλος διανομέας'
+      )
+    })
+
+    test('a timed and a withdrawn rider together', () => {
+      expect(renderEventMessage('en', 'NO_COURIER_AVAILABLE_SKIPPING', { skipped: [timed, forGood] })).toBe(
+        'No other rider free; not offered again to courier c-2 until 14:30 and courier c-1 (offer withdrawn). It is matched again when a rider is free or that time passes'
+      )
+    })
+
+    test.each([
+      ['en', 'NO_COURIER_ACCEPTED', 'No rider yet'],
+      ['el', 'NO_COURIER_ACCEPTED', 'Χωρίς διανομέα ακόμα'],
+      ['en', 'WAITING_DISPATCH_STOPPED', 'Waiting, dispatch is stopped'],
+      ['el', 'WAITING_DISPATCH_STOPPED', 'Περιμένει, οι διανομές έχουν σταματήσει'],
+    ] as const)('the board line in %s for %s', (language, code, words) => {
+      expect(translate(language, `server.board.${code}`)).toBe(words)
+    })
+  })
 })

@@ -49,6 +49,7 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
   let mockCourierRepo: any
   let mockCompensationRepo: any
   let mockCacheService: any
+  let mockOfferPushService: any
   let mockWebsocketDispatcher: any
   let mockConfigService: any
 
@@ -133,6 +134,12 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
       dispatchDeliveryStatusUpdated: jest.fn().mockResolvedValue(undefined),
       sendOfferToCourier: jest.fn().mockResolvedValue(undefined),
       sendOfferEnded: jest.fn().mockResolvedValue(undefined),
+      // Row 368: an admin's accept for the rider tells them.
+      sendJobAcceptedByDispatch: jest.fn().mockResolvedValue(undefined),
+    }
+    mockOfferPushService = {
+      newOffer: jest.fn().mockResolvedValue(undefined),
+      jobAcceptedByDispatch: jest.fn(),
     }
 
     mockConfigService = {
@@ -176,7 +183,7 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
       } as any,
       mockConfigService,
       mockCacheService,
-      { newOffer: jest.fn().mockResolvedValue(undefined) } as any,
+      mockOfferPushService,
       { findOn: jest.fn().mockResolvedValue(null) } as any,
       { getDurationMatrix: jest.fn() } as any,
       mockCompensationRepo,
@@ -659,6 +666,7 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
           id: 'courier-able',
           status,
           deactivatedAt: null,
+          userId: 'user-able',
         })
         const offeredToRider = waitingDelivery({
           matchedCourierId: 'courier-able',
@@ -668,6 +676,9 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
           ...offeredToRider,
           status: EnumDeliveryStatus.ACCEPTED,
           courierId: 'courier-able',
+          pickupBusinessName: 'Souvlaki Stamatis',
+          acceptedAt: new Date('2026-12-11T10:00:05Z'),
+          handBackUntil: new Date('2026-12-11T10:01:08Z'),
         }
         // 1: submitDeliveryEvent read; 2: acceptDelivery read; 3: processDeliveryEvent read; 4+: post-accept reload.
         mockDeliveryRepo.findByIdOrThrow
@@ -694,6 +705,18 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
             transitionSuccessful: true,
           })
         )
+        // Row 368: the rider is told once, over the live connection and by push, with the hand back's end.
+        const told = {
+          deliveryId: 'del-219-wait',
+          shortId: '9-wait',
+          restaurantName: 'Souvlaki Stamatis',
+          acceptedAt: '2026-12-11T10:00:05.000Z',
+          handBackUntil: '2026-12-11T10:01:08.000Z',
+        }
+        expect(mockWebsocketDispatcher.sendJobAcceptedByDispatch).toHaveBeenCalledTimes(1)
+        expect(mockWebsocketDispatcher.sendJobAcceptedByDispatch).toHaveBeenCalledWith('user-able', told)
+        expect(mockOfferPushService.jobAcceptedByDispatch).toHaveBeenCalledTimes(1)
+        expect(mockOfferPushService.jobAcceptedByDispatch).toHaveBeenCalledWith('courier-able', told)
         acceptSpy.mockRestore()
       }
     )

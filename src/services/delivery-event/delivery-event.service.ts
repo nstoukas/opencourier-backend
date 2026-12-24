@@ -2660,8 +2660,15 @@ export class DeliveryEventService {
         // Spec 0048: a single offer belongs to no stack, whatever link an earlier accepted stack left.
         offerGroupId: null,
         stopSequence: Prisma.DbNull,
-      }
+      },
+      // Row 367: every matcher but STATIC (the test matcher, which never asks) chose this rider as free.
+      match.reason?.strategy !== EnumCourierMatcherType.STATIC
     )
+    if (claim === 'RIDER_BUSY') {
+      // Another matching gave this rider an order a moment ago. This one waits as if none were free; its retry is pending.
+      this.logger.log(`Courier ${courier.id} was given another order meanwhile; delivery ${deliveryId} is not offered to them`)
+      return 'NO_COURIER'
+    }
     if (claim === 'TWO_HELD') {
       // Spec 0048 (cross check 10): only the Static matcher can name a rider who holds two already. The limit
       // counts with the automatic matchers' busy rule, so they never choose a rider it refuses (review of row 80).

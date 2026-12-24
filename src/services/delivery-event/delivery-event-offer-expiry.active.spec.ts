@@ -28,6 +28,7 @@ import {
   DeliveryRejectedEvent,
 } from 'src/shared-types'
 import { OfferPushService } from '../pushNotification/offer-push.service'
+import { CourierCourierRestApiController } from 'src/rest-api/courier/courier/courier.courier.rest-api.controller'
 
 describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
   let service: DeliveryEventService
@@ -1252,6 +1253,188 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
       expect(mockDeliveryMatchingService.findCourierForDelivery).not.toHaveBeenCalled()
       // Neither should have updated the delivery
       expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+    })
+  })
+
+  // Row 367: the first position matches the waiting orders by the same rules, so one rider still gets one offer.
+  describe('Row 367: matching at the first position, on the real service', () => {
+    const tick = () => new Promise((resolve) => setImmediate(resolve))
+    const settle = async () => {
+      for (let i = 0; i < 20; i++) await tick()
+    }
+
+    // A small stateful stand in for the delivery table: a claim writes only when its `where` still matches, and
+    // every read yields first, so two matchings can both look before either writes.
+    function waitingOrders(options: { matcherSeesOffers: boolean }) {
+      const rows = new Map<string, any>(
+        ['del-oldest', 'del-newer'].map((id) => [
+          id,
+          { id, status: EnumDeliveryStatus.ASSIGNING_COURIER, matchedCourierId: null, courierId: null },
+        ])
+      )
+      mockDeliveryRepository.findIdsWaitingForCourierOldestFirst.mockImplementation(() =>
+        Promise.resolve([...rows.values()].filter((row) => row.matchedCourierId === null).map((row) => row.id))
+      )
+      mockDeliveryRepository.findByIdOrThrow.mockImplementation((id: any) => Promise.resolve({ ...rows.get(id) }) as any)
+      // The automatic matchers' busy rule: a rider with an open offer is not free.
+      mockDeliveryMatchingService.findCourierForDelivery.mockImplementation(async (deliveryId: any) => {
+        const busy = [...rows.values()].some((row) => row.matchedCourierId === 'courier-1')
+        await tick()
+        if (busy && options.matcherSeesOffers) return undefined
+        return {
+          courier: { id: 'courier-1', userId: 'user-courier-1' },
+          delivery: { ...rows.get(deliveryId) },
+          pickupLocation: {},
+          travelSeconds: null,
+        } as any
+      })
+      mockDeliveryRepository.claimOfferWithinBox.mockImplementation(async (id: any, _courier: any, where: any, data: any) => {
+        await tick()
+        const row = rows.get(id)
+        if (Object.entries(where).some(([key, value]) => row[key] !== value)) return 'NOT_WAITING' as any
+        Object.assign(row, data)
+        return 'CLAIMED' as any
+      })
+      return rows
+    }
+
+    const offered = (rows: Map<string, any>) =>
+      [...rows.values()].filter((row) => row.matchedCourierId !== null).map((row) => row.id)
+
+    function controllerFor() {
+      return new CourierCourierRestApiController(
+        { updateCurrentLocation: jest.fn().mockResolvedValue(undefined), changeStatus: jest.fn().mockResolvedValue({}) } as any,
+        service
+      )
+    }
+    const firstPosition = () =>
+      controllerFor().updateCurrentLocation(
+        { latitude: 39.36, longitude: 22.94 },
+        { id: 'courier-1', currentLocation: null } as any
+      )
+
+    it('two waiting orders and one rider: the first position offers exactly the oldest', async () => {
+      const rows = waitingOrders({ matcherSeesOffers: true })
+
+      await firstPosition()
+      await settle()
+
+      expect(offered(rows)).toEqual(['del-oldest'])
+      expect(mockWebsocketDispatcher.sendOfferToCourier).toHaveBeenCalledTimes(1)
+    })
+
+    it('stops after one offer even when the matcher would still name the rider', async () => {
+      const rows = waitingOrders({ matcherSeesOffers: false })
+
+      await firstPosition()
+      await settle()
+
+      expect(offered(rows)).toEqual(['del-oldest'])
+      expect(mockWebsocketDispatcher.sendOfferToCourier).toHaveBeenCalledTimes(1)
+    })
+
+    it('a going Online matching and a first position matching at the same moment still make one offer', async () => {
+      const rows = waitingOrders({ matcherSeesOffers: true })
+
+      await Promise.all([service.handleCourierStatusChanged('courier-1', EnumCourierStatus.ONLINE), firstPosition()])
+      await settle()
+
+      // Both looked while the rider was free; only one claim wrote.
+      expect(mockDeliveryRepository.findIdsWaitingForCourierOldestFirst).toHaveBeenCalledTimes(2)
+      expect(offered(rows)).toEqual(['del-oldest'])
+      expect(mockWebsocketDispatcher.sendOfferToCourier).toHaveBeenCalledTimes(1)
+      const offeredRows = mockDeliveryEventRepository.create.mock.calls.filter(
+        ([event]: any) => event.type === EnumDeliveryEventType.OFFERED
+      )
+      expect(offeredRows).toHaveLength(1)
+    })
+  })
+
+  // Row 369: the no rider record names who is left out, and only promises a time that will pass.
+  describe('Row 369: the no rider record and withdrawn riders', () => {
+    const END_A = Date.parse('2026-12-13T12:20:00.000Z')
+    const END_B = Date.parse('2026-12-13T12:30:00.000Z')
+
+    async function record(options: { withdrawn?: string[] | Error; skipped?: [string, number][] | Error }) {
+      const { withdrawn = [], skipped = [] } = options
+      ;(mockDeliveryEventRepository as any).findWithdrawnCourierIds =
+        withdrawn instanceof Error ? jest.fn().mockRejectedValue(withdrawn) : jest.fn().mockResolvedValue(withdrawn)
+      const read = jest.fn()
+      if (skipped instanceof Error) read.mockRejectedValue(skipped)
+      else read.mockResolvedValue(skipped.map(([id, endsAtMs]) => ({ member: `${id}|act-1`, endsAtMs })))
+      ;(mockCacheService as any).membersWithEndsStillCounting = read
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-none',
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        matchedCourierId: null,
+        courierId: null,
+      } as any)
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValue(undefined)
+      jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined)
+
+      await service.offerOrWait('del-none')
+
+      const records = mockDeliveryEventRepository.create.mock.calls
+        .map(([event]: any) => event)
+        .filter((event: any) => event.type === EnumDeliveryEventType.NO_COURIER_AVAILABLE)
+      expect(records).toHaveLength(1)
+      return records[0] as any
+    }
+
+    const until = (courierId: string, end: number) => ({
+      part: 'SKIPPED_UNTIL',
+      params: { courierId, until: new Date(end).toISOString() },
+    })
+    const forGood = (courierId: string) => ({ part: 'SKIPPED_FOR_GOOD', params: { courierId } })
+
+    it('only withdrawn riders, also on the skip list: named with no time, and no time promised', async () => {
+      const event = await record({ withdrawn: ['courier-w'], skipped: [['courier-w', END_A]] })
+
+      expect(event.messageCode).toBe('NO_COURIER_AVAILABLE_WITHDRAWN')
+      expect(event.messageParams.skipped).toEqual([forGood('courier-w')])
+      expect(event.message).toBe(
+        'No other rider free; not offered again to courier courier-w (offer withdrawn). It is matched again when another rider is free'
+      )
+    })
+
+    it('a withdrawn rider whose skip time is over is still named', async () => {
+      const event = await record({ withdrawn: ['courier-w'] })
+
+      expect(event.messageCode).toBe('NO_COURIER_AVAILABLE_WITHDRAWN')
+      expect(event.messageParams.skipped).toEqual([forGood('courier-w')])
+    })
+
+    it('withdrawn and timed riders together: each once, the timed one with its time', async () => {
+      const event = await record({
+        withdrawn: ['courier-w'],
+        skipped: [
+          ['courier-w', END_A],
+          ['courier-t', END_B],
+        ],
+      })
+
+      expect(event.messageCode).toBe('NO_COURIER_AVAILABLE_SKIPPING')
+      expect(event.messageParams.skipped).toEqual([until('courier-t', END_B), forGood('courier-w')])
+    })
+
+    it('a failed read of the withdrawn riders still writes the record from the skip list', async () => {
+      const event = await record({ withdrawn: new Error('db'), skipped: [['courier-t', END_A]] })
+
+      expect(event.messageCode).toBe('NO_COURIER_AVAILABLE_SKIPPING')
+      expect(event.messageParams.skipped).toEqual([until('courier-t', END_A)])
+    })
+
+    it('a failed read of the skip list still writes the record with the withdrawn riders', async () => {
+      const event = await record({ withdrawn: ['courier-w'], skipped: new Error('redis') })
+
+      expect(event.messageCode).toBe('NO_COURIER_AVAILABLE_WITHDRAWN')
+      expect(event.messageParams.skipped).toEqual([forGood('courier-w')])
+    })
+
+    it('both reads failing writes the plain record', async () => {
+      const event = await record({ withdrawn: new Error('db'), skipped: new Error('redis') })
+
+      expect(event.messageCode).toBe('NO_COURIER_AVAILABLE')
     })
   })
 })

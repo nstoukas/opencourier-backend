@@ -816,7 +816,7 @@ describe('DeliveryDomainService.finishForRider (Spec 0055)', () => {
       // AC-10: rider got JOB_FINISHED_BY_DISPATCH live and by push, with setOffline true
       const expectedNotice = {
         deliveryId,
-        shortId: deliveryId.slice(0, 8),
+        shortId: deliveryId.slice(-6),
         finishedAt: deliveredAt.toISOString(),
         setOffline: true,
       }

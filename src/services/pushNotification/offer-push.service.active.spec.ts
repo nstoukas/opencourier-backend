@@ -2013,4 +2013,64 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
       expect(warnSpy).toHaveBeenCalledTimes(2)
     })
   })
+
+  describe('Row 368: jobAcceptedByDispatch', () => {
+    const message = {
+      deliveryId: 'del-accepted-1',
+      shortId: 'pted-1',
+      restaurantName: 'Souvlaki Stamatis',
+      acceptedAt: '2026-12-24T18:00:00.000Z',
+      handBackUntil: '2026-12-24T18:01:03.000Z' as string | null,
+    }
+
+    test.each([
+      [message.handBackUntil, message.handBackUntil as string],
+      [null, ''],
+    ])('pushes the fields as strings; handBackUntil %s goes as "%s"', async (handBackUntil, sent) => {
+      mockPushNotificationService.isEnabled.mockReturnValue(true)
+      mockCourierDeviceRepository.findTokensForCourier.mockResolvedValue(['token-1'])
+      mockPushNotificationService.sendData.mockResolvedValue({ deadTokens: [], failureCodes: [] })
+
+      service.jobAcceptedByDispatch('courier-1', { ...message, handBackUntil })
+      await new Promise((resolve) => setImmediate(resolve))
+
+      expect(mockCourierDeviceRepository.findTokensForCourier).toHaveBeenCalledWith('courier-1')
+      expect(mockPushNotificationService.sendData).toHaveBeenCalledWith(
+        ['token-1'],
+        {
+          type: 'JOB_ACCEPTED_BY_DISPATCH',
+          deliveryId: 'del-accepted-1',
+          shortId: 'pted-1',
+          restaurantName: 'Souvlaki Stamatis',
+          acceptedAt: '2026-12-24T18:00:00.000Z',
+          handBackUntil: sent,
+        },
+        expect.any(Number)
+      )
+    })
+
+    test('with push off reads no device and sends nothing', async () => {
+      mockPushNotificationService.isEnabled.mockReturnValue(false)
+
+      service.jobAcceptedByDispatch('courier-1', message)
+      await new Promise((resolve) => setImmediate(resolve))
+
+      expect(mockCourierDeviceRepository.findTokensForCourier).not.toHaveBeenCalled()
+      expect(mockPushNotificationService.sendData).not.toHaveBeenCalled()
+    })
+
+    test('a failed send is swallowed and logged without the restaurant name', async () => {
+      mockPushNotificationService.isEnabled.mockReturnValue(true)
+      mockCourierDeviceRepository.findTokensForCourier.mockResolvedValue(['token-1'])
+      mockPushNotificationService.sendData.mockRejectedValue(new Error('firebase away'))
+      const errorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => undefined)
+
+      expect(() => service.jobAcceptedByDispatch('courier-1', message)).not.toThrow()
+      await new Promise((resolve) => setImmediate(resolve))
+
+      const logged = errorSpy.mock.calls.map((call) => call.map(String).join(' ')).join('\n')
+      expect(logged).toContain('del-accepted-1')
+      expect(logged).not.toContain('Stamatis')
+    })
+  })
 })

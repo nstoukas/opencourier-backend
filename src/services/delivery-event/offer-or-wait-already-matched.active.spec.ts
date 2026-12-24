@@ -59,6 +59,7 @@ describe('Row 200: DeliveryEventService.offerOrWait on already-matched orders', 
     findIdsWaitingForCourierOldestFirst: jest.Mock
   }
   let mockDeliveryEventRepository: {
+    findWithdrawnCourierIds: jest.Mock
     create: jest.Mock
     findLatestOfTypes: jest.Mock
     findNewestCreatedAtByDelivery: jest.Mock
@@ -140,6 +141,8 @@ describe('Row 200: DeliveryEventService.offerOrWait on already-matched orders', 
       findIdsWaitingForCourierOldestFirst: jest.fn().mockResolvedValue([]),
     }
     mockDeliveryEventRepository = {
+      // Row 369: the no rider record reads who the offer was withdrawn from.
+      findWithdrawnCourierIds: jest.fn().mockResolvedValue([]),
       create: jest.fn().mockImplementation((event) => Promise.resolve({ id: 'evt-1', ...event })),
       findLatestOfTypes: jest.fn().mockResolvedValue(null),
       findNewestCreatedAtByDelivery: jest.fn().mockResolvedValue(new Map<string, Date>()),

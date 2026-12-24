@@ -1366,12 +1366,12 @@ describe('DeliveryDomainService.recordFoodOutcomeForRider (Spec 0081)', () => {
       // AC-13: no log line holds the note; live message and push hold only deliveryId, shortId, outcome.
       expect(loggedLines.join('\n')).not.toContain(secretNote)
       const sentLive = websocketDispatcher.sendFoodOutcomeByDispatch.mock.calls[0]![1]
-      expect(sentLive).toEqual({ deliveryId, shortId: deliveryId.slice(0, 8), outcome: 'RETURNED' })
+      expect(sentLive).toEqual({ deliveryId, shortId: deliveryId.slice(-6), outcome: 'RETURNED' })
       expect(JSON.stringify(sentLive)).not.toContain(secretNote)
       expect(JSON.stringify(sentLive)).not.toContain('nikos')
       expect(JSON.stringify(sentLive)).not.toContain('160')
       const sentPush = offerPushService.foodOutcomeByDispatch.mock.calls[0]![1]
-      expect(sentPush).toEqual({ deliveryId, shortId: deliveryId.slice(0, 8), outcome: 'RETURNED' })
+      expect(sentPush).toEqual({ deliveryId, shortId: deliveryId.slice(-6), outcome: 'RETURNED' })
     })
 
     test('AC-4: real settleReturnTrip with returnTripPayPercent = 0 writes no award and no paid event, and route still succeeds', async () => {

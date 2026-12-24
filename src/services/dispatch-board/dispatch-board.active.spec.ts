@@ -619,7 +619,7 @@ describe('Dispatch Board pure functions (spec 0034)', () => {
 
       expect(rows).toHaveLength(1)
       expect(rows[0]?.held).toBe(false)
-      expect(rows[0]?.detail).toBe('No courier accepted')
+      expect(rows[0]?.detail).toBe('No rider yet')
       expect(rows[0]?.detail).not.toContain('Not offered yet')
     })
 
@@ -645,18 +645,18 @@ describe('Dispatch Board pure functions (spec 0034)', () => {
 
       expect(rows).toHaveLength(1)
       expect(rows[0]?.held).toBe(false)
-      expect(rows[0]?.detail).toBe('No courier accepted')
+      expect(rows[0]?.detail).toBe('No rider yet')
       expect(rows[0]?.detail).not.toContain('Not offered yet')
     })
 
-    test('unheld delivery reads "No courier accepted" and contains no decline count', () => {
+    test('unheld delivery reads "No rider yet" and contains no decline count', () => {
       const normalDelivery = createLiveDelivery({ id: 'del-unheld' })
 
       const rows = waitingForRiderRows([normalDelivery], new Map(), false, BASE_NOW)
 
       expect(rows).toHaveLength(1)
       expect(rows[0]?.held).toBe(false)
-      expect(rows[0]?.detail).toBe('No courier accepted')
+      expect(rows[0]?.detail).toBe('No rider yet')
       expect(rows[0]?.detail).not.toMatch(/decline/i)
     })
 
@@ -1309,6 +1309,34 @@ describe('Dispatch Board pure functions (spec 0034)', () => {
       expect(rows.find((r) => r.deliveryId === 'del-late-empty')?.customerLabel).toBe('Elena Kostopoulou')
       expect(rows.find((r) => r.deliveryId === 'del-late-spaces')?.customerLabel).toBe('Elena Kostopoulou')
       expect(rows.find((r) => r.deliveryId === 'del-late-set')?.customerLabel).toBe('Petros Ltd')
+    })
+  })
+
+  describe('Row 369: waiting rows during a dispatch stop', () => {
+    const heldDelivery = () =>
+      createLiveDelivery({
+        id: 'del-held-stop',
+        undispatchedAt: new Date('2026-11-09T11:00:00.000Z'),
+        foodReadyAt: new Date('2026-11-09T14:30:00.000Z'),
+      })
+
+    test.each([
+      ['an ordinary waiting order', () => createLiveDelivery({ id: 'del-plain-stop' })],
+      ['a held order', heldDelivery],
+    ])('%s says dispatch is stopped, never that no rider accepted it', (_label, make) => {
+      const [row] = waitingForRiderRows([make()], new Map(), false, BASE_NOW, true)
+
+      expect(row?.detail).toBe('Waiting, dispatch is stopped')
+      expect(row?.detailCode).toBe('WAITING_DISPATCH_STOPPED')
+      expect(row?.detailParams).toEqual({})
+    })
+
+    test('without a stop it says no rider yet, and a held order stays "not offered yet"', () => {
+      const [plain] = waitingForRiderRows([createLiveDelivery({ id: 'del-plain' })], new Map(), false, BASE_NOW, false)
+      const [held] = waitingForRiderRows([heldDelivery()], new Map(), false, BASE_NOW, false)
+
+      expect(plain).toMatchObject({ detail: 'No rider yet', detailCode: 'NO_COURIER_ACCEPTED' })
+      expect(held).toMatchObject({ detail: 'Not offered yet, food ready 16:30', detailCode: 'NOT_OFFERED_YET' })
     })
   })
 })
