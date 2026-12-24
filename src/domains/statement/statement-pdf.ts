@@ -2,7 +2,7 @@ import * as path from 'path'
 import PDFDocument from 'pdfkit'
 import { INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
-import { STATEMENT_LABELS, formatMoney } from './statement-labels'
+import { STATEMENT_LABELS, dayText, formatMoney, monthName } from './statement-labels'
 import { otherNote, StatementModel } from './statement-model'
 
 // Spec 0050 (AC-4): the statement as a PDF. pdfkit, with Noto Sans (OFL, in `assets/fonts` with its licence)
@@ -88,9 +88,11 @@ export function statementPdf(model: StatementModel): Promise<Buffer> {
     .font(REGULAR)
     .fontSize(9)
     .text(
-      `${labels.rider}: ${model.riderName}    ${labels.month}: ${model.month}    ${labels.madeAt}: ${dayjs(model.madeAt)
-        .tz(INSTANCE_TIMEZONE)
-        .format('YYYY-MM-DD HH:mm')}`
+      [
+        `${labels.rider}: ${model.riderName}`,
+        `${labels.month}: ${monthName(model.month, model.lang)}`,
+        `${labels.madeAt}: ${dayjs(model.madeAt).tz(INSTANCE_TIMEZONE).format('DD/MM/YYYY HH:mm')}`,
+      ].join('    ')
     )
   let y = doc.y + 10
 
@@ -166,7 +168,7 @@ export function statementPdf(model: StatementModel): Promise<Buffer> {
       doc
         .font(REGULAR)
         .fontSize(SIZE)
-        .text(`${line.date}: ${money(line.amountCents)}`, MARGIN, y)
+        .text(`${dayText(line.date)}: ${money(line.amountCents)}`, MARGIN, y)
       y += ROW_HEIGHT
     }
   }
@@ -210,7 +212,7 @@ export function statementPdf(model: StatementModel): Promise<Buffer> {
     doc
       .font(REGULAR)
       .fontSize(8)
-      .text(labels.addedLater(model.monthEnd, money(model.addedLaterCents)), MARGIN, y)
+      .text(labels.addedLater(dayText(model.monthEnd), money(model.addedLaterCents)), MARGIN, y)
   }
 
   // The footer on every page.

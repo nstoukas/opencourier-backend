@@ -4,9 +4,11 @@ import { EnumDeliveryStatus } from '@prisma/types'
 import { INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
 import { FONT_DIR } from 'src/domains/statement/statement-pdf'
-import { formatMoney, STATEMENT_LABELS } from 'src/domains/statement/statement-labels'
+import { dayText, formatMoney, monthName, STATEMENT_LABELS } from 'src/domains/statement/statement-labels'
 import { translate } from 'src/localization/translate'
 import { CODE_LABELS, COPY_LABELS, CopyLanguage, CopyRow, CopySection, CopyValue, DataCopy, MONEY_FIELDS } from './data-copy'
+import { jsonText } from './data-copy-json-text'
+import { COPY_WORDS, DELIVERY_SETTING } from './data-copy-words'
 
 const REGULAR = 'NotoSans'
 const BOLD = 'NotoSans-Bold'
@@ -55,27 +57,42 @@ export function dataCopyPdf(copy: DataCopy, language: CopyLanguage, coopName: st
   return done
 }
 
-// "Label: value · Label: value", leaving out what is empty.
+// "Label: value · Label: value", leaving out what reads as nothing (an empty list too).
 function rowText(section: CopySection, row: CopyRow, language: CopyLanguage): string {
   const labels = COPY_LABELS[language]
   return Object.entries(row)
-    .filter(([, value]) => value !== null && value !== '')
-    .map(([field, value]) => `${labels.fields[field] ?? field}: ${valueText(section, field, value, row, language)}`)
+    .map(([field, value]) => ({ field, text: valueText(section, field, value, row, language) }))
+    .filter(({ text }) => text !== '')
+    .map(({ field, text }) => `${labels.fields[field] ?? field}: ${text}`)
     .join(' · ')
 }
 
 function valueText(section: CopySection, field: string, value: CopyValue, row: CopyRow, language: CopyLanguage): string {
   const labels = COPY_LABELS[language]
+  if (value === null) return ''
   if (value instanceof Date) return day(value, 'DD/MM/YYYY HH:mm')
   if (typeof value === 'boolean') return value ? labels.yes : labels.no
   if (typeof value === 'number' && MONEY_FIELDS.has(field)) {
     return formatMoney(value, typeof row.currency === 'string' ? row.currency : 'EUR', language)
   }
-  return typeof value === 'string' ? codeText(section, field, value, language) : String(value)
+  return typeof value === 'string' ? codeText(section, field, value, row, language) : String(value)
 }
 
-// A code in words, or the text as it is.
-function codeText(section: CopySection, field: string, value: string, language: CopyLanguage): string {
+// A code in words, or the text as it is. Picked by section and field only, never by what the text looks like, so a
+// person's own words are printed as they wrote them.
+function codeText(section: CopySection, field: string, value: string, row: CopyRow, language: CopyLanguage): string {
+  // A calendar day or month, not a moment: shifts and bills.
+  if (section.key === 'shifts' && field === 'date') return dayText(value)
+  if (section.key === 'bills' && field === 'month') return monthName(value, language)
+  if (section.key === 'removalRequests' && field === 'reasonEl') return ''
+  if (section.key === 'removalRequests' && field === 'reason') return removalReasonText(value, row, language)
+  if (section.key === 'accountChanges' && (field === 'from' || field === 'to')) {
+    return accountValueText(value, row, language)
+  }
+  const list = jsonText(section.key, field, value, language)
+  if (list !== null) return list
+  const word = COPY_WORDS[section.key]?.[field]?.[value]?.[language]
+  if (word) return word
   // How a job ended is worded as on the rider's monthly statement.
   if (section.key === 'jobsNotHeld' && field === 'howEnded') {
     const words: Record<string, string> = STATEMENT_LABELS[language].ends
@@ -87,6 +104,21 @@ function codeText(section: CopySection, field: string, value: string, language: 
   const worded = translate(language, key)
   // A code the server has no words for reads as itself.
   return worded === key ? value : worded
+}
+
+// The reason in the reader's language, so the Greek one never has a line of its own. With no Greek one, the English.
+function removalReasonText(reason: string, row: CopyRow, language: CopyLanguage): string {
+  return language === 'el' && typeof row.reasonEl === 'string' && row.reasonEl !== '' ? row.reasonEl : reason
+}
+
+// An account change's old or new value: a code only for the offers setting, a month for a statement ("2026-10 PDF").
+// Everything else is the person's own data (a name, a phone, an email) and stays as it is.
+function accountValueText(value: string, row: CopyRow, language: CopyLanguage): string {
+  if (row.field === 'deliverySetting') return DELIVERY_SETTING[value]?.[language] ?? value
+  if (row.kind === 'STATEMENT_DOWNLOADED') {
+    return value.replace(/^\d{4}-\d{2}/, (month) => monthName(month, language))
+  }
+  return value
 }
 
 interface MonthTotals {
@@ -118,7 +150,7 @@ function writeMonthlyTotals(doc: PDFKit.PDFDocument, copy: DataCopy, section: Co
           `${labels.extraPay}: ${money(extraPay)}`,
           `${labels.fields.total}: ${money(forDeliveries + extraPay)}`,
         ]
-    doc.text([`${labels.month}: ${month}`, ...figures].join(' · '))
+    doc.text([`${labels.month}: ${monthName(month, language)}`, ...figures].join(' · '))
   }
 }
 

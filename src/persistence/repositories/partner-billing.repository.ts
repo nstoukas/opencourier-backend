@@ -80,14 +80,16 @@ export class PartnerBillingRepository extends EntityRepository {
     return new Map(rows.map((row) => [row.id, row.occurredAt]))
   }
 
-  // The approval time and the reason's own label of each removal request.
-  async findRemovalRequests(ids: string[]): Promise<Map<string, { decidedAt: Date | null; label: string }>> {
+  // The approval time and the reason's own label, in both languages, of each removal request.
+  async findRemovalRequests(
+    ids: string[]
+  ): Promise<Map<string, { decidedAt: Date | null; label: string; labelEl: string | null }>> {
     if (ids.length === 0) return new Map()
     const rows = await this.prisma.deliveryRemovalRequest.findMany({
       where: { id: { in: ids } },
-      select: { id: true, decidedAt: true, label: true },
+      select: { id: true, decidedAt: true, label: true, labelEl: true },
     })
-    return new Map(rows.map((row) => [row.id, { decidedAt: row.decidedAt, label: row.label }]))
+    return new Map(rows.map((row) => [row.id, { decidedAt: row.decidedAt, label: row.label, labelEl: row.labelEl }]))
   }
 
   async findPartner(partnerId: string) {

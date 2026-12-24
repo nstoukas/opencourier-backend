@@ -243,6 +243,7 @@ export class DataCopyRepository extends EntityRepository {
           select: {
             createdAt: true,
             label: true,
+            labelEl: true,
             note: true,
             status: true,
             decisionNote: true,
@@ -417,6 +418,8 @@ export class DataCopyRepository extends EntityRepository {
           removals.map((r) => ({
             date: r.createdAt,
             reason: r.label,
+            // The Greek PDF prints this one in place of `reason`.
+            reasonEl: r.labelEl,
             note: r.note,
             status: r.status,
             answer: r.decisionNote,

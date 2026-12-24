@@ -35,6 +35,8 @@ export interface ChargeLine {
   reason: EnumPartnerChargeReason
   waitMinutes: number | null
   removalLabel: string | null
+  // Row 388: the same reason in Greek, as stored with the request. Null when the co-op gave it none.
+  removalLabelEl: string | null
   // Spec 0047 (cross check 3): a WAITING line for the wait while dispatch split the order, worded
   // "Waiting while dispatch split the order" rather than as a delay.
   splitWait: boolean
@@ -304,6 +306,7 @@ export class PartnerBillingService {
         reason: row.reason,
         waitMinutes: row.waitMinutes,
         removalLabel: row.reason === EnumPartnerChargeReason.REMOVAL ? removal?.label ?? null : null,
+        removalLabelEl: row.reason === EnumPartnerChargeReason.REMOVAL ? removal?.labelEl ?? null : null,
         splitWait: row.splitWaitOf !== null,
         amount: row.amount,
         currencyCode: row.currencyCode,

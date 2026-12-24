@@ -60,7 +60,7 @@ export interface StatementLabels {
 
 export const STATEMENT_LABELS: Record<StatementLang, StatementLabels> = {
   el: {
-    title: 'Μηνιαία κατάσταση',
+    title: 'Μηνιαία εκκαθάριση',
     rider: 'Διανομέας',
     month: 'Μήνας',
     madeAt: 'Συντάχθηκε',
@@ -201,6 +201,22 @@ export function formatMoney(cents: number, currencyCode: string, lang: Statement
   const number = lang === 'el' ? value.replace('.', ',') : value
   if (currencyCode === 'EUR') return lang === 'el' ? `${sign}${number} €` : `${sign}€${number}`
   return `${sign}${number} ${currencyCode}`
+}
+
+// A month, "2026-11", as the apps name it: "Νοέμβριος 2026" or "November 2026". Anything else as it came.
+export function monthName(month: string, lang: StatementLang): string {
+  if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return month
+  // Intl is JavaScript's own library of dates and numbers in each language.
+  return new Intl.DateTimeFormat(lang === 'el' ? 'el-GR' : 'en-GB', {
+    month: 'long',
+    year: 'numeric',
+    timeZone: 'UTC',
+  }).format(new Date(`${month}-15T00:00:00Z`))
+}
+
+// A calendar day, "2026-11-01", as "01/11/2026". Anything else as it came.
+export function dayText(date: string): string {
+  return date.replace(/^(\d{4})-(\d{2})-(\d{2})$/, '$3/$2/$1')
 }
 
 // Euros with the language's decimal mark and no symbol, for the CSV (AC-5).
