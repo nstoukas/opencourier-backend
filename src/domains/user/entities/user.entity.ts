@@ -23,12 +23,22 @@ export class UserEntity implements User {
   language: Language
   // Row 268: the name an admin goes by in audit lines; null when not set.
   displayName: string | null
+  // Spec 0108: when an admin closed this dashboard login; null while it is open. A real field, not a `declare`: the check that
+  // refuses a closed login reads it here.
+  closedAt: Date | null
 
   // `& { language?: string }`: the column comes with spec 0054's migration, so this compiles before and
   // after `prisma generate` adds it to User. A missing or unknown value reads as Greek.
   // Row 268: `displayName` is optional here for the same reason, so a user built before the column existed still
   // compiles; it then reads as not set.
-  constructor(data: Omit<User, 'displayName'> & { language?: string; displayName?: string | null }) {
+  // Spec 0108: `closedAt` too; a user built without it reads as open.
+  constructor(
+    data: Omit<User, 'displayName' | 'closedAt'> & {
+      language?: string
+      displayName?: string | null
+      closedAt?: Date | null
+    }
+  ) {
     this.id = data.id
     this.email = data.email
     this.password = data.password
@@ -39,6 +49,7 @@ export class UserEntity implements User {
     this.language = languageOf(data.language)
     // `?? null`: a test fixture built before row 268 has no such field.
     this.displayName = data.displayName ?? null
+    this.closedAt = data.closedAt ?? null
 
     this.createdAt = data.createdAt
     this.updatedAt = data.updatedAt

@@ -97,6 +97,9 @@ export interface WholeServer {
 export type Client = {
   get(path: string): request.Test
   post(path: string, body?: object): request.Test
+  put(path: string, body?: object): request.Test
+  patch(path: string, body?: object): request.Test
+  delete(path: string): request.Test
 }
 
 // Call it once in a file, with the database that file's tests use. The server is built once and follows each test to its
@@ -201,6 +204,9 @@ export function wholeServer(database: FreshDatabase): WholeServer {
     return {
       get: (path) => signed(request(server.app.getHttpServer()).get(path)),
       post: (path, body = {}) => signed(request(server.app.getHttpServer()).post(path).send(body)),
+      put: (path, body = {}) => signed(request(server.app.getHttpServer()).put(path).send(body)),
+      patch: (path, body = {}) => signed(request(server.app.getHttpServer()).patch(path).send(body)),
+      delete: (path) => signed(request(server.app.getHttpServer()).delete(path)),
     }
   }
   return server

@@ -7,6 +7,7 @@ import { PartnerAvailabilityDomainService } from 'src/domains/partner/partner-av
 import { PartnerAdminRestApiService } from './partner.admin.rest-api.service'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
+import { PartnerAdminDto } from './dtos/partner.admin.dto'
 
 describe('PartnerAdminRestApiController', () => {
   let controller: PartnerAdminRestApiController
@@ -55,6 +56,10 @@ describe('PartnerAdminRestApiController', () => {
       updatedAt: new Date('2026-07-01T10:00:00Z'),
     },
   })
+
+  // Spec 0108: the read routes answer by the signed in person's role.
+  const viewer = new UserEntity({ id: 'admin-user-7', role: [EnumUserRole.ADMIN] } as any)
+  const dispatcher = new UserEntity({ id: 'dispatcher-1', role: [EnumUserRole.DISPATCHER] } as any)
 
   beforeEach(() => {
     mockPartnerDomainService = {
@@ -106,9 +111,9 @@ describe('PartnerAdminRestApiController', () => {
         },
       })
 
-      const result = await controller.listPartners({ page: 1, perPage: 10 })
+      const result = await controller.listPartners({ page: 1, perPage: 10 }, viewer)
 
-      expect(mockPartnerDomainService.getMany).toHaveBeenCalledWith(1, 10, undefined)
+      expect(mockPartnerDomainService.getMany).toHaveBeenCalledWith(1, 10, undefined, true)
       expect(result.data).toHaveLength(1)
       expect(result.data[0]?.id).toBe('partner-100')
       expect(result.pagination?.totalItems).toBe(1)
@@ -126,16 +131,25 @@ describe('PartnerAdminRestApiController', () => {
     test('hands the search text to getMany as its third argument', async () => {
       mockPartnerDomainService.getMany.mockResolvedValue(emptyPage)
 
-      await controller.listPartners({ page: 2, perPage: 10, search: 'Νόσης Ιάσονος' })
+      await controller.listPartners({ page: 2, perPage: 10, search: 'Νόσης Ιάσονος' }, viewer)
 
       expect(mockPartnerDomainService.getMany).toHaveBeenCalledTimes(1)
-      expect(mockPartnerDomainService.getMany).toHaveBeenCalledWith(2, 10, 'Νόσης Ιάσονος')
+      expect(mockPartnerDomainService.getMany).toHaveBeenCalledWith(2, 10, 'Νόσης Ιάσονος', true)
+    })
+
+    // Spec 0108 (AC-6): a dispatcher's search must not look in the login emails, or it could guess one.
+    test("a dispatcher's search leaves the login emails out", async () => {
+      mockPartnerDomainService.getMany.mockResolvedValue(emptyPage)
+
+      await controller.listPartners({ page: 1, perPage: 10, search: 'nosh' }, dispatcher)
+
+      expect(mockPartnerDomainService.getMany).toHaveBeenCalledWith(1, 10, 'nosh', false)
     })
 
     test('hands undefined when no search was sent', async () => {
       mockPartnerDomainService.getMany.mockResolvedValue(emptyPage)
 
-      await controller.listPartners({ page: 1, perPage: 10 })
+      await controller.listPartners({ page: 1, perPage: 10 }, viewer)
 
       expect(mockPartnerDomainService.getMany.mock.calls[0]?.[2]).toBeUndefined()
     })
@@ -145,12 +159,12 @@ describe('PartnerAdminRestApiController', () => {
     test('returns PartnerAdminDto for partner matching requested ID', async () => {
       mockPartnerDomainService.getByIdOrThrow.mockResolvedValue(mockPartnerEntity)
 
-      const result = await controller.getPartnerById('partner-100')
+      const result = await controller.getPartnerById('partner-100', viewer)
 
       expect(mockPartnerDomainService.getByIdOrThrow).toHaveBeenCalledWith('partner-100')
       expect(result.id).toBe('partner-100')
       expect(result.name).toBe('Taverna Volos')
-      expect(result.email).toBe('taverna@volos.gr')
+      expect((result as PartnerAdminDto).email).toBe('taverna@volos.gr')
     })
   })
 

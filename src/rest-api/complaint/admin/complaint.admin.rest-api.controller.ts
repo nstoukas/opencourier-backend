@@ -46,7 +46,7 @@ export class ComplaintAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'The riders who accepted this delivery, newest first, to pick one when filing' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async deliveryRiders(@common.Param('deliveryId') deliveryId: string): Promise<ComplaintDeliveryRiderDto[]> {
     return this.complaintService.ridersForAdmin(deliveryId)
   }
@@ -86,7 +86,7 @@ export class ComplaintAdminRestApiController {
   @swagger.ApiConflictResponse({ description: 'The order had no rider, or the named rider never accepted it' })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'File a complaint about a rider on behalf of whoever called in' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async file(@common.Body() input: ComplaintCreateAdminInput, @CurrentUser() admin: UserEntity): Promise<ComplaintAdminDto> {
     return new ComplaintAdminDto(await this.complaintService.fileByAdmin(admin.id, input))
   }

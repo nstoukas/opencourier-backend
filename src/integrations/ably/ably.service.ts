@@ -21,6 +21,10 @@ export class AblyService implements OnApplicationShutdown {
       [EnumUserRole.ADMIN]: () => {
         return [[`ADMIN.*`, ['subscribe']]]
       },
+      // Spec 0108: a dispatcher hears what an admin hears.
+      [EnumUserRole.DISPATCHER]: () => {
+        return [[`ADMIN.*`, ['subscribe']]]
+      },
       [EnumUserRole.COURIER]: (user: UserEntity) => {
         return [[`COURIER:${user.id}`, ['subscribe']]]
       },

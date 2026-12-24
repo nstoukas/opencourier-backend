@@ -533,6 +533,44 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
       expect(socket.role).toEqual(['ADMIN'])
     })
 
+    // Spec 0108 (AC-11): the live connection for messages works for a dispatcher as for an admin.
+    test('accepts a token whose STORED user is a dispatcher', async () => {
+      mockJwtService.verify.mockReturnValue({ sub: 'disp-1', email: 'disp@coop.gr', role: ['DISPATCHER'] })
+      mockUserRepository.findUserWithEmail.mockResolvedValue({
+        id: 'disp-1',
+        email: 'disp@coop.gr',
+        role: [EnumUserRole.DISPATCHER],
+        closedAt: null,
+      })
+      const socket: any = { handshake: { auth: { authorization: 'Bearer disp-token' }, headers: {} } }
+      const next = jest.fn()
+
+      await adminMiddleware(socket, next)
+
+      expect(next).toHaveBeenCalledWith()
+      expect(socket.channelNames).toEqual(['DISPATCHER:disp-1'])
+    })
+
+    // Spec 0108 (AC-14): a closed login cannot connect, and reads why.
+    test.each([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])('refuses a closed %s login with code LOGIN_CLOSED', async (role) => {
+      mockJwtService.verify.mockReturnValue({ sub: 'closed-1', email: 'closed@coop.gr', role: [role], iat: 100 })
+      // Closing also dates the credentials, so the old token fails both checks: the closed one must win.
+      mockUserRepository.findUserWithEmail.mockResolvedValue({
+        id: 'closed-1',
+        email: 'closed@coop.gr',
+        role: [role],
+        closedAt: new Date('2026-12-24T10:00:00Z'),
+        credentialsChangedAt: new Date('2026-12-24T10:00:00Z'),
+      })
+      const socket: any = { handshake: { auth: { authorization: 'Bearer old-token' }, headers: {} } }
+      const next = jest.fn()
+
+      await adminMiddleware(socket, next)
+
+      expect(next).toHaveBeenCalledTimes(1)
+      expect(next.mock.calls[0][0].data).toEqual({ code: 'LOGIN_CLOSED' })
+    })
+
     test('couriers namespace is unchanged: accepts non-admin users without requiring ADMIN role', async () => {
       mockJwtService.verify.mockReturnValue({
         sub: 'courier-user-1',
@@ -558,5 +596,44 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
       expect(next).toHaveBeenCalledWith()
       expect(socket.userId).toBe('courier-user-1')
     })
+  })
+
+  describe('Spec 0108: who opens the dashboard connection (AC-11, AC-14)', () => {
+    // Runs the handshake of one namespace for a stored account and gives back what `next` was called with.
+    async function handshake(
+      namespace: string,
+      stored: { role: EnumUserRole[]; closedAt?: Date; credentialsChangedAt?: Date }
+    ) {
+      const server = adapter.createIOServer(0, {} as any)
+      mockJwtService.verify.mockReturnValue({ sub: 'u1', email: 'u1@coop.test', role: stored.role, iat: 1000 })
+      mockUserRepository.findUserWithEmail.mockResolvedValue({ id: 'u1', email: 'u1@coop.test', ...stored })
+      const next = jest.fn()
+      const socket = { handshake: { auth: { authorization: 'Bearer token' }, headers: {} } }
+      await (server.of(namespace) as any)._fns[0](socket, next)
+      expect(next).toHaveBeenCalledTimes(1)
+      return next.mock.calls[0]?.[0]
+    }
+
+    it.each([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])('lets a %s in (AC-11)', async (role) => {
+      expect(await handshake(ADMIN_SOCKET_NAMESPACE, { role: [role] })).toBeUndefined()
+    })
+
+    it.each([EnumUserRole.COURIER, EnumUserRole.PARTNER])('refuses a %s', async (role) => {
+      expect(await handshake(ADMIN_SOCKET_NAMESPACE, { role: [role] })).toBeInstanceOf(ForbiddenException)
+    })
+
+    // Both "closed" and "credentials changed" hold, as after the close route: the code must say closed.
+    it.each([ADMIN_SOCKET_NAMESPACE, SOCKET_GATEWAY_NAMESPACE])(
+      'refuses a closed login on %s with LOGIN_CLOSED in the error data (AC-14)',
+      async (namespace) => {
+        const now = new Date()
+        const refused = await handshake(namespace, {
+          role: [EnumUserRole.DISPATCHER],
+          closedAt: now,
+          credentialsChangedAt: now,
+        })
+        expect(refused?.data).toEqual({ code: ErrorCode.LOGIN_CLOSED })
+      }
+    )
   })
 })

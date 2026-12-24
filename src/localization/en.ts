@@ -452,6 +452,17 @@ export const en = {
       DISPATCH_STOP_REASON_TEXT_LENGTH: 'Write the reason in 140 characters or fewer.',
       ADMIN_DISPLAY_NAME_LENGTH: 'Write your name in 60 characters or fewer.',
       ADMIN_DISPLAY_NAME_MISSING: 'Send a name, or an empty one to clear it.',
+      // Spec 0108: dashboard logins.
+      LOGIN_CLOSED: 'This login is closed. Ask an admin.',
+      RESTAURANT_EMAIL_ADMIN_ONLY: 'Only an admin can give a restaurant a new login email.',
+      DASHBOARD_LOGIN_NOT_FOUND: 'This login was not found.',
+      DASHBOARD_LOGIN_OWN: "You can't change your own login here.",
+      DASHBOARD_LOGIN_MIXED: "This login is also a rider's or a restaurant's, so it can't be changed here.",
+      DASHBOARD_LOGIN_IS_CLOSED: 'This login is closed. Reopen it first.',
+      DASHBOARD_LOGIN_ALREADY_CLOSED: 'This login is already closed.',
+      DASHBOARD_LOGIN_ALREADY_OPEN: 'This login is already open.',
+      DASHBOARD_LOGIN_SAME_ROLE: 'This login already has that role.',
+      DASHBOARD_LOGIN_NAME_MISSING: 'Write a name.',
     },
 
     // Sentences that are not refusals, by code (spec 0054, AC-2, review of 2026-11-22). A dispatch stop's

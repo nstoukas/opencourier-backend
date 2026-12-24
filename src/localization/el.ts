@@ -472,6 +472,17 @@ export const el: Translations = {
       DISPATCH_STOP_REASON_TEXT_LENGTH: 'Γράψτε την αιτία με έως 140 χαρακτήρες.',
       ADMIN_DISPLAY_NAME_LENGTH: 'Γράψτε το όνομά σας με έως 60 χαρακτήρες.',
       ADMIN_DISPLAY_NAME_MISSING: 'Στείλτε ένα όνομα, ή ένα κενό για να το σβήσετε.',
+      // Spec 0108: οι λογαριασμοί του πίνακα διαχείρισης.
+      LOGIN_CLOSED: 'Ο λογαριασμός είναι κλειστός. Μιλήστε με έναν διαχειριστή.',
+      RESTAURANT_EMAIL_ADMIN_ONLY: 'Μόνο διαχειριστής μπορεί να δώσει νέο email σύνδεσης σε κατάστημα.',
+      DASHBOARD_LOGIN_NOT_FOUND: 'Ο λογαριασμός δεν βρέθηκε.',
+      DASHBOARD_LOGIN_OWN: 'Δεν μπορείτε να αλλάξετε τον δικό σας λογαριασμό εδώ.',
+      DASHBOARD_LOGIN_MIXED: 'Ο λογαριασμός είναι και διανομέα ή καταστήματος, γι’ αυτό δεν αλλάζει εδώ.',
+      DASHBOARD_LOGIN_IS_CLOSED: 'Ο λογαριασμός είναι κλειστός. Ανοίξτε τον πρώτα.',
+      DASHBOARD_LOGIN_ALREADY_CLOSED: 'Ο λογαριασμός είναι ήδη κλειστός.',
+      DASHBOARD_LOGIN_ALREADY_OPEN: 'Ο λογαριασμός είναι ήδη ανοιχτός.',
+      DASHBOARD_LOGIN_SAME_ROLE: 'Ο λογαριασμός έχει ήδη αυτόν τον ρόλο.',
+      DASHBOARD_LOGIN_NAME_MISSING: 'Γράψτε ένα όνομα.',
     },
 
     notice: {

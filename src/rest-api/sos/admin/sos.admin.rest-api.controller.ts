@@ -18,7 +18,7 @@ import { SosListAdminArgs } from './queries/sos-list.admin.args'
 
 const DEFAULT_CLOSED_PAGE_SIZE = 20
 
-// The co-op's view of riders' SOS incidents (spec 0022): admins only.
+// The co-op's view of riders' SOS incidents (spec 0022): admins and, since spec 0108, dispatchers.
 @swagger.ApiBearerAuth()
 @swagger.ApiTags('sos')
 @common.Controller(`${ADMIN_API_V1_PREFIX}/sos`)
@@ -33,7 +33,7 @@ export class SosAdminRestApiController {
   @SkipThrottle()
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'SOS incidents: current (all) or closed (paged)' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async list(@common.Query() args: SosListAdminArgs): Promise<SosIncidentAdminDto[] | SosIncidentPageAdminDto> {
     if (args.status === 'current') {
       const incidents = await this.sosService.listCurrent()
@@ -56,10 +56,10 @@ export class SosAdminRestApiController {
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'One SOS incident with its location points' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async findOne(@common.Param('id') id: string): Promise<SosIncidentDetailAdminDto> {
-    const { incident, points } = await this.sosService.findForAdmin(id)
-    return new SosIncidentDetailAdminDto(incident, points)
+    const { incident, points, emergencyContact } = await this.sosService.findForAdmin(id)
+    return new SosIncidentDetailAdminDto(incident, points, emergencyContact)
   }
 
   // Close with an outcome (AC-10). Ends the sharing if it was still active; 409 if already closed.
@@ -71,7 +71,7 @@ export class SosAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiConflictResponse({ description: 'Already closed' })
   @swagger.ApiOperation({ summary: 'Close an SOS incident with an outcome' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async close(
     @common.Param('id') id: string,
     @common.Body() body: SosCloseAdminInput,

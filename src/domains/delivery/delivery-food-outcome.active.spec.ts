@@ -827,9 +827,9 @@ describe('DeliveryDomainService.recordFoodOutcomeForRider (Spec 0081)', () => {
     })
 
     describe('Admin controller wiring (POST admin/v1/deliveries/:id/food-outcome)', () => {
-      test('requires ADMIN role, converts happenedAt string to Date (or undefined), and returns DeliveryAdminDto', async () => {
+      test('is for admins and dispatchers (spec 0108, AC-1), converts happenedAt string to Date (or undefined), and returns DeliveryAdminDto', async () => {
         const roles = Reflect.getMetadata(ROLES_KEY, DeliveryAdminRestApiController.prototype.recordFoodOutcome)
-        expect(roles).toEqual([EnumUserRole.ADMIN])
+        expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
 
         const domainMock = {
           recordFoodOutcomeForRider: jest.fn().mockResolvedValue(

@@ -179,16 +179,16 @@ describe('The History route (Spec 0107)', () => {
     }
   })
 
-  test('the admins list: every ADMIN account, Greek order, capitals or not', async () => {
+  test('the admins list: every ADMIN account, Greek order, capitals or not, each open one with closedAt null (spec 0108)', async () => {
     await addUser(database.prisma, { role: ['COURIER'], username: 'rider' })
     const both = await addUser(database.prisma, { role: ['PARTNER', 'ADMIN'], username: 'ΆΝΝΑ' })
     const zoe = await addUser(database.prisma, { username: 'ζωή' })
     const { body } = await asMaria.get('/api/admin/v1/users/admins')
     const greek = body.result.filter((one: { id: string }) => one.id !== nikos.id)
     expect(greek).toEqual([
-      { id: both.id, label: 'ΆΝΝΑ' },
-      { id: zoe.id, label: 'ζωή' },
-      { id: maria.id, label: 'Μαρία (maria@coop.test)' },
+      { id: both.id, label: 'ΆΝΝΑ', closedAt: null },
+      { id: zoe.id, label: 'ζωή', closedAt: null },
+      { id: maria.id, label: 'Μαρία (maria@coop.test)', closedAt: null },
     ])
     expect(body.result).toHaveLength(4)
   })

@@ -50,6 +50,12 @@ export class AuthDomainService {
     throw new errors.AccountDeactivatedException(accountDeactivatedMessage(phone))
   }
 
+  // Spec 0108 (AC-14): a dashboard login an admin closed is refused at the same doors, also before the credentials changed
+  // check: closing changes both, and the person should read that the login is closed.
+  refuseIfClosed(user: { closedAt: Date | null }, status: 401 | 403 = 401): void {
+    if (user.closedAt) throw new errors.LoginClosedException(status)
+  }
+
   async verifyUniqueEmailInput(email: string) {
     const result = await this.userDomainService.findUserWithEmail(email)
 
@@ -79,6 +85,7 @@ export class AuthDomainService {
     }
     // Spec 0051: only after the password was proven, so a stranger learns nothing about the account.
     await this.refuseIfDeactivated(user)
+    this.refuseIfClosed(user, 403)
 
     // The token carries the stored email, never the typed one: every later request, refresh and
     // socket handshake looks the user up by it, exactly (spec 0013, cross check).
@@ -98,6 +105,7 @@ export class AuthDomainService {
   // by emailed code (row 17, spec 0039, AC-10). The same token contents as loginWithEmail.
   async createSessionForUser(user: UserEntity) {
     await this.refuseIfDeactivated(user)
+    this.refuseIfClosed(user)
     const session = await this.tokenService.createEmailAuthSession({
       sub: user.id,
       email: user.email || '',
@@ -141,6 +149,7 @@ export class AuthDomainService {
 
     const user = await this.userDomainService.findById(userId)
     await this.refuseIfDeactivated(user)
+    this.refuseIfClosed(user)
 
     const session = await this.tokenService.createEmailAuthSession({
       sub: user.id,
@@ -194,6 +203,7 @@ export class AuthDomainService {
       const user = await this.userDomainService.findById(payload.sub)
       // Spec 0051: deactivated first, so the app learns the real reason.
       await this.refuseIfDeactivated(user)
+      this.refuseIfClosed(user)
       // Spec 0013: a token from before an admin set a new password is refused with 401.
       this.refuseIfIssuedBeforeCredentialsChange(payload, user)
 
@@ -214,6 +224,7 @@ export class AuthDomainService {
 
       const user = await this.userDomainService.findById(payload.sub)
       await this.refuseIfDeactivated(user)
+      this.refuseIfClosed(user)
       // Spec 0013: a refresh token from before an admin set a new password is refused with 401,
       // so the app's renewal fails and it ends the session.
       this.refuseIfIssuedBeforeCredentialsChange(payload, user)

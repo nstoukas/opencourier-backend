@@ -45,6 +45,10 @@ model User {
   // login (email, else username) while it is empty. Null: not set. Trimmed, at most 60 characters.
   displayName String? @postgres.VarChar(60)
 
+  // Spec 0108: when an admin closed this dashboard login (an admin's or a dispatcher's). Null: open. A closed login is
+  // refused at every door, but keeps its name and its history. Reopening clears this.
+  closedAt DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -94,6 +98,26 @@ model User {
   webhookMessagesResent   PartnerWebhookMessage[]
   // Spec 0107: the delivery events this admin's acts wrote. Listed on the History page, never counted.
   deliveryEventsCaused    DeliveryEvent[]
+  // Spec 0108: what happened to this dashboard login, and the changes this person made (to others', or their own password).
+  dashboardLoginChanges     DashboardLoginChange[] @relation("dashboardLoginChanged")
+  dashboardLoginChangesMade DashboardLoginChange[] @relation("dashboardLoginChangedBy")
+}
+
+// Spec 0108 (AC-20): one line per change to a dashboard login, so members can see who gave access to whom. Never holds a
+// password. `Restrict` twice: an account named here can't be deleted.
+model DashboardLoginChange {
+  id          String                       @id @default(cuid())
+  user        User                         @relation("dashboardLoginChanged", fields: [userId], references: [id], onDelete: Restrict)
+  userId      String
+  actor       User                         @relation("dashboardLoginChangedBy", fields: [actorUserId], references: [id], onDelete: Restrict)
+  actorUserId String
+  kind        EnumDashboardLoginChangeKind
+  // CREATED fills newRole; ROLE_CHANGED fills both; the rest leave them empty.
+  oldRole     EnumUserRole?
+  newRole     EnumUserRole?
+  createdAt   DateTime
+
+  @@index([userId, createdAt])
 }
 
 model Comment {
@@ -1395,6 +1419,18 @@ enum EnumUserRole {
   ADMIN
   COURIER
   PARTNER
+  // Spec 0108: runs the shift in the dashboard, with no reach into settings, accounts, bills or privacy work. A login
+  // that holds it holds no other role (a CHECK in the migration, which Prisma can't show here).
+  DISPATCHER
+}
+
+// Spec 0108 (AC-20): what happened to a dashboard login.
+enum EnumDashboardLoginChangeKind {
+  CREATED
+  CLOSED
+  REOPENED
+  ROLE_CHANGED
+  PASSWORD_SET
 }
 
 enum EnumPaymentStatus {

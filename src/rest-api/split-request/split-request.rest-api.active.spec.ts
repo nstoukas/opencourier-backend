@@ -35,13 +35,13 @@ describe('split request routes (spec 0047)', () => {
       expect(rolesOf(SplitRequestCourierRestApiController, 'leave')).toEqual([EnumUserRole.COURIER])
     })
 
-    it('the queue routes are in the admin namespace, for the ADMIN role only', () => {
+    it('the queue routes are in the admin namespace, for admins and dispatchers (spec 0108, AC-1)', () => {
       expect(routeOf(SplitRequestAdminRestApiController, 'list')).toBe(`GET ${ADMIN_API_V1_PREFIX}/split-requests`)
       expect(routeOf(SplitRequestAdminRestApiController, 'count')).toBe(`GET ${ADMIN_API_V1_PREFIX}/split-requests/count`)
       expect(routeOf(SplitRequestAdminRestApiController, 'confirm')).toBe(`POST ${ADMIN_API_V1_PREFIX}/split-requests/:id/confirm`)
       expect(routeOf(SplitRequestAdminRestApiController, 'refuse')).toBe(`POST ${ADMIN_API_V1_PREFIX}/split-requests/:id/refuse`)
       for (const method of ['list', 'count', 'confirm', 'refuse']) {
-        expect(rolesOf(SplitRequestAdminRestApiController, method)).toEqual([EnumUserRole.ADMIN])
+        expect(rolesOf(SplitRequestAdminRestApiController, method)).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
       }
     })
   })

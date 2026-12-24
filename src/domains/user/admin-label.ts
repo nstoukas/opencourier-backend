@@ -20,6 +20,11 @@ export function adminLabel(user: AdminLabelSource): string {
   return withDisplayName(user, login) ?? login
 }
 
+// Greek alphabetical order by label, capitals or not, for `sort`.
+export function byLabelInGreek(a: { label: string }, b: { label: string }): number {
+  return a.label.localeCompare(b.label, 'el', { sensitivity: 'base' })
+}
+
 // The "Name (login)" shape for a place that picks its login its own way (the chat sender, spec 0034: username,
 // else email). The login alone when no name is set; null when there is neither.
 export function withDisplayName(user: { displayName?: string | null }, login: string | null): string | null {

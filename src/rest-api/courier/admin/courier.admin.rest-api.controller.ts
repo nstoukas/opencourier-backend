@@ -10,7 +10,9 @@ import { CourierFindManyAdminArgs } from './queries/courier-find-many.admin.args
 import { adminCourierListWhere } from './queries/courier-list-filter'
 import { searchWords } from 'src/rest-api/common/search-fold'
 import { CourierAdminDto, CourierOpenOfferAdminDto } from './dtos/courier.admin.dto'
+import { CourierStatusAdminInput } from './queries/courier-status.admin.input'
 import { CourierUpdateAdminInput } from './queries/courier-update.admin.input'
+import { RIDER_DEACTIVATED_SENTENCE } from 'src/domains/courier/account-upkeep'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { CurrentUser } from 'src/decorators/currentUser.decorator'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
@@ -153,7 +155,7 @@ export class CourierAdminRestApiController {
   })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'Get many couriers' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async getManyCouriers(@common.Query() args: CourierFindManyAdminArgs): Promise<CourierPaginatedAdminDto> {
     // Row 261: the riders each search word finds in the other script, looked up first.
     const crossScriptIds = await this.courierDomainService.crossScriptMatches(searchWords(args.search))
@@ -175,7 +177,7 @@ export class CourierAdminRestApiController {
   })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'Get courier by id' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async getCourierById(@common.Param('id') id: string): Promise<CourierAdminDto> {
     const courier = await this.courierDomainService.getByIdOrThrow(id)
 
@@ -184,6 +186,27 @@ export class CourierAdminRestApiController {
     dto.openOffers = (await this.courierDomainService.openOffersFor(id)).map((row) => new CourierOpenOfferAdminDto(row))
     dto.hasJob = await this.courierDomainService.hasJob(id)
     return dto
+  }
+
+  // Spec 0108 (AC-4): Online or Offline, and nothing else about the rider: only the status is read from the body. The same path
+  // as an admin's edit, so it is recorded with their id (spec 0040) and an Offline ends open offers (spec 0002).
+  @common.Put(':id/status')
+  @swagger.ApiBody({ type: CourierStatusAdminInput })
+  @swagger.ApiOkResponse({ type: CourierAdminDto })
+  @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
+  @swagger.ApiConflictResponse({ description: 'The rider is deactivated or erased' })
+  @swagger.ApiOperation({ summary: 'Set a rider Online or Offline' })
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
+  async setCourierStatus(
+    @common.Param('id') id: string,
+    @common.Body() data: CourierStatusAdminInput,
+    @CurrentUser() user: UserEntity
+  ): Promise<CourierAdminDto> {
+    // The edit below refuses only a deactivated rider's Online; here both are refused, so nobody reads "Offline" as done.
+    const current = await this.courierDomainService.getByIdOrThrow(id)
+    if (current.deactivatedAt) throw new common.ConflictException(RIDER_DEACTIVATED_SENTENCE)
+    const courier = await this.accounts.editByAdmin(id, { status: data.status }, user.id)
+    return new CourierAdminDto(courier)
   }
 
   @common.Patch(':id')

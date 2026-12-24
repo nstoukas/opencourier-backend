@@ -428,6 +428,15 @@ export const ADDRESS_SEARCH_THROTTLE: Parameters<typeof Throttle>[0] = {
   },
 }
 
+// Spec 0108: changing your own dashboard password, 3 tries a minute per signed in user, so a browser left open can't be used to
+// guess the current one. Per user already: RequestLimitGuard counts a signed in request by the user's id.
+export const OWN_PASSWORD_THROTTLE: Parameters<typeof Throttle>[0] = {
+  default: {
+    limit: 3,
+    ttl: 60000,
+  },
+}
+
 // Minutes to wait between order confirmation and us force fulfilling order due to restaurants being lazy
 export const PICKUP_ORDER_FORCED_FULFILL_DELAY_MINUTES = 90
 

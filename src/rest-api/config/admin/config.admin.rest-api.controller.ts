@@ -5,6 +5,7 @@ import { InstanceConfigSettingsDto } from './dtos/instance-config-settings.dto'
 import { Roles } from 'src/decorators/roles.decorator'
 import { EnumUserRole } from '@prisma/types'
 import { ADMIN_API_V1_PREFIX } from 'src/constants'
+import { DispatchSettingsAdminDto } from './dtos/dispatch-settings.admin.dto'
 import { InstanceConfigSettingsOptionsDto } from './dtos/instance-config-settings-options.dto'
 import { InstanceConfigSettingsAdminInput } from './queries/instance-config-settings.admin.input'
 import { CurrentUser } from 'src/decorators/currentUser.decorator'
@@ -38,6 +39,22 @@ export class ConfigAdminRestApiController {
   ): Promise<InstanceConfigSettingsDto> {
     const result = await this.configDomainService.instanceConfig.setInstanceConfigSettings(data, admin.id)
     return new InstanceConfigSettingsDto(result)
+  }
+
+  // Spec 0108 (AC-8): the few settings the dispatch pages read, so a dispatcher never needs the full ones.
+  @common.Get('dispatch-settings')
+  @swagger.ApiOkResponse({ type: DispatchSettingsAdminDto })
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
+  async getDispatchSettings(): Promise<DispatchSettingsAdminDto> {
+    const config = this.configDomainService.instanceConfig
+    const details = await config.getDetails()
+    return new DispatchSettingsAdminDto({
+      coopName: details.name,
+      region: details.region,
+      reassignmentPayoutPolicies: await config.getReassignmentPayoutPolicies(),
+      reassignmentPayoutDefaultPolicy: await config.getReassignmentPayoutDefaultPolicy(),
+      shiftsEnabled: await config.getShiftsEnabled(),
+    })
   }
 
   @common.Get('instance-config-options')

@@ -10,7 +10,7 @@ import { ShiftSlotService } from 'src/services/shift-slot/shift-slot.service'
 import { ShiftSlotAdminDto, ShiftSlotChangeAdminDto } from './dtos/shift-slot.admin.dto'
 import { ShiftSlotCreateAdminInput, ShiftSlotUpdateAdminInput } from './queries/shift-slot.admin.input'
 
-// The co-op's weekly shift slots (spec 0026, row 77): admins only.
+// The co-op's weekly shift slots (spec 0026, row 77). Dispatchers read them (spec 0108); only admins change them.
 @swagger.ApiBearerAuth()
 @swagger.ApiTags('shift-slot')
 @common.Controller(`${ADMIN_API_V1_PREFIX}/shift-slots`)
@@ -22,7 +22,7 @@ export class ShiftSlotAdminRestApiController {
   @swagger.ApiQuery({ name: 'includeRemoved', required: false, type: Boolean })
   @swagger.ApiOkResponse({ type: [ShiftSlotAdminDto] })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   // Only the text 'true' lists the removed slots. `String(...)` reads it whatever type the pipe hands
   // over (a declared string arrives as 'true', a declared boolean as true).
   async list(@common.Query('includeRemoved') includeRemoved?: unknown): Promise<ShiftSlotAdminDto[]> {
@@ -67,7 +67,7 @@ export class ShiftSlotAdminRestApiController {
   @common.Get(':id/changes')
   @swagger.ApiOkResponse({ type: [ShiftSlotChangeAdminDto] })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async changes(@common.Param('id') id: string): Promise<ShiftSlotChangeAdminDto[]> {
     const changes = await this.shiftSlotService.changes(id)
     return changes.map((change) => new ShiftSlotChangeAdminDto(change))

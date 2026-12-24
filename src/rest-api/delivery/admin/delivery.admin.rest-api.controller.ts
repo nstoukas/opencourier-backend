@@ -15,7 +15,7 @@ import { OfferReasonAdminDto } from './dtos/offer-reason.admin.dto'
 import { DeliveryEventAdminDto } from './dtos/delivery-event.admin.dto'
 import { DeliveryIssueAdminDto } from './dtos/delivery-issue.admin.dto'
 import { ProductReportDomainService } from 'src/domains/product-report/product-report.domain.service'
-import { ProductReportAdminDto } from 'src/rest-api/product-report/admin/product-report.admin.dto'
+import { ProductReportAdminDto, productReportFor } from 'src/rest-api/product-report/admin/product-report.admin.dto'
 import { ProductReportCreateAdminInput } from './queries/product-report-create.admin.input'
 import { EnumProductReportSource } from '@prisma/types'
 import { CurrentUser } from 'src/decorators/currentUser.decorator'
@@ -49,7 +49,7 @@ export class DeliveryAdminRestApiController {
   })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'Get deliveries' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async getDeliveries(@common.Query() args: DeliveryFindManyAdminArgs): Promise<DeliveryAdminPaginatedDto> {
     // The courier, the restaurant, the status filter and the search, as one Prisma where (row 96, spec 0017).
     const deliveries = await this.deliveryDomainService.getMany(
@@ -75,7 +75,7 @@ export class DeliveryAdminRestApiController {
   })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'Get delivery by id' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async getDelivery(@common.Param('deliveryId') deliveryId: string): Promise<DeliveryAdminDto> {
     // Loads the quote too, so the page can show how the price and the rider's pay were built.
     const { delivery, quote, pickupLocation, dropoffLocation } =
@@ -122,7 +122,7 @@ export class DeliveryAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: "Get a delivery's event history" })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async getDeliveryEvents(
     @common.Param('deliveryId') deliveryId: string
   ): Promise<DeliveryEventAdminDto[]> {
@@ -160,7 +160,7 @@ export class DeliveryAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: "Get the riders' reports about a delivery" })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async getDeliveryIssues(@common.Param('deliveryId') deliveryId: string): Promise<DeliveryIssueAdminDto[]> {
     // An unknown delivery answers 404, not [] ("no reports" is a different claim), as for events.
     const delivery = await this.deliveryDomainService.getById(deliveryId)
@@ -179,7 +179,7 @@ export class DeliveryAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: "Mark a rider's report handled" })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async markDeliveryIssueHandled(
     @common.Param('deliveryId') deliveryId: string,
     @common.Param('issueId') issueId: string,
@@ -194,18 +194,21 @@ export class DeliveryAdminRestApiController {
   @swagger.ApiOkResponse({ type: [ProductReportAdminDto] })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: "A delivery's product reports" })
-  @Roles(EnumUserRole.ADMIN)
-  async getProductReports(@common.Param('deliveryId') deliveryId: string): Promise<ProductReportAdminDto[]> {
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
+  async getProductReports(
+    @common.Param('deliveryId') deliveryId: string,
+    @CurrentUser() user: UserEntity
+  ): Promise<ProductReportAdminDto[]> {
     await this.deliveryDomainService.getByIdOrThrow(deliveryId)
     const reports = await this.productReportDomainService.listForDelivery(deliveryId)
-    return reports.map((report) => new ProductReportAdminDto(report))
+    return reports.map((report) => productReportFor(user, report))
   }
 
   @common.Post(':deliveryId/product-reports')
   @swagger.ApiCreatedResponse({ type: ProductReportAdminDto })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'Report a wrong or missing product' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async reportProduct(
     @common.Param('deliveryId') deliveryId: string,
     @common.Body() input: ProductReportCreateAdminInput,
@@ -232,7 +235,7 @@ export class DeliveryAdminRestApiController {
   @swagger.ApiForbiddenResponse({
     type: errors.ForbiddenException,
   })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async submitOrderEvent(
     @common.Param('id') id: string,
     @common.Body() data: DeliverySubmitEventAdminInput,
@@ -252,7 +255,7 @@ export class DeliveryAdminRestApiController {
     description: 'OFFER_NOT_OPEN: the offer named is not the open one; RIDER_HAS_JOB: Offline asked for a rider with a job',
   })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async withdrawOffer(
     @common.Param('id') id: string,
     @common.Body() data: DeliveryWithdrawOfferAdminInput,
@@ -281,7 +284,7 @@ export class DeliveryAdminRestApiController {
     description: 'FINISH_NOT_AFTER_PICKUP, FINISH_NO_RIDER or FINISH_ALREADY_MOVED (with riderSetOffline)',
   })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async finishForRider(
     @common.Param('id') id: string,
     @common.Body() data: DeliveryFinishForRiderAdminInput,
@@ -305,7 +308,7 @@ export class DeliveryAdminRestApiController {
     description: 'FOOD_NOT_AFTER_PICKUP, FOOD_NO_RIDER, FOOD_ALREADY_RECORDED or FOOD_NOTHING_TO_CORRECT',
   })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async recordFoodOutcome(
     @common.Param('id') id: string,
     @common.Body() data: DeliveryFoodOutcomeAdminInput,
@@ -331,7 +334,7 @@ export class DeliveryAdminRestApiController {
   @swagger.ApiForbiddenResponse({
     type: errors.ForbiddenException,
   })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async reassignDelivery(
     @common.Param('id') id: string,
     @common.Body() data: DeliveryReassignAdminInput,

@@ -45,16 +45,16 @@ describe('AddressNoteAdminRestApiController (Spec 0053 AC-7)', () => {
   })
 
   describe('Security and Roles', () => {
-    it('protects flagged, search, delete, and dismissFlags endpoints with ADMIN role', () => {
+    it('protects flagged, search, delete, and dismissFlags endpoints for admins and dispatchers (spec 0108, AC-1)', () => {
       const flaggedRoles = Reflect.getMetadata(ROLES_KEY, controller.flagged)
       const searchRoles = Reflect.getMetadata(ROLES_KEY, controller.search)
       const deleteRoles = Reflect.getMetadata(ROLES_KEY, controller.delete)
       const dismissRoles = Reflect.getMetadata(ROLES_KEY, controller.dismissFlags)
 
-      expect(flaggedRoles).toEqual([EnumUserRole.ADMIN])
-      expect(searchRoles).toEqual([EnumUserRole.ADMIN])
-      expect(deleteRoles).toEqual([EnumUserRole.ADMIN])
-      expect(dismissRoles).toEqual([EnumUserRole.ADMIN])
+      expect(flaggedRoles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
+      expect(searchRoles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
+      expect(deleteRoles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
+      expect(dismissRoles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
   })
 

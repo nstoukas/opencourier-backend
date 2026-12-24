@@ -52,6 +52,7 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
       'apiKeyCreatedAt',
       'apiKeyRemovedByResetAt',
       'credentialsChangedAt',
+      'closedAt',
       'language',
       'createdAt',
       'updatedAt',
@@ -567,6 +568,11 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
     RECORD: ['id', 'partnerId', 'month', 'reference', 'createdAt', 'undoneAt'],
   },
   PartnerBillLine: { RECORD: ['id', 'billId', 'chargeId'] },
+  // Spec 0108: who gave dashboard access to whom.
+  DashboardLoginChange: {
+    PERSON_ID: ['userId', 'actorUserId'],
+    RECORD: ['id', 'kind', 'oldRole', 'newRole', 'createdAt'],
+  },
   StatementDownload: {
     PERSON_ID: ['adminUserId', 'courierId'],
     RECORD: ['id', 'month', 'format', 'createdAt'],

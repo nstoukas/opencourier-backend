@@ -8,7 +8,7 @@ import * as errors from 'src/errors'
 import { DispatchBoardService } from 'src/services/dispatch-board/dispatch-board.service'
 import { DispatchBoardAdminDto } from './dtos/dispatch-board.admin.dto'
 
-// What a dispatcher sees at a glance (spec 0034): admins only.
+// What a dispatcher sees at a glance (spec 0034): admins and dispatchers (spec 0108).
 @swagger.ApiBearerAuth()
 @swagger.ApiTags('dispatch')
 @common.Controller(`${ADMIN_API_V1_PREFIX}/dispatch`)
@@ -22,7 +22,7 @@ export class DispatchBoardAdminRestApiController {
   @swagger.ApiOkResponse({ type: DispatchBoardAdminDto })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'The live Dispatch board' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async getBoard(): Promise<DispatchBoardAdminDto> {
     return new DispatchBoardAdminDto(await this.dispatchBoardService.getBoard())
   }

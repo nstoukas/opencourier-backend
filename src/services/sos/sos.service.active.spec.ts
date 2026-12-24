@@ -33,6 +33,7 @@ describe('SosService', () => {
       findClosedPageWithPeople: jest.fn(),
       findByIdWithPeople: jest.fn(),
       findPoints: jest.fn(),
+      findEmergencyContact: jest.fn(),
       deleteOldPoints: jest.fn(),
     } as unknown as jest.Mocked<SosIncidentRepository>
 
@@ -486,6 +487,34 @@ describe('SosService', () => {
           now
         )
       ).rejects.toThrow(SosClosedException)
+    })
+  })
+
+  // Spec 0108 (AC-7): one SOS that is not closed carries the rider's emergency contact; a closed one does not.
+  describe('findForAdmin emergency contact (spec 0108, AC-7)', () => {
+    const contact = { name: 'Eleni', phone: '+306900000000' }
+
+    beforeEach(() => {
+      mockSosIncidentRepository.findPoints.mockResolvedValue([])
+      mockSosIncidentRepository.findEmergencyContact.mockResolvedValue(contact as any)
+    })
+
+    test('an SOS that is not closed reads the contact of its rider', async () => {
+      mockSosIncidentRepository.findByIdWithPeople.mockResolvedValue({ id: incidentId, courierId, closedAt: null } as any)
+
+      const found = await service.findForAdmin(incidentId)
+
+      expect(mockSosIncidentRepository.findEmergencyContact).toHaveBeenCalledWith(courierId)
+      expect(found.emergencyContact).toEqual(contact)
+    })
+
+    test('a closed SOS has no contact, and it is not even read', async () => {
+      mockSosIncidentRepository.findByIdWithPeople.mockResolvedValue({ id: incidentId, courierId, closedAt: new Date() } as any)
+
+      const found = await service.findForAdmin(incidentId)
+
+      expect(found.emergencyContact).toBeUndefined()
+      expect(mockSosIncidentRepository.findEmergencyContact).not.toHaveBeenCalled()
     })
   })
 

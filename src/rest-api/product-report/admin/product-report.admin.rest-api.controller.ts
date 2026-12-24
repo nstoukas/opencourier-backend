@@ -7,7 +7,7 @@ import { Roles } from 'src/decorators/roles.decorator'
 import { ProductReportDomainService } from 'src/domains/product-report/product-report.domain.service'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
 import * as errors from 'src/errors'
-import { ProductReportAdminDto } from './product-report.admin.dto'
+import { ProductReportAdminDto, productReportFor } from './product-report.admin.dto'
 import { ProductReportFindManyAdminArgs, ProductReportResolveAdminInput } from './product-report-find-many.admin.args'
 
 // Spec 0032, AC-6 and AC-7: the admin's list of reports and resolving one.
@@ -19,10 +19,10 @@ export class ProductReportAdminRestApiController {
 
   @common.Get('')
   @swagger.ApiOperation({ summary: 'List product reports' })
-  @Roles(EnumUserRole.ADMIN)
-  async list(@common.Query() args: ProductReportFindManyAdminArgs) {
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
+  async list(@common.Query() args: ProductReportFindManyAdminArgs, @CurrentUser() user: UserEntity) {
     const result = await this.productReportDomainService.listPage(args.state ?? 'open', args.page, args.perPage)
-    return { data: result.data.map((report) => new ProductReportAdminDto(report)), pagination: result.pagination }
+    return { data: result.data.map((report) => productReportFor(user, report)), pagination: result.pagination }
   }
 
   @common.Post(':id/resolve')
@@ -30,13 +30,13 @@ export class ProductReportAdminRestApiController {
   @swagger.ApiResponse({ type: ProductReportAdminDto })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'Resolve a product report' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async resolve(
     @common.Param('id') id: string,
     @common.Body() input: ProductReportResolveAdminInput,
     @CurrentUser() user: UserEntity
   ) {
     const report = await this.productReportDomainService.resolve(id, user.id, input.resolution)
-    return report ? new ProductReportAdminDto(report) : null
+    return report ? productReportFor(user, report) : null
   }
 }

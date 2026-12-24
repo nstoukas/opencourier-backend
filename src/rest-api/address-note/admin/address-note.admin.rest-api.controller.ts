@@ -23,7 +23,7 @@ export class AddressNoteAdminRestApiController {
   @common.Get('flagged')
   @swagger.ApiOkResponse({ type: [AddressNoteAdminDto] })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async flagged(): Promise<AddressNoteAdminDto[]> {
     const notes = await this.locationNoteDomainService.adminFlagged()
     return notes.map((note) => new AddressNoteAdminDto(note))
@@ -33,7 +33,7 @@ export class AddressNoteAdminRestApiController {
   @common.Get('')
   @swagger.ApiOkResponse({ type: AddressNoteSearchAdminDto })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async search(@common.Query() args: AddressNoteSearchAdminArgs): Promise<AddressNoteSearchAdminDto> {
     const page = args.page ?? 1
     const perPage = args.perPage ?? DEFAULT_PER_PAGE
@@ -45,7 +45,7 @@ export class AddressNoteAdminRestApiController {
   @common.HttpCode(204)
   @swagger.ApiNoContentResponse()
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async delete(@common.Param('id') id: string, @CurrentUser() admin: UserEntity): Promise<void> {
     await this.locationNoteDomainService.adminDelete(id, admin.id)
   }
@@ -54,7 +54,7 @@ export class AddressNoteAdminRestApiController {
   @common.HttpCode(204)
   @swagger.ApiNoContentResponse()
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async dismissFlags(@common.Param('id') id: string): Promise<void> {
     await this.locationNoteDomainService.adminDismissFlags(id)
   }

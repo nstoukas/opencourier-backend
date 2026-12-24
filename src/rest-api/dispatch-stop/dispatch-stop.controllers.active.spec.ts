@@ -35,12 +35,12 @@ describe('Dispatch Stop Controllers - Roles and Endpoints (Spec 0014, AC-10)', (
   })
 
   describe('DispatchStopAdminRestApiController', () => {
-    test('all admin route handlers carry @Roles(ADMIN)', () => {
+    test('all admin route handlers are for admins and dispatchers (spec 0108, AC-1)', () => {
       const handlers = ['overview', 'preview', 'create', 'end']
       for (const handlerName of handlers) {
         const handler = (adminController as any)[handlerName]
         const roles = Reflect.getMetadata(ROLES_KEY, handler)
-        expect(roles).toEqual([EnumUserRole.ADMIN])
+        expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
       }
     })
 

@@ -758,4 +758,45 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
       expect(mockUserDomainService.setLanguage).toHaveBeenCalledWith('user-admin-42', 'el')
     })
   })
+
+  describe('Spec 0108 AC-14: a closed dashboard login is refused at every door', () => {
+    // Closed and with changed credentials at once, as the close route leaves a login: "closed" must win.
+    const changedAt = new Date('2026-12-24T12:00:00.000Z')
+    const olderThanTheChange = Math.floor(changedAt.getTime() / 1000) - 60
+    const closed = () =>
+      makeUser({ role: [EnumUserRole.DISPATCHER], closedAt: changedAt, credentialsChangedAt: changedAt })
+
+    beforeEach(() => {
+      const user = closed()
+      const payload = { sub: user.id, email: user.email, iat: olderThanTheChange }
+      mockUserDomainService.findById.mockResolvedValue(user)
+      mockUserDomainService.findByEmail.mockResolvedValue(user)
+      mockTokenService.decodeToken.mockReturnValue(payload)
+      mockTokenService.decodeRefreshToken.mockReturnValue(payload)
+    })
+
+    test.each([
+      ['sign in with the right password', 403, () => service.loginWithEmail({ email: 'd@coop.test', password: 'p' })],
+      ['a session made without a password', 401, () => service.createSessionForUser(closed())],
+      ['a token refresh', 401, () => service.refreshTokens('user-1', 'token')],
+      ['an access token', 401, () => service.userForAuthorizationHeader('Bearer token')],
+      ['a refresh token', 401, () => service.userForRefreshToken('Bearer token')],
+    ])('%s: %i LOGIN_CLOSED, and no session', async (_door, statusCode, open) => {
+      mockPasswordService.compare.mockResolvedValue(true)
+      await expect(open()).rejects.toMatchObject({
+        code: errors.ErrorCode.LOGIN_CLOSED,
+        statusCode,
+        message: 'This login is closed. Ask an admin.',
+      })
+      expect(mockTokenService.createEmailAuthSession).not.toHaveBeenCalled()
+    })
+
+    test('sign in with a wrong password gets the ordinary refusal, not "closed"', async () => {
+      mockPasswordService.compare.mockResolvedValue(false)
+      await expect(service.loginWithEmail({ email: 'd@coop.test', password: 'wrong' })).rejects.toMatchObject({
+        code: errors.ErrorCode.FORBIDDEN,
+        message: 'These credentials are incorrect',
+      })
+    })
+  })
 })

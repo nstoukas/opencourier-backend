@@ -109,6 +109,8 @@ describe('Row 354: a search finds exactly what was typed', () => {
     app.use((req: any, res: any, next: () => void) => query.use(req, res, next))
     app.use((req: any, _res: any, next: () => void) => {
       req.currentPartner = { id: 'partner-1' }
+      // Spec 0108: the restaurant list answers by the signed in person's role.
+      req.currentUser = { id: 'admin-1', role: ['ADMIN'] }
       next()
     })
     app.useGlobalPipes(new ValidationPipe({ transform: true, transformOptions: { enableImplicitConversion: true } }))

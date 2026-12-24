@@ -21,7 +21,7 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
   const adminUser = new UserEntity({
     id: 'admin-user-42',
     email: 'rep@opencourier.coop',
-    role: EnumUserRole.ADMIN,
+    role: [EnumUserRole.ADMIN],
     createdAt: new Date('2026-01-01'),
     updatedAt: new Date('2026-01-01'),
   } as any)
@@ -99,7 +99,7 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
         NOW
       )
       expect(result).toBeInstanceOf(PartnerAdminDto)
-      expect(result.email).toBe('taverna@volos.gr')
+      expect((result as PartnerAdminDto).email).toBe('taverna@volos.gr')
       expect(result.availability.disabledAt).toEqual(NOW)
       expect(result.availability.disabledReason).toBe('Licence renewal overdue')
       expect(result.availability.acceptingOrders).toBe(false)
@@ -138,7 +138,7 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
         null
       )
       expect(result).toBeInstanceOf(PartnerAdminDto)
-      expect(result.email).toBe('taverna@volos.gr')
+      expect((result as PartnerAdminDto).email).toBe('taverna@volos.gr')
       expect(result.personalErasedAt).toBeNull()
       expect(result.availability.disabledAt).toBeNull()
       expect(result.availability.disabledReason).toBeNull()
@@ -170,7 +170,7 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
         'back@volos.gr'
       )
       expect(result).toBeInstanceOf(PartnerAdminDto)
-      expect(result.email).toBe('back@volos.gr')
+      expect((result as PartnerAdminDto).email).toBe('back@volos.gr')
     })
 
     test('stops before enable when newLoginEmail rejects a taken email (row 297)', async () => {
@@ -229,7 +229,7 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
       ]
       mockPartnerAvailabilityDomainService.getChanges.mockResolvedValue(rawChanges)
 
-      const result = await controller.getAvailabilityChanges('partner-100')
+      const result = await controller.getAvailabilityChanges('partner-100', adminUser)
 
       expect(mockPartnerDomainService.getByIdOrThrow).toHaveBeenCalledWith('partner-100')
       expect(mockPartnerAvailabilityDomainService.getChanges).toHaveBeenCalledWith('partner-100')
@@ -248,7 +248,7 @@ describe('PartnerAdminRestApiController availability endpoints (spec 0029)', () 
     test('throws 404 NotFoundException when partner id is unknown (AC-9)', async () => {
       mockPartnerDomainService.getByIdOrThrow.mockRejectedValue(new NotFoundException('Partner not found'))
 
-      await expect(controller.getAvailabilityChanges('unknown-id')).rejects.toThrow(
+      await expect(controller.getAvailabilityChanges('unknown-id', adminUser)).rejects.toThrow(
         NotFoundException
       )
       expect(mockPartnerAvailabilityDomainService.getChanges).not.toHaveBeenCalled()

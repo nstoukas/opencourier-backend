@@ -87,6 +87,18 @@ export async function addRiderAccountChange(
   return prisma.courierAccountChange.create({ data: { kind: 'FIELD_EDITED', ...fields, courierId } })
 }
 
+// Spec 0108: one line of a dashboard login's record. Both people are made when the test does not name them.
+export async function addDashboardLoginChange(
+  prisma: PrismaService,
+  fields: Partial<Prisma.DashboardLoginChangeUncheckedCreateInput> = {}
+) {
+  const userId = fields.userId ?? (await addUser(prisma, { role: ['DISPATCHER'] })).id
+  const actorUserId = fields.actorUserId ?? (await addUser(prisma)).id
+  return prisma.dashboardLoginChange.create({
+    data: { kind: 'CREATED', newRole: 'DISPATCHER', createdAt: NOW, ...fields, userId, actorUserId },
+  })
+}
+
 export async function addAvailabilityChange(
   prisma: PrismaService,
   fields: Partial<Prisma.PartnerAvailabilityChangeUncheckedCreateInput> = {}

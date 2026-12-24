@@ -2,6 +2,7 @@ import * as common from '@nestjs/common'
 import { ApiProperty, ApiResponse, ApiResponseOptions } from '@nestjs/swagger'
 import { HttpExceptionOptions } from '@nestjs/common/exceptions/http.exception'
 import { RIDER_BOX_UNITS } from 'src/domains/delivery/box'
+import { LOGIN_CLOSED_MESSAGE } from 'src/domains/user/dashboard-login'
 import { CodedSentence } from 'src/localization/coded-sentence'
 
 export const DEFAULT_HTTP_CODE = 418 // I'm a teapot.
@@ -51,6 +52,8 @@ export enum ErrorCode {
   // Spec 0051 (cross check 3): the app reads these codes, not the messages, to say why a session ended.
   ACCOUNT_DEACTIVATED = 'ACCOUNT_DEACTIVATED',
   CREDENTIALS_CHANGED = 'CREDENTIALS_CHANGED',
+  // Spec 0108: an admin closed this dashboard login.
+  LOGIN_CLOSED = 'LOGIN_CLOSED',
 
   // Data validation
   MISSING_DATA = 'MISSING_DATA',
@@ -173,6 +176,14 @@ export class AccountDeactivatedException extends ApiException {
 export class CredentialsChangedException extends ApiException {
   constructor(message: string, options?: HttpExceptionOptions) {
     super(ErrorCode.CREDENTIALS_CHANGED, message, 401, options)
+  }
+}
+
+// Spec 0108 (AC-14): a closed dashboard login. 403 at sign in, where nobody is signed in yet; 401 on a token, so the
+// dashboard ends the session.
+export class LoginClosedException extends ApiException {
+  constructor(status: 401 | 403) {
+    super(ErrorCode.LOGIN_CLOSED, LOGIN_CLOSED_MESSAGE, status)
   }
 }
 

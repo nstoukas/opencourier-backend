@@ -16,7 +16,8 @@ import {
   RemovalReasonUpdateAdminInput,
 } from './queries/removal-request.admin.input'
 
-// Spec 0035: dispatch's answer to a rider's request, and the co-op's list of reasons. Admins only.
+// Spec 0035: dispatch's answer to a rider's request, and the co-op's list of reasons. Dispatchers answer requests
+// (spec 0108); the list of reasons is a setting, so only admins read or change it.
 @swagger.ApiBearerAuth()
 @swagger.ApiTags('removal-requests')
 @common.Controller(ADMIN_API_V1_PREFIX)
@@ -32,7 +33,7 @@ export class RemovalRequestAdminRestApiController {
   @swagger.ApiConflictResponse({ description: 'Not open, a stale board, or the delivery changed' })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'Approve a removal request' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async approve(
     @common.Param('id') id: string,
     @common.Body() input: RemovalApproveAdminInput,
@@ -48,7 +49,7 @@ export class RemovalRequestAdminRestApiController {
   @swagger.ApiConflictResponse({ description: 'The request is no longer open' })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'Decline a removal request' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async decline(
     @common.Param('id') id: string,
     @common.Body() input: RemovalDeclineAdminInput,
@@ -62,7 +63,7 @@ export class RemovalRequestAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: "A delivery's removal requests, newest first" })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async listForDelivery(@common.Param('deliveryId') deliveryId: string): Promise<RemovalRequestAdminDto[]> {
     const requests = await this.removalRequestService.listForDelivery(deliveryId)
     return requests.map((request) => new RemovalRequestAdminDto(request))

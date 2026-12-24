@@ -62,9 +62,9 @@ describe('ShiftOfflineAdminRestApiController (spec 0049)', () => {
       expect(Reflect.getMetadata(HTTP_CODE_METADATA, prototype.followUp)).toBe(204)
     })
 
-    it('both are for admins only (a rider token is refused)', () => {
-      expect(Reflect.getMetadata(ROLES_KEY, prototype.list)).toEqual([EnumUserRole.ADMIN])
-      expect(Reflect.getMetadata(ROLES_KEY, prototype.followUp)).toEqual([EnumUserRole.ADMIN])
+    it('both are for admins and dispatchers, so a rider token is refused (spec 0108, AC-1)', () => {
+      expect(Reflect.getMetadata(ROLES_KEY, prototype.list)).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
+      expect(Reflect.getMetadata(ROLES_KEY, prototype.followUp)).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     it('has no other route: nothing by rider, no count, no search', () => {

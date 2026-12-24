@@ -9,7 +9,7 @@ import * as errors from 'src/errors'
 import { DispatchStopService } from 'src/services/dispatch-stop/dispatch-stop.service'
 import { DispatchStopCreateAdminInput } from './queries/dispatch-stop-create.admin.input'
 
-// Stopping dispatch for heat or a storm (spec 0014): admins only.
+// Stopping dispatch for heat or a storm (spec 0014): admins and dispatchers (spec 0108).
 @swagger.ApiBearerAuth()
 @swagger.ApiTags('dispatch-stop')
 @common.Controller(`${ADMIN_API_V1_PREFIX}/dispatch-stops`)
@@ -20,7 +20,7 @@ export class DispatchStopAdminRestApiController {
   @common.Get('')
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'Dispatch stops: current, scheduled and recent' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async overview() {
     return this.dispatchStopService.adminOverview(new Date())
   }
@@ -29,7 +29,7 @@ export class DispatchStopAdminRestApiController {
   @common.Get('preview')
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'How many offers would end and deliveries go back to waiting' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async preview() {
     return this.dispatchStopService.preview()
   }
@@ -40,7 +40,7 @@ export class DispatchStopAdminRestApiController {
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiConflictResponse({ description: 'Another stop covers part of that time' })
   @swagger.ApiOperation({ summary: 'Stop dispatch now, or schedule a stop' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async create(@common.Body() body: DispatchStopCreateAdminInput, @CurrentUser() admin: UserEntity) {
     return this.dispatchStopService.create(body, admin.id)
   }
@@ -51,7 +51,7 @@ export class DispatchStopAdminRestApiController {
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'Restart dispatch now, or cancel a scheduled stop' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async end(@common.Param('id') id: string, @CurrentUser() admin: UserEntity) {
     return this.dispatchStopService.endOrCancel(id, admin.id)
   }

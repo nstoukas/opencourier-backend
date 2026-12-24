@@ -21,7 +21,7 @@ export class ShiftOfflineAdminRestApiController {
   @common.Get('')
   @swagger.ApiOkResponse({ type: [ShiftOfflineEventAdminDto] })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async list(): Promise<ShiftOfflineEventAdminDto[]> {
     const events = await this.shiftOfflineService.adminList(new Date())
     return events.map((event) => new ShiftOfflineEventAdminDto(event))
@@ -33,7 +33,7 @@ export class ShiftOfflineAdminRestApiController {
   @swagger.ApiNoContentResponse()
   @swagger.ApiNotFoundResponse({ description: 'No such item' })
   @swagger.ApiConflictResponse({ description: 'Already followed up' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async followUp(@common.Param('id') id: string, @CurrentUser() admin: UserEntity): Promise<void> {
     await this.shiftOfflineService.followUp(id, admin.id, new Date())
   }

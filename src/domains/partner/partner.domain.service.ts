@@ -32,8 +32,9 @@ export class PartnerDomainService {
     return this.partnerRepository.findPickupPoints()
   }
 
-  async getMany(page?: number, perPage?: number, search?: string) {
-    return this.partnerRepository.findManyPaginated(page, perPage, search)
+  // `searchLoginEmails`: whether the search also looks in the restaurants' login emails (spec 0108: only for an admin).
+  async getMany(page?: number, perPage?: number, search?: string, searchLoginEmails = true) {
+    return this.partnerRepository.findManyPaginated(page, perPage, search, searchLoginEmails)
   }
 
   async create(data: IPartnerCreate) {

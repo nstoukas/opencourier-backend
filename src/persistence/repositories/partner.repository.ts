@@ -131,9 +131,10 @@ export class PartnerRepository extends EntityRepository implements IPartnerRepos
 
   // The restaurants list (row 106): a search keeps only the restaurants whose ids `matchingIds`
   // finds; no search lists them all, as before.
-  async findManyPaginated(page?: number, perPage?: number, search?: string) {
+  // Spec 0108 (AC-6): `searchLoginEmails` false for a dispatcher, who may not learn an email by searching for it.
+  async findManyPaginated(page?: number, perPage?: number, search?: string, searchLoginEmails = true) {
     const words = searchWords(search)
-    const where: Prisma.PartnerWhereInput = words.length > 0 ? { id: { in: await this.matchingIds(words) } } : {}
+    const where: Prisma.PartnerWhereInput = words.length > 0 ? { id: { in: await this.matchingIds(words, searchLoginEmails) } } : {}
     const paginator = createPaginator<Partner, Prisma.PartnerFindManyArgs, Prisma.PartnerDelegate>()
     const result = await paginator(
       this.prisma.partner,
@@ -159,12 +160,14 @@ export class PartnerRepository extends EntityRepository implements IPartnerRepos
   // address and the email live in other tables. The co-op has dozens of restaurants, so the list of
   // ids stays small. Each word is folded and LIKE escaped before it reaches the query, and Prisma's
   // tagged template sends it as a parameter, never as SQL text.
-  private async matchingIds(foldedWords: string[]): Promise<string[]> {
+  private async matchingIds(foldedWords: string[], searchLoginEmails: boolean): Promise<string[]> {
+    // `Prisma.empty` adds nothing to the query.
+    const email = searchLoginEmails ? Prisma.sql`, u."email"` : Prisma.empty
     const conditions = foldedWords.map(
       // chr(10), a newline, between the fields, so a word cannot match across two of them. LIKE's
       // escape character is the backslash by default, which is what escapeLikeText writes.
       (word) => Prisma.sql`oc_search_fold(concat_ws(chr(10), p."name", l."formattedAddress", l."addressLine1", l."street",
-        l."houseNumber", l."city", u."email")) LIKE ${'%' + escapeLikeText(word) + '%'}`,
+        l."houseNumber", l."city"${email})) LIKE ${'%' + escapeLikeText(word) + '%'}`,
     )
     const rows = await this.prisma.$queryRaw<{ id: string }[]>`
       SELECT p."id" FROM "Partner" p

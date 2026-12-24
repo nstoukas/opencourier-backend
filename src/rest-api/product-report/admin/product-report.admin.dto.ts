@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger'
-import { EnumProductReportKind, EnumProductReportSource } from '@prisma/types'
+import { EnumProductReportKind, EnumProductReportSource, EnumUserRole } from '@prisma/types'
+import { isAdmin } from 'src/domains/user/dashboard-login'
 
 // Spec 0032: one report, as an admin reads it.
 export class ProductReportAdminDto {
@@ -68,4 +69,14 @@ export class ProductReportAdminDto {
     this.textErasedAt = report.textErasedAt
     this.createdAt = report.createdAt
   }
+}
+
+// Spec 0108 (AC-6): a report as this person may read it. A rider's or a restaurant's report carries their login email, which a
+// dispatcher doesn't get; an admin's report keeps it, as every other admin record does.
+export function productReportFor(
+  user: { role: EnumUserRole[] },
+  report: ConstructorParameters<typeof ProductReportAdminDto>[0]
+): ProductReportAdminDto {
+  const showEmail = isAdmin(user) || report.source === EnumProductReportSource.ADMIN
+  return new ProductReportAdminDto(showEmail ? report : { ...report, reporterEmail: null })
 }

@@ -101,6 +101,7 @@ describe('The acting admin (Spec 0107)', () => {
       nikos: { id: 'nikos', role: [EnumUserRole.ADMIN] },
       rider: { id: 'rider', role: [EnumUserRole.COURIER] },
       shop: { id: 'shop', role: [EnumUserRole.PARTNER] },
+      despina: { id: 'despina', role: [EnumUserRole.DISPATCHER] },
       both: { id: 'both', role: [EnumUserRole.ADMIN, EnumUserRole.COURIER, EnumUserRole.PARTNER] },
     }
     const find = async (sent: string) => users[sent.replace('Bearer ', '')]
@@ -137,6 +138,15 @@ describe('The acting admin (Spec 0107)', () => {
       for (const row of saved.filter((one) => one.actor === 'COURIER' || one.actor === 'PARTNER')) {
         expect(row).not.toHaveProperty('adminUserId')
       }
+    })
+
+    test('a dispatcher’s id is stored as an admin’s is, on the admin API only (Spec 0108, AC-12)', async () => {
+      await send('admin', 'd1', { Authorization: 'Bearer despina' })
+      expect(whoOf('d1')).toEqual({ ...NOBODY, ADMIN: 'despina', SYSTEM: 'despina' })
+      await send('courier', 'd2', { Authorization: 'Bearer despina' })
+      await send('partner', 'd3', { Authorization: 'Bearer despina' })
+      expect(whoOf('d2')).toEqual(NOBODY)
+      expect(whoOf('d3')).toEqual(NOBODY)
     })
 
     test('forty requests at once, by two admins and a rider: each keeps its own', async () => {

@@ -12,10 +12,16 @@ describe('Removal Request Security Model (Spec 0035)', () => {
       expect(path).toBe(ADMIN_API_V1_PREFIX)
     })
 
+    // Spec 0108 (AC-1): a dispatcher answers requests too.
+    test.each(['approve', 'decline', 'listForDelivery'])('%s endpoint is for admins and dispatchers', (methodName) => {
+      const handler = (RemovalRequestAdminRestApiController.prototype as any)[methodName]
+      expect(handler).toBeDefined()
+      const roles: EnumUserRole[] | undefined = Reflect.getMetadata(ROLES_KEY, handler)
+      expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
+    })
+
+    // Spec 0108 (AC-2): the list of reasons is a setting.
     const adminEndpoints = [
-      'approve',
-      'decline',
-      'listForDelivery',
       'listReasons',
       'createReason',
       'updateReason',

@@ -178,7 +178,11 @@ export class SosService implements OnModuleInit {
       throw new NotFoundException(SOS_SENTENCES.notFound)
     }
     const points = await this.sosIncidentRepository.findPoints(incident.id)
-    return { incident, points }
+    // Spec 0108 (AC-7): the rider's emergency contact, only while the incident is not closed. Never logged.
+    const emergencyContact = incident.closedAt
+      ? undefined
+      : await this.sosIncidentRepository.findEmergencyContact(incident.courierId)
+    return { incident, points, emergencyContact }
   }
 
   // AC-10: closes an active or awaiting close incident with an outcome. Records who and when; if it

@@ -30,6 +30,7 @@ import {
   addComment,
   addCompensation,
   addComplaint,
+  addDashboardLoginChange,
   addDataRequest,
   addDelivery,
   addDeliveryIssue,
@@ -242,6 +243,25 @@ async function seedDatabase(prisma: PrismaService) {
   const partnerUser = await addUser(prisma, {
     role: ['PARTNER'],
     language: 'el',
+  })
+
+  // Spec 0108 (AC-25): a dispatcher whose login an admin changed and then closed, with every column of the record filled.
+  const dispatcherDisplayName = plant('plant-dispatcher-displayname')
+  const dispatcherUser = await addUser(prisma, {
+    role: ['DISPATCHER'],
+    email: plant('plant-dispatcher-email@example.test'),
+    password: plant('plant-dispatcher-password'),
+    username: plant('plant-dispatcher-username'),
+    displayName: dispatcherDisplayName,
+    closedAt: daysAgo(2),
+  })
+  await addDashboardLoginChange(prisma, {
+    userId: dispatcherUser.id,
+    actorUserId: adminUser.id,
+    kind: 'ROLE_CHANGED',
+    oldRole: 'ADMIN',
+    newRole: 'DISPATCHER',
+    createdAt: daysAgo(3),
   })
 
   // Three distinct pickup locations (one per PICKUP_ADDRESS_COLUMNS entry), one customer dropoff location,
@@ -1167,6 +1187,8 @@ async function seedDatabase(prisma: PrismaService) {
     restaurantName,
     adminUser,
     adminDisplayName,
+    dispatcherUser,
+    dispatcherDisplayName,
     partner,
     partnerPickupLocation,
     deliveryPickupLocation,
@@ -1454,6 +1476,17 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const cleanedAdmin = await prisma.user.findUniqueOrThrow({ where: { id: seeded.adminUser.id } })
       expect(cleanedAdmin.displayName).toBe(adminCode(seeded.adminDisplayName))
       expect(cleanedAdmin.displayName).toMatch(new RegExp(ADMIN_CODE_PATTERN))
+      // Spec 0108 (AC-25): a dispatcher's name and login go as an admin's do. The close and the record of it stay.
+      const cleanedDispatcher = await prisma.user.findUniqueOrThrow({ where: { id: seeded.dispatcherUser.id } })
+      expect(cleanedDispatcher).toMatchObject({
+        displayName: adminCode(seeded.dispatcherDisplayName),
+        email: null,
+        password: null,
+        username: null,
+        role: ['DISPATCHER'],
+        closedAt: seeded.dispatcherUser.closedAt,
+      })
+      expect(await prisma.dashboardLoginChange.count({ where: { userId: seeded.dispatcherUser.id } })).toBe(1)
 
       const cleanedDirtyBill = await prisma.partnerBill.findUniqueOrThrow({ where: { id: seeded.dirtyBill.id } })
       const cleanedCleanBill = await prisma.partnerBill.findUniqueOrThrow({ where: { id: seeded.cleanBill.id } })

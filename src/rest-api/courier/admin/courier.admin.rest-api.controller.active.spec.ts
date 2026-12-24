@@ -110,9 +110,9 @@ describe('CourierAdminRestApiController (scope row 97 & row 16 Spec 0013)', () =
   })
 
   describe('routing and security metadata (Spec 0013 AC-10)', () => {
-    test('getManyCouriers handler carries @Roles(EnumUserRole.ADMIN)', () => {
+    test('getManyCouriers is for admins and dispatchers (spec 0108, AC-1)', () => {
       const roles = Reflect.getMetadata(ROLES_KEY, controller.getManyCouriers)
-      expect(roles).toEqual([EnumUserRole.ADMIN])
+      expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     test('getManyCouriers is routed at PATH "/" with METHOD GET', () => {

@@ -43,8 +43,17 @@ describe('PartnerDomainService.getMany search (scope row 106)', () => {
     const result = await service.getMany(3, 10, 'nosh volos')
 
     expect(mockRepository.findManyPaginated).toHaveBeenCalledTimes(1)
-    expect(mockRepository.findManyPaginated).toHaveBeenCalledWith(3, 10, 'nosh volos')
+    expect(mockRepository.findManyPaginated).toHaveBeenCalledWith(3, 10, 'nosh volos', true)
     expect(result).toBe(page)
+  })
+
+  // Spec 0108 (AC-6): the dispatcher's "not in the login emails" reaches the repository.
+  test('passes searchLoginEmails false on', async () => {
+    mockRepository.findManyPaginated.mockResolvedValueOnce({ data: [] })
+
+    await service.getMany(1, 10, 'nosh', false)
+
+    expect(mockRepository.findManyPaginated).toHaveBeenCalledWith(1, 10, 'nosh', false)
   })
 
   test('passes undefined when there is no search', async () => {

@@ -5,10 +5,14 @@ import { ADMIN_API_V1_PREFIX } from 'src/constants'
 import { Roles } from 'src/decorators/roles.decorator'
 import { CurrentUser } from 'src/decorators/currentUser.decorator'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
+import { isAdmin } from 'src/domains/user/dashboard-login'
+import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { PartnerDomainService } from 'src/domains/partner/partner.domain.service'
 import { AvailabilityActor, PartnerAvailabilityDomainService } from 'src/domains/partner/partner-availability.domain.service'
 import * as errors from 'src/errors'
 import { PartnerAdminDto } from './dtos/partner.admin.dto'
+import { PartnerDispatchDto, PartnerDispatchPaginatedDto } from './dtos/partner-dispatch.admin.dto'
+import { RestaurantEmailAdminOnlyGuard } from './restaurant-email-admin-only.guard'
 import {
   PartnerUpdateAdminDto,
   PartnerWebhookMessageAdminDto,
@@ -48,10 +52,15 @@ export class PartnerAdminRestApiController {
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'List partners (restaurants)' })
-  @Roles(EnumUserRole.ADMIN)
-  async listPartners(@common.Query() args: PartnerFindManyAdminArgs): Promise<PartnerPaginatedAdminDto> {
-    const result = await this.partnerDomainService.getMany(args.page, args.perPage, args.search)
-    return new PartnerPaginatedAdminDto(result)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
+  async listPartners(
+    @common.Query() args: PartnerFindManyAdminArgs,
+    @CurrentUser() user: UserEntity
+  ): Promise<PartnerPaginatedAdminDto | PartnerDispatchPaginatedDto> {
+    // Spec 0108 (AC-6): a dispatcher's search leaves the login emails out too, or a search could guess one.
+    const admin = isAdmin(user)
+    const result = await this.partnerDomainService.getMany(args.page, args.perPage, args.search, admin)
+    return admin ? new PartnerPaginatedAdminDto(result) : new PartnerDispatchPaginatedDto(result)
   }
 
   @common.Get(':id')
@@ -59,10 +68,13 @@ export class PartnerAdminRestApiController {
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'Get partner by id' })
-  @Roles(EnumUserRole.ADMIN)
-  async getPartnerById(@common.Param('id') id: string): Promise<PartnerAdminDto> {
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
+  async getPartnerById(
+    @common.Param('id') id: string,
+    @CurrentUser() user: UserEntity
+  ): Promise<PartnerAdminDto | PartnerDispatchDto> {
     const partner = await this.partnerDomainService.getByIdOrThrow(id)
-    return new PartnerAdminDto(partner)
+    return this.answerFor(user, partner)
   }
 
   @common.Post('')
@@ -190,16 +202,16 @@ export class PartnerAdminRestApiController {
   @swagger.ApiResponse({ type: PartnerAdminDto })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'Disable a restaurant' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async disablePartner(
     @common.Param('id') id: string,
     @common.Body() input: PartnerDisableAdminInput,
     @CurrentUser() user: UserEntity
-  ): Promise<PartnerAdminDto> {
+  ): Promise<PartnerAdminDto | PartnerDispatchDto> {
     const now = new Date()
     const partner = await this.partnerDomainService.getByIdOrThrow(id)
     const updated = await this.partnerAvailabilityDomainService.disable(partner, this.actorOf(user), input.reason, now)
-    return new PartnerAdminDto(updated, now)
+    return this.answerFor(user, updated, now)
   }
 
   @common.Post(':id/enable')
@@ -209,17 +221,20 @@ export class PartnerAdminRestApiController {
   @swagger.ApiBody({ type: PartnerEnableAdminInput })
   @swagger.ApiBadRequestResponse({ description: "The restaurant's login was erased and no new email was given" })
   @swagger.ApiConflictResponse({ description: "The restaurant's details were erased, or the email is another login's" })
+  @swagger.ApiForbiddenResponse({ description: 'A dispatcher sent a new login email' })
   @swagger.ApiOperation({ summary: 'Enable a restaurant again' })
-  @Roles(EnumUserRole.ADMIN)
+  // Spec 0108 (AC-5): runs before the body is read; see the guard.
+  @common.UseGuards(RestaurantEmailAdminOnlyGuard)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async enablePartner(
     @common.Param('id') id: string,
     @common.Body() input: PartnerEnableAdminInput,
     @CurrentUser() user: UserEntity
-  ): Promise<PartnerAdminDto> {
+  ): Promise<PartnerAdminDto | PartnerDispatchDto> {
     const partner = await this.partnerDomainService.getByIdOrThrow(id)
     const newEmail = await this.partnerAdminRestApiService.newLoginEmail(partner, input.email)
     const updated = await this.partnerAvailabilityDomainService.enable(partner, this.actorOf(user), newEmail)
-    return new PartnerAdminDto(updated)
+    return this.answerFor(user, updated)
   }
 
   // Spec 0029, AC-9: the restaurant's last availability changes, newest first.
@@ -227,11 +242,18 @@ export class PartnerAdminRestApiController {
   @swagger.ApiResponse({ type: [PartnerAvailabilityChangeAdminDto] })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: "List a restaurant's availability changes" })
-  @Roles(EnumUserRole.ADMIN)
-  async getAvailabilityChanges(@common.Param('id') id: string): Promise<PartnerAvailabilityChangeAdminDto[]> {
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
+  async getAvailabilityChanges(
+    @common.Param('id') id: string,
+    @CurrentUser() user: UserEntity
+  ): Promise<PartnerAvailabilityChangeAdminDto[]> {
     await this.partnerDomainService.getByIdOrThrow(id)
     const changes = await this.partnerAvailabilityDomainService.getChanges(id)
-    return changes.map((change) => new PartnerAvailabilityChangeAdminDto(change))
+    // Spec 0108 (AC-6): the restaurant's own lines carry its login email, which a dispatcher doesn't get.
+    return changes.map((change) => {
+      const showEmail = isAdmin(user) || change.actorRole === EnumUserRole.ADMIN
+      return new PartnerAvailabilityChangeAdminDto(showEmail ? change : { ...change, actorEmail: null })
+    })
   }
 
   // Spec 0030, AC-1: one restaurant's wait record.
@@ -253,6 +275,13 @@ export class PartnerAdminRestApiController {
     return new PartnerWaitRecordAdminDto(record)
   }
 
+  // Spec 0108 (AC-6): the restaurant as this person may see it. Chosen here, on the server: what reaches a browser is
+  // already given away.
+  private answerFor(user: UserEntity, partner: PartnerEntity, now = new Date()): PartnerAdminDto | PartnerDispatchDto {
+    return isAdmin(user) ? new PartnerAdminDto(partner, now) : new PartnerDispatchDto(partner, now)
+  }
+
+  // Stored as an admin's for a dispatcher too (spec 0108): the row's own user says who it was.
   private actorOf(user: UserEntity): AvailabilityActor {
     return { role: EnumUserRole.ADMIN, userId: user.id }
   }

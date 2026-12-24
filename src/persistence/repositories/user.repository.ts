@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, Injectable } from '@nestjs/common'
-import { EnumUserRole, Prisma, User } from '@prisma/types'
+import { Prisma, User } from '@prisma/types'
 import { Language } from 'src/localization/translate'
+import { DASHBOARD_ROLES } from 'src/domains/user/dashboard-login'
 import { ADMIN_LABEL_SELECT, AdminLabelSource } from 'src/domains/user/admin-label'
 import { RESTAURANT_ERASED_SENTENCE, RESTAURANT_NEEDS_EMAIL_SENTENCE } from 'src/domains/partner/partner-availability'
 import { assign } from 'lodash'
@@ -222,21 +223,23 @@ export class UserRepository extends EntityRepository implements IUserRepository 
   }
 
   // Row 255: the login fields of the admins among `ids`, for naming who acted on a record that keeps only a user id
-  // (a dispatch stop, a shift slot change, a hand offer's reason). Only admins: a rider's or a restaurant's id gets nothing.
+  // (a dispatch stop, a shift slot change, a hand offer's reason). Only dashboard logins (an admin's or, spec 0108, a dispatcher's, closed ones
+  // too): a rider's or a restaurant's id gets nothing.
   // Row 268: with the display name, which the label prefers.
   async findAdminLogins(ids: string[]): Promise<AdminLabelSource[]> {
     if (ids.length === 0) return []
     return this.prisma.user.findMany({
-      where: { id: { in: ids }, role: { has: EnumUserRole.ADMIN } },
+      where: { id: { in: ids }, role: { hasSome: DASHBOARD_ROLES } },
       select: ADMIN_LABEL_SELECT,
     })
   }
 
-  // Spec 0107: every admin account, for the History page's picker.
-  async findAllAdmins(): Promise<AdminLabelSource[]> {
+  // Spec 0107: every admin account, for the History page's picker. Spec 0108: dispatchers and closed logins too, since their
+  // acts stay in the history.
+  async findAllAdmins(): Promise<(AdminLabelSource & { closedAt: Date | null })[]> {
     return this.prisma.user.findMany({
-      where: { role: { has: EnumUserRole.ADMIN } },
-      select: ADMIN_LABEL_SELECT,
+      where: { role: { hasSome: DASHBOARD_ROLES } },
+      select: { ...ADMIN_LABEL_SELECT, closedAt: true },
     })
   }
 

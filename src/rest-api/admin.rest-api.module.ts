@@ -27,6 +27,7 @@ import { RetentionRunAdminRestApiModule } from './retention-run/admin/retention-
 import { DataRequestAdminRestApiModule } from './data-request/admin/data-request.admin.rest-api.module'
 import { PrivacyNoticeAdminRestApiModule } from './privacy-notice/admin/privacy-notice.admin.rest-api.module'
 import { DeliveryEventAdminRestApiModule } from './delivery-event/admin/delivery-event.admin.rest-api.module'
+import { DashboardLoginAdminRestApiModule } from './dashboard-login/admin/dashboard-login.admin.rest-api.module'
 import { AddressSearchAdminRestApiModule } from './address-search/admin/address-search.admin.rest-api.module'
 
 @Module({
@@ -39,6 +40,8 @@ import { AddressSearchAdminRestApiModule } from './address-search/admin/address-
     ConfigAdminRestApiModule,
     UserAdminRestApiModule,
     PartnerAdminRestApiModule,
+    // Who may use the dashboard (spec 0108).
+    DashboardLoginAdminRestApiModule,
     ProductReportAdminRestApiModule,
     // Stopping dispatch for heat or a storm (spec 0014).
     DispatchStopAdminRestApiModule,

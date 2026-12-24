@@ -13,6 +13,7 @@ describe('Every admin with their label (Spec 0107)', () => {
     email: null,
     username,
     displayName,
+    closedAt: null,
   })
 
   test('are sorted by the label people read, Greek rules, capitals and accents or not', async () => {
@@ -32,8 +33,22 @@ describe('Every admin with their label (Spec 0107)', () => {
     const answer = await new UserAdminRestApiController(service).getAdmins()
 
     expect(answer.map(({ id }) => id)).toEqual(['4', '2', '6', '3', '5', '1'])
-    expect(answer[2]).toEqual({ id: '6', label: 'αννέτα' })
-    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { role: { has: EnumUserRole.ADMIN } } }))
+    expect(answer[2]).toEqual({ id: '6', label: 'αννέτα', closedAt: null })
+    expect(findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { role: { hasSome: [EnumUserRole.ADMIN, EnumUserRole.DISPATCHER] } } }))
+  })
+
+  // Spec 0108 (AC-12): a closed login stays in the list, with the date it was closed.
+  test('a closed login is listed and carries its closing date', async () => {
+    const closedAt = new Date('2026-12-01T10:00:00Z')
+    const findMany = jest.fn().mockResolvedValue([{ ...admin('7', 'Δήμητρα'), closedAt }])
+    const repository = new UserRepository({ user: { findMany } } as unknown as PrismaService)
+
+    const answer = await new UserAdminRestApiController(new UserDomainService(repository)).getAdmins()
+
+    expect(answer).toEqual([{ id: '7', label: 'Δήμητρα (7)', closedAt }])
+    // Nothing in the query leaves closed logins out.
+    expect(findMany.mock.calls[0][0].where).not.toHaveProperty('closedAt')
+    expect(findMany.mock.calls[0][0].select).toMatchObject({ closedAt: true })
   })
 
   test('the picker and the History route are for the ADMIN role only', () => {

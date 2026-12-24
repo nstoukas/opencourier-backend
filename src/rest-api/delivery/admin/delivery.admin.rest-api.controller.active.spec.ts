@@ -328,9 +328,9 @@ describe('DeliveryAdminRestApiController', () => {
       expect(result).toEqual([])
     })
 
-    test('getDeliveryIssues handler carries @Roles(ADMIN)', () => {
+    test('getDeliveryIssues is for admins and dispatchers (spec 0108, AC-1)', () => {
       const roles = Reflect.getMetadata(ROLES_KEY, controller.getDeliveryIssues)
-      expect(roles).toEqual([EnumUserRole.ADMIN])
+      expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     test('getDeliveryIssues is routed at PATH :deliveryId/issues with METHOD GET', () => {
@@ -380,9 +380,9 @@ describe('DeliveryAdminRestApiController', () => {
       expect(result.handledBy).toEqual({ id: 'admin-123', email: 'dispatcher@coop.gr', username: 'dispatcher', displayName: null })
     })
 
-    test('carries @Roles(ADMIN)', () => {
+    test('is for admins and dispatchers (spec 0108, AC-1)', () => {
       const roles = Reflect.getMetadata(ROLES_KEY, controller.markDeliveryIssueHandled)
-      expect(roles).toEqual([EnumUserRole.ADMIN])
+      expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     test('is routed at PATH :deliveryId/issues/:issueId/handled with METHOD POST', () => {
@@ -529,9 +529,9 @@ describe('DeliveryAdminRestApiController', () => {
       expect(result.data[0]?.charges).toBeUndefined()
     })
 
-    test('getDeliveries handler carries @Roles(ADMIN)', () => {
+    test('getDeliveries is for admins and dispatchers (spec 0108, AC-1)', () => {
       const roles = Reflect.getMetadata(ROLES_KEY, controller.getDeliveries)
-      expect(roles).toEqual([EnumUserRole.ADMIN])
+      expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     test('getDeliveries is routed at PATH "/" with METHOD GET', () => {
@@ -844,9 +844,9 @@ describe('DeliveryAdminRestApiController', () => {
       email: 'nikos@coop.gr',
     } as any
 
-    test('finishForRider handler carries @Roles(ADMIN)', () => {
+    test('finishForRider is for admins and dispatchers (spec 0108, AC-1)', () => {
       const roles = Reflect.getMetadata(ROLES_KEY, controller.finishForRider)
-      expect(roles).toEqual([EnumUserRole.ADMIN])
+      expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     test('finishForRider is routed at POST ":id/finish-for-rider"', () => {
@@ -910,9 +910,9 @@ describe('DeliveryAdminRestApiController', () => {
       username: 'nikos',
     } as any
 
-    test('withdrawOffer handler carries @Roles(ADMIN)', () => {
+    test('withdrawOffer is for admins and dispatchers (spec 0108, AC-1)', () => {
       const roles = Reflect.getMetadata(ROLES_KEY, controller.withdrawOffer)
-      expect(roles).toEqual([EnumUserRole.ADMIN])
+      expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     test('withdrawOffer is routed at POST ":id/withdraw-offer"', () => {

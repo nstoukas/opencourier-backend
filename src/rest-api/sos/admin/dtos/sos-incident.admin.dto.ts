@@ -1,5 +1,6 @@
 import { ApiProperty } from '@nestjs/swagger'
 import { EnumSosOutcome, SosLocationPoint } from '@prisma/types'
+import { dialableEmergencyPhone } from 'src/domains/courier/emergency-contact-phone'
 import { SosIncidentState, sosIncidentState } from 'src/domains/sos/sos-incident-state'
 import { SosIncidentWithPeople } from 'src/persistence/repositories/sos-incident.repository'
 
@@ -64,8 +65,20 @@ export class SosPointAdminDto {
 export class SosIncidentDetailAdminDto extends SosIncidentAdminDto {
   @ApiProperty({ type: [SosPointAdminDto] }) points: SosPointAdminDto[]
 
-  constructor(incident: SosIncidentWithPeople, points: SosLocationPoint[]) {
+  // Spec 0108 (AC-7): who to call for this rider. Left out once the incident is closed; null when the rider gave none.
+  @ApiProperty({ type: String, nullable: true, required: false }) emergencyContactName?: string | null
+  @ApiProperty({ type: String, nullable: true, required: false }) emergencyContactPhone?: string | null
+
+  constructor(
+    incident: SosIncidentWithPeople,
+    points: SosLocationPoint[],
+    emergencyContact?: { name: string | null; phone: string | null }
+  ) {
     super(incident)
+    if (emergencyContact) {
+      this.emergencyContactName = emergencyContact.name
+      this.emergencyContactPhone = dialableEmergencyPhone(emergencyContact.phone)
+    }
     this.points = points.map((point) => new SosPointAdminDto(point))
   }
 }

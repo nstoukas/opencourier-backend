@@ -4,7 +4,7 @@ import { Namespace } from 'socket.io'
 import { SocketWithAuth } from './types/socket-with-auth.type'
 
 // Spec 0034 (chat): admins get their own namespace, so riders and admins never share an audience.
-// `SocketIOAdapter` checks the token and the admin role before a socket gets here.
+// `SocketIOAdapter` checks the token and the role (an admin's or, spec 0108, a dispatcher's) before a socket gets here.
 export const ADMIN_SOCKET_NAMESPACE = 'admins'
 // Every admin socket joins this one room: the chat inbox is shared by all of dispatch (AC-7).
 export const DISPATCH_ROOM = 'dispatch'

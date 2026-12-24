@@ -30,8 +30,8 @@ describe('UserAdminRestApiController admin-labels (row 255)', () => {
       expect(Reflect.getMetadata(METHOD_METADATA, proto.getAdminLabels)).toBe(RequestMethod.GET)
     })
 
-    test('is for admins only (the ADMIN role is on the route)', () => {
-      expect(Reflect.getMetadata(ROLES_KEY, proto.getAdminLabels)).toEqual([EnumUserRole.ADMIN])
+    test('is for admins and dispatchers (spec 0108, AC-1)', () => {
+      expect(Reflect.getMetadata(ROLES_KEY, proto.getAdminLabels)).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
   })
 

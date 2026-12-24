@@ -322,7 +322,7 @@ describe('UserRepository', () => {
   })
 
   describe('Row 255: findAdminLogins', () => {
-    test('asks only for users whose roles include ADMIN, among the ids', async () => {
+    test('asks only for dashboard logins (ADMIN or DISPATCHER, spec 0108 AC-12), among the ids', async () => {
       mockPrisma.user.findMany = jest.fn().mockResolvedValue([])
 
       await repository.findAdminLogins(['admin-1', 'rider-1'])
@@ -330,7 +330,7 @@ describe('UserRepository', () => {
       expect(mockPrisma.user.findMany).toHaveBeenCalledTimes(1)
       const args = mockPrisma.user.findMany.mock.calls[0][0]
       // A rider's or a restaurant's id gets nothing back: the role filter is in the query.
-      expect(args.where).toEqual({ id: { in: ['admin-1', 'rider-1'] }, role: { has: EnumUserRole.ADMIN } })
+      expect(args.where).toEqual({ id: { in: ['admin-1', 'rider-1'] }, role: { hasSome: [EnumUserRole.ADMIN, EnumUserRole.DISPATCHER] } })
     })
 
     // Row 268 adds the admin's display name to the label, so the read takes it too.
@@ -402,13 +402,13 @@ describe('UserRepository', () => {
       })
     })
 
-    test('findAdminLogins reads only admins, with the display name the label puts first', async () => {
+    test('findAdminLogins reads only dashboard logins, with the display name the label puts first', async () => {
       mockPrisma.user.findMany.mockResolvedValue([])
 
       await repository.findAdminLogins(['admin-1', 'rider-1'])
 
       expect(mockPrisma.user.findMany).toHaveBeenCalledWith({
-        where: { id: { in: ['admin-1', 'rider-1'] }, role: { has: EnumUserRole.ADMIN } },
+        where: { id: { in: ['admin-1', 'rider-1'] }, role: { hasSome: [EnumUserRole.ADMIN, EnumUserRole.DISPATCHER] } },
         select: { id: true, email: true, username: true, displayName: true },
       })
     })

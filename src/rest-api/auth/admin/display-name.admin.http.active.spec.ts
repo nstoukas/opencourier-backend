@@ -12,6 +12,7 @@ import { UserDomainService } from 'src/domains/user/user.domain.service'
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { RolesGuard } from 'src/guards/roles.guard'
 import { UserRepository } from 'src/persistence/repositories/user.repository'
+import { DashboardLoginService } from 'src/services/dashboard-login/dashboard-login.service'
 import { AuthAdminRestApiController } from './auth.admin.rest-api.controller'
 
 // Row 268: `PUT admin/v1/auth/display-name` over HTTP, through the same pieces the app uses: main.ts's global
@@ -60,6 +61,8 @@ describe('PUT admin/v1/auth/display-name over HTTP (row 268)', () => {
       controllers: [AuthAdminRestApiController],
       providers: [
         { provide: AuthDomainService, useValue: authDomainService },
+        // Spec 0108: the password route's service; these two routes never call it.
+        { provide: DashboardLoginService, useValue: {} },
         // The app's global RolesGuard (app.module.ts), so @Roles(ADMIN) really runs.
         { provide: APP_GUARD, useClass: RolesGuard },
       ],

@@ -65,7 +65,8 @@ describe('AuthAdminRestApiController (spec 0054, AC-2)', () => {
       setLanguage: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<AuthDomainService>
 
-    controller = new AuthAdminRestApiController(mockAuthDomainService)
+    // Spec 0108: the second service is for the password route, which these tests don't call.
+    controller = new AuthAdminRestApiController(mockAuthDomainService, {} as any)
   })
 
   describe('Route metadata', () => {
@@ -75,17 +76,17 @@ describe('AuthAdminRestApiController (spec 0054, AC-2)', () => {
       expect(Reflect.getMetadata(PATH_METADATA, AuthAdminRestApiController)).toBe(`${ADMIN_API_V1_PREFIX}/auth`)
     })
 
-    test('PUT language has @Roles(ADMIN)', () => {
+    test('PUT language is for admins and dispatchers (spec 0108, AC-1)', () => {
       expect(Reflect.getMetadata(PATH_METADATA, proto.setLanguage)).toBe('language')
       expect(Reflect.getMetadata(METHOD_METADATA, proto.setLanguage)).toBe(RequestMethod.PUT)
-      expect(Reflect.getMetadata(ROLES_KEY, proto.setLanguage)).toEqual([EnumUserRole.ADMIN])
+      expect(Reflect.getMetadata(ROLES_KEY, proto.setLanguage)).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     // Row 268: an admin names only their own account; riders and restaurants cannot set a name.
-    test('PUT display-name has @Roles(ADMIN) (row 268)', () => {
+    test('PUT display-name is for admins and dispatchers (row 268, spec 0108 AC-1)', () => {
       expect(Reflect.getMetadata(PATH_METADATA, proto.setDisplayName)).toBe('display-name')
       expect(Reflect.getMetadata(METHOD_METADATA, proto.setDisplayName)).toBe(RequestMethod.PUT)
-      expect(Reflect.getMetadata(ROLES_KEY, proto.setDisplayName)).toEqual([EnumUserRole.ADMIN])
+      expect(Reflect.getMetadata(ROLES_KEY, proto.setDisplayName)).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
       expect(Reflect.getMetadata(IS_PUBLIC_KEY, proto.setDisplayName)).toBeUndefined()
     })
 
@@ -181,6 +182,19 @@ describe('AuthAdminRestApiController (spec 0054, AC-2)', () => {
       expect(result).toBeInstanceOf(UserInfoAdminDto)
       expect(result.id).toBe('admin-user-1')
       expect(result.language).toBe('en')
+      expect(result.session?.accessToken).toBe('admin-access-token')
+    })
+
+    // Spec 0108 (AC-1): a dispatcher signs in on the same route.
+    test('POST login lets a dispatcher in, with their role', async () => {
+      mockAuthDomainService.loginWithEmail.mockResolvedValue({
+        user: new UserEntity({ ...mockAdminUser, role: [EnumUserRole.DISPATCHER] }),
+        session: mockSession,
+      })
+
+      const result = await controller.login({ email: 'dispatch@volos.coop', password: 'password123' })
+
+      expect(result.role).toEqual([EnumUserRole.DISPATCHER])
       expect(result.session?.accessToken).toBe('admin-access-token')
     })
 

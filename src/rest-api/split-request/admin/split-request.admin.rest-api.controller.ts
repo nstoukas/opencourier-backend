@@ -21,7 +21,7 @@ export class SplitRequestAdminRestApiController {
   @swagger.ApiOkResponse({ type: [SplitRequestAdminDto] })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'Open split requests, oldest first' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async list(): Promise<SplitRequestAdminDto[]> {
     const now = new Date()
     const answerMinutes = await this.splitRequestService.answerMinutes()
@@ -33,7 +33,7 @@ export class SplitRequestAdminRestApiController {
   @swagger.ApiOkResponse({ description: '{ open: number }' })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'How many split requests are open' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async count(): Promise<{ open: number }> {
     return { open: await this.splitRequestService.countOpen() }
   }
@@ -44,7 +44,7 @@ export class SplitRequestAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiConflictResponse({ description: 'Already answered or closed, too many legs, or the order changed' })
   @swagger.ApiOperation({ summary: 'Split the order as proposed, or with these boxes' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async confirm(
     @common.Param('id') id: string,
     @common.Body() input: SplitConfirmAdminInput,
@@ -60,7 +60,7 @@ export class SplitRequestAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiConflictResponse({ description: 'Already answered or closed' })
   @swagger.ApiOperation({ summary: 'It fits: the rider carries the order as is' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async refuse(
     @common.Param('id') id: string,
     @common.Body() input: SplitRefuseAdminInput,

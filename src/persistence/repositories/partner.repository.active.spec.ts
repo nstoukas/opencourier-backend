@@ -247,6 +247,14 @@ describe('PartnerRepository.findManyPaginated search (scope row 106)', () => {
       expect(concat?.[1]?.split(', ')).toContain(field)
     })
 
+    // Spec 0108 (AC-6): a dispatcher may not learn a login email by searching for it.
+    test('with searchLoginEmails false the folded text holds the other fields and not the email', async () => {
+      await repository.findManyPaginated(1, 10, 'nosh', false)
+
+      const concat = oneLine(sentQuery().text).match(/concat_ws\(chr\(10\), ([^)]*)\)/)
+      expect(concat?.[1]?.split(', ')).toEqual(SEARCHED_FIELDS.filter((field) => field !== 'u."email"'))
+    })
+
     test('one word gives one LIKE condition', async () => {
       await repository.findManyPaginated(1, 10, 'nosh')
 

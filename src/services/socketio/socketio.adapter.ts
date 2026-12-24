@@ -8,7 +8,14 @@ import { Server, ServerOptions } from 'socket.io'
 import { INestApplicationContext, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { JwtService } from '@nestjs/jwt'
-import { AccountDeactivatedException, CredentialsChangedException, ErrorCode, ForbiddenException } from 'src/errors'
+import {
+  AccountDeactivatedException,
+  CredentialsChangedException,
+  ErrorCode,
+  ForbiddenException,
+  LoginClosedException,
+} from 'src/errors'
+import { hasDashboardRole } from 'src/domains/user/dashboard-login'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { SOCKET_GATEWAY_NAMESPACE } from './socketio.gateway'
 import { ADMIN_SOCKET_NAMESPACE } from './admin-socket.gateway'
@@ -44,10 +51,10 @@ export class SocketIOAdapter extends IoAdapter {
     server
       .of(SOCKET_GATEWAY_NAMESPACE)
       .use(createTokenMiddleware(jwtService, userRepository, this.logger, {}, courierRepository))
-    // Spec 0034 (chat), AC-21: the same token check, and the stored user must be an admin.
+    // Spec 0034 (chat), AC-21: the same token check, and the stored user must be an admin or a dispatcher (spec 0108).
     server
       .of(ADMIN_SOCKET_NAMESPACE)
-      .use(createTokenMiddleware(jwtService, userRepository, this.logger, { adminOnly: true }, courierRepository))
+      .use(createTokenMiddleware(jwtService, userRepository, this.logger, { dashboardOnly: true }, courierRepository))
 
     return server
   }
@@ -58,7 +65,7 @@ const createTokenMiddleware =
     jwtService: JwtService,
     userRepository: UserRepository,
     logger: Logger,
-    options: { adminOnly?: boolean } = {},
+    options: { dashboardOnly?: boolean } = {},
     // Spec 0051: optional so the existing tests that build the middleware keep compiling.
     courierRepository?: CourierRepository
   ) =>
@@ -93,6 +100,12 @@ const createTokenMiddleware =
         refused.data = { code: ErrorCode.ACCOUNT_DEACTIVATED }
         return next(refused)
       }
+      // Spec 0108 (AC-14): nor can a closed dashboard login; before the credentials change too, for the same reason.
+      if (user.closedAt) {
+        const refused: ExtendedError = new LoginClosedException(401)
+        refused.data = { code: ErrorCode.LOGIN_CLOSED }
+        return next(refused)
+      }
       // Spec 0013: a token from before an admin set a new password cannot open a connection.
       if (isIssuedBeforeCredentialsChange(payload.iat, user.credentialsChangedAt)) {
         const refused: ExtendedError = new CredentialsChangedException(CREDENTIALS_CHANGED_MESSAGE)
@@ -101,7 +114,7 @@ const createTokenMiddleware =
       }
       // The roles stored on the user, not the token's claim, decide: a role taken away counts at the next
       // connection. A socket already open keeps going until it drops, or until disconnectUser closes it.
-      if (options.adminOnly && !user.role.includes(EnumUserRole.ADMIN)) {
+      if (options.dashboardOnly && !hasDashboardRole(user)) {
         return next(new ForbiddenException('Admins only'))
       }
 

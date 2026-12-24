@@ -11,7 +11,7 @@ import { AdminHistoryArgs } from './queries/admin-history.args'
 
 const HISTORY_PAGE_SIZE = 50
 
-// Spec 0107: the History page. Full admins only, also once dispatchers have their own role (row 359).
+// Spec 0107: the History page. Admins only, never a dispatcher (spec 0108).
 @swagger.ApiBearerAuth()
 @swagger.ApiTags('delivery-events')
 @common.Controller(`${ADMIN_API_V1_PREFIX}/delivery-events`)

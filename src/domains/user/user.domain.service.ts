@@ -3,7 +3,7 @@ import { Language } from 'src/localization/translate'
 import { UserRepository } from 'src/persistence/repositories/user.repository'
 import { RestaurantLogin } from './interfaces/IUserRepository'
 import { IUserCreate } from './interfaces/IUserCreate'
-import { adminLabel, storedDisplayName } from './admin-label'
+import { adminLabel, byLabelInGreek, storedDisplayName } from './admin-label'
 
 @Injectable()
 export class UserDomainService {
@@ -17,12 +17,13 @@ export class UserDomainService {
     return admins.map((admin) => ({ id: admin.id, label: adminLabel(admin) }))
   }
 
-  // Spec 0107 (AC-10): every admin with their label, in Greek alphabetical order, capitals or not.
-  async allAdminLabels(): Promise<{ id: string; label: string }[]> {
+  // Spec 0107 (AC-10): every admin with their label, in Greek alphabetical order, capitals or not. Spec 0108: with when the
+  // login was closed, null while it is open.
+  async allAdminLabels(): Promise<{ id: string; label: string; closedAt: Date | null }[]> {
     const admins = await this.userRepository.findAllAdmins()
     return admins
-      .map((admin) => ({ id: admin.id, label: adminLabel(admin) }))
-      .sort((a, b) => a.label.localeCompare(b.label, 'el', { sensitivity: 'base' }))
+      .map((admin) => ({ id: admin.id, label: adminLabel(admin), closedAt: admin.closedAt }))
+      .sort(byLabelInGreek)
   }
 
   // Row 268: an admin sets the name audit lines show for them. Trimmed; empty clears it (the login shows

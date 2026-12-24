@@ -15,6 +15,7 @@ describe('ProductReportAdminRestApiController (Spec 0032, AC-6, AC-7)', () => {
   const adminUser = new UserEntity({
     id: 'user-admin-1',
     email: 'admin@coop.gr',
+    role: [EnumUserRole.ADMIN],
   } as any)
 
   const mockReport = {
@@ -52,13 +53,13 @@ describe('ProductReportAdminRestApiController (Spec 0032, AC-6, AC-7)', () => {
   })
 
   describe('GET admin/v1/product-reports (AC-6)', () => {
-    test('is protected with ADMIN role', () => {
+    test('is for admins and dispatchers (spec 0108, AC-1)', () => {
       const roles = Reflect.getMetadata(ROLES_KEY, controller.list)
-      expect(roles).toEqual([EnumUserRole.ADMIN])
+      expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     test('defaults state to "open" when state query arg is not provided', async () => {
-      const result = await controller.list({})
+      const result = await controller.list({}, adminUser)
 
       expect(mockProductReportDomainService.listPage).toHaveBeenCalledWith('open', undefined, undefined)
       expect(result.data).toHaveLength(1)
@@ -74,16 +75,27 @@ describe('ProductReportAdminRestApiController (Spec 0032, AC-6, AC-7)', () => {
         pagination: { totalItems: 1, totalPages: 1, currentPage: 1, perPage: 20 },
       })
 
-      const result = await controller.list({})
+      const result = await controller.list({}, adminUser)
 
       expect(result.data[0]?.reporterName).toBe('Maria')
       expect(result.data[0]?.reporterEmail).toBe('maria@coop.gr')
     })
 
+    // Spec 0108 (AC-6): a rider's report carries their login email, which a dispatcher does not get.
+    test("leaves a rider's login email out for a dispatcher, in the list and after resolving", async () => {
+      const dispatcher = new UserEntity({ id: 'user-disp-1', role: [EnumUserRole.DISPATCHER] } as any)
+
+      const listed = await controller.list({}, dispatcher)
+      const resolved = await controller.resolve('rep-1', {}, dispatcher)
+
+      expect(listed.data[0]?.reporterEmail).toBeNull()
+      expect(resolved?.reporterEmail).toBeNull()
+    })
+
     test.each(['open', 'resolved', 'all'] as const)(
       'passes state="%s", page, and perPage to domain service',
       async (state) => {
-        await controller.list({ state, page: 2, perPage: 15 })
+        await controller.list({ state, page: 2, perPage: 15 }, adminUser)
 
         expect(mockProductReportDomainService.listPage).toHaveBeenCalledWith(state, 2, 15)
       }
@@ -91,9 +103,9 @@ describe('ProductReportAdminRestApiController (Spec 0032, AC-6, AC-7)', () => {
   })
 
   describe('POST admin/v1/product-reports/:id/resolve (AC-7)', () => {
-    test('is protected with ADMIN role', () => {
+    test('is for admins and dispatchers (spec 0108, AC-1)', () => {
       const roles = Reflect.getMetadata(ROLES_KEY, controller.resolve)
-      expect(roles).toEqual([EnumUserRole.ADMIN])
+      expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     test('resolves product report and returns ProductReportAdminDto', async () => {

@@ -321,5 +321,22 @@ describe('PartnerRepository on a real Postgres (row 302, spec 0078 AC-19, spec 0
       const byPercent = await repository.findManyPaginated(1, 10, '50%')
       expect(byPercent.data.map((p) => p.id)).toEqual([nosh.id])
     })
+
+    // Spec 0108 (AC-6): a dispatcher may not learn a login email by searching for it.
+    test("a dispatcher's search matches the name and address but never the login email, an admin's matches it", async () => {
+      const { prisma } = database
+      const user = await addUser(prisma, { role: [EnumUserRole.PARTNER], email: 'secretbox@volos.gr' })
+      const pickup = await addLocation(prisma, { street: 'Ιάσονος', city: 'Βόλος', formattedAddress: 'Ιάσονος 12, Βόλος' })
+      const taverna = await addRestaurant(prisma, { name: 'Taverna', userId: user.id, pickupLocationId: pickup.id })
+      const repository = new PartnerRepository(prisma)
+      // The fourth argument is whether the login emails are searched too.
+      const found = async (search: string, emails: boolean) =>
+        (await repository.findManyPaginated(1, 10, search, emails)).data.map((p) => p.id)
+
+      expect(await found('secretbox', true)).toEqual([taverna.id])
+      expect(await found('secretbox', false)).toEqual([])
+      expect(await found('secretbox@volos.gr', false)).toEqual([])
+      expect(await found('taverna ιασονος', false)).toEqual([taverna.id])
+    })
   })
 })

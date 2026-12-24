@@ -31,6 +31,7 @@ const RAW_SQL: Record<string, RawSql> = {
   'persistence/repositories/courier-account.repository.ts': { calls: 4, untested: 3 },
   'persistence/repositories/courier.repository.ts': { calls: 17, untested: 0 },
   'persistence/repositories/customer-erasure.repository.ts': { calls: 3, untested: 0 },
+  'persistence/repositories/dashboard-login.repository.ts': { calls: 1, untested: 0 },
   'persistence/repositories/data-request.repository.ts': { calls: 3, untested: 3 },
   'persistence/repositories/data-subject.repository.ts': { calls: 6, untested: 6 },
   'persistence/repositories/delivery.repository.ts': { calls: 9, untested: 9 },

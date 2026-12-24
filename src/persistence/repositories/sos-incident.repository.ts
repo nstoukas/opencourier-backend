@@ -140,6 +140,16 @@ export class SosIncidentRepository extends EntityRepository {
     return this.prisma.sosIncident.findUnique({ where: { id }, include: ADMIN_INCLUDE })
   }
 
+  // Spec 0108 (AC-7): who to call for this rider. Its own read, not part of ADMIN_INCLUDE: the list and the close answer
+  // share that one and must never carry it.
+  async findEmergencyContact(courierId: string): Promise<{ name: string | null; phone: string | null }> {
+    const courier = await this.prisma.courier.findUnique({
+      where: { id: courierId },
+      select: { emergencyContactName: true, emergencyContactPhone: true },
+    })
+    return { name: courier?.emergencyContactName ?? null, phone: courier?.emergencyContactPhone ?? null }
+  }
+
   // The trail, oldest first, for the admin incident page only (AC-9, AC-13).
   async findPoints(incidentId: string): Promise<SosLocationPoint[]> {
     return this.prisma.sosLocationPoint.findMany({

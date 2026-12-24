@@ -170,7 +170,12 @@ describe('ShiftSlotAdminRestApiController (spec 0026)', () => {
       expect(Reflect.getMetadata(PATH_METADATA, ShiftSlotAdminRestApiController)).toBe(`${ADMIN_API_V1_PREFIX}/shift-slots`)
     })
 
-    it.each(methods)('%s carries @Roles(ADMIN) and only ADMIN', (method) => {
+    // Spec 0108 (AC-1, AC-2): a dispatcher reads the slots; adding, editing and removing one stays with admins.
+    it.each(['list', 'changes'])('%s is for admins and dispatchers', (method) => {
+      expect(Reflect.getMetadata(ROLES_KEY, proto[method])).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
+    })
+
+    it.each(['create', 'update', 'remove'])('%s carries @Roles(ADMIN) and only ADMIN', (method) => {
       expect(Reflect.getMetadata(ROLES_KEY, proto[method])).toEqual([EnumUserRole.ADMIN])
     })
 

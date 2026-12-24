@@ -17,7 +17,8 @@ import {
   ChatUnreadCountAdminDto,
 } from './chat.admin.dto'
 
-// Spec 0034 (chat): dispatch's shared inbox. Every admin reads and writes every thread (AC-21).
+// Spec 0034 (chat): dispatch's shared inbox. Every admin and dispatcher (spec 0108) reads and writes every
+// thread (AC-21).
 // The read routes carry @SkipThrottle: admins in one office share an IP, and the page polls as a
 // backstop to the live connection (AC-8). The write routes stay under the global limit.
 @swagger.ApiBearerAuth()
@@ -31,7 +32,7 @@ export class ChatAdminRestApiController {
   @swagger.ApiOkResponse({ type: ChatThreadsAdminDto })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'The chat inbox, newest first, 50 a page' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async listThreads(@common.Query() args: ChatThreadsAdminArgs): Promise<ChatThreadsAdminDto> {
     return new ChatThreadsAdminDto(
       await this.chatDomainService.listThreads({ tab: args.tab ?? 'ALL', search: args.search, page: args.page ?? 1 })
@@ -43,7 +44,7 @@ export class ChatAdminRestApiController {
   @swagger.ApiOkResponse({ type: ChatUnreadCountAdminDto })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'How many threads have a message dispatch has not read' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async unreadCount(): Promise<ChatUnreadCountAdminDto> {
     return new ChatUnreadCountAdminDto(await this.chatDomainService.unreadCount())
   }
@@ -54,7 +55,7 @@ export class ChatAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: "Open a rider's or restaurant's thread, making it if missing" })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async openThread(
     @common.Body() input: ChatOpenThreadAdminInput,
     // Optional only so tests that call the method by hand keep compiling; Nest always passes it.
@@ -78,7 +79,7 @@ export class ChatAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: "One thread's header: who, their active deliveries, and the presets" })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async getThread(
     @common.Param('threadId') threadId: string,
     // Optional only so tests that call the method by hand keep compiling; Nest always passes it.
@@ -93,7 +94,7 @@ export class ChatAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: "A page of one thread's messages, oldest first" })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async listMessages(
     @common.Param('threadId') threadId: string,
     @common.Query() args: ChatMessagesArgs
@@ -108,7 +109,7 @@ export class ChatAdminRestApiController {
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiConflictResponse({ description: 'The clientMessageId is already used by another sender' })
   @swagger.ApiOperation({ summary: 'Write to a rider or restaurant as dispatch' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async send(
     @common.Param('threadId') threadId: string,
     @common.Body() input: ChatSendInputDto,
@@ -128,7 +129,7 @@ export class ChatAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'Mark a thread read for all of dispatch, up to its newest message' })
-  @Roles(EnumUserRole.ADMIN)
+  @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
   async markRead(@common.Param('threadId') threadId: string): Promise<ChatReadAdminDto> {
     return new ChatReadAdminDto(await this.chatDomainService.markReadByDispatch(threadId))
   }

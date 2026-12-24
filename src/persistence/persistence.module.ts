@@ -43,6 +43,7 @@ import { PrivacyNoticeRepository } from './repositories/privacy-notice.repositor
 import { DataSubjectRepository } from './repositories/data-subject.repository'
 import { DataCopyRepository } from './repositories/data-copy.repository'
 import { RetentionRunRepository } from './repositories/retention-run.repository'
+import { DashboardLoginRepository } from './repositories/dashboard-login.repository'
 
 @Global()
 @Module({
@@ -90,6 +91,7 @@ import { RetentionRunRepository } from './repositories/retention-run.repository'
     DataSubjectRepository,
     DataCopyRepository,
     RetentionRunRepository,
+    DashboardLoginRepository,
     PartnerWebhookMessageRepository,
   ],
   exports: [
@@ -136,6 +138,7 @@ import { RetentionRunRepository } from './repositories/retention-run.repository'
     DataSubjectRepository,
     DataCopyRepository,
     RetentionRunRepository,
+    DashboardLoginRepository,
     PartnerWebhookMessageRepository,
   ],
 })

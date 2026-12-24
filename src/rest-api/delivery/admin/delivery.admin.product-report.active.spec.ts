@@ -18,6 +18,7 @@ describe('Admin Delivery Product Reports (Spec 0032, AC-4, AC-6, AC-8)', () => {
   const adminUser = new UserEntity({
     id: 'user-admin-1',
     email: 'admin@coop.gr',
+    role: [EnumUserRole.ADMIN],
   } as any)
 
   const mockDelivery = {
@@ -60,13 +61,13 @@ describe('Admin Delivery Product Reports (Spec 0032, AC-4, AC-6, AC-8)', () => {
   })
 
   describe('GET :deliveryId/product-reports (AC-6)', () => {
-    test('is protected with ADMIN role', () => {
+    test('is for admins and dispatchers (spec 0108, AC-1)', () => {
       const roles = Reflect.getMetadata(ROLES_KEY, controller.getProductReports)
-      expect(roles).toEqual([EnumUserRole.ADMIN])
+      expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     test('returns list of reports mapped to ProductReportAdminDto', async () => {
-      const result = await controller.getProductReports('del-100')
+      const result = await controller.getProductReports('del-100', adminUser)
 
       expect(mockDeliveryDomainService.getByIdOrThrow).toHaveBeenCalledWith('del-100')
       expect(mockProductReportDomainService.listForDelivery).toHaveBeenCalledWith('del-100')
@@ -78,12 +79,22 @@ describe('Admin Delivery Product Reports (Spec 0032, AC-4, AC-6, AC-8)', () => {
       expect(result[0]?.note).toBe('Customer phoned about dressing')
     })
 
+    // Spec 0108 (AC-6): a dispatcher does not get a rider's login email; an admin still does.
+    test("leaves a rider's login email out for a dispatcher", async () => {
+      const riderRow = { ...mockReportRow, source: EnumProductReportSource.COURIER, reporterEmail: 'rider@coop.gr' }
+      mockProductReportDomainService.listForDelivery.mockResolvedValue([riderRow])
+      const dispatcher = new UserEntity({ id: 'user-disp-1', role: [EnumUserRole.DISPATCHER] } as any)
+
+      expect((await controller.getProductReports('del-100', dispatcher))[0]?.reporterEmail).toBeNull()
+      expect((await controller.getProductReports('del-100', adminUser))[0]?.reporterEmail).toBe('rider@coop.gr')
+    })
+
     test('throws 404 when delivery is not found', async () => {
       mockDeliveryDomainService.getByIdOrThrow.mockRejectedValueOnce(
         new DeliveryNotFoundException('Delivery not found')
       )
 
-      await expect(controller.getProductReports('del-unknown')).rejects.toThrow(
+      await expect(controller.getProductReports('del-unknown', adminUser)).rejects.toThrow(
         new DeliveryNotFoundException('Delivery not found')
       )
       expect(mockProductReportDomainService.listForDelivery).not.toHaveBeenCalled()
@@ -91,9 +102,9 @@ describe('Admin Delivery Product Reports (Spec 0032, AC-4, AC-6, AC-8)', () => {
   })
 
   describe('POST :deliveryId/product-reports (AC-4, AC-8)', () => {
-    test('is protected with ADMIN role', () => {
+    test('is for admins and dispatchers (spec 0108, AC-1)', () => {
       const roles = Reflect.getMetadata(ROLES_KEY, controller.reportProduct)
-      expect(roles).toEqual([EnumUserRole.ADMIN])
+      expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     test.each([

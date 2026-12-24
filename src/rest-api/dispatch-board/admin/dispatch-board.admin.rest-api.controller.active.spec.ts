@@ -87,9 +87,9 @@ describe('DispatchBoardAdminRestApiController (spec 0034, AC-13, AC-17)', () => 
       expect(method).toBe(RequestMethod.GET)
     })
 
-    test('getBoard carries @Roles(ADMIN) (a test fails if removed)', () => {
+    test('getBoard is for admins and dispatchers (spec 0108, AC-1)', () => {
       const roles = Reflect.getMetadata(ROLES_KEY, controller.getBoard)
-      expect(roles).toEqual([EnumUserRole.ADMIN])
+      expect(roles).toEqual([EnumUserRole.ADMIN, EnumUserRole.DISPATCHER])
     })
 
     test('getBoard carries @SkipThrottle() (a test fails if removed)', () => {
