@@ -677,13 +677,14 @@ describe('Reassign and admin ACCEPTED rider availability guards (Row 219)', () =
           .mockResolvedValue(acceptedDelivery)
         const acceptSpy = jest.spyOn(domainService, 'acceptDelivery')
 
-        await domainService.submitDeliveryEvent({
-          deliveryId: 'del-219-wait',
-          eventType: EnumDeliveryEventType.ACCEPTED,
-          courierId: 'courier-able',
-        })
+        const admin = { id: 'admin-1', email: 'admin@coop.gr', username: 'coordinator' }
+        await domainService.submitDeliveryEvent(
+          { deliveryId: 'del-219-wait', eventType: EnumDeliveryEventType.ACCEPTED, courierId: 'courier-able' },
+          undefined,
+          admin
+        )
 
-        expect(acceptSpy).toHaveBeenCalledWith('del-219-wait', 'courier-able', false, true)
+        expect(acceptSpy).toHaveBeenCalledWith('del-219-wait', 'courier-able', false, admin)
         expect(mockDeliveryRepo.claimForRiderWithinBox).not.toHaveBeenCalled()
         expect(mockDeliveryEventRepo.create).toHaveBeenCalledWith(
           expect.objectContaining({

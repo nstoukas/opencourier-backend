@@ -53,12 +53,13 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
     mockDeliveryRepository = {
       findById: jest.fn(),
       findCancelledJobsForCourier: jest.fn(),
-      updateIfMatches: jest.fn(),
     } as unknown as jest.Mocked<DeliveryRepository>
 
     mockDeliveryEventService = {
-      recordCancellationEvent: jest.fn().mockResolvedValue(undefined),
+      writeWithEvent: jest.fn().mockResolvedValue(true),
       settleReturnTrip: jest.fn().mockResolvedValue(undefined),
+      // No CANCELED event on record unless a test says so.
+      cancellationOccurredAt: jest.fn().mockResolvedValue(null),
     } as unknown as jest.Mocked<DeliveryEventService>
 
     // Spec 0070: the taken away list's two repositories, not what this file tests.
@@ -314,7 +315,11 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
 
       it('answers the award amount when both an award row and an approved unpaid removal request exist', async () => {
         mockDeliveryRepository.findCancelledJobsForCourier.mockResolvedValueOnce([
-          { ...sampleCancelledRow, courierCompensations: [{ amount: 450 }], removalRequests: [{ id: 'req-unpaid-1' }] } as any,
+          {
+            ...sampleCancelledRow,
+            courierCompensations: [{ amount: 450 }],
+            removalRequests: [{ id: 'req-unpaid-1' }],
+          } as any,
         ])
 
         const jobs = await service.getMyCancelledJobs(courierId)
@@ -341,7 +346,6 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
         cancelledAt: new Date('2026-11-01T10:00:00Z'),
         cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
       } as any)
-      mockDeliveryRepository.updateIfMatches.mockResolvedValue(true)
       mockDeliveryRepository.findCancelledJobsForCourier.mockResolvedValue([
         {
           ...sampleCancelledRow,
@@ -373,29 +377,38 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
       expect(mockDeliveryEventService.settleReturnTrip).not.toHaveBeenCalled()
     })
 
-    it('records RETURNED food outcome and emits FOOD_RETURNED event with default message when no note provided', async () => {
+    // Spec 0106: one call saves the answer and its event together.
+    const unchanged = (status: EnumDeliveryStatus) => ({
+      transitionSuccessful: true,
+      oldStatus: status,
+      newStatus: status,
+    })
+    const baseEvent = {
+      deliveryId,
+      actor: EnumEventActor.COURIER,
+      source: EnumDeliveryEventSource.OPENCOURIER,
+      courierId,
+    }
+    const savedEvent = () => mockDeliveryEventService.writeWithEvent.mock.calls[0]![3]
+
+    it('saves RETURNED and its FOOD_RETURNED event in one call, with the plain sentence without a note (AC-1, AC-6)', async () => {
       const result = await service.recordFoodOutcome(deliveryId, courierId, {
         outcome: EnumFoodOutcome.RETURNED,
       })
 
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
+      expect(mockDeliveryEventService.writeWithEvent).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryEventService.writeWithEvent).toHaveBeenCalledWith(
         deliveryId,
         { courierId, foodOutcome: null },
-        { foodOutcome: EnumFoodOutcome.RETURNED, foodOutcomeAt: expect.any(Date) }
-      )
-
-      expect(mockDeliveryEventService.recordCancellationEvent).toHaveBeenCalledWith(
+        { foodOutcome: EnumFoodOutcome.RETURNED, foodOutcomeAt: expect.any(Date) },
         {
-          deliveryId,
+          ...baseEvent,
           type: EnumDeliveryEventType.FOOD_RETURNED,
-          actor: EnumEventActor.COURIER,
-          source: EnumDeliveryEventSource.OPENCOURIER,
-          courierId,
           message: 'Food returned to the restaurant',
           messageCode: 'FOOD_RETURNED',
           messageParams: {},
         },
-        EnumDeliveryStatus.CANCELED
+        unchanged(EnumDeliveryStatus.CANCELED)
       )
 
       expect(result.id).toBe(deliveryId)
@@ -404,57 +417,173 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
       expect(result.pickupPoint).toStrictEqual({ latitude: 39.3622, longitude: 22.9425 })
     })
 
-    it('records RETURNED food outcome with custom note when provided', async () => {
-      await service.recordFoodOutcome(deliveryId, courierId, {
-        outcome: EnumFoodOutcome.RETURNED,
-        note: 'Handed to chef at back door',
-      })
+    it.each([EnumFoodOutcome.RETURNED, EnumFoodOutcome.NOT_RETURNED])(
+      "keeps the rider's own words as RIDER_NOTE for %s (AC-6)",
+      async (outcome) => {
+        await service.recordFoodOutcome(deliveryId, courierId, { outcome, note: '  Restaurant was closed  ' })
 
-      expect(mockDeliveryEventService.recordCancellationEvent).toHaveBeenCalledWith(
-        expect.objectContaining({
-          type: EnumDeliveryEventType.FOOD_RETURNED,
-          message: 'Handed to chef at back door',
-        }),
-        EnumDeliveryStatus.CANCELED
-      )
+        expect(savedEvent()).toEqual({
+          ...baseEvent,
+          type: `FOOD_${outcome}`,
+          message: 'Restaurant was closed',
+          messageCode: 'RIDER_NOTE',
+          messageParams: { note: 'Restaurant was closed' },
+          // Spec 0106 (AC-7): only Not returned carries a time, here the delivery's own cancelledAt.
+          ...(outcome === EnumFoodOutcome.NOT_RETURNED ? { occurredAt: new Date('2026-11-01T10:00:00Z') } : {}),
+        })
+      }
+    )
+
+    it('leaves the status as it is, also for a cancelled delivery that has FAILED since (AC-6)', async () => {
+      mockDeliveryRepository.findById.mockResolvedValue({
+        id: deliveryId,
+        courierId,
+        status: EnumDeliveryStatus.FAILED,
+        cancelledAt: new Date('2026-11-01T10:00:00Z'),
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+      } as any)
+
+      await service.recordFoodOutcome(deliveryId, courierId, { outcome: EnumFoodOutcome.RETURNED })
+
+      expect(mockDeliveryEventService.writeWithEvent.mock.calls[0]![4]).toEqual(unchanged(EnumDeliveryStatus.FAILED))
     })
 
-    it('records NOT_RETURNED food outcome with required note and emits FOOD_NOT_RETURNED event', async () => {
-      mockDeliveryRepository.findCancelledJobsForCourier.mockResolvedValue([
-        {
-          ...sampleCancelledRow,
-          foodOutcome: EnumFoodOutcome.NOT_RETURNED,
-        } as any,
-      ])
+    it('stamps the answer at the moment of the tap and takes no time from the phone (AC-7)', async () => {
+      const tap = new Date('2026-11-01T11:15:00Z')
+      jest.useFakeTimers().setSystemTime(tap)
+      const longAgo = '2026-11-01T10:05:00Z'
+      try {
+        await service.recordFoodOutcome(deliveryId, courierId, {
+          outcome: EnumFoodOutcome.RETURNED,
+          happenedAt: longAgo,
+          occurredAt: longAgo,
+        } as any)
+      } finally {
+        jest.useRealTimers()
+      }
 
-      const result = await service.recordFoodOutcome(deliveryId, courierId, {
-        outcome: EnumFoodOutcome.NOT_RETURNED,
-        note: 'Restaurant closed and gate locked',
+      expect(mockDeliveryEventService.writeWithEvent.mock.calls[0]![2]).toEqual({
+        foodOutcome: EnumFoodOutcome.RETURNED,
+        foodOutcomeAt: tap,
+      })
+      // No time on the event itself: the row is stamped when it is saved, which is the tap.
+      expect(savedEvent()).not.toHaveProperty('occurredAt')
+    })
+
+    // Spec 0106 (AC-7, decision 329.1): answered the next morning.
+    describe('when the job ends (AC-7)', () => {
+      const tap = new Date('2026-11-02T08:30:00Z')
+      // The CANCELED event's time, set apart from the delivery's cancelledAt (10:00:00) so the two can't be mistaken.
+      const canceledEventAt = new Date('2026-11-01T09:59:30Z')
+
+      beforeEach(() => {
+        jest.useFakeTimers().setSystemTime(tap)
       })
 
-      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(
-        deliveryId,
-        { courierId, foodOutcome: null },
-        { foodOutcome: EnumFoodOutcome.NOT_RETURNED, foodOutcomeAt: expect.any(Date) }
-      )
+      afterEach(() => {
+        jest.useRealTimers()
+      })
 
-      expect(mockDeliveryEventService.recordCancellationEvent).toHaveBeenCalledWith(
-        {
-          deliveryId,
-          type: EnumDeliveryEventType.FOOD_NOT_RETURNED,
-          actor: EnumEventActor.COURIER,
-          source: EnumDeliveryEventSource.OPENCOURIER,
-          courierId,
-          message: 'Restaurant closed and gate locked',
-          messageCode: 'RIDER_NOTE',
-          messageParams: {
-            note: 'Restaurant closed and gate locked',
-          },
-        },
-        EnumDeliveryStatus.CANCELED
-      )
+      const notReturned = () =>
+        service.recordFoodOutcome(deliveryId, courierId, {
+          outcome: EnumFoodOutcome.NOT_RETURNED,
+          note: 'Customer took food',
+        })
 
-      expect(result.foodOutcome).toBe(EnumFoodOutcome.NOT_RETURNED)
+      it("stamps a Not returned event with the CANCELED event's time, and foodOutcomeAt with the tap", async () => {
+        mockDeliveryEventService.cancellationOccurredAt.mockResolvedValue(canceledEventAt)
+
+        await notReturned()
+
+        expect(mockDeliveryEventService.cancellationOccurredAt).toHaveBeenCalledWith(deliveryId)
+        expect(savedEvent().occurredAt).toEqual(canceledEventAt)
+        expect(mockDeliveryEventService.writeWithEvent.mock.calls[0]![2]).toEqual({
+          foodOutcome: EnumFoodOutcome.NOT_RETURNED,
+          foodOutcomeAt: tap,
+        })
+      })
+
+      it('falls back to cancelledAt when the CANCELED event was never saved', async () => {
+        await notReturned()
+
+        expect(savedEvent().occurredAt).toEqual(new Date('2026-11-01T10:00:00Z'))
+        expect(mockDeliveryEventService.writeWithEvent.mock.calls[0]![2]).toEqual({
+          foodOutcome: EnumFoodOutcome.NOT_RETURNED,
+          foodOutcomeAt: tap,
+        })
+      })
+
+      it('gives a Returned event no earlier time, though the cancellation has one', async () => {
+        mockDeliveryEventService.cancellationOccurredAt.mockResolvedValue(canceledEventAt)
+
+        await service.recordFoodOutcome(deliveryId, courierId, { outcome: EnumFoodOutcome.RETURNED })
+
+        expect(savedEvent()).not.toHaveProperty('occurredAt')
+        expect(mockDeliveryEventService.writeWithEvent.mock.calls[0]![2]).toEqual({
+          foodOutcome: EnumFoodOutcome.RETURNED,
+          foodOutcomeAt: tap,
+        })
+      })
+
+      it("writes nothing when the cancellation's time can't be read, rather than stamping a guess", async () => {
+        mockDeliveryEventService.cancellationOccurredAt.mockRejectedValueOnce(new Error('read failed'))
+
+        await expect(notReturned()).rejects.toThrow('read failed')
+
+        expect(mockDeliveryEventService.writeWithEvent).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.settleReturnTrip).not.toHaveBeenCalled()
+      })
+    })
+
+    it('leaves a NUL and half an emoji out of the saved note (AC-9)', async () => {
+      // '\uD83D' is the first half of an emoji cut at the length limit.
+      await service.recordFoodOutcome(deliveryId, courierId, {
+        outcome: EnumFoodOutcome.NOT_RETURNED,
+        note: 'Gate\u0000 locked \uD83D',
+      })
+
+      expect(savedEvent()).toMatchObject({
+        message: 'Gate locked',
+        messageParams: { note: 'Gate locked' },
+      })
+    })
+
+    it('treats a Not returned note with only unstorable characters as empty: 400, nothing saved (AC-9)', async () => {
+      await expect(
+        service.recordFoodOutcome(deliveryId, courierId, {
+          outcome: EnumFoodOutcome.NOT_RETURNED,
+          note: '\u0000 \uD83D',
+        })
+      ).rejects.toThrow(new BadRequestException('Say what happened to the food when it was not returned.'))
+
+      expect(mockDeliveryEventService.writeWithEvent).not.toHaveBeenCalled()
+    })
+
+    it('answers an error and pays nothing when the save fails; a second tap works (AC-2)', async () => {
+      mockDeliveryEventService.writeWithEvent.mockRejectedValueOnce(new Error('database down'))
+      const answer = () => service.recordFoodOutcome(deliveryId, courierId, { outcome: EnumFoodOutcome.RETURNED })
+
+      await expect(answer()).rejects.toThrow('database down')
+      expect(mockDeliveryEventService.settleReturnTrip).not.toHaveBeenCalled()
+
+      await expect(answer()).resolves.toMatchObject({ foodOutcome: EnumFoodOutcome.RETURNED })
+      expect(mockDeliveryEventService.settleReturnTrip).toHaveBeenCalledTimes(1)
+    })
+
+    it('pays the return trip only after the answer is saved (AC-5)', async () => {
+      const order: string[] = []
+      mockDeliveryEventService.writeWithEvent.mockImplementation(async () => {
+        await Promise.resolve()
+        order.push('saved')
+        return true
+      })
+      mockDeliveryEventService.settleReturnTrip.mockImplementation(async () => {
+        order.push('paid')
+      })
+
+      await service.recordFoodOutcome(deliveryId, courierId, { outcome: EnumFoodOutcome.RETURNED })
+
+      expect(order).toEqual(['saved', 'paid'])
     })
 
     it('refuses NOT_RETURNED without note (or whitespace only note) with BadRequestException (400)', async () => {
@@ -471,12 +600,11 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
         })
       ).rejects.toThrow(new BadRequestException('Say what happened to the food when it was not returned.'))
 
-      expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
-      expect(mockDeliveryEventService.recordCancellationEvent).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.writeWithEvent).not.toHaveBeenCalled()
     })
 
     it('refuses with 409 ConflictException when outcome is already recorded (conditional write returns false)', async () => {
-      mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(false)
+      mockDeliveryEventService.writeWithEvent.mockResolvedValueOnce(false)
 
       await expect(
         service.recordFoodOutcome(deliveryId, courierId, {
@@ -484,14 +612,15 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
         })
       ).rejects.toThrow(new ConflictException('The food outcome is already recorded.'))
 
-      expect(mockDeliveryEventService.recordCancellationEvent).not.toHaveBeenCalled()
+      // The loser of the race pays nothing.
+      expect(mockDeliveryEventService.settleReturnTrip).not.toHaveBeenCalled()
     })
 
     it('refuses with 404 DeliveryNotFoundException when delivery does not exist or belongs to another rider', async () => {
       mockDeliveryRepository.findById.mockResolvedValueOnce(null)
       await expect(
         service.recordFoodOutcome('del-nonexistent', courierId, { outcome: EnumFoodOutcome.RETURNED })
-      ).rejects.toThrow(DeliveryNotFoundException)
+      ).rejects.toThrow(new DeliveryNotFoundException('Delivery not found'))
 
       mockDeliveryRepository.findById.mockResolvedValueOnce({
         id: deliveryId,
@@ -527,17 +656,6 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
       ).rejects.toThrow(new ConflictException('Nothing to return: this job was cancelled before pickup.'))
     })
 
-    it('still returns updated DTO even if recordCancellationEvent throws (event write failure is logged, not rethrown)', async () => {
-      mockDeliveryEventService.recordCancellationEvent.mockRejectedValueOnce(new Error('Event write failed'))
-
-      const result = await service.recordFoodOutcome(deliveryId, courierId, {
-        outcome: EnumFoodOutcome.RETURNED,
-      })
-
-      expect(result.id).toBe(deliveryId)
-      expect(result.foodOutcome).toBe(EnumFoodOutcome.RETURNED)
-    })
-
     it('answers the job row (built with toDto) rather than 404 for a job cancelled more than 24 h ago (row 32 review)', async () => {
       const cancelled30HoursAgo = new Date(Date.now() - 30 * 3600 * 1000)
       const oldDelivery = {
@@ -550,8 +668,6 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
         foodOutcome: null,
       }
       mockDeliveryRepository.findById.mockResolvedValueOnce(oldDelivery as any)
-      mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(true)
-
       const oldCancelledRow = {
         ...sampleCancelledRow,
         id: 'del-old-cancelled',
@@ -582,7 +698,6 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
         cancelledAt: new Date(Date.now() - 30 * 3600 * 1000),
         cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
       } as any)
-      mockDeliveryRepository.updateIfMatches.mockResolvedValueOnce(true)
       mockDeliveryRepository.findCancelledJobsForCourier.mockResolvedValueOnce([]) // not found for this courier
 
       await expect(
@@ -648,10 +763,7 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
 
     it('refuses invalid outcome with 400 BadRequestException', async () => {
       await expect(
-        pipe.transform(
-          { outcome: 'INVALID_OUTCOME' },
-          { type: 'body', metatype: FoodOutcomeCourierInput }
-        )
+        pipe.transform({ outcome: 'INVALID_OUTCOME' }, { type: 'body', metatype: FoodOutcomeCourierInput })
       ).rejects.toThrow(BadRequestException)
     })
   })

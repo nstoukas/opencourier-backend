@@ -59,6 +59,7 @@ export const el: Translations = {
         'Ο διανομέας {{courierId}} αποδέχτηκε την παραγγελία {{deliveryId}} ως μία από δύο παραγγελίες που προτάθηκαν μαζί· ολοκληρώθηκε από τον έλεγχο του λεπτού',
       ACCEPTED_ALONE_BY_SWEEP:
         'Ο διανομέας {{courierId}} αποδέχτηκε την παραγγελία {{deliveryId}}· ολοκληρώθηκε από τον έλεγχο του λεπτού',
+      ACCEPTED_BY_ADMIN: 'Ο διαχειριστής {{admin}} αποδέχτηκε την παραγγελία {{deliveryId}} για τον διανομέα {{courierId}}',
       ACCEPT_GIVEN_BACK:
         'Ο διανομέας {{courierId}} αποδέχτηκε, αλλά η αποδοχή δεν ολοκληρώθηκε ($t(server.enum.acceptGivenBackReason.{{reason}}))· η παραγγελία περιμένει ξανά διανομέα',
       REJECTED: 'Ο διανομέας {{courierId}} απέρριψε την παραγγελία {{deliveryId}}',

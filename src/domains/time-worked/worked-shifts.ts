@@ -44,6 +44,10 @@ export interface JobDeliveryRow {
   totalCompensation: number | null
   tips: number
   pickupName: string
+  // Row 330: when the order was cancelled and from which status, empty when it was not (withMissingCancel). Both reads
+  // in TimeWorkedRepository fill them.
+  cancelledAt?: Date | null
+  cancelledFromStatus?: EnumDeliveryStatus | null
   // Spec 0042, filled only when the read asks for job details (left out of the co-op totals):
   // restaurant to customer km from the delivery's quote (AC-3) and the drop off area (AC-12; since spec 0072 the
   // area as the reader sees it, applied by TimeWorkedService before this function runs).
@@ -259,6 +263,29 @@ export interface PairedJob {
   pickedUpAt: number | null
 }
 
+// Row 330: the delivery itself says when it was cancelled, so a CANCELED event that was never saved is put back in its
+// place here, and the job then ends as any cancelled job does: at the return of the food, or at the cancellation.
+// Without it the job ran on to the order's last event, which can be a payout days later. Only for the rider the order
+// was cancelled on, and never when the event is there. Nothing is saved: this is one more row in the list being read.
+function withMissingCancel(
+  courierId: string,
+  events: JobEventRow[],
+  delivery: JobDeliveryRow | undefined
+): JobEventRow[] {
+  if (!delivery?.cancelledAt || delivery.courierId !== courierId) return events
+  if (events.some((ev) => ev.type === EnumDeliveryEventType.CANCELED)) return events
+  const cancel: JobEventRow = {
+    id: '',
+    deliveryId: delivery.id,
+    type: EnumDeliveryEventType.CANCELED,
+    oldStatus: delivery.cancelledFromStatus ?? null,
+    courierId: null,
+    occurredAt: delivery.cancelledAt,
+    createdAt: delivery.cancelledAt,
+  }
+  return [...events, cancel]
+}
+
 // Pairs this rider's accepts with the first later end on the same delivery, in the order the server
 // received the events (createdAt), timed by occurredAt and never ending before they start.
 export function pairJobs(
@@ -276,7 +303,8 @@ export function pairJobs(
   }
 
   const jobs: PairedJob[] = []
-  for (const [deliveryId, list] of byDelivery) {
+  for (const [deliveryId, recorded] of byDelivery) {
+    const list = withMissingCancel(courierId, recorded, deliveryById.get(deliveryId))
     list.sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime() || a.id.localeCompare(b.id))
     let open: PairedJob | null = null
     let waitingForReturn = false

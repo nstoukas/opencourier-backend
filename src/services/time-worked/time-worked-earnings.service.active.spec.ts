@@ -693,6 +693,52 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
       await expect(service.deliveryDetail(courierId, 'del-multi-old', 'el', now)).rejects.toThrow('Delivery not found')
     })
 
+    test('a cancel whose event was never saved ends the job there and adds no line to the timeline (row 330)', async () => {
+      const acceptedAt = new Date('2026-11-19T10:00:00Z')
+      const cancelledAt = new Date('2026-11-19T10:20:00Z')
+      const events = [
+        {
+          id: 'ev-1',
+          deliveryId: 'del-330',
+          type: EnumDeliveryEventType.ACCEPTED,
+          actor: EnumEventActor.COURIER,
+          oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+          courierId,
+          occurredAt: acceptedAt,
+          createdAt: acceptedAt,
+        },
+      ]
+      const delivery = {
+        id: 'del-330',
+        status: EnumDeliveryStatus.CANCELED,
+        courierId,
+        totalCompensation: 500,
+        tips: 0,
+        pickupName: 'Taverna',
+        cancelledAt,
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+      }
+      mockTimeWorkedRepository.findAcceptTimes.mockResolvedValue([acceptedAt])
+      mockTimeWorkedRepository.findRecords.mockResolvedValue({
+        statusChanges: [],
+        statusBefore: new Map(),
+        acceptedDeliveries: new Map([[courierId, new Set(['del-330'])]]),
+        events,
+        deliveries: [delivery],
+        compensations: [],
+        everAccepted: new Set(['del-330']),
+      })
+      mockTimeWorkedRepository.findDeliveryPay.mockResolvedValue({ ...delivery, baseFee: 200, distanceFee: 300 })
+      mockTimeWorkedRepository.findTimelineEvents.mockResolvedValue(events)
+
+      const detail = await service.deliveryDetail(courierId, 'del-330', 'el', now)
+
+      expect(detail.jobs).toEqual([
+        expect.objectContaining({ endedAt: cancelledAt, endLabel: EnumJobEndLabel.CANCELLED_AFTER_PICKUP, minutes: 20 }),
+      ])
+      expect(detail.timeline.map((line) => line.type)).toEqual([EnumDeliveryEventType.ACCEPTED])
+    })
+
     test('a first hold before reach and a second inside it gives 200 with both holds', async () => {
       // Hold 1 accepted on 2026-09-10 (before reach)
       // Hold 2 accepted on 2026-10-15 (inside reach)
