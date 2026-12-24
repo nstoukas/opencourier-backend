@@ -13,6 +13,8 @@ Scope row 355 (tidying up an unused address can't take an order with it) was bui
 
 Scope row 354 (the lists' search finds exactly what was typed) was built on the branch `fix/search-text-as-typed` on 24 December. The query fields `search` and `q` are no longer read as JSON, so `1e5`, `12.50` and `null` are searched as typed.
 
+Scope row 357 (the server's public pages wear the new design) was built on the branch `feat/public-pages-new-design` on 24 December. The terms, rules, description, about and privacy pages use the design system's colours, type and spacing (`public-page.ts`). Nothing they say changed.
+
 Scope row 356 (the unused Expo push code is gone) was built on the branch `chore/remove-unused-expo-push` on 24 December. `src/integrations/expo/`, the base class only it used, and the package `expo-server-sdk` are removed. Push messages go through Firebase, as before.
 
 Scope row 348 (a restaurant isn't told to have food ready that already left, backend half) was built on the branch `fix/restaurant-food-already-left` on 24 December. Every partner API answer, and the webhook, now carries `foodLeftShop`: true once a rider has picked the food up, also after the order was given to another rider and is looking for one again.

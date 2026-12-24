@@ -112,7 +112,6 @@ const INFRASTRUCTURE_MODULES: ModuleMetadata['imports'] = [
 
 const INTEGRATION_MODULES: ModuleMetadata['imports'] = [
   BullMQModule,
-  // ExpoModule,
   //GcpTaskModule,
   WebsocketModule,
   DeliveryCalculationModule,
