@@ -6,6 +6,7 @@ import { PaginatedResult } from 'src/core/models/Pagination'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { RemovalRequestRepository } from 'src/persistence/repositories/removal-request.repository'
 import { SettingChangeRepository, SettingChangeWithAdmin } from 'src/persistence/repositories/setting-change.repository'
+import { savedPolicyName } from 'src/domains/config/payout-policy-names'
 import { InstanceConfigSettings } from 'src/shared-types/config'
 import {
   RIDER_FACING_SETTINGS,
@@ -13,6 +14,7 @@ import {
   SettingFormatContext,
   distanceUnitName,
   formatCents,
+  inSentence,
   policyName,
 } from 'src/shared-types/rider-facing-settings'
 import { RIDER_REACH_MONTHS } from 'src/services/time-worked/time-worked.service'
@@ -288,7 +290,8 @@ export class WorkRulesService {
     const percentOf = (policy: string) => settings.reassignmentPayoutPolicies[policy]
     const policy = (key: string) => {
       const percent = percentOf(key)
-      const name = words.policyName(key, policyName(key))
+      const saved = savedPolicyName(settings.reassignmentPayoutPolicyNames, key, lang)
+      const name = saved ? inSentence(saved) : words.policyName(key, policyName(key))
       return percent === undefined ? name : words.policyWithPercent(name, percent)
     }
 
@@ -403,7 +406,11 @@ export class WorkRulesService {
 }
 
 function formatContext(settings: InstanceConfigSettings): SettingFormatContext {
-  return { distanceUnit: String(settings.distanceUnit), currency: String(settings.currency) }
+  return {
+    distanceUnit: String(settings.distanceUnit),
+    currency: String(settings.currency),
+    policyNames: settings.reassignmentPayoutPolicyNames,
+  }
 }
 
 function toRiderLine(

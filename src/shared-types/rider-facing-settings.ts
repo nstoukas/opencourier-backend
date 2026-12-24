@@ -1,11 +1,19 @@
+import { savedPolicyName } from 'src/domains/config/payout-policy-names'
+import { PayoutPolicyName } from './config'
+
 // Spec 0038 (AC-13): the settings that affect a rider's work, each with a plain label and a way to
 // write its value in plain units. Riders see changes to these keys, and to removal reasons and shift
 // slots, on the "What changed" list; every other key (chat, the dispatch phone, retention periods,
 // the fee %, app versions, registries, region details) stays admin only. A test fails if a key here
 // has no label or formatter.
 
-// What a formatter may need besides the value: the instance's distance unit and currency, as now.
-export type SettingFormatContext = { distanceUnit: string; currency: string }
+// What a formatter may need besides the value, all as they are now: the instance's distance unit and currency, and the
+// payout policies' saved names (row 390).
+export type SettingFormatContext = {
+  distanceUnit: string
+  currency: string
+  policyNames?: Record<string, PayoutPolicyName>
+}
 
 export type RiderFacingSetting = {
   label: string
@@ -48,9 +56,19 @@ export function distanceUnitName(unit: string): string {
   return unit === 'MILES' ? 'miles' : 'km'
 }
 
-// "FULL_COMPENSATION" is "full compensation".
-export function policyName(value: unknown): string {
+// A saved name as it reads inside a sentence: "Rain pay" is "rain pay". One that starts with two capitals ("SOS pay") is
+// an acronym and stays as saved.
+export function inSentence(name: string): string {
+  const second = name.charAt(1)
+  const startsWithAcronym = second !== second.toLowerCase()
+  return startsWithAcronym ? name : name.charAt(0).toLowerCase() + name.slice(1)
+}
+
+// The name the co-op saved, else "FULL_COMPENSATION" is "full compensation".
+export function policyName(value: unknown, context?: SettingFormatContext): string {
   if (isMissing(value)) return NO_VALUE
+  const saved = savedPolicyName(context?.policyNames, String(value), 'en')
+  if (saved) return inSentence(saved)
   return String(value).toLowerCase().replace(/_/g, ' ')
 }
 
@@ -69,11 +87,11 @@ const distance = (value: unknown, context: SettingFormatContext) => {
 }
 
 // {"FULL_COMPENSATION": 100, "HALF": 50} is "full compensation 100%, half 50%".
-function formatPayoutPolicies(value: unknown): string {
+function formatPayoutPolicies(value: unknown, context?: SettingFormatContext): string {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return NO_VALUE
   const parts = Object.entries(value as Record<string, unknown>).map(([name, percent]) => {
     const number = asNumber(percent)
-    return number === null ? policyName(name) : `${policyName(name)} ${number}%`
+    return number === null ? policyName(name, context) : `${policyName(name, context)} ${number}%`
   })
   return parts.join(', ') || 'none'
 }

@@ -57,6 +57,7 @@ export class ConfigAdminRestApiController {
       coopName: details.name,
       region: details.region,
       reassignmentPayoutPolicies: await config.getReassignmentPayoutPolicies(),
+      reassignmentPayoutPolicyNames: await config.getReassignmentPayoutPolicyNames(),
       reassignmentPayoutDefaultPolicy: await config.getReassignmentPayoutDefaultPolicy(),
       shiftsEnabled: await config.getShiftsEnabled(),
     })

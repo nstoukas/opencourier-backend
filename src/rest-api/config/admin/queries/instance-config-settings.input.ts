@@ -1,5 +1,5 @@
 import { BoxSize } from '@prisma/types'
-import { ChatPreset } from 'src/shared-types/config'
+import { ChatPreset, PayoutPolicyName } from 'src/shared-types/config'
 import {
   EnumCourierCompensationCalculationType,
   EnumCourierDietaryRestrictions,
@@ -35,6 +35,7 @@ export class InstanceConfigSettingsInput {
   details?: InstanceDetails
   registeredRegistries?: string[]
   reassignmentPayoutPolicies?: Record<string, number>
+  reassignmentPayoutPolicyNames?: Record<string, PayoutPolicyName>
   reassignmentPayoutDefaultPolicy?: string
   offerExpiryEnabled?: boolean
   offerExpirySeconds?: number

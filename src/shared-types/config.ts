@@ -37,6 +37,8 @@ export type InstanceConfigSettings = {
   updatedAt: string | null
   registeredRegistries: string[]
   reassignmentPayoutPolicies: Record<string, number>
+  // Row 390: each policy's name in both languages, by its code. A removed policy keeps its name.
+  reassignmentPayoutPolicyNames: Record<string, PayoutPolicyName>
   reassignmentPayoutDefaultPolicy: string
   // Offer expiry (spec 0002), set by co-op representatives. When on, the server ends an
   // automatic offer nobody answered after offerExpirySeconds and offers the delivery to the next
@@ -195,6 +197,7 @@ export enum ConfigKey {
   UPDATED_AT = 'updatedAt',
   REGISTERED_REGISTRIES = 'registeredRegistries',
   REASSIGNMENT_PAYOUT_POLICIES = 'reassignmentPayoutPolicies',
+  REASSIGNMENT_PAYOUT_POLICY_NAMES = 'reassignmentPayoutPolicyNames',
   REASSIGNMENT_PAYOUT_DEFAULT_POLICY = 'reassignmentPayoutDefaultPolicy',
   OFFER_EXPIRY_ENABLED = 'offerExpiryEnabled',
   OFFER_EXPIRY_SECONDS = 'offerExpirySeconds',
@@ -280,3 +283,6 @@ export type ConfigMap = {
 // Spec 0054 (AC-7): one chat preset in Greek and English. One may be empty (not written yet); the reader
 // then sees the other (chatPresetText).
 export type ChatPreset = { el: string; en: string }
+
+// Row 390: a payout policy's name. Both are always filled in.
+export type PayoutPolicyName = { el: string; en: string }

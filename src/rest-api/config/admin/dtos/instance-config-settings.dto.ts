@@ -1,5 +1,5 @@
 import { BoxSize } from '@prisma/types'
-import { ChatPreset } from 'src/shared-types/config'
+import { ChatPreset, PayoutPolicyName } from 'src/shared-types/config'
 import {
   EnumCourierCompensationCalculationType,
   EnumCourierDietaryRestrictions,
@@ -80,6 +80,10 @@ export class InstanceConfigSettingsDto {
 
   @ApiProperty({ type: Object, nullable: true })
   reassignmentPayoutPolicies: Record<string, number>
+
+  // Row 390: each policy's name in Greek and English, by its code; removed policies included.
+  @ApiProperty({ type: Object })
+  reassignmentPayoutPolicyNames: Record<string, PayoutPolicyName>
 
   @ApiProperty({ type: String, nullable: true })
   reassignmentPayoutDefaultPolicy: string
@@ -300,6 +304,7 @@ export class InstanceConfigSettingsDto {
     this.updatedAt = data.updatedAt ? (data.updatedAt as string) : null
     this.registeredRegistries = Array.isArray(data.registeredRegistries) ? (data.registeredRegistries as string[]) : []
     this.reassignmentPayoutPolicies = data.reassignmentPayoutPolicies
+    this.reassignmentPayoutPolicyNames = data.reassignmentPayoutPolicyNames
     this.reassignmentPayoutDefaultPolicy = data.reassignmentPayoutDefaultPolicy
     this.offerExpiryEnabled = data.offerExpiryEnabled
     this.offerExpirySeconds = data.offerExpirySeconds

@@ -1,5 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger'
-import { ChatPreset } from 'src/shared-types/config'
+import { ChatPreset, PayoutPolicyName } from 'src/shared-types/config'
 import { BoxSize } from '@prisma/types'
 import { IsArray, IsBoolean, IsEnum, IsNumber, IsOptional, IsObject, IsString } from 'class-validator'
 import {
@@ -538,6 +538,12 @@ export class InstanceConfigSettingsAdminInput implements InstanceConfigSettingsI
   @IsOptional()
   @IsObject()
   reassignmentPayoutPolicies?: Record<string, number>
+
+  // Row 390: { CODE: { el, en } }; the names' own rules are checked in the settings service.
+  @ApiProperty({ type: Object, required: false })
+  @IsOptional()
+  @IsObject()
+  reassignmentPayoutPolicyNames?: Record<string, PayoutPolicyName>
 
   @ApiProperty({ type: String, required: false })
   @IsOptional()

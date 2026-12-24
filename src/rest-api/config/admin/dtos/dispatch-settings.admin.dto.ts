@@ -1,7 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger'
-import { InstanceDetails } from 'src/shared-types/config'
+import { InstanceDetails, PayoutPolicyName } from 'src/shared-types/config'
 
-// Spec 0108 (AC-8): the five settings the dispatch pages need, for an admin and a dispatcher alike. Nothing else of the
+// Spec 0108 (AC-8): the six settings the dispatch pages need, for an admin and a dispatcher alike. Nothing else of the
 // co-op's settings.
 export class DispatchSettingsAdminDto {
   @ApiProperty({ type: String })
@@ -14,6 +14,10 @@ export class DispatchSettingsAdminDto {
   @ApiProperty({ type: Object })
   reassignmentPayoutPolicies: Record<string, number>
 
+  // Row 390: here too, because a dispatcher reads timelines that name a policy.
+  @ApiProperty({ type: Object })
+  reassignmentPayoutPolicyNames: Record<string, PayoutPolicyName>
+
   @ApiProperty({ type: String })
   reassignmentPayoutDefaultPolicy: string
 
@@ -24,6 +28,7 @@ export class DispatchSettingsAdminDto {
     this.coopName = data.coopName
     this.region = data.region
     this.reassignmentPayoutPolicies = data.reassignmentPayoutPolicies
+    this.reassignmentPayoutPolicyNames = data.reassignmentPayoutPolicyNames
     this.reassignmentPayoutDefaultPolicy = data.reassignmentPayoutDefaultPolicy
     this.shiftsEnabled = data.shiftsEnabled
   }

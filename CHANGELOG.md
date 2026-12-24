@@ -9,6 +9,8 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 390 (a payout policy has a name in both languages, backend half) was built on the branch `feat/food-outcome-and-policy-names` on 24 December. A new setting, `reassignmentPayoutPolicyNames` (`{ CODE: { el, en } }`), sits beside the menu of percentages. The admin settings read and save it, and `GET admin/v1/config/dispatch-settings` answers it. The rider's "How offers and pay work" and "What changed" use the saved names. A rename shows on past deliveries too, and a removed policy keeps its name. No code, percentage, default or payout changed.
+
 Scope row 386 (the restaurant learns what happened to picked up food, backend half) was built on the branch `feat/food-outcome-and-policy-names` on 24 December. **The partner API's delivery, and the webhook that carries it, gain `foodOutcome`**: `RETURNED`, `NOT_RETURNED`, or null until someone records it. The note, the name of who recorded it and the time stay with the co-op. Recording an outcome sends no webhook of its own.
 
 Scope row 401 (a limit on a restaurant's own order reference, backend half) was built on the branch `feat/second-round-greek-and-more` on 24 December. **A partner system that sends an `orderReference` longer than 150 characters, on a create or an edit, now gets a 400.** Nothing stored changes.

@@ -1,3 +1,4 @@
+import { savedPolicyName } from 'src/domains/config/payout-policy-names'
 import {
   REMOVAL_REASON_KEY,
   RIDER_FACING_SETTINGS,
@@ -5,6 +6,7 @@ import {
   SHIFT_SLOT_KEY,
   SettingFormatContext,
   asNumber,
+  inSentence,
   isMissing,
 } from './rider-facing-settings'
 
@@ -48,9 +50,11 @@ function perDistanceUnitEl(unit: string): string {
   return unit === 'MILES' ? 'μίλι' : 'km'
 }
 
-// A policy by its Greek name; one this file does not know keeps the English wording.
-function policyNameEl(value: unknown): string {
+// A policy by the Greek name the co-op saved, else the one above; one this file does not know keeps the English wording.
+function policyNameEl(value: unknown, context?: SettingFormatContext): string {
   if (isMissing(value)) return NO_VALUE
+  const saved = savedPolicyName(context?.policyNames, String(value), 'el')
+  if (saved) return inSentence(saved)
   return POLICY_NAMES_EL[String(value)] ?? String(value).toLowerCase().replace(/_/g, ' ')
 }
 
@@ -69,11 +73,11 @@ const distance = (value: unknown, context: SettingFormatContext) => {
 }
 
 // {"FULL_COMPENSATION": 100, "HALF": 50} is "πλήρης αποζημίωση 100%, half 50%".
-function formatPayoutPolicies(value: unknown): string {
+function formatPayoutPolicies(value: unknown, context?: SettingFormatContext): string {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return NO_VALUE
   const parts = Object.entries(value as Record<string, unknown>).map(([name, percent]) => {
     const number = asNumber(percent)
-    return number === null ? policyNameEl(name) : `${policyNameEl(name)} ${number}%`
+    return number === null ? policyNameEl(name, context) : `${policyNameEl(name, context)} ${number}%`
   })
   return parts.join(', ') || 'κανένας'
 }

@@ -1,7 +1,7 @@
 import { Injectable, Logger, BadRequestException, ConflictException, HttpStatus } from '@nestjs/common'
 import { takeSettingsLock } from 'src/persistence/settings-lock'
 import { refusalBody } from 'src/localization/coded-sentence'
-import { ChatPreset } from 'src/shared-types/config'
+import { ChatPreset, PayoutPolicyName } from 'src/shared-types/config'
 import { ConfigRepository } from '../../persistence/repositories/config.repository'
 import { isRecordNotFoundError } from 'src/prisma.util'
 import {
@@ -173,6 +173,7 @@ import { DISPATCH_PHONE_NUMBER_REFUSAL, normalizeDispatchPhoneNumber } from './d
 import { TOWN_NAME_TOO_LONG_MESSAGE, normalizeTownName } from './town-name'
 import { emptiedPrivacyDetail, privacyDetailInUseRefusal, privacyDetailsToSave } from './privacy-details'
 import { DETAIL_MARKERS, DetailMarker } from 'src/domains/privacy/notice-markers'
+import { payoutPolicyNamesOrNull } from './payout-policy-names'
 import { checkChatQuickReplies, storedChatQuickReplies } from './chat-quick-replies'
 import { writeSettingChange } from 'src/persistence/repositories/setting-change.repository'
 import { BoxSize } from '@prisma/types'
@@ -665,6 +666,7 @@ export class InstanceConfigDomainService {
     const details = await this.getDetails()
     const registeredRegistries = await this.getRegisteredRegistries()
     const reassignmentPayoutPolicies = await this.getReassignmentPayoutPolicies()
+    const reassignmentPayoutPolicyNames = await this.getReassignmentPayoutPolicyNames()
     const reassignmentPayoutDefaultPolicy = await this.getReassignmentPayoutDefaultPolicy()
     const offerExpiryEnabled = await this.getOfferExpiryEnabled()
     const offerExpirySeconds = await this.getOfferExpirySeconds()
@@ -750,6 +752,7 @@ export class InstanceConfigDomainService {
       updatedAt,
       registeredRegistries,
       reassignmentPayoutPolicies,
+      reassignmentPayoutPolicyNames,
       reassignmentPayoutDefaultPolicy,
       offerExpiryEnabled,
       offerExpirySeconds,
@@ -944,6 +947,19 @@ export class InstanceConfigDomainService {
             `Send cancellationPayoutPolicy together with reassignmentPayoutPolicies to set both in one request.`
         )
       }
+    }
+
+    // Row 390: what the policies are called. Names sent are added to the stored ones, so a removed policy keeps its name.
+    // No code on the refusal: the admin's page checks first, so only another client can meet it.
+    let policyNames: Record<string, PayoutPolicyName> | undefined
+    if (data.reassignmentPayoutPolicyNames !== undefined) {
+      const checked = payoutPolicyNamesOrNull(data.reassignmentPayoutPolicyNames)
+      if (checked === null) {
+        throw new BadRequestException(
+          'reassignmentPayoutPolicyNames: each policy needs a Greek and an English name of at most 60 characters'
+        )
+      }
+      policyNames = { ...(await this.getReassignmentPayoutPolicyNames()), ...checked }
     }
 
     // Numeric settings: negatives are never valid. Zero is a real co-op choice for some
@@ -1161,6 +1177,9 @@ export class InstanceConfigDomainService {
         JSON.stringify(data.reassignmentPayoutPolicies),
         data.reassignmentPayoutPolicies
       )
+    }
+    if (policyNames !== undefined) {
+      save(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, JSON.stringify(policyNames), policyNames)
     }
     if (data.reassignmentPayoutDefaultPolicy !== undefined) {
       save(
@@ -1764,6 +1783,31 @@ export class InstanceConfigDomainService {
     }
     this.logger.warn(`Invalid reassignmentPayoutPolicies in config, falling back to default.`)
     return FALLBACK_REASSIGNMENT_PAYOUT_POLICIES
+  }
+
+  // Row 390: the policies' names, for display only. A missing row is normal until the first name is saved, so it is read
+  // quietly. A broken stored value reads as no names, with a warning: a name must never stop a payout.
+  async getReassignmentPayoutPolicyNames(): Promise<Record<string, PayoutPolicyName>> {
+    let stored: unknown
+    try {
+      stored = (await this.configRepository.getByKey(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES)).normalizedValue
+    } catch (error) {
+      if (error instanceof Error && isRecordNotFoundError(error)) return {}
+      throw error
+    }
+    if (typeof stored === 'string') {
+      try {
+        stored = JSON.parse(stored)
+      } catch {
+        stored = null
+      }
+    }
+    const names = payoutPolicyNamesOrNull(stored)
+    if (names === null) {
+      this.logger.warn('Invalid reassignmentPayoutPolicyNames in config, showing the policies without saved names')
+      return {}
+    }
+    return names
   }
 
   // Returns the default policy as actually stored in the Config table, or null when no
