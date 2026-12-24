@@ -24,6 +24,16 @@ export class UserAdminRestApiController {
     return new UserCountDto(count)
   }
 
+  // Spec 0107: every admin, for the History page's filter.
+  @common.Get('admins')
+  @swagger.ApiOkResponse({ type: AdminLabelDto, isArray: true })
+  @swagger.ApiOperation({ summary: 'Every admin account with the name the records show for it' })
+  @Roles(EnumUserRole.ADMIN)
+  async getAdmins(): Promise<AdminLabelDto[]> {
+    const admins = await this.userDomainService.allAdminLabels()
+    return admins.map((admin) => new AdminLabelDto(admin))
+  }
+
   // Row 255: names the admins behind ids a record keeps (dispatch stops, shift slot changes, hand offers), so the
   // dashboard shows a person, not "4celkq". `ids` is a comma separated list; ids that are not admins' are left out.
   @common.Get('admin-labels')

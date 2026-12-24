@@ -1,5 +1,5 @@
-import { Injectable } from '@nestjs/common'
-import { DeliveryEvent, EnumDeliveryEventType, Prisma } from '@prisma/types'
+import { Injectable, Logger } from '@nestjs/common'
+import { DeliveryEvent, EnumDeliveryEventType, EnumEventActor, Prisma } from '@prisma/types'
 
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
@@ -9,9 +9,32 @@ import { DeliveryEventEntity } from 'src/domains/delivery-event/entities/deliver
 import { TAP_FLOOR_EVENT_TYPES } from 'src/domains/delivery-event/utils/occurred-at.util'
 import { SPLIT_WINDOW_END, SPLIT_WINDOW_START, WAIT_END_EVENTS } from 'src/domains/delivery/wait-pay'
 import { HAND_OVER_EVENTS } from 'src/domains/partner/wait-record'
+import { ADMIN_LABEL_SELECT, AdminLabelSource } from 'src/domains/user/admin-label'
+import { withActingAdmin } from 'src/services/acting-admin/acting-admin'
+
+// Spec 0107: what the History page needs beside the event: who did it and which order it is about.
+const ADMIN_HISTORY_INCLUDE = {
+  adminUser: { select: ADMIN_LABEL_SELECT },
+  delivery: { select: { orderReference: true, partnerId: true, pickupBusinessName: true } },
+} satisfies Prisma.DeliveryEventInclude
+
+export type AdminHistoryRow = Prisma.DeliveryEventGetPayload<{ include: typeof ADMIN_HISTORY_INCLUDE }>
+
+// Where a page of History starts: just after (older than) this event.
+export type AdminHistoryCursor = { createdAt: Date; id: string }
+
+export type AdminHistoryFilter = {
+  adminUserId?: string
+  // From this moment, up to but not including the other.
+  from?: Date
+  before?: Date
+  cursor?: AdminHistoryCursor
+}
 
 @Injectable()
 export class DeliveryEventRepository extends EntityRepository implements IDeliveryEventRepository {
+  private readonly logger = new Logger(DeliveryEventRepository.name)
+
   constructor(prisma: PrismaService) {
     super(prisma)
   }
@@ -19,9 +42,14 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
   // `tx` (spec 0062): the transaction to write in, so the row commits with the act's write. Left out, it stands alone.
   async create(data: IDeliveryEventCreateInput, tx: Prisma.TransactionClient = this.prisma) {
     // Spec 0054 (AC-4): a Json column takes no plain null, so params are only sent when there are some.
-    const { messageParams, ...rest } = data
+    // Spec 0107: with the admin whose request this is, if any.
+    const { messageParams, ...rest } = withActingAdmin(data)
     const row = { ...rest, ...(messageParams ? { messageParams: messageParams as Prisma.InputJsonValue } : {}) }
     const result = await tx.deliveryEvent.create({ data: row })
+    // Saved all the same, so the trail never loses a line; the log says a path does not know its admin.
+    if (rest.actor === EnumEventActor.ADMIN && !rest.adminUserId) {
+      this.logger.warn(`ADMIN_EVENT_WITHOUT_ADMIN event ${result.id} (${rest.type})`)
+    }
     return this.toDomain(result)
   }
 
@@ -37,8 +65,42 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
     const rows = await this.prisma.deliveryEvent.findMany({
       where: { deliveryId },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      // Spec 0107: the name of the admin behind each line.
+      include: { adminUser: { select: ADMIN_LABEL_SELECT } },
     })
     return this.toDomainMany(rows)
+  }
+
+  // Spec 0107 (AC-10): the events recorded as an admin's, newest first, at most `take`. A list only: never count or
+  // group events by admin (AC-11, guarded by value-5-guard.active.spec.ts).
+  async findAdminHistory(filter: AdminHistoryFilter, take: number): Promise<AdminHistoryRow[]> {
+    const { adminUserId, from, before, cursor } = filter
+    return this.prisma.deliveryEvent.findMany({
+      where: {
+        actor: EnumEventActor.ADMIN,
+        // An undefined value means "no such condition" to Prisma.
+        adminUserId,
+        createdAt: { gte: from, lt: before },
+        // Older than the last line shown; in the same millisecond the id decides, so no line is skipped or shown twice.
+        ...(cursor
+          ? { OR: [{ createdAt: { lt: cursor.createdAt } }, { createdAt: cursor.createdAt, id: { lt: cursor.id } }] }
+          : {}),
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take,
+      include: ADMIN_HISTORY_INCLUDE,
+    })
+  }
+
+  // Spec 0107 (AC-5): the admin behind the newest successful event of this type, or null. The minute sweep asks it, so
+  // a payment it finishes late names the admin whose act earned it.
+  async findAdminBehindNewest(deliveryId: string, type: EnumDeliveryEventType): Promise<string | null> {
+    const row = await this.prisma.deliveryEvent.findFirst({
+      where: { deliveryId, type, transitionSuccessful: true },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: { adminUserId: true },
+    })
+    return row?.adminUserId ?? null
   }
 
   // Spec 0033: the steps that start, end or pass on a wait, in time order.
@@ -58,7 +120,8 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
           ],
         },
       },
-      select: { id: true, type: true, occurredAt: true, courierId: true },
+      // Spec 0107: `adminUserId`, so a wait paid late names the admin who ended it.
+      select: { id: true, type: true, occurredAt: true, courierId: true, adminUserId: true },
       orderBy: [{ occurredAt: 'asc' }, { createdAt: 'asc' }],
     })
   }
@@ -264,11 +327,11 @@ export class DeliveryEventRepository extends EntityRepository implements IDelive
     return row !== null
   }
 
-  private toDomain(data: DeliveryEvent) {
+  private toDomain(data: DeliveryEvent & { adminUser?: AdminLabelSource | null }) {
     return new DeliveryEventEntity(data)
   }
 
-  private toDomainMany(data: DeliveryEvent[]) {
+  private toDomainMany(data: (DeliveryEvent & { adminUser?: AdminLabelSource | null })[]) {
     return data.map((d) => this.toDomain(d))
   }
 }

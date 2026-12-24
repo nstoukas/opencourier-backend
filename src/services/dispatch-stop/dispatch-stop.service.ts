@@ -24,6 +24,8 @@ import { TaskBusService } from 'src/services/taskBus/taskBus.service'
 import { DispatchStopNoticeService } from './dispatch-stop-notice.service'
 import { eventText } from 'src/domains/delivery-event/event-text'
 import { describeErrorForLog, errorSummaryForLog } from 'src/utils/errorForLog'
+import { UserRepository } from 'src/persistence/repositories/user.repository'
+import { runAsAdmin } from 'src/services/acting-admin/acting-admin'
 
 // Every minute: start the stops whose start passed, finish the ones whose end passed (spec 0014,
 // AC-11). A repeatable job, because a one off job whose handler fails is never retried here.
@@ -60,7 +62,9 @@ export class DispatchStopService implements OnModuleInit {
     private readonly bullMQService: BullMQService,
     private readonly taskBusService: TaskBusService,
     // Row 207: tells the Online riders when a stop starts and ends.
-    private readonly dispatchStopNoticeService: DispatchStopNoticeService
+    private readonly dispatchStopNoticeService: DispatchStopNoticeService,
+    // Spec 0107: checks the admin the clock works for. Optional for the tests that build this service by hand.
+    private readonly userRepository?: UserRepository
   ) {
     // When the tick comes due, BullMQProcessor hands it to the task bus by name, which calls this.
     this.taskBusService.registerTaskHandler(DISPATCH_STOP_TICK_JOB, async () => {
@@ -171,19 +175,36 @@ export class DispatchStopService implements OnModuleInit {
   async tick(now: Date): Promise<void> {
     try {
       for (const stop of await this.dispatchStopRepository.findDueToStart(now)) {
-        await this.startWork(stop, EnumEventActor.SYSTEM)
+        await this.inNameOf(stop.createdByUserId, stop, () => this.startWork(stop, EnumEventActor.SYSTEM))
       }
       // While a stop is on, the start work runs again every minute: an accept or an offer that raced
       // the start, or a return that failed, is caught within a minute. Every step is safe twice
       // (agy review of row 29).
       const on = await this.dispatchStopRepository.findOn(now)
-      if (on?.startedAt) await this.sweep(on, EnumEventActor.SYSTEM)
+      if (on?.startedAt) {
+        await this.inNameOf(on.createdByUserId, on, () => this.sweep(on, EnumEventActor.SYSTEM))
+      }
       for (const stop of await this.dispatchStopRepository.findDueToEnd(now)) {
-        await this.endWork(stop)
+        // Ended by hand but its end work did not finish: that admin's. Ended by the clock: the one who planned it.
+        await this.inNameOf(stop.endedByUserId ?? stop.createdByUserId, stop, () => this.endWork(stop))
       }
     } catch (error) {
       this.logger.error(`The dispatch stop tick failed: ${errorSummaryForLog(error)}`, describeErrorForLog(error).stack)
     }
+  }
+
+  // Spec 0107 (AC-4, AC-15): the clock's work, in the name of the admin behind the stop. The stop keeps a plain id with
+  // no link to the account, and an event can't be saved with an id that has no account. So it is looked up first, and
+  // when it is not there the work runs with no name: orders going back and riders being paid come first.
+  private async inNameOf(adminUserId: string, stop: DispatchStop, work: () => Promise<void>): Promise<void> {
+    let known: string | null = null
+    try {
+      known = this.userRepository && (await this.userRepository.exists(adminUserId)) ? adminUserId : null
+      if (!known) this.logger.warn(`Dispatch stop ${stop.id}: its admin has no account, so its events name nobody`)
+    } catch (error) {
+      this.logger.warn(`Dispatch stop ${stop.id}: its admin could not be looked up: ${errorSummaryForLog(error)}`)
+    }
+    await runAsAdmin(known, work)
   }
 
   // Start work (spec 0014, AC-5): first every open offer ends, then every delivery held before

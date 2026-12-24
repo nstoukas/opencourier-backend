@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { eventText, storedEventText } from 'src/domains/delivery-event/event-text'
 import { ADMIN_LABEL_SELECT } from 'src/domains/user/admin-label'
+import { withActingAdmin } from 'src/services/acting-admin/acting-admin'
 import {
   EnumCourierCompensationReason,
   EnumDeliveryEventSource,
@@ -113,7 +114,7 @@ export class ReviewRequestRepository extends EntityRepository {
         })
         if (input.deliveryId) {
           await tx.deliveryEvent.create({
-            data: {
+            data: withActingAdmin({
               deliveryId: input.deliveryId,
               courierId: input.courierId,
               type: EnumDeliveryEventType.REVIEW_REQUESTED,
@@ -124,7 +125,7 @@ export class ReviewRequestRepository extends EntityRepository {
               newStatus: null,
               // The topic only: the rider's note never goes in an event (AC-4).
               ...storedEventText(eventText('REVIEW_REQUESTED', { topic: input.topic })),
-            },
+            }),
           })
         }
         return request.id
@@ -157,7 +158,7 @@ export class ReviewRequestRepository extends EntityRepository {
       const request = await tx.reviewRequest.findUniqueOrThrow({ where: { id } })
       if (request.deliveryId) {
         await tx.deliveryEvent.create({
-          data: {
+          data: withActingAdmin({
             deliveryId: request.deliveryId,
             courierId: request.courierId,
             type: EnumDeliveryEventType.REVIEW_ANSWERED,
@@ -168,7 +169,7 @@ export class ReviewRequestRepository extends EntityRepository {
             newStatus: null,
             // The outcome only: the admin's answer never goes in an event (AC-4).
             ...storedEventText(eventText('REVIEW_ANSWERED', { outcome: input.outcome })),
-          },
+          }),
         })
       }
 
@@ -188,7 +189,7 @@ export class ReviewRequestRepository extends EntityRepository {
           },
         })
         await tx.deliveryEvent.create({
-          data: {
+          data: withActingAdmin({
             deliveryId: input.correction.deliveryId,
             courierId: request.courierId,
             type: EnumDeliveryEventType.COURIER_PAID_FOR_REVIEW,
@@ -205,7 +206,7 @@ export class ReviewRequestRepository extends EntityRepository {
                 reviewId: id,
               })
             ),
-          },
+          }),
         })
       }
       return { courierId: request.courierId }

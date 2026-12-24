@@ -45,7 +45,28 @@ describe('DeliveryEventRepository', () => {
       expect(mockPrisma.deliveryEvent.findMany).toHaveBeenCalledWith({
         where: { deliveryId: mockDeliveryId },
         orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+        // Spec 0107 (AC-7): the admin's name comes with the events, in the same query.
+        include: { adminUser: { select: { id: true, email: true, username: true, displayName: true } } },
       })
+    })
+
+    // Spec 0107 (AC-7, AC-8): the one naming rule, and nothing on a row with no admin.
+    test('an event read with its admin carries their label; one without has none', async () => {
+      const row = { id: 'evt', deliveryId: mockDeliveryId, actor: EnumEventActor.ADMIN }
+      mockPrisma.deliveryEvent.findMany.mockResolvedValue([
+        {
+          ...row,
+          adminUserId: 'u1',
+          adminUser: { id: 'u1', email: 'maria@coop.test', username: 'maria', displayName: 'Μαρία' },
+        },
+        { ...row, adminUserId: 'u2', adminUser: { id: 'u2', email: null, username: 'nikos', displayName: null } },
+        { ...row, adminUserId: null, adminUser: null },
+      ])
+
+      const events = await repository.findManyByDeliveryId(mockDeliveryId)
+
+      expect(events.map((event) => event.adminLabel)).toEqual(['Μαρία (maria@coop.test)', 'nikos', null])
+      expect(events.map((event) => event.adminUserId)).toEqual(['u1', 'u2', null])
     })
 
     test('rows come back as DeliveryEventEntity instances', async () => {

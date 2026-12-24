@@ -232,6 +232,19 @@ export class UserRepository extends EntityRepository implements IUserRepository 
     })
   }
 
+  // Spec 0107: every admin account, for the History page's picker.
+  async findAllAdmins(): Promise<AdminLabelSource[]> {
+    return this.prisma.user.findMany({
+      where: { role: { has: EnumUserRole.ADMIN } },
+      select: ADMIN_LABEL_SELECT,
+    })
+  }
+
+  // Spec 0107: whether this account is there.
+  async exists(userId: string): Promise<boolean> {
+    return (await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true } })) !== null
+  }
+
   private toDomain(data: User) {
     return new UserEntity(data)
   }

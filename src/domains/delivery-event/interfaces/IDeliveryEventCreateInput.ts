@@ -15,6 +15,8 @@ export interface IDeliveryEventCreateInput {
   type: EnumDeliveryEventType
   // Only for OFFERED and OFFER_EXPIRED (spec 0002); left out, the column stays null.
   courierId?: string | null
+  // Spec 0107: the admin whose act wrote it. Left out by callers: the repository adds it (`withActingAdmin`).
+  adminUserId?: string | null
   // When the event happened (spec 0009); left out, the column's default (now) applies.
   occurredAt?: Date
   // Spec 0063: an id chosen before the write (a cuid, the format Prisma makes), so the row can be looked up after an

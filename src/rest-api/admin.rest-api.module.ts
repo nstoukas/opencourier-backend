@@ -26,6 +26,7 @@ import { ComplaintAdminRestApiModule } from './complaint/admin/complaint.admin.r
 import { RetentionRunAdminRestApiModule } from './retention-run/admin/retention-run.admin.rest-api.module'
 import { DataRequestAdminRestApiModule } from './data-request/admin/data-request.admin.rest-api.module'
 import { PrivacyNoticeAdminRestApiModule } from './privacy-notice/admin/privacy-notice.admin.rest-api.module'
+import { DeliveryEventAdminRestApiModule } from './delivery-event/admin/delivery-event.admin.rest-api.module'
 import { AddressSearchAdminRestApiModule } from './address-search/admin/address-search.admin.rest-api.module'
 
 @Module({
@@ -66,6 +67,8 @@ import { AddressSearchAdminRestApiModule } from './address-search/admin/address-
     PrivacyNoticeAdminRestApiModule,
     // An address looked up for a restaurant's pickup point (spec 0105).
     AddressSearchAdminRestApiModule,
+    // What admins did on deliveries, for the History page (spec 0107).
+    DeliveryEventAdminRestApiModule,
   ],
 })
 export class AdminRestApiModule {}

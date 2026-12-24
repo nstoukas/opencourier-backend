@@ -12,6 +12,7 @@ import { PartnerDomainService } from 'src/domains/partner/partner.domain.service
 import { API_KEY_IN_URL_MESSAGE, queryHasApiKey } from 'src/domains/auth/api-key'
 import { errorForConsole } from 'src/utils/errorForLog'
 import { COURIER_API_V1_PREFIX } from 'src/constants'
+import { runAsAdmin } from 'src/services/acting-admin/acting-admin'
 
 // The 401's sentence when a request carries an API key and a login token together (row 113), or a refresh token
 // beside an Authorization header (row 211).
@@ -123,7 +124,14 @@ export class AuthMiddleware implements NestMiddleware {
       }
     }
 
-    next()
+    // Spec 0107: everything this request does runs inside `next()`, so an admin remembered here is stored on every
+    // delivery event it writes. Here and not in an interceptor, which has returned before the route runs.
+    // Row 359: a dispatcher's role is added to this check.
+    // `as … | undefined`: the type says there is always a user, but a public route or an API key has none.
+    const user = req.currentUser as typeof req.currentUser | undefined
+    // Only on the admin API: a login can also be a rider's or a restaurant's, and what it does there is theirs.
+    const isAdminAct = /^\/api\/admin\//i.test(req.originalUrl) && user?.role.includes(EnumUserRole.ADMIN)
+    runAsAdmin(isAdminAct ? user?.id : null, () => next())
   }
 
   async findUserForAuthorizationHeader(authorizationHeader: string) {

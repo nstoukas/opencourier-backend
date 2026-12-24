@@ -292,7 +292,7 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
   },
   DeliveryEvent: {
     EVENT_TEXT: ['message', 'messageParams'],
-    PERSON_ID: ['courierId'],
+    PERSON_ID: ['courierId', 'adminUserId'],
     RECORD: [
       'id',
       'transitionSuccessful',

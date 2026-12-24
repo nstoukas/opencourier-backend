@@ -46,6 +46,7 @@ import type {
   DeliverySplitRequestedEvent,
 } from 'src/shared-types/delivery-events'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
+import { runAsAdmin } from 'src/services/acting-admin/acting-admin'
 
 type Admin = { id: string; email?: string | null }
 
@@ -569,7 +570,15 @@ export class SplitRequestService {
         // quote's source marks a leg a split made.
         delivery: { source: EnumQuoteSource.SPLIT },
       },
-      select: { id: true, legNumber: true, boxSize: true, currencyCode: true },
+      select: {
+        id: true,
+        legNumber: true,
+        boxSize: true,
+        currencyCode: true,
+        orderReference: true,
+        partnerId: true,
+        createdAt: true,
+      },
       take: 50,
     })
     let started = 0
@@ -579,21 +588,48 @@ export class SplitRequestService {
         where: { deliveryId: row.id, type: EnumDeliveryEventType.PARTNER_CHARGED_FOR_SPLIT },
         select: { id: true },
       })
-      const ok = await this.startLeg(
-        {
-          id: row.id,
-          legNumber: row.legNumber ?? 0,
-          boxSize: row.boxSize,
-          chargeCents: charge?.amount ?? 0,
-          currencyCode: row.currencyCode,
-          charged: Boolean(charge) && !chargeEvent,
-        },
-        null,
-        'sweep'
-      )
+      const leg = {
+        id: row.id,
+        legNumber: row.legNumber ?? 0,
+        boxSize: row.boxSize,
+        chargeCents: charge?.amount ?? 0,
+        currencyCode: row.currencyCode,
+        charged: Boolean(charge) && !chargeEvent,
+      }
+      // Spec 0107 (AC-5): in the name of the admin who confirmed the split that made this leg.
+      const adminUserId = await this.adminWhoMadeLeg(row)
+      const ok = await runAsAdmin(adminUserId, () => this.startLeg(leg, null, 'sweep'))
       if (ok) started++
     }
     return started
+  }
+
+  // Spec 0107: a leg keeps no link to its split request. It is the order's latest split confirmed before the leg was
+  // made (the answer's time is taken just before the legs are written). Null when none is found or the read fails:
+  // starting the leg matters more than the name on it.
+  private async adminWhoMadeLeg(leg: {
+    orderReference: string | null
+    partnerId: string | null
+    createdAt: Date
+  }): Promise<string | null> {
+    const { orderReference, partnerId, createdAt } = leg
+    if (!orderReference) return null
+    try {
+      const split = await this.prisma.splitRequest.findFirst({
+        where: {
+          status: EnumSplitRequestStatus.CONFIRMED,
+          answeredAt: { lte: createdAt },
+          // Two restaurants can use the same reference.
+          delivery: { orderReference, partnerId },
+        },
+        orderBy: { answeredAt: 'desc' },
+        select: { answeredByUserId: true },
+      })
+      return split?.answeredByUserId ?? null
+    } catch (error) {
+      this.logger.warn(`Could not read who split order ${orderReference}: ${errorSummaryForLog(error)}`)
+      return null
+    }
   }
 }
 

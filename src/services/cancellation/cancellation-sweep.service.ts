@@ -1,4 +1,7 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
+import { EnumDeliveryEventType } from '@prisma/types'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { runAsAdmin } from 'src/services/acting-admin/acting-admin'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
@@ -33,7 +36,9 @@ export class CancellationSweepService implements OnModuleInit {
     private readonly removalRequestRepository: RemovalRequestRepository,
     private readonly removalRequestService: RemovalRequestService,
     // Spec 0047: optional for the tests that build this service by hand; Nest always injects it.
-    private readonly splitRequestService?: SplitRequestService
+    private readonly splitRequestService?: SplitRequestService,
+    // Spec 0107: names the admin behind a payment finished late. Optional for the same tests.
+    private readonly deliveryEventRepository?: DeliveryEventRepository
   ) {
     this.taskBusService.registerTaskHandler(CANCELLATION_SWEEP_JOB, async () => {
       await this.sweep(new Date())
@@ -51,6 +56,22 @@ export class CancellationSweepService implements OnModuleInit {
     } catch (error) {
       this.logger.error(`Could not schedule the cancellation sweep: ${errorSummaryForLog(error)}`)
     }
+  }
+
+  // Spec 0107 (AC-5): runs `settle` in the name of the admin whose act earned the money, read from the delivery's newest
+  // event of this type. A failed read loses only the name, never the payment.
+  private async inNameOfAdminBehind(
+    deliveryId: string,
+    type: EnumDeliveryEventType,
+    settle: () => Promise<void>
+  ): Promise<void> {
+    let adminUserId: string | null = null
+    try {
+      adminUserId = (await this.deliveryEventRepository?.findAdminBehindNewest(deliveryId, type)) ?? null
+    } catch (error) {
+      this.logger.warn(`Could not read who is behind ${type} of delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
+    }
+    await runAsAdmin(adminUserId, settle)
   }
 
   async sweep(now: Date): Promise<void> {
@@ -75,7 +96,9 @@ export class CancellationSweepService implements OnModuleInit {
       return
     }
     for (const { deliveryId, courierId } of pairs) {
-      await this.deliveryEventService.settlePayoutsAtDropOffGuarded(deliveryId, courierId)
+      await this.inNameOfAdminBehind(deliveryId, EnumDeliveryEventType.DROPPED_OFF, () =>
+        this.deliveryEventService.settlePayoutsAtDropOffGuarded(deliveryId, courierId)
+      )
     }
   }
 
@@ -114,7 +137,10 @@ export class CancellationSweepService implements OnModuleInit {
     }
     for (const request of requests) {
       try {
-        await this.removalRequestService.sweepApprovedUnsettled(request, now)
+        // Spec 0107: the request itself says who approved it.
+        await runAsAdmin(request.decidedByUserId, () =>
+          this.removalRequestService.sweepApprovedUnsettled(request, now)
+        )
       } catch (error) {
         this.logger.error(`The removal sweep failed on request ${request.id}: ${errorSummaryForLog(error)}`)
       }
@@ -135,7 +161,9 @@ export class CancellationSweepService implements OnModuleInit {
       return
     }
     for (const id of ids) {
-      await this.deliveryEventService.settleReturnTrip(id)
+      await this.inNameOfAdminBehind(id, EnumDeliveryEventType.FOOD_RETURNED, () =>
+        this.deliveryEventService.settleReturnTrip(id)
+      )
     }
   }
 
@@ -185,7 +213,9 @@ export class CancellationSweepService implements OnModuleInit {
     // stop the others.
     for (const id of ids) {
       try {
-        await this.deliveryEventService.settleCancellation(id)
+        await this.inNameOfAdminBehind(id, EnumDeliveryEventType.CANCELED, () =>
+          this.deliveryEventService.settleCancellation(id)
+        )
       } catch (error) {
         this.logger.error(`The cancellation sweep failed on delivery ${id}: ${errorSummaryForLog(error)}`)
       }

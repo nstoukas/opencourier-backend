@@ -90,6 +90,7 @@ import {
   STATE_MACHINE,
 } from 'src/shared-types/index'
 import { NEST_DELIVERY_EVENT_NAME } from './delivery-event.type'
+import { runAsAdmin } from 'src/services/acting-admin/acting-admin'
 import {
   CantUpdateDeliveryStatusError,
   DispatchStoppedError,
@@ -2377,6 +2378,9 @@ export class DeliveryEventService {
       const events = await this.deliveryEventRepository.findWaitEvents(deliveryId)
       const newest = latestCompletedWait(events, delivery.promisedReadyAt, delivery.foodReadyAt, freeMinutes)
 
+      // Spec 0107 (AC-5): the admin whose act ended a wait, read from the event that ended it (null when a rider did).
+      const adminWhoEnded = (waitOf: string | null) =>
+        events.find((event) => waitOfKey(deliveryId, event.id) === waitOf)?.adminUserId
       let awards = await this.courierCompensationRepository.findWaitAwards(deliveryId)
       // A rate set to 0 since the wait ended writes nothing (decision 23.10).
       if (newest && centsPerMinute > 0 && !awards.some((award) => award.waitOf === waitOfKey(deliveryId, newest.endEventId))) {
@@ -2384,25 +2388,27 @@ export class DeliveryEventService {
           const courierId = newest.courierId
           const waitOf = waitOfKey(deliveryId, newest.endEventId)
           // Row 265: the rider's row and its COURIER_PAID_FOR_WAIT event in one transaction.
-          const written = await this.savePayoutWithRecord(
-            delivery.status,
-            (tx) =>
-              this.courierCompensationRepository.create(
-                {
-                  amount: newest.minutes * centsPerMinute,
-                  currencyCode: delivery.currencyCode,
-                  reason: EnumCourierCompensationReason.WAITING,
-                  policy: 'WAIT_PAY',
-                  message: `Waited ${newest.minutes} min at ${centsPerMinute} cents a minute`,
-                  // Spec 0036: the same minutes as a number, so a restaurant's charge can say them.
-                  waitMinutes: newest.minutes,
-                  courierId,
-                  deliveryId,
-                  waitOf,
-                },
-                tx
-              ),
-            (row) => waitPaidEvent(deliveryId, row, waitOf)
+          const written = await runAsAdmin(adminWhoEnded(waitOf), () =>
+            this.savePayoutWithRecord(
+              delivery.status,
+              (tx) =>
+                this.courierCompensationRepository.create(
+                  {
+                    amount: newest.minutes * centsPerMinute,
+                    currencyCode: delivery.currencyCode,
+                    reason: EnumCourierCompensationReason.WAITING,
+                    policy: 'WAIT_PAY',
+                    message: `Waited ${newest.minutes} min at ${centsPerMinute} cents a minute`,
+                    // Spec 0036: the same minutes as a number, so a restaurant's charge can say them.
+                    waitMinutes: newest.minutes,
+                    courierId,
+                    deliveryId,
+                    waitOf,
+                  },
+                  tx
+                ),
+              (row) => waitPaidEvent(deliveryId, row, waitOf)
+            )
           )
           // Saved: add it. Refused as a duplicate (another writer got there first): read every award again.
           if (written) awards.push(written)
@@ -2413,7 +2419,7 @@ export class DeliveryEventService {
         }
       }
       for (const award of awards) {
-        await this.finishWaitPayment(delivery, award)
+        await runAsAdmin(adminWhoEnded(award.waitOf), () => this.finishWaitPayment(delivery, award))
       }
 
       // Nothing on the trail to pay from, though the status write said pay is owed: an event was never
@@ -3681,7 +3687,10 @@ export class DeliveryEventService {
   async settleOwedSplitWaits(since: Date, before: Date): Promise<number> {
     if (!this.splitRequestRepository) return 0
     const owing = await this.splitRequestRepository.findOwingWait(since, before)
-    for (const request of owing) await this.settleSplitWait(request.id)
+    // Spec 0107 (AC-5): in the name of the admin who answered the split, if one did.
+    for (const request of owing) {
+      await runAsAdmin(request.answeredByUserId, () => this.settleSplitWait(request.id))
+    }
     return owing.length
   }
 

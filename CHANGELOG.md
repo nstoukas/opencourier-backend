@@ -9,6 +9,8 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 365 (the history names the admin behind every act, spec 0107, GA, backend half) was built on the branch `feat/history-names-the-admin` on 24 December. Every delivery event an admin's request writes, and every event it sets off, stores a link to that admin's account (`DeliveryEvent.adminUserId`). A dispatch stop run by the clock names the admin who scheduled it, and pay settled later names the admin whose act caused it. Only admins receive the name. `GET admin/v1/delivery-events` lists what admins did, by admin and by day, with no totals, and `GET admin/v1/users/admins` lists the admins. An admin account with recorded acts can't be deleted. Migration `20261224210000_history_names_the_admin`; older events name no one.
+
 Scope row 360 (the SOS check is never refused by the request limit) was built on the branch `fix/second-round-majors` on 24 December. The two admin reads of SOS records are not counted against the 30 requests a minute. Closing one still is.
 
 Scope row 363 (no promise of waiting pay while it is off, backend half) was built on the branch `fix/second-round-majors` on 24 December. The work rules text says a split's wait is paid only while waiting pay is on, and `GET courier/v1/config/contact` answers `waitPayOn`. No pay rule changed.

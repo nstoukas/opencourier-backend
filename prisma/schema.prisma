@@ -92,6 +92,8 @@ model User {
   dataRequestActions      DataRequestAction[]
   // Spec 0079: messages to a restaurant's own system this admin sent again.
   webhookMessagesResent   PartnerWebhookMessage[]
+  // Spec 0107: the delivery events this admin's acts wrote. Listed on the History page, never counted.
+  deliveryEventsCaused    DeliveryEvent[]
 }
 
 model Comment {
@@ -637,6 +639,12 @@ model DeliveryEvent {
   courier   Courier? @relation(fields: [courierId], references: [id])
   courierId String?
 
+  // Spec 0107: the admin whose act wrote this event, on ADMIN events and on the SYSTEM events that act set off. Null
+  // for the server's own work, for riders and restaurants, and on every row from before spec 0107. Admins only see
+  // it. `Restrict`: an admin account with recorded acts can't be deleted.
+  adminUser   User?   @relation(fields: [adminUserId], references: [id], onDelete: Restrict)
+  adminUserId String?
+
   // When the step happened: the rider's tap for a courier job step sent late from a phone with
   // no signal, the moment the server handled it for every other event (spec 0009). Earnings
   // count a job's money on the day of its ACCEPTED occurredAt, in Europe/Athens (spec 0042).
@@ -651,6 +659,9 @@ model DeliveryEvent {
   // indexes each of those reads walks the whole table (decision 36.47).
   @@index([courierId, type])
   @@index([deliveryId])
+  // Spec 0107: the admins' History page, newest first, for one admin or for all.
+  @@index([adminUserId, createdAt])
+  @@index([actor, createdAt])
   // Spec 0044: why this offer went to this rider (only on OFFERED events). Not a column here.
   offerReason OfferReason?
 }

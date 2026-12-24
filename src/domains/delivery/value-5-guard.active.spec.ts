@@ -59,6 +59,35 @@ describe('Value 5 Guard (AC-12: Never count or score missed offers against couri
     return violations
   }
 
+  // Spec 0107 (AC-11): the same for admins, who are looked up and never measured. Any count, sum or grouping whose own
+  // call or SQL statement names the admin column, in any spelling, and any count of an admin's events through User.
+  function inspectForAdminCounting(content: string): string[] {
+    const violations: string[] = []
+    // The text of a call, from its opening bracket to the matching closing one.
+    const callAt = (start: number): string => {
+      let depth = 0
+      for (let i = start; i < content.length; i++) {
+        if (content[i] === '(') depth++
+        else if (content[i] === ')' && --depth === 0) return content.slice(start, i + 1)
+      }
+      return content.slice(start)
+    }
+    for (const match of content.matchAll(/deliveryEvent\s*\.\s*(groupBy|count|aggregate)\s*(?=\()/g)) {
+      const call = callAt((match.index ?? 0) + match[0].length)
+      if (/\badminUser(Id)?\b/.test(call)) violations.push(`deliveryEvent.${match[1]} by admin`)
+    }
+    if (/\b_count\s*:\s*\{[^;]*?\bdeliveryEventsCaused\b/.test(content))
+      violations.push('_count of deliveryEventsCaused')
+    if (/\bdeliveryEventsCaused\b[^;]*?\b_(count|sum)\b/.test(content))
+      violations.push('order or count by deliveryEventsCaused')
+    // Each text between backticks or quotes that reads DeliveryEvent.
+    for (const [text] of content.matchAll(/`[^`]*`/g)) {
+      if (!/"?DeliveryEvent"?/.test(text) || !/adminUserId/.test(text)) continue
+      if (/\bGROUP\s+BY\b|\b(COUNT|SUM)\s*\(|\bOVER\s*\(/i.test(text)) violations.push('raw SQL counting by admin')
+    }
+    return violations
+  }
+
   const rootSrc = path.resolve(__dirname, '../../')
 
   describe('DTO inspection: no field aggregates or exposes missed/expired offers per courier', () => {
@@ -234,6 +263,50 @@ describe('Value 5 Guard (AC-12: Never count or score missed offers against couri
         const violations = inspectPersistenceContentForValue5Violations(allowedDtoSnippet)
         expect(violations).toEqual([])
       })
+    })
+  })
+
+  describe('Spec 0107 (AC-11): nothing groups or counts events by admin', () => {
+    it('nowhere in the server or its scripts', () => {
+      const files = [rootSrc, path.join(rootSrc, '../scripts')].flatMap((dir) =>
+        findFiles(dir, (file) => file.endsWith('.ts') && !file.endsWith('.spec.ts'))
+      )
+      expect(files.length).toBeGreaterThan(500)
+      const found = files.flatMap((file) =>
+        inspectForAdminCounting(fs.readFileSync(file, 'utf8')).map((what) => `${path.relative(rootSrc, file)}: ${what}`)
+      )
+      expect(found).toEqual([])
+    })
+
+    it('the History answer has the lines and the cursor, and no field that totals', () => {
+      const dto = fs.readFileSync(
+        path.join(rootSrc, 'rest-api/delivery-event/admin/dtos/admin-history.admin.dto.ts'),
+        'utf8'
+      )
+      const page = dto.slice(dto.indexOf('class AdminHistoryPageDto'))
+      const fields = [...page.matchAll(/^  (\w+)[?!]?:/gm)].map((match) => match[1])
+      expect(fields).toEqual(['events', 'nextCursor'])
+    })
+
+    it.each([
+      ['groupBy', "prisma.deliveryEvent.groupBy({ by: ['adminUserId'], _count: true })"],
+      ['groupBy, one name', "prisma.deliveryEvent.groupBy({ by: 'adminUserId' })"],
+      ['count', 'prisma.deliveryEvent\n  .count({ where: { type: { in: list() }, adminUserId } })'],
+      ['aggregate through the account', 'prisma.deliveryEvent.aggregate({ where: { adminUser: { is: { id } } } })'],
+      ['_count on User', 'prisma.user.findMany({ select: { _count: { select: { deliveryEventsCaused: true } } } })'],
+      ['ordering by how many', "prisma.user.findMany({ orderBy: { deliveryEventsCaused: { _count: 'desc' } } })"],
+      ['SQL GROUP BY', '$queryRaw`SELECT "adminUserId" FROM "DeliveryEvent" GROUP BY 1`'],
+      ['SQL COUNT', '$queryRaw`SELECT count(*) FROM "DeliveryEvent" WHERE "adminUserId" = ${id}`'],
+      ['SQL window', '$queryRaw`SELECT rank() OVER (PARTITION BY "adminUserId") FROM "DeliveryEvent"`'],
+    ])('catches %s', (_name, bad) => {
+      expect(inspectForAdminCounting(bad)).toHaveLength(1)
+    })
+
+    it.each([
+      ['a list of one admin’s events', 'prisma.deliveryEvent.findMany({ where: { adminUserId }, take: 51 })'],
+      ['a count of something else', 'prisma.deliveryEvent.count({ where: { deliveryId } }); const adminUserId = 1'],
+    ])('allows %s', (_name, fine) => {
+      expect(inspectForAdminCounting(fine)).toEqual([])
     })
   })
 

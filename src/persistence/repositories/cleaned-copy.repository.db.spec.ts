@@ -588,6 +588,8 @@ async function seedDatabase(prisma: PrismaService) {
   // plus both KEPT_TYPED_TEXT rows for DeliveryEvent.messageParams.itemName.
   const eventAdminLabel = plant('plant-event-admin')
   const eventWithAdminAndNote = await addEvent(prisma, {
+    // Spec 0107: the admin behind an event, a plain link that the cleaned copy keeps.
+    adminUserId: adminUser.id,
     deliveryId: dirtyDelivery.id,
     courierId: currentRider.id,
     type: 'OFFER_WITHDRAWN',

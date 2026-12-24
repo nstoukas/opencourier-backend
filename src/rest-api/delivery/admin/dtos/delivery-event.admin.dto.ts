@@ -51,6 +51,11 @@ export class DeliveryEventAdminDto {
   @ApiProperty({ type: String, nullable: true })
   courierId: string | null
 
+  // Spec 0107 (AC-7): the admin behind this event, by the one naming rule (`adminLabel`): who did it on an ADMIN event,
+  // whose act set it off on a SYSTEM one. Null on every other event and on rows from before spec 0107.
+  @ApiProperty({ type: String, nullable: true })
+  adminLabel: string | null
+
   // When the event happened: for a rider's step that waited on the phone for signal, the tap;
   // otherwise the same moment as createdAt (spec 0009, AC-10).
   @ApiProperty({ type: Date })
@@ -72,6 +77,7 @@ export class DeliveryEventAdminDto {
     this.messageCode = data.messageCode
     this.messageParams = data.messageParams
     this.courierId = data.courierId
+    this.adminLabel = data.adminLabel ?? null
     this.occurredAt = data.occurredAt
     this.createdAt = data.createdAt
   }

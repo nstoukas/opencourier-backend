@@ -204,7 +204,8 @@ describe('Repositories for Wait Pay (Spec 0033 AC-3, AC-4, AC-8)', () => {
             ],
           },
         },
-        select: { id: true, type: true, occurredAt: true, courierId: true },
+        // Spec 0107: `adminUserId`, so a wait paid late can name the admin who ended it.
+        select: { id: true, type: true, occurredAt: true, courierId: true, adminUserId: true },
         orderBy: [{ occurredAt: 'asc' }, { createdAt: 'asc' }],
       })
       expect(result).toEqual(mockEvents)

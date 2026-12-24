@@ -17,6 +17,14 @@ export class UserDomainService {
     return admins.map((admin) => ({ id: admin.id, label: adminLabel(admin) }))
   }
 
+  // Spec 0107 (AC-10): every admin with their label, in Greek alphabetical order, capitals or not.
+  async allAdminLabels(): Promise<{ id: string; label: string }[]> {
+    const admins = await this.userRepository.findAllAdmins()
+    return admins
+      .map((admin) => ({ id: admin.id, label: adminLabel(admin) }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'el', { sensitivity: 'base' }))
+  }
+
   // Row 268: an admin sets the name audit lines show for them. Trimmed; empty clears it (the login shows
   // again); longer than 60 characters is refused with ADMIN_DISPLAY_NAME_LENGTH. Answers what was stored.
   async setDisplayName(userId: string, sent: string | null): Promise<string | null> {
