@@ -11,6 +11,8 @@ message has the full reasoning and verification notes.
 
 Scope row 355 (tidying up an unused address can't take an order with it) was built on the branch `fix/tidy-unused-address-locked` on 24 December. The address row is locked before it is checked and deleted, so an order saved on it at the same moment is kept.
 
+Scope row 354 (the lists' search finds exactly what was typed) was built on the branch `fix/search-text-as-typed` on 24 December. The query fields `search` and `q` are no longer read as JSON, so `1e5`, `12.50` and `null` are searched as typed.
+
 Scope row 356 (the unused Expo push code is gone) was built on the branch `chore/remove-unused-expo-push` on 24 December. `src/integrations/expo/`, the base class only it used, and the package `expo-server-sdk` are removed. Push messages go through Firebase, as before.
 
 Scope row 348 (a restaurant isn't told to have food ready that already left, backend half) was built on the branch `fix/restaurant-food-already-left` on 24 December. Every partner API answer, and the webhook, now carries `foodLeftShop`: true once a rider has picked the food up, also after the order was given to another rider and is looking for one again.
