@@ -72,14 +72,19 @@ export function renderPublicPage(
             .header-text { min-width: 0; }
             .header-text h1 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.025em; }
             .header-text p { margin: 0; color: #62615f; }
-            .content h1, .content h2 { margin: 32px 0 8px; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.025em; }
-            .content h3 { margin: 24px 0 8px; font-size: 18px; line-height: 28px; font-weight: 600; }
+            .content h1 { margin: 32px 0 8px; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.025em; }
+            .content h2 { margin: 32px 0 8px; font-size: 18px; line-height: 28px; font-weight: 600; }
+            .content h3 { margin: 24px 0 8px; font-size: 16px; line-height: 24px; font-weight: 600; }
             .content > :first-child { margin-top: 0; }
             .content p { margin: 0 0 16px; }
             .content a { color: inherit; text-decoration: underline; text-underline-offset: 4px; }
             .content a:focus-visible { outline: 2px solid #393938; outline-offset: 2px; border-radius: 6px; }
             .content ul, .content ol { margin: 0 0 16px; padding-left: 24px; }
             .content li { margin: 4px 0; }
+            .content li > ul, .content li > ol { margin: 0; }
+            /* A line indented by four spaces becomes a code block: it wraps like any other text. */
+            .content pre { margin: 0 0 16px; font: inherit; white-space: pre-wrap; }
+            .content code { font: inherit; }
             .content img { max-width: 100%; height: auto; }
             /* A wide table scrolls by itself, so the page never does. */
             .content table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 16px; }
@@ -87,6 +92,10 @@ export function renderPublicPage(
             .content .notice-status { margin: 0 0 24px; padding: 12px 16px; border-radius: 10px; background-color: #f6f6f6; }
             .content .notice-status.draft { background-color: #fdf7dc; font-weight: 600; }
             .content .notice-links { margin: 0 0 24px; }
+            @media print {
+              .content table { display: table; }
+              .content .notice-status { border: 1px solid #393938; }
+            }
           </style>
         </head>
         <body>

@@ -15,9 +15,6 @@ function rulesOf(selector: string): string[] {
     .filter((line) => line !== '')
 }
 
-// Jest has `test.failing`; the installed types don't know it yet.
-const failing = (test as unknown as { failing: typeof test }).failing
-
 describe('Row 357: the public page', () => {
   test('loads nothing for its look: no other file, no address in the CSS', () => {
     const html = page()
@@ -49,10 +46,10 @@ describe('Row 357: the public page', () => {
     expect(fixed.filter((width) => width > 320)).toEqual([])
   })
 
-  // A bug found writing this. Markdown turns a line that starts with four spaces, as a pasted text often has, into <pre>,
-  // which never wraps: seen in Chrome, the page grows to 1859 px in a 600 px window. `test.failing` passes while the bug
-  // is there; once it is fixed Jest reports it, and this becomes a plain `test`.
-  failing('an indented paragraph cannot widen the page either', async () => {
+  // Markdown turns a line that starts with four spaces, as a pasted text often has, into <pre>,
+  // which never wraps: seen in Chrome, the page grows to 1859 px in a 600 px window if
+  // nothing stops it.
+  test('an indented paragraph cannot widen the page either', async () => {
     const fits = /overflow(-x)?: (auto|scroll)|white-space: (pre-wrap|pre-line|normal)/
     const html = await markdownToSafeHtml('Text\n\n    indented')
 
