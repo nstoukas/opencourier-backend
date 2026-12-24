@@ -9,6 +9,8 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 377 (leaving after an unanswered split has its own words, backend half) was built on the branch `feat/rider-app-second-round` on 24 December. A rider's cancelled job answers `leftSplit` when the rider left it after a split request nobody answered, and `splitWaitPayAmount`, what that wait paid (0 for none, null while it is being written). The push carries `leftSplit` too. No pay rule changed.
+
 Scope row 367 (a rider who goes Online gets a waiting order at once, GA) was built on the branch `feat/dispatch-second-round` on 24 December. The first position after going Online matches the waiting orders again, by the same rules; before, the offer came up to 30 seconds later. An automatic offer now also asks under the rider's row lock whether the rider is still free (`RIDER_BUSY`), so two matchings at once can't give one rider two offers. The matching rules do not change.
 
 Scope row 368 (the rider hears when dispatch accepts an offer for them, backend half) was built on the branch `feat/dispatch-second-round` on 24 December. A new live message and push, `JOB_ACCEPTED_BY_DISPATCH`, with the order's code, the restaurant and until when it can be handed back. No customer detail and no admin name.
