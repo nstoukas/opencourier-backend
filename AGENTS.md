@@ -193,7 +193,7 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
 - A removal request (spec 0035) holds its own copy of the reason's label and flags, and its `payAmount` is fixed at the approve, so editing a reason never changes a sent request. An open request closes by itself on any successful event whose `newStatus` is outside `DELIVERY_ONGOING_STATUSES`, so a new way to take a rider off needs no extra code for that. The seven removal events are refused by `processDeliveryEvent`; only their own paths write them. A `REASSIGNED` event's message ends with `(award <id>)` so each attempt is unique. The skip list is a Redis sorted set per delivery (`delivery-skip-list:<id>`), each rider scored by their own end, `offerSkipMinutes` (1 to 60, default 20, row 144) after they were added (row 148): add through `addCourierToRejectedList`, which writes an entry of the act's own (`<courierId>|<random id>`, spec 0060) and returns it as the claim; an act that lost its write takes back only its claim (`takeBackSkipListEntry`), never a rider by id; read only through `getRejectedCourierIds`, which strips the tag. A conditional write that throws may still have committed, so its act takes back its claim through `undoSkipListEntryAfterThrownWrite` (or `undoOwnSkipListEntryAfterThrownWrite` in the domain service), which first asks `isRiderOnDelivery` and keeps the entry when the rider is already off the delivery (row 196); a new act that takes a rider off goes through it too.
 
 - Chat (spec 0034) lives in `src/domains/chat/` and `ChatRepository`. The courier and partner routes take no thread id (the
-  session finds it), admins listen on the `admins` Socket.IO namespace (`AdminSocketGateway`), and `disconnectUser` closes a
+  session finds it), admins and dispatchers listen on the `admins` Socket.IO namespace (`AdminSocketGateway`), and `disconnectUser` closes a
   user's sockets on both namespaces. The server keeps no record of a rider or restaurant reading: `HttpLoggerMiddleware` drops
   the query string of the chat message routes (`QUERY_STRING_DROPPED_PATHS`), so a new route paging by message id goes there too.
 - The Winston logger is fixed at `level: 'info'` (`src/services/logger/index.ts`), so a `logger.debug` line is never printed. Use debug only for what may stay silent (row 115 moved `Channel … not found` there on purpose, decision 115.2); anything someone must see goes to `log` or higher.
@@ -257,6 +257,13 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   both candidate queries and `claimForRiderWithinBox` refuses them under the row lock; an accept re-reads the rider with
   FOR SHARE after its take. The admin courier PATCH reads named fields only, because the ValidationPipe has no whitelist and
   would pass any column to an update; every account action writes a `CourierAccountChange` row.
+- Two dashboard roles (spec 0108): an admin route names `ADMIN`, and also `DISPATCHER` only when dispatch duty needs it. A new admin
+  route needs its `@Roles` and its line in `src/guards/admin-routes-list.spec.ts` (`BOTH` or `ADMIN_ONLY`), or the list test fails.
+  A dispatcher's restaurant answer is `PartnerDispatchDto`, an allow list: a new restaurant field reaches them only when added there.
+  A new place that turns a token into a user, or signs one in, calls `refuseIfClosed` beside `refuseIfDeactivated`.
+- Dashboard logins (spec 0108): every change to one goes through `DashboardLoginRepository`, which locks the open admins first (one
+  always remains) and saves its `DashboardLoginChange` line in the same transaction. A login is closed, never deleted: the history
+  still names it. The database refuses `DISPATCHER` beside any other role.
 - Monthly statements (spec 0050): the figures are `earnings()` for the month (`StatementService`), never a second sum, so
   they equal the Earnings screen. The PDF's fonts load from `assets/fonts` under the working directory (`FONT_DIR`), not
   `__dirname`, because webpack bundles the code: start the server from the repo root, and ship `assets/` with it. `csvCell`
