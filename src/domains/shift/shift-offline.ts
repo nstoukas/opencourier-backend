@@ -1,6 +1,7 @@
 import { EnumCourierStatusChangeCause } from '@prisma/types'
 import { INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
+import { SentenceParams } from 'src/localization/coded-sentence'
 
 // Spec 0049 (row 79): going Offline during a booked shift. Pure rules and words, no database. The event is
 // a record the rider and an admin see; nothing counts, ranks or penalises it, and the matcher and every pay
@@ -30,7 +31,8 @@ export function offlineCountsMidShift(input: {
   return at < booking.endsAt.getTime() - SHIFT_END_GRACE_MINUTES * 60_000
 }
 
-// Cross check 2: the cause in plain words, as the rider reads it.
+// Cross check 2: the cause in plain words, as the rider reads it. The same words are `server.enum.riderOfflineCause` in
+// src/localization/en.ts (row 387): change both together.
 export const RIDER_CAUSE_WORDS: Record<EnumCourierStatusChangeCause, string> = {
   RIDER: 'you switched to Offline',
   ADMIN: 'an admin set you Offline',
@@ -52,6 +54,8 @@ export const ADMIN_CAUSE_WORDS: Record<EnumCourierStatusChangeCause, string> = {
 
 // AC-5: what the rider reads under each record.
 export const NO_EFFECT_SENTENCE = 'This changes nothing about your offers or pay.'
+// Row 387: its code, a key of `server.notice` in src/localization/en.ts and el.ts.
+export const NO_EFFECT_CODE = 'SHIFT_OFFLINE_NO_EFFECT'
 
 export function athensClockOf(instant: Date): string {
   return dayjs(instant).tz(INSTANCE_TIMEZONE).format('HH:mm')
@@ -61,16 +65,33 @@ export function athensDayOf(instant: Date): string {
   return dayjs(instant).tz(INSTANCE_TIMEZONE).format('ddd D MMM')
 }
 
-// AC-5: "You went Offline at 21:10 during your shift on Fri 20 Nov, 20:00 to 24:00: you switched to Offline."
-export function riderOfflineSentence(input: {
+// What a rider's own Offline record is worded from.
+export interface RiderOfflineInput {
   offlineAt: Date
   cause: EnumCourierStatusChangeCause | null
   shiftStartsAt: Date
   startTime: string
   endTime: string
-}): string {
+}
+
+// AC-5: "You went Offline at 21:10 during your shift on Fri 20 Nov, 20:00 to 24:00: you switched to Offline."
+export function riderOfflineSentence(input: RiderOfflineInput): string {
   const cause = input.cause ? `: ${RIDER_CAUSE_WORDS[input.cause]}` : ''
   return `You went Offline at ${athensClockOf(input.offlineAt)} during your shift on ${athensDayOf(
     input.shiftStartsAt
   )}, ${input.startTime} to ${input.endTime}${cause}.`
+}
+
+// Row 387: the same record as a code (a key of `server.notice`) and values, so the app can say it in the rider's
+// language. Only the rider's own times and cause (spec 0049, cross check 4).
+export function riderOfflineCoded(input: RiderOfflineInput): { messageCode: string; messageParams: SentenceParams } {
+  const times = {
+    offlineAt: input.offlineAt.toISOString(),
+    shiftStartsAt: input.shiftStartsAt.toISOString(),
+    startTime: input.startTime,
+    endTime: input.endTime,
+  }
+  return input.cause
+    ? { messageCode: 'SHIFT_WENT_OFFLINE', messageParams: { ...times, cause: input.cause } }
+    : { messageCode: 'SHIFT_WENT_OFFLINE_NO_CAUSE', messageParams: times }
 }

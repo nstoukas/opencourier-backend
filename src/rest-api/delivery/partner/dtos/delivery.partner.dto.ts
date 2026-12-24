@@ -141,6 +141,11 @@ export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
   @ApiProperty({ type: Boolean, description: 'Whether a rider has already picked the food up' })
   foodLeftShop: boolean
 
+  // Row 387: whether a rider ever took this order, so the restaurant's page offers a complaint only when there was one.
+  // Sent on one order's own answer and the webhook, not in lists.
+  @ApiProperty({ type: Boolean, required: false, description: 'Whether a rider ever took this order' })
+  hadRider?: boolean
+
   @ApiProperty({ type: [String] })
   customerNotes: string[]
 

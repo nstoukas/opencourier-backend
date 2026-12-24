@@ -1,5 +1,5 @@
 import { ConflictException, HttpStatus, Injectable, NotFoundException } from '@nestjs/common'
-import { refusalBody } from 'src/localization/coded-sentence'
+import { refusalBody, SentenceParams } from 'src/localization/coded-sentence'
 import { EnumShiftBookingEventType, EnumShiftBookingStatus, ShiftBooking } from '@prisma/types'
 import { INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
@@ -12,7 +12,13 @@ import {
   scheduleDates,
 } from 'src/domains/shift/shift-occurrences'
 import { BookingWithSlot, ShiftBookingRepository } from 'src/persistence/repositories/shift-booking.repository'
-import { NO_EFFECT_SENTENCE, RIDER_OFFLINE_RECORD_DAYS, riderOfflineSentence } from 'src/domains/shift/shift-offline'
+import {
+  NO_EFFECT_CODE,
+  NO_EFFECT_SENTENCE,
+  RIDER_OFFLINE_RECORD_DAYS,
+  riderOfflineCoded,
+  riderOfflineSentence,
+} from 'src/domains/shift/shift-offline'
 import { ShiftSlotRepository } from 'src/persistence/repositories/shift-slot.repository'
 
 // The sentences riders read (spec 0027): one place, so the app never words a refusal itself.
@@ -59,12 +65,16 @@ export interface MyShiftBooking {
   slotRemoved: boolean
 }
 
-// Spec 0049 (AC-5): one of the rider's own Offline records, worded here so the app never words it.
+// Spec 0049 (AC-5): one of the rider's own Offline records, worded here in English. Row 387: the codes and values let
+// the app say the same two sentences in the rider's language; an older app reads `sentence` and `noEffect`.
 export interface ShiftOfflineRecord {
   id: string
   offlineAt: Date
   sentence: string
+  messageCode: string
+  messageParams: SentenceParams
   noEffect: string
+  noEffectCode: string
 }
 
 export interface ShiftSchedule {
@@ -132,18 +142,24 @@ export class ShiftBookingService {
       }
     }
     occurrences.sort((a, b) => a.startsAt.getTime() - b.startsAt.getTime())
-    const offlineRecords = offline.map((record) => ({
-      id: record.id,
-      offlineAt: record.offlineAt,
-      sentence: riderOfflineSentence({
+    const offlineRecords = offline.map((record) => {
+      const facts = {
         offlineAt: record.offlineAt,
         cause: record.cause,
         shiftStartsAt: record.shiftStartsAt,
         startTime: athensClock(record.shiftStartsAt, record.shiftDate),
         endTime: athensClock(record.shiftEndsAt, record.shiftDate),
-      }),
-      noEffect: NO_EFFECT_SENTENCE,
-    }))
+      }
+      return {
+        id: record.id,
+        offlineAt: record.offlineAt,
+        sentence: riderOfflineSentence(facts),
+        // `...` copies the function's two fields, messageCode and messageParams, into this object.
+        ...riderOfflineCoded(facts),
+        noEffect: NO_EFFECT_SENTENCE,
+        noEffectCode: NO_EFFECT_CODE,
+      }
+    })
     return {
       serverNow: now,
       occurrences,

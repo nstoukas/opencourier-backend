@@ -194,6 +194,15 @@ export const en = {
       dayWord: { ONE: 'day', MANY: 'days' },
       cancelledBy: { RESTAURANT: 'the restaurant', CUSTOMER: 'the customer', COOP: 'the co-op' },
       dispatchStopReason: { HEAT: 'heat', STORM: 'storm', OTHER: 'other reasons' },
+      // Row 387: why a rider went Offline during a shift.
+      riderOfflineCause: {
+        RIDER: 'you switched to Offline',
+        ADMIN: 'an admin set you Offline',
+        CUT_OFF: 'your sessions were ended by a password change',
+        LAST_CALL_ACCEPTED: 'you went Offline after your Last Call job',
+        SYSTEM_START: 'the system set you Offline',
+        DEACTIVATED: 'your account was deactivated by the co-op',
+      },
       acceptGivenBackReason: {
         STOPPED: 'dispatch stopped',
         FAILING: 'not completed within ten minutes',
@@ -251,6 +260,16 @@ export const en = {
       COMPLAINT_REPLY_LENGTH: 'Write your reply in 1 to 1000 characters.',
       COMPLAINT_TEXT_LENGTH: 'Write the complaint in 1 to 1000 characters.',
       COMPLAINT_WITHDRAW_REASON_LENGTH: 'Write why the complaint is withdrawn, in 1 to 1000 characters.',
+      COMPLAINT_NO_RIDER: 'This order had no rider',
+      COMPLAINT_ALREADY_OPEN: 'You already have an open complaint about this order.',
+      COMPLAINT_ORDER_NOT_ENDED: 'You can complain about the rider once the order is delivered or cancelled.',
+      COMPLAINT_RIDER_NOT_ON_ORDER: 'That rider never accepted this order.',
+      COMPLAINT_AWAITING_REPLY: "Waiting for the rider's reply",
+      COMPLAINT_CLOSED: 'This complaint is already decided or withdrawn.',
+      COMPLAINT_ALREADY_REPLIED: 'This complaint already has a reply.',
+      COMPLAINT_NOT_AWAITING_REPLY: 'This complaint is not waiting for a reply.',
+      COMPLAINT_RIDER_CAN_REPLY:
+        "The rider's account is active: the rider replies in the app. A reply can be entered for a rider only once their account is deactivated.",
       ACCOUNT_HOLDS_JOB: 'This rider holds a job. Move it first.',
       ACCOUNT_IN_SOS: 'This rider has an open SOS. Close it first.',
       ACCOUNT_IS_ADMIN: 'This login is also an admin. Take the admin role away first.',
@@ -357,6 +376,11 @@ export const en = {
       FINISH_TIME_OUT_OF_RANGE: "The delivery time must be after the rider's last step and not in the future.",
       FINISH_ALREADY_MOVED: 'This delivery has already moved on.',
       OFFER_NOT_OPEN: 'This offer has already ended or changed.',
+      ORDER_HAS_RIDER: 'A rider already has this order.',
+      ORDER_CHANGED_WHILE_OFFERING: 'This order changed while you were offering it. Look at it again.',
+      // Row 387: said for every refusal with this code whose English carries an id.
+      CANT_UPDATE_DELIVERY_STATUS: 'This order has changed, so this was not done. Check it again.',
+      DELIVERY_CANT_BE_ACCEPTED: 'The order could not be accepted. Try again.',
       FINISH_FAILED: 'The finish could not be saved. Check the delivery before trying again.',
       FOOD_TIME_OUT_OF_RANGE: 'The time must be from the cancellation to 24 hours after it, and not in the future.',
       FOOD_NOT_AFTER_PICKUP: 'This delivery was not cancelled after pickup.',
@@ -380,6 +404,7 @@ export const en = {
       DROPOFF_NOTE_LENGTH: 'Write the drop off note in 255 characters or fewer.',
       OUTSIDE_SERVICE_AREA: 'This address is outside the area the co-op serves',
       SOS_NOT_FOUND: 'This SOS was not found.',
+      SOS_CLOSED: 'This SOS has already been closed.',
       SOS_DELIVERY_NOT_YOURS: 'This delivery is not yours.',
       COURIER_IN_SOS: 'This rider has an active SOS and cannot be given a delivery until it ends.',
       SPLIT_NOT_AT_PICKUP: 'You can ask to split an order only at the restaurant, before you pick it up.',
@@ -455,6 +480,15 @@ export const en = {
       DISPATCH_STOPPED_ADMIN: 'Dispatch is stopped until {{until, when}}.',
       DISPATCH_STOPPED_ADMIN_OPEN: 'Dispatch is stopped until it is restarted.',
       DISPATCH_STOP_REASON_TEXT_LENGTH: 'Write the reason in 140 characters or fewer.',
+      DISPATCH_STOP_START_PAST: 'A scheduled stop must start in the future.',
+      DISPATCH_STOP_NEEDS_END: 'A scheduled stop needs an end time.',
+      DISPATCH_STOP_END_NOT_AFTER_START:
+        'The end must come after the start. For a stop through midnight, set the end on the next day.',
+      DISPATCH_STOP_OVERLAP: 'Another dispatch stop already covers part of that time.',
+      DISPATCH_STOP_ALREADY_ON: 'Dispatch is already stopped. Restart it first, or change that stop.',
+      DISPATCH_STOP_ALREADY_ENDED: 'This dispatch stop has already ended or been cancelled.',
+      DISPATCH_STOP_START_NO_SUCH_TIME: 'The start time does not exist in Athens time.',
+      DISPATCH_STOP_END_NO_SUCH_TIME: 'The end time does not exist in Athens time.',
       ADMIN_DISPLAY_NAME_LENGTH: 'Write your name in 60 characters or fewer.',
       ADMIN_DISPLAY_NAME_MISSING: 'Send a name, or an empty one to clear it.',
       // Spec 0108: dashboard logins.
@@ -488,6 +522,21 @@ export const en = {
         'Delivery stops {{startsAt, day}} {{startsAt, clock}} to {{endsAt, clock}} ($t(server.enum.dispatchStopReason.{{reason}})).',
       DISPATCH_STOPS_RESTAURANT_OPEN:
         'Delivery stops {{startsAt, day}} from {{startsAt, clock}} until dispatch restarts ($t(server.enum.dispatchStopReason.{{reason}})).',
+      // Row 387: the rider's own Offline records on the Shifts screen.
+      SHIFT_WENT_OFFLINE:
+        'You went Offline at {{offlineAt, clock}} during your shift {{shiftStartsAt, day}}, {{startTime}} to {{endTime}}: $t(server.enum.riderOfflineCause.{{cause}}).',
+      SHIFT_WENT_OFFLINE_NO_CAUSE:
+        'You went Offline at {{offlineAt, clock}} during your shift {{shiftStartsAt, day}}, {{startTime}} to {{endTime}}.',
+      SHIFT_OFFLINE_NO_EFFECT: 'This changes nothing about your offers or pay.',
+      // Row 387: why a webhook message failed. They follow "Last answer:", so no capital and no full stop.
+      WEBHOOK_NO_ADDRESS: 'no address',
+      WEBHOOK_CANNOT_SIGN: 'cannot sign',
+      WEBHOOK_INTERNAL_ERROR: 'internal error',
+      WEBHOOK_NO_ANSWER: 'no answer in {{seconds}} s',
+      WEBHOOK_CONNECTION_REFUSED: 'connection refused',
+      WEBHOOK_ADDRESS_NOT_FOUND: 'address not found',
+      WEBHOOK_CONNECTION_ERROR: 'connection error',
+      WEBHOOK_REDIRECT: 'redirect {{status}}',
     },
 
     // The dispatch board's row sentences (an attention row's `detailCode` and `detailParams`, beside its

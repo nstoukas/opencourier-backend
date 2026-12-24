@@ -207,6 +207,15 @@ export const el: Translations = {
       dayWord: { ONE: 'ημέρα', MANY: 'ημέρες' },
       cancelledBy: { RESTAURANT: 'το κατάστημα', CUSTOMER: 'τον πελάτη', COOP: 'τον συνεταιρισμό' },
       dispatchStopReason: { HEAT: 'καύσωνας', STORM: 'καταιγίδα', OTHER: 'άλλοι λόγοι' },
+      // Row 387: why a rider went Offline during a shift.
+      riderOfflineCause: {
+        RIDER: 'το επιλέξατε εσείς',
+        ADMIN: 'σας όρισε εκτός σύνδεσης ένας διαχειριστής',
+        CUT_OFF: 'οι συνδέσεις σας έκλεισαν λόγω αλλαγής κωδικού',
+        LAST_CALL_ACCEPTED: 'μετά την «Τελευταία παραγγελία» σας',
+        SYSTEM_START: 'σας όρισε εκτός σύνδεσης το σύστημα',
+        DEACTIVATED: 'ο συνεταιρισμός απενεργοποίησε τον λογαριασμό σας',
+      },
       acceptGivenBackReason: {
         STOPPED: 'παύση διανομών',
         FAILING: 'δεν ολοκληρώθηκε μέσα σε δέκα λεπτά',
@@ -264,6 +273,16 @@ export const el: Translations = {
       COMPLAINT_REPLY_LENGTH: 'Γράψτε την απάντησή σας με 1 έως 1000 χαρακτήρες.',
       COMPLAINT_TEXT_LENGTH: 'Γράψτε το παράπονο με 1 έως 1000 χαρακτήρες.',
       COMPLAINT_WITHDRAW_REASON_LENGTH: 'Γράψτε γιατί αποσύρεται το παράπονο, με 1 έως 1000 χαρακτήρες.',
+      COMPLAINT_NO_RIDER: 'Αυτή η παραγγελία δεν είχε διανομέα.',
+      COMPLAINT_ALREADY_OPEN: 'Έχετε ήδη ανοιχτό παράπονο για αυτή την παραγγελία.',
+      COMPLAINT_ORDER_NOT_ENDED: 'Μπορείτε να κάνετε παράπονο για τον διανομέα αφού παραδοθεί ή ακυρωθεί η παραγγελία.',
+      COMPLAINT_RIDER_NOT_ON_ORDER: 'Αυτός ο διανομέας δεν αποδέχτηκε ποτέ αυτή την παραγγελία.',
+      COMPLAINT_AWAITING_REPLY: 'Αναμένεται η απάντηση του διανομέα.',
+      COMPLAINT_CLOSED: 'Αυτό το παράπονο έχει ήδη αποφασιστεί ή αποσυρθεί.',
+      COMPLAINT_ALREADY_REPLIED: 'Αυτό το παράπονο έχει ήδη απάντηση.',
+      COMPLAINT_NOT_AWAITING_REPLY: 'Αυτό το παράπονο δεν περιμένει απάντηση.',
+      COMPLAINT_RIDER_CAN_REPLY:
+        'Ο λογαριασμός του διανομέα είναι ενεργός, οπότε απαντά ο ίδιος στην εφαρμογή. Μπορείτε να γράψετε απάντηση για αυτόν μόνο αν ο λογαριασμός του απενεργοποιηθεί.',
       ACCOUNT_HOLDS_JOB: 'Ο διανομέας έχει αναλάβει μια δουλειά. Μεταφέρετέ την πρώτα.',
       ACCOUNT_IN_SOS: 'Ο διανομέας έχει ανοιχτό SOS. Κλείστε το πρώτα.',
       ACCOUNT_IS_ADMIN: 'Αυτός ο λογαριασμός είναι και διαχειριστής. Αφαιρέστε πρώτα τον ρόλο του διαχειριστή.',
@@ -378,6 +397,11 @@ export const el: Translations = {
         'Η ώρα παράδοσης πρέπει να είναι μετά το τελευταίο βήμα του διανομέα και όχι στο μέλλον.',
       FINISH_ALREADY_MOVED: 'Η παραγγελία έχει ήδη προχωρήσει.',
       OFFER_NOT_OPEN: 'Αυτή η πρόταση έχει ήδη λήξει ή αλλάξει.',
+      ORDER_HAS_RIDER: 'Η παραγγελία έχει ήδη διανομέα.',
+      ORDER_CHANGED_WHILE_OFFERING: 'Η παραγγελία άλλαξε όσο την προτείνατε. Δείτε την ξανά.',
+      // Row 387: said for every refusal with this code whose English carries an id.
+      CANT_UPDATE_DELIVERY_STATUS: 'Η παραγγελία έχει αλλάξει, οπότε η ενέργεια δεν έγινε. Ελέγξτε την ξανά.',
+      DELIVERY_CANT_BE_ACCEPTED: 'Η αποδοχή δεν ολοκληρώθηκε. Δοκιμάστε ξανά.',
       FINISH_FAILED: 'Η ολοκλήρωση δεν αποθηκεύτηκε. Ελέγξτε την παραγγελία πριν δοκιμάσετε ξανά.',
       FOOD_TIME_OUT_OF_RANGE: 'Η ώρα πρέπει να είναι από την ακύρωση έως 24 ώρες μετά, και όχι στο μέλλον.',
       FOOD_NOT_AFTER_PICKUP: 'Η παραγγελία δεν ακυρώθηκε μετά την παραλαβή.',
@@ -402,6 +426,7 @@ export const el: Translations = {
       DROPOFF_NOTE_LENGTH: 'Γράψτε τη σημείωση παράδοσης σε έως 255 χαρακτήρες.',
       OUTSIDE_SERVICE_AREA: 'Αυτή η διεύθυνση είναι εκτός της περιοχής που εξυπηρετεί ο συνεταιρισμός',
       SOS_NOT_FOUND: 'Αυτό το SOS δεν βρέθηκε.',
+      SOS_CLOSED: 'Αυτό το SOS έχει ήδη κλείσει.',
       SOS_DELIVERY_NOT_YOURS: 'Αυτή η παραγγελία δεν είναι δική σας.',
       COURIER_IN_SOS: 'Ο διανομέας έχει ενεργό SOS και δεν μπορεί να πάρει παραγγελία μέχρι να λήξει.',
       SPLIT_NOT_AT_PICKUP: 'Μπορείτε να ζητήσετε διαχωρισμό μόνο στο κατάστημα, πριν παραλάβετε την παραγγελία.',
@@ -475,6 +500,15 @@ export const el: Translations = {
       DISPATCH_STOPPED_ADMIN: 'Οι διανομές έχουν σταματήσει έως τις {{until, when}}.',
       DISPATCH_STOPPED_ADMIN_OPEN: 'Οι διανομές έχουν σταματήσει μέχρι να ξαναρχίσουν.',
       DISPATCH_STOP_REASON_TEXT_LENGTH: 'Γράψτε την αιτία με έως 140 χαρακτήρες.',
+      DISPATCH_STOP_START_PAST: 'Η προγραμματισμένη παύση πρέπει να ξεκινά στο μέλλον.',
+      DISPATCH_STOP_NEEDS_END: 'Η προγραμματισμένη παύση χρειάζεται ώρα λήξης.',
+      DISPATCH_STOP_END_NOT_AFTER_START:
+        'Η λήξη πρέπει να είναι μετά την έναρξη. Για παύση που περνά τα μεσάνυχτα, βάλτε λήξη την επόμενη ημέρα.',
+      DISPATCH_STOP_OVERLAP: 'Μια άλλη παύση καλύπτει ήδη μέρος αυτής της ώρας.',
+      DISPATCH_STOP_ALREADY_ON: 'Οι διανομές είναι ήδη σε παύση. Κάντε πρώτα επανέναρξη ή αλλάξτε εκείνη την παύση.',
+      DISPATCH_STOP_ALREADY_ENDED: 'Αυτή η παύση έχει ήδη λήξει ή ακυρωθεί.',
+      DISPATCH_STOP_START_NO_SUCH_TIME: 'Η ώρα έναρξης δεν υπάρχει εκείνη την ημέρα, λόγω αλλαγής ώρας.',
+      DISPATCH_STOP_END_NO_SUCH_TIME: 'Η ώρα λήξης δεν υπάρχει εκείνη την ημέρα, λόγω αλλαγής ώρας.',
       ADMIN_DISPLAY_NAME_LENGTH: 'Γράψτε το όνομά σας με έως 60 χαρακτήρες.',
       ADMIN_DISPLAY_NAME_MISSING: 'Στείλτε ένα όνομα, ή ένα κενό για να το σβήσετε.',
       // Spec 0108: οι λογαριασμοί του πίνακα διαχείρισης.
@@ -507,6 +541,21 @@ export const el: Translations = {
         'Οι διανομές σταματούν {{startsAt, day}} {{startsAt, clock}} έως {{endsAt, clock}} ($t(server.enum.dispatchStopReason.{{reason}})).',
       DISPATCH_STOPS_RESTAURANT_OPEN:
         'Οι διανομές σταματούν {{startsAt, day}} από τις {{startsAt, clock}} μέχρι να ξαναρχίσουν ($t(server.enum.dispatchStopReason.{{reason}})).',
+      // Row 387: the rider's own Offline records on the Shifts screen.
+      SHIFT_WENT_OFFLINE:
+        'Περάσατε εκτός σύνδεσης στις {{offlineAt, clock}} κατά τη βάρδιά σας {{shiftStartsAt, day}}, {{startTime}} έως {{endTime}}: $t(server.enum.riderOfflineCause.{{cause}}).',
+      SHIFT_WENT_OFFLINE_NO_CAUSE:
+        'Περάσατε εκτός σύνδεσης στις {{offlineAt, clock}} κατά τη βάρδιά σας {{shiftStartsAt, day}}, {{startTime}} έως {{endTime}}.',
+      SHIFT_OFFLINE_NO_EFFECT: 'Δεν αλλάζει τίποτα στις προτάσεις ή στην αμοιβή σας.',
+      // Row 387: why a webhook message failed. They follow "Last answer:", so no capital and no full stop.
+      WEBHOOK_NO_ADDRESS: 'δεν υπάρχει διεύθυνση',
+      WEBHOOK_CANNOT_SIGN: 'δεν μπορεί να υπογραφεί',
+      WEBHOOK_INTERNAL_ERROR: 'εσωτερικό σφάλμα',
+      WEBHOOK_NO_ANSWER: 'καμία απάντηση σε {{seconds}} δευτ.',
+      WEBHOOK_CONNECTION_REFUSED: 'η σύνδεση απορρίφθηκε',
+      WEBHOOK_ADDRESS_NOT_FOUND: 'η διεύθυνση δεν βρέθηκε',
+      WEBHOOK_CONNECTION_ERROR: 'σφάλμα σύνδεσης',
+      WEBHOOK_REDIRECT: 'ανακατεύθυνση {{status}}',
     },
 
     board: {

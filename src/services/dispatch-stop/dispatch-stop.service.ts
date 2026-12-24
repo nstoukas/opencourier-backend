@@ -8,6 +8,7 @@ import * as errors from 'src/errors'
 import { DISPATCH_STOP_LOOKAHEAD_HOURS } from 'src/constants'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import {
+  DISPATCH_STOP_SENTENCES,
   LocalDateTime,
   athensToUtc,
   nextSentence,
@@ -103,13 +104,11 @@ export class DispatchStopService implements OnModuleInit {
     const endsAt = input.endsOn ? this.toUtcOrRefuse(input.endsOn, 'end') : null
 
     if (input.startsOn) {
-      if (startsAt <= now) throw new errors.BadRequestException('A scheduled stop must start in the future.')
-      if (!endsAt) throw new errors.BadRequestException('A scheduled stop needs an end time.')
+      if (startsAt <= now) throw new errors.BadRequestException(DISPATCH_STOP_SENTENCES.startPast)
+      if (!endsAt) throw new errors.BadRequestException(DISPATCH_STOP_SENTENCES.needsEnd)
     }
     if (endsAt && endsAt <= startsAt) {
-      throw new errors.BadRequestException(
-        'The end must come after the start. For a stop through midnight, set the end on the next day.'
-      )
+      throw new errors.BadRequestException(DISPATCH_STOP_SENTENCES.endNotAfterStart)
     }
 
     const stop = await this.dispatchStopRepository.createIfNoOverlap(
@@ -117,11 +116,7 @@ export class DispatchStopService implements OnModuleInit {
       { stopNow: !input.startsOn }
     )
     if (!stop) {
-      throw new ConflictException(
-        input.startsOn
-          ? 'Another dispatch stop already covers part of that time.'
-          : 'Dispatch is already stopped. Restart it first, or change that stop.'
-      )
+      throw new ConflictException(input.startsOn ? DISPATCH_STOP_SENTENCES.overlap : DISPATCH_STOP_SENTENCES.alreadyOn)
     }
     this.logger.log(`Admin ${adminUserId} ${input.startsOn ? 'scheduled' : 'started'} dispatch stop ${stop.id}`)
 
@@ -135,7 +130,7 @@ export class DispatchStopService implements OnModuleInit {
     const existing = await this.dispatchStopRepository.findById(id)
     if (!existing) throw new errors.NotFoundException('Dispatch stop not found')
     const stop = await this.dispatchStopRepository.endOrCancel(id, new Date(), adminUserId)
-    if (!stop) throw new ConflictException('This dispatch stop has already ended or been cancelled.')
+    if (!stop) throw new ConflictException(DISPATCH_STOP_SENTENCES.alreadyEnded)
     this.logger.log(`Admin ${adminUserId} ${stop.cancelledAt ? 'cancelled' : 'ended'} dispatch stop ${id}`)
     if (stop.endedAt) await this.endWork(stop)
     // Read again, so the answer shows the end work as done.
@@ -306,7 +301,11 @@ export class DispatchStopService implements OnModuleInit {
 
   private toUtcOrRefuse(local: LocalDateTime, which: 'start' | 'end'): Date {
     const utc = athensToUtc(local)
-    if (!utc) throw new errors.BadRequestException(`The ${which} time does not exist in Athens time.`)
+    if (!utc) {
+      throw new errors.BadRequestException(
+        which === 'start' ? DISPATCH_STOP_SENTENCES.startNoSuchTime : DISPATCH_STOP_SENTENCES.endNoSuchTime
+      )
+    }
     return utc
   }
 

@@ -83,6 +83,18 @@ export const DISPATCH_STOP_REASON_TEXT_MAX = 140
 // The refusal a person reads; its code is DISPATCH_STOP_REASON_TEXT_LENGTH (src/localization/error-sentences.ts).
 export const DISPATCH_STOP_REASON_TEXT_LENGTH_MESSAGE = 'Write the reason in 140 characters or fewer.'
 
+// Row 387: the fixed refusals of planning or ending a stop, so error-sentences.ts can give each a code.
+export const DISPATCH_STOP_SENTENCES = {
+  startPast: 'A scheduled stop must start in the future.',
+  needsEnd: 'A scheduled stop needs an end time.',
+  endNotAfterStart: 'The end must come after the start. For a stop through midnight, set the end on the next day.',
+  overlap: 'Another dispatch stop already covers part of that time.',
+  alreadyOn: 'Dispatch is already stopped. Restart it first, or change that stop.',
+  alreadyEnded: 'This dispatch stop has already ended or been cancelled.',
+  startNoSuchTime: 'The start time does not exist in Athens time.',
+  endNoSuchTime: 'The end time does not exist in Athens time.',
+}
+
 // Row 263: the written reason as it is stored. Spaces at both ends trimmed, and line breaks and runs of spaces
 // made one space (a banner shows one line); empty or left out is null (none written). Longer than the limit is
 // refused (400) with the sentence above.

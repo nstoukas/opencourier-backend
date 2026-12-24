@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger'
 import { EnumDeliveryEventType, EnumDeliveryStatus, EnumPartnerWebhookStatus, PartnerWebhookMessage } from '@prisma/types'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
+import { webhookAnswerSentence } from 'src/domains/partner/webhook-answer'
+import { SentenceParams } from 'src/localization/coded-sentence'
 import { PartnerAdminDto } from './partner.admin.dto'
 
 // Spec 0079 (AC-8): the answer to an admin's restaurant edit. `newWebhookSecret` is there only when the edit made
@@ -64,6 +66,14 @@ export class PartnerWebhookMessageAdminDto {
   @ApiProperty({ type: String, nullable: true })
   lastAnswer: string | null
 
+  // Row 387: the same reason as a code (a key of `server.notice`) and values, so the page can say it in Greek. Both null
+  // for "HTTP 500", an unknown text and no answer yet: the page then shows `lastAnswer`.
+  @ApiProperty({ type: String, nullable: true })
+  lastAnswerCode: string | null
+
+  @ApiProperty({ type: Object, nullable: true })
+  lastAnswerParams: SentenceParams | null
+
   @ApiProperty({ type: Date })
   occurredAt: Date
 
@@ -86,6 +96,9 @@ export class PartnerWebhookMessageAdminDto {
     this.status = row.status
     this.tries = row.tries
     this.lastAnswer = row.lastAnswer
+    const sentence = webhookAnswerSentence(row.lastAnswer)
+    this.lastAnswerCode = sentence?.code ?? null
+    this.lastAnswerParams = sentence?.params ?? null
     this.occurredAt = row.occurredAt
     this.deliveredAt = row.deliveredAt
     this.givenUpAt = row.givenUpAt

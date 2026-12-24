@@ -413,6 +413,11 @@ export const ADMIN_STEP_NEEDS_RIDER_MESSAGE = 'This step needs a rider on the de
 // Spec 0058 (AC-6): the offer the admin asked to withdraw is not the open one (none is open, or it changed).
 export const OFFER_NOT_OPEN_SENTENCE = 'This offer has already ended or changed.'
 
+// Row 387: an admin's hand offer on an order a rider already holds, and one that lost its race at the write. Fixed
+// sentences with no id, so src/localization/error-sentences.ts gives each its own code.
+export const ORDER_HAS_RIDER_MESSAGE = 'A rider already has this order.'
+export const ORDER_CHANGED_WHILE_OFFERING_MESSAGE = 'This order changed while you were offering it. Look at it again.'
+
 // Spec 0055: the refusals of an admin's finish for the rider (POST admin/v1/deliveries/:id/finish-for-rider).
 export const FINISH_NOT_AFTER_PICKUP_MESSAGE = 'Only a picked up delivery can be marked delivered for the rider.'
 export const FINISH_NO_RIDER_MESSAGE = 'This delivery has no rider to finish it for.'

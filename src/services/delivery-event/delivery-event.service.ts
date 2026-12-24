@@ -14,7 +14,12 @@ import { addOnFigures, addOnJobIdOf, addOnPart } from 'src/domains/delivery/add-
 import { etaFrom, readRouteMinutes } from 'src/domains/delivery/dropoff-eta'
 import { randomUUID } from 'crypto'
 import { OfferReasonInput, addOnOfferReason, adminOfferReason, stackOfferReason } from 'src/domains/matching/offer-reason'
-import { BoxOverCapacityException, OFFER_NOT_OPEN_SENTENCE } from 'src/errors'
+import {
+  BoxOverCapacityException,
+  OFFER_NOT_OPEN_SENTENCE,
+  ORDER_CHANGED_WHILE_OFFERING_MESSAGE,
+  ORDER_HAS_RIDER_MESSAGE,
+} from 'src/errors'
 import type {
   DeliveryProductReportedEvent,
   DeliveryProductReportResolvedEvent,
@@ -778,7 +783,7 @@ export class DeliveryEventService {
     }
 
     if (delivery.courierId) {
-      throw new CantUpdateDeliveryStatusError(`Delivery ${deliveryId} already has an assigned courier`)
+      throw new CantUpdateDeliveryStatusError(ORDER_HAS_RIDER_MESSAGE)
     }
 
     if (
@@ -864,9 +869,7 @@ export class DeliveryEventService {
       throw new ConflictException(SIBLING_LEG_HELD_SENTENCE)
     }
     if (claim.outcome === 'NOT_WAITING') {
-      throw new CantUpdateDeliveryStatusError(
-        `Delivery ${deliveryId} changed while you were offering it (a rider answered or it moved on); reload and try again`
-      )
+      throw new CantUpdateDeliveryStatusError(ORDER_CHANGED_WHILE_OFFERING_MESSAGE)
     }
 
     // Spec 0048 (AC-5): this order left an open stack, so the other order stays offered to its rider alone.

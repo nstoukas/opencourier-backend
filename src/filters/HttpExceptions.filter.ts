@@ -24,6 +24,10 @@ const GENERIC_CODES: ReadonlySet<string> = new Set([
   ErrorCode.UNKNOWN,
   // "That email is already used by another account." and the same for a rider's phone (row 297).
   ErrorCode.UNIQUE_CONSTRAINT,
+  // Row 387: a hand offer's two fixed sentences get their own code. Every other sentence thrown with this code carries
+  // an id, is not in the table, and so keeps this code, which the rider app reads on its own steps. Never give a code to
+  // a sentence thrown on a rider's step: the app counts this 409 on "dispatched" as already sent.
+  ErrorCode.CANT_UPDATE_DELIVERY_STATUS,
 ])
 
 // `@Catch(...)` tells Nest which thrown classes this filter answers; anything else goes to Nest's default.

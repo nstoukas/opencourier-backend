@@ -1,3 +1,4 @@
+import { EnumDeliveryEventType } from '@prisma/types'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { LocationDomainService } from 'src/domains/location/location.domain.service'
@@ -43,6 +44,12 @@ export async function partnerDeliveryAnswer(
   await fillSplitOutcomes([answer], splitRequestRepository)
   await fillCancellationCharges([answer], partnerId, partnerChargeRepository)
   await fillFoodLeftShop([answer], deliveryEventRepository)
+  // Row 387: the rule a complaint is filed by (complaint.service.ts): the rider on it now, else one who accepted it.
+  if (deliveryEventRepository) {
+    answer.hadRider =
+      order.delivery.courierId !== null ||
+      (await deliveryEventRepository.hasSuccessfulEvent(answer.id, EnumDeliveryEventType.ACCEPTED))
+  }
   return answer
 }
 

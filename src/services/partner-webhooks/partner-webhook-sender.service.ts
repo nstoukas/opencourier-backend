@@ -8,6 +8,16 @@ import {
   WebhookOutcome,
 } from 'src/persistence/repositories/partner-webhook-message.repository'
 import { PartnerRepository } from 'src/persistence/repositories/partner.repository'
+import {
+  ADDRESS_NOT_FOUND,
+  CANNOT_SIGN,
+  CONNECTION_ERROR,
+  CONNECTION_REFUSED,
+  INTERNAL_ERROR,
+  NO_ADDRESS,
+  NO_ANSWER,
+  WEBHOOK_TIMEOUT_MS,
+} from 'src/domains/partner/webhook-answer'
 import { PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { describeError, errorSummaryForLog } from 'src/utils/errorForLog'
 import { PartnerWebhookMessageBody } from './events/delivery-status-changed-event-payload'
@@ -16,8 +26,6 @@ import { signatureHeader, WebhookSecretService } from './webhook-secret'
 
 // Spec 0079: operational numbers, not pay or matching ones, so they live here rather than on Instance configuration
 // (as JOB_RETRY_OPTIONS does, decision 141.1).
-// How long one try waits for the restaurant's server (row 288's limit, kept).
-export const WEBHOOK_TIMEOUT_MS = 5000
 // How often the sender looks for due messages, besides being woken right after each new one.
 export const WEBHOOK_TICK_MS = 2000
 // How far a run moves a row's next try before posting it: the claim. A crash after it makes the row due again then.
@@ -30,11 +38,9 @@ export const WEBHOOK_MAX_IN_FLIGHT = 20
 export const WEBHOOK_MAX_PER_RESTAURANT = 5
 export const WEBHOOK_MAX_PER_FAILING_RESTAURANT = 1
 
-// The short reasons a try can end with (`lastAnswer`). Never a body: a restaurant's server may answer anything.
-export const NO_ADDRESS = 'no address'
-export const CANNOT_SIGN = 'cannot sign'
-export const INTERNAL_ERROR = 'internal error'
-export const NO_ANSWER = `no answer in ${WEBHOOK_TIMEOUT_MS / 1000} s`
+// Row 387: the time limit and the short reasons live in webhook-answer.ts, which also gives each a code. Passed on from
+// here (`export { }` of an imported name) for the callers that read them from this file.
+export { WEBHOOK_TIMEOUT_MS, NO_ADDRESS, CANNOT_SIGN, INTERNAL_ERROR, NO_ANSWER }
 
 type TryResult = { kind: 'DELIVERED' } | { kind: 'FAILED'; lastAnswer: string } | { kind: 'NO_ADDRESS' }
 
@@ -231,7 +237,7 @@ export function outcomeOf(row: Pick<PartnerWebhookMessage, 'tries'>, result: Try
 function connectionFailure(error: unknown): string {
   const code = isAxiosError(error) ? error.code : (error as { code?: string } | null)?.code
   if (code === 'ERR_CANCELED' || (error instanceof Error && error.name === 'TimeoutError')) return NO_ANSWER
-  if (code === 'ECONNREFUSED') return 'connection refused'
-  if (code === 'ENOTFOUND') return 'address not found'
-  return 'connection error'
+  if (code === 'ECONNREFUSED') return CONNECTION_REFUSED
+  if (code === 'ENOTFOUND') return ADDRESS_NOT_FOUND
+  return CONNECTION_ERROR
 }

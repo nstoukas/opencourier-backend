@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger'
+import { SentenceParams } from 'src/localization/coded-sentence'
 import {
   MyShiftBooking,
   ShiftOccurrence,
@@ -70,13 +71,20 @@ export class ShiftOfflineRecordCourierDto {
     example: 'You went Offline at 21:10 during your shift on Fri 20 Nov, 20:00 to 24:00: you switched to Offline.',
   })
   sentence: string
+  // Row 387: the sentence as a code (a key of `server.notice`) and values, for the rider's language.
+  @ApiProperty({ example: 'SHIFT_WENT_OFFLINE' }) messageCode: string
+  @ApiProperty({ type: Object }) messageParams: SentenceParams
   @ApiProperty({ example: 'This changes nothing about your offers or pay.' }) noEffect: string
+  @ApiProperty({ example: 'SHIFT_OFFLINE_NO_EFFECT' }) noEffectCode: string
 
   constructor(record: ShiftOfflineRecord) {
     this.id = record.id
     this.offlineAt = record.offlineAt
     this.sentence = record.sentence
+    this.messageCode = record.messageCode
+    this.messageParams = record.messageParams
     this.noEffect = record.noEffect
+    this.noEffectCode = record.noEffectCode
   }
 }
 
