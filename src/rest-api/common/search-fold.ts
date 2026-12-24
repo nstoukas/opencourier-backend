@@ -23,10 +23,16 @@ export function foldSearchText(text: string): string {
   return Array.from(lower, (character) => FOLD.get(character) ?? character).join('')
 }
 
+// Row 396: the screens print an order's code as "#nxykvk", so the # in front of a word is not part of what is looked for.
+// A # inside a word, or alone, stays.
+export function withoutHash(text: string): string {
+  return text.replace(/(^|\s)#+(?=[^\s#])/g, '$1')
+}
+
 // The typed search as folded words, empty when there is none: the rule every admin search shares,
 // where each word must match on its own (rows 97 and 106).
 export function searchWords(text: string | undefined): string[] {
-  return foldSearchText(text ?? '').trim().split(' ').filter(Boolean)
+  return withoutHash(foldSearchText(text ?? '')).trim().split(' ').filter(Boolean)
 }
 
 // A word that is only a phone number typed with separators ("24210-10009", "(24210) 10009"):

@@ -3,6 +3,7 @@ import * as swagger from '@nestjs/swagger'
 import { Throttle } from '@nestjs/throttler'
 import { EnumUserRole } from '@prisma/types'
 import { ADDRESS_SEARCH_THROTTLE, PARTNER_API_V1_PREFIX } from 'src/constants'
+import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { Roles } from 'src/decorators/roles.decorator'
 import * as errors from 'src/errors'
 import { ADDRESS_SEARCH_UNAVAILABLE_MESSAGE, GeocoderService } from 'src/services/geocoder/geocoder.service'
@@ -20,7 +21,10 @@ import { ADDRESS_SEARCH_DEFAULT_LIMIT, AddressSearchArgs } from './queries/addre
 @common.Controller(`${PARTNER_API_V1_PREFIX}/address-search`)
 export class AddressSearchPartnerRestApiController {
   // NestJS hands in the one GeocoderService (dependency injection), from GeocoderModule.
-  constructor(private readonly geocoderService: GeocoderService) {}
+  constructor(
+    private readonly geocoderService: GeocoderService,
+    private readonly configDomainService: ConfigDomainService
+  ) {}
 
   @common.Get('')
   @swagger.ApiOkResponse({ type: [AddressSearchResultDto], description: 'The places found; an empty list when none' })
@@ -33,6 +37,8 @@ export class AddressSearchPartnerRestApiController {
   // A signed in restaurant only, through its portal session (no API key: the search is the portal's).
   @Roles(EnumUserRole.PARTNER)
   async search(@common.Query() args: AddressSearchArgs): Promise<AddressSearchResultDto[]> {
-    return this.geocoderService.search(args.q.trim(), args.limit ?? ADDRESS_SEARCH_DEFAULT_LIMIT)
+    // Only places the co-op serves (row 385).
+    const { region } = await this.configDomainService.instanceConfig.getDetails()
+    return this.geocoderService.search(args.q.trim(), args.limit ?? ADDRESS_SEARCH_DEFAULT_LIMIT, region)
   }
 }

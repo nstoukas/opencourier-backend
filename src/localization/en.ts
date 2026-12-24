@@ -274,6 +274,7 @@ export const en = {
       DATA_REQUEST_RIDER_ACTIVE: "This rider is still a member. End the membership first: deactivate the rider's account.",
       DATA_REQUEST_RESTAURANT_OPEN: 'This restaurant is still active. Disable it first.',
       DATA_REQUEST_OUTCOME: 'Choose how the request ended, and a reason only when it was refused.',
+      DATA_REQUEST_IDENTITY_WAS_CONFIRMED: 'Who is asking was already confirmed, so choose another reason.',
       DATA_REQUEST_STILL_WAITING: 'Something still waits to be erased. Close the request as partly done.',
       WEBHOOK_ADDRESS_INVALID: 'The webhook address must be a whole web address (http:// or https://), at most 255 characters, with no user name or password.',
       WEBHOOK_ADDRESS_NOT_HTTPS: 'On this instance a webhook address must start with https://.',
@@ -370,6 +371,7 @@ export const en = {
       PERSONAL_DATA_WARNING:
         'Notes describe the place, never the person. This looks like it holds a name, phone or email.',
       INVALID_PHONE: 'This phone number does not look right',
+      CUSTOMER_PHONE: "Write the customer's whole phone number. A number from another country needs its country code.",
       CUSTOMER_NAME_LENGTH: 'Write the customer name in 100 characters or fewer.',
       PICKUP_NAME_LENGTH: 'Write the pickup contact name in 100 characters or fewer.',
       PICKUP_BUSINESS_NAME_LENGTH: 'Write the pickup business name in 100 characters or fewer.',

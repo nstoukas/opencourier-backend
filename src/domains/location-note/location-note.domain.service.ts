@@ -65,9 +65,12 @@ function addressLineOf(note: AddressNoteForAdmin): string | null {
   return line || null
 }
 
-// What the search matches: the address line where there is one, and the coordinates always.
+// What the search matches: the address where there is one, and the coordinates always.
 function addressTextOf(note: AddressNoteForAdmin): string {
   const parts = [
+    // The line as the page shows it, so the address copied from the screen finds its note, number included (row 396).
+    addressLineOf(note),
+    note.locations && streetLine(note.locations),
     note.locations?.formattedAddress,
     note.locations?.addressLine1,
     note.locations?.street,

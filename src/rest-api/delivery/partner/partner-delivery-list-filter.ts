@@ -1,7 +1,7 @@
 import { BadRequestException } from '@nestjs/common'
 import { Prisma } from '@prisma/types'
 import { PARTNER_ENDED_STATUSES } from 'src/domains/delivery/ready-signals'
-import { escapeLikeText, foldSearchText } from 'src/rest-api/common/search-fold'
+import { escapeLikeText, foldSearchText, withoutHash } from 'src/rest-api/common/search-fold'
 
 // Spec 0097: the two tabs and the search of a restaurant's My Orders.
 
@@ -60,7 +60,7 @@ const SYSTEM_ID = `c${'_'.repeat(24)}`
  * the newlines written into a pattern say in which field the match lies.
  */
 export function partnerDeliverySearchWhere(search: string): Prisma.DeliveryWhereInput {
-  const text = foldSearchText(search)
+  const text = withoutHash(foldSearchText(search))
   const literal = escapeLikeText(text)
 
   const customerName: Prisma.DeliveryWhereInput = { searchFold: { contains: `\n%${literal}%\n` } }

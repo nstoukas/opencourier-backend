@@ -4,6 +4,8 @@ import { ConfigService } from '@nestjs/config'
 import { GEOCODER_SEARCH_TIMEOUT_MS, GEOCODER_URL } from 'src/constants'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
 import { AddressSearchResult, toAddressSearchResult } from './address-search-result'
+import { isPlaceInArea, viewboxOf } from './search-area'
+import { withDayAsOnTheMap } from './street-day'
 import { LocationRepository } from 'src/persistence/repositories/location.repository'
 
 // What a restaurant reads when the address service gives no usable answer (spec 0073, AC-2). The portal
@@ -12,6 +14,9 @@ export const ADDRESS_SEARCH_UNAVAILABLE_MESSAGE = "Search isn't answering. Type 
 
 // The search's time limit when GEOCODER_SEARCH_TIMEOUT_MS is not set (AC-2: at most 4 seconds).
 export const DEFAULT_SEARCH_TIMEOUT_MS = 4000
+
+// How many places a search inside an area asks for at least (row 385).
+export const SEARCH_LIMIT_IN_AREA = 10
 
 // Greek first, then English, for every answer (spec 0071, AC-3): street and town names come back as
 // Volos writes them.
@@ -73,10 +78,24 @@ export class GeocoderService {
 
   // Up to `limit` places matching `q`, in the service's order, cut to the fields the portal reads (AC-1).
   // No match is an empty list. Any failure is the 503 ADDRESS_SEARCH_UNAVAILABLE (AC-2).
-  async search(q: string, limit: number): Promise<AddressSearchResult[]> {
+  // `region` is the co-op's served area (row 385): only places inside it are answered, because the map data also holds
+  // streets far away, and an order to one is refused at the price.
+  async search(q: string, limit: number, region: unknown = null): Promise<AddressSearchResult[]> {
     let answer: unknown
     try {
-      answer = await this.ask('/search', { q, format: 'json', addressdetails: 1, limit }, this.searchTimeoutMs)
+      const viewbox = viewboxOf(region)
+      answer = await this.ask(
+        '/search',
+        {
+          q: withDayAsOnTheMap(q),
+          format: 'json',
+          addressdetails: 1,
+          // With an area, some answers may fall outside it below, so more are asked for than are kept.
+          limit: viewbox ? Math.max(limit, SEARCH_LIMIT_IN_AREA) : limit,
+          ...(viewbox && { viewbox, bounded: 1 }),
+        },
+        this.searchTimeoutMs
+      )
     } catch (error: unknown) {
       // `q` is a customer's address (personal data): the log line names the cause only (AC-7).
       this.logger.warn(`Address search got no answer: ${errorSummaryForLog(error)}`)
@@ -89,6 +108,7 @@ export class GeocoderService {
     return answer
       .map(toAddressSearchResult)
       .filter((result): result is AddressSearchResult => result !== null)
+      .filter((result) => isPlaceInArea(region, result))
       .slice(0, limit)
   }
 

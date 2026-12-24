@@ -1,13 +1,20 @@
 import { CountryCode, parsePhoneNumberFromString } from 'libphonenumber-js'
 import { DEFAULT_PHONE_REGION } from 'src/constants'
 
+// Row 384: a Greek number written with a 0 before it, "+30 (0)691 234 5678", without that 0: no phone can dial it so. The
+// library drops such a 0 for the countries that use one, and Greece is not one of them. `(?=...)` looks ahead without
+// taking: the 0 goes only when a whole Greek number, 10 digits, follows it. The spaces and brackets around stay.
+export function withoutExtraZero(typed: string): string {
+  return typed.replace(/^(\s*(?:\+|00)\s*30[\s.-]*)(?:\(\s*0\s*\)|0)[\s.-]*(?=(?:[\s().-]*[0-9]){10}[\s().-]*$)/, '$1')
+}
+
 // Turns what a restaurant typed ("6912345678", "+30 691 234 5678", "0030 6912345678") into one
 // stored form (E.164, "+306912345678"), so the same phone is always the same customer (spec 0005, AC-4).
 // A number with no country code is read as Greek. Landlines and foreign numbers are accepted; only
 // something that cannot be a phone number at all gives null.
 // `as CountryCode` tells TypeScript the constant 'GR' is one of the library's country codes.
 export function normalisePhone(input: string): string | null {
-  const parsed = parsePhoneNumberFromString(input, DEFAULT_PHONE_REGION as CountryCode)
+  const parsed = parsePhoneNumberFromString(withoutExtraZero(input), DEFAULT_PHONE_REGION as CountryCode)
   if (!parsed || !parsed.isPossible()) {
     return null
   }

@@ -32,6 +32,7 @@ import {
   isOpen,
   namesOnePerson,
   outcomeFits,
+  reasonIsRuledOut,
   receivedAtOf,
 } from './data-request-rules'
 import { CopyFormat, CopyLanguage, copyCounts, copyFileName, copyJson, DataCopy } from './data-copy'
@@ -331,7 +332,10 @@ export class DataRequestService {
   ): Promise<DataRequestRow> {
     if (!outcomeFits(outcome, refusalReason)) throw new BadRequestException(DATA_REQUEST_SENTENCES.outcome)
     await this.dataRequestRepository.inTransaction(async (tx) => {
-      await this.lockedOpen(id, tx)
+      const request = await this.lockedOpen(id, tx)
+      if (reasonIsRuledOut(refusalReason, request)) {
+        throw new ConflictException(DATA_REQUEST_SENTENCES.identityWasConfirmed)
+      }
       const { waiting } = await this.dataRequestRepository.countRecords(id, tx)
       if (waiting > 0 && outcome === EnumDataRequestOutcome.DONE) {
         throw new ConflictException(DATA_REQUEST_SENTENCES.stillWaiting)

@@ -25,6 +25,7 @@ export const DATA_REQUEST_SENTENCES = {
   riderActive: "This rider is still a member. End the membership first: deactivate the rider's account.",
   restaurantOpen: 'This restaurant is still active. Disable it first.',
   outcome: 'Choose how the request ended, and a reason only when it was refused.',
+  identityWasConfirmed: 'Who is asking was already confirmed, so choose another reason.',
   stillWaiting: 'Something still waits to be erased. Close the request as partly done.',
 }
 
@@ -73,6 +74,14 @@ export function outcomeFits(
   refusalReason: EnumDataRequestRefusalReason | null
 ): boolean {
   return (outcome === EnumDataRequestOutcome.REFUSED) === (refusalReason !== null)
+}
+
+// Row 400: once an admin confirmed who is asking, the request can't be refused because that could not be confirmed.
+export function reasonIsRuledOut(
+  refusalReason: EnumDataRequestRefusalReason | null,
+  request: { identityConfirmedAt: Date | null }
+): boolean {
+  return refusalReason === EnumDataRequestRefusalReason.IDENTITY_NOT_CONFIRMED && request.identityConfirmedAt !== null
 }
 
 export function isOpen(request: { status: EnumDataRequestStatus }): boolean {

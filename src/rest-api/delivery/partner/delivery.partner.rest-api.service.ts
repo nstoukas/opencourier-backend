@@ -17,6 +17,8 @@ import {
 } from '@nestjs/common'
 import { eventText } from 'src/domains/delivery-event/event-text'
 import { CUSTOMER_NAME_LENGTH_SENTENCE, isCustomerNameTooLong } from 'src/domains/delivery/customer-name'
+import { CUSTOMER_PHONE_SENTENCE } from 'src/domains/delivery/customer-phone'
+import { normalisePhone } from 'src/utils/phone'
 import { noteLengthRefusal } from 'src/domains/delivery/note-limits'
 import { orderNameLengthRefusal } from 'src/domains/delivery/order-name-limits'
 import {
@@ -219,6 +221,9 @@ export class DeliveryPartnerRestApiService {
     // Row 249: a name longer than the limit is refused in the restaurant's words (a 400 with its code), before
     // anything is read. Without this the database refused it at the write, as a 500 with no words at all.
     if (isCustomerNameTooLong(input.dropoffName)) throw new BadRequestException(CUSTOMER_NAME_LENGTH_SENTENCE)
+    // Row 384: a phone nobody can dial is refused, and any other is stored the way every phone dials it.
+    const dropoffPhoneNumber = normalisePhone(input.dropoffPhoneNumber)
+    if (dropoffPhoneNumber === null) throw new BadRequestException(CUSTOMER_PHONE_SENTENCE)
     // Row 249 rulings: the pickup names and the customer's business name keep to the same limit, in their own words.
     const nameRefusal = orderNameLengthRefusal(input)
     if (nameRefusal) throw new BadRequestException(nameRefusal)
@@ -343,7 +348,7 @@ export class DeliveryPartnerRestApiService {
 
       dropoffName: input.dropoffName,
       dropoffLocationId: dropoffLocation.id,
-      dropoffPhoneNumber: input.dropoffPhoneNumber,
+      dropoffPhoneNumber,
       dropoffBusinessName: input.dropoffBusinessName,
       dropoffNotes: input.dropoffNotes,
       dropoffReadyAt: input.dropoffReadyAt,

@@ -1,6 +1,7 @@
 import { ApiProperty } from '@nestjs/swagger'
 import { Transform } from 'class-transformer'
 import { IsEmail, IsString, Length, Matches, MaxLength, MinLength } from 'class-validator'
+import { normalizeEmergencyContactPhone } from 'src/domains/courier/emergency-contact-phone'
 
 // `@Transform` runs before validation (main.ts sets `transform: true`), so the rules below check the
 // cleaned value and the controller receives it cleaned.
@@ -20,11 +21,12 @@ export class CourierCreateAdminInput {
   @Length(1, 255)
   lastName: string
 
-  // Spaces are removed ("+30 690 000 0000" is fine), then a plus and 8 to 15 digits (E.164).
+  // Spaces, dashes, dots and brackets are removed, and the 0 of "+30 (0)690…" (row 384), then a plus and 8 to 15 digits
+  // (E.164). A number that is not one is left as typed, so the check below refuses it.
   @ApiProperty({ type: String, example: '+306900000000' })
-  @Transform(({ value }) => (typeof value === 'string' ? value.replace(/\s+/g, '') : value))
+  @Transform(({ value }) => (typeof value === 'string' ? normalizeEmergencyContactPhone(value) || value : value))
   @IsString()
-  @Matches(/^\+\d{8,15}$/, { message: 'phoneNumber must be a plus and 8 to 15 digits' })
+  @Matches(/^\+(?!300)\d{8,15}$/, { message: 'phoneNumber must be a plus and 8 to 15 digits' })
   phoneNumber: string
 
   // Trimmed and lower cased in the service, before the duplicate check.

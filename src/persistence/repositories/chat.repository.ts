@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { EnumChatSenderKind, EnumDeliveryStatus, Prisma } from '@prisma/types'
 
+import { crossScriptKeySql, crossScriptQueryKeys } from 'src/rest-api/common/cross-script'
 import { escapeLikeText } from 'src/rest-api/common/search-fold'
 import { isUniqueConstraintError } from 'src/prisma.util'
 import { PrismaService } from '../../services/prisma/prisma.service'
@@ -200,11 +201,21 @@ export class ChatRepository extends EntityRepository {
   // column, so its name is folded here with spec 0025's `oc_search_fold`, as the restaurants list does
   // (decision 106.1). Each word arrives folded by the caller; its LIKE wildcards are escaped just below,
   // and Prisma's tagged template sends it as a parameter, never as SQL text.
+  // Row 396: a rider's or restaurant's name also matches by how it sounds in the other script (row 261), so "λαουρα"
+  // finds "Laura". Only for a word with letters: digits have no other script.
   async findThreadIdsMatching(foldedWords: string[]): Promise<string[]> {
     const conditions = foldedWords.map((word) => {
       const like = '%' + escapeLikeText(word) + '%'
+      const sounds = crossScriptQueryKeys(word)
+        .filter((key) => /[a-z]/.test(key))
+        .map((key) => {
+          const likeKey = '%' + escapeLikeText(key) + '%'
+          return Prisma.sql`OR ${crossScriptKeySql(Prisma.sql`c."searchFold"`)} LIKE ${likeKey}
+        OR ${crossScriptKeySql(Prisma.sql`oc_search_fold(p."name")`)} LIKE ${likeKey}`
+        })
       return Prisma.sql`(c."searchFold" LIKE ${like}
         OR oc_search_fold(p."name") LIKE ${like}
+        ${sounds.length > 0 ? Prisma.join(sounds, ' ') : Prisma.empty}
         OR EXISTS (SELECT 1 FROM "ChatMessage" m JOIN "Delivery" d ON d."id" = m."deliveryId"
                    WHERE m."threadId" = t."id" AND d."searchFold" LIKE ${like}))`
     })

@@ -1,5 +1,5 @@
 import { EnumDeliveryStatus, Prisma } from '@prisma/types'
-import { escapeLikeText, foldSearchText } from 'src/rest-api/common/search-fold'
+import { escapeLikeText, foldSearchText, withoutHash } from 'src/rest-api/common/search-fold'
 
 // The admin deliveries list's filter (row 96). The list's status filter and search box never
 // reached the backend before: the route took only the page and a courier.
@@ -51,7 +51,7 @@ export function adminDeliveryListWhere(filter: {
   const text = filter.search?.trim()
   if (text) {
     // Folded, then escaped: ids are lower case, so the folded text serves the id match too.
-    const literal = escapeLikeText(foldSearchText(text))
+    const literal = escapeLikeText(withoutHash(foldSearchText(text)))
     where.OR = [{ searchFold: { contains: literal } }, { id: { endsWith: literal } }]
   }
   return where

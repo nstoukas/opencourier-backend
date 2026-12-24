@@ -177,6 +177,9 @@ export class CourierAccountService {
     // Checked before anything is written, the status included, so a refused edit changes nothing.
     const emergencyPhone = emergencyPhoneEdit(input.emergencyContactPhone, current.emergencyContactPhone)
     if (emergencyPhone.kind === 'refused') throw new BadRequestException(EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE)
+    // Row 384: the rider's own phone by the same rule, which the restaurant and dispatch call.
+    const ownPhone = emergencyPhoneEdit(input.phoneNumber, current.phoneNumber)
+    if (ownPhone.kind === 'refused') throw new BadRequestException(EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE)
 
     // Cross check 11: the email trimmed and lower cased, unique ignoring case.
     // Review fixes: `null` reads as not sent (it was a 500), and a stored email with capitals is not a change
@@ -212,8 +215,7 @@ export class CourierAccountService {
     }
     consider('firstName', input.firstName?.trim(), current.firstName)
     consider('lastName', input.lastName?.trim(), current.lastName)
-    const phone = input.phoneNumber === undefined ? undefined : input.phoneNumber?.replace(/\s+/g, '') || null
-    consider('phoneNumber', phone, current.phoneNumber)
+    consider('phoneNumber', ownPhone.kind === 'set' ? ownPhone.phone : undefined, current.phoneNumber)
     consider('emergencyContactName', blankToNull(input.emergencyContactName), current.emergencyContactName)
     consider(
       'emergencyContactPhone',

@@ -1,7 +1,11 @@
-import { Injectable, Logger } from '@nestjs/common'
+import { BadRequestException, Injectable, Logger } from '@nestjs/common'
 import { EnumUserRole } from '@prisma/types'
 import * as errors from 'src/errors'
 import { PasswordService } from 'src/domains/auth/password.service'
+import {
+  EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE,
+  normalizeEmergencyContactPhone,
+} from 'src/domains/courier/emergency-contact-phone'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { UserDomainService } from 'src/domains/user/user.domain.service'
 import { CourierAccountRepository } from 'src/persistence/repositories/courier-account.repository'
@@ -34,7 +38,8 @@ export class CourierAdminRestApiService {
     const email = input.email.trim().toLowerCase()
     const firstName = input.firstName.trim()
     const lastName = input.lastName.trim()
-    const phoneNumber = input.phoneNumber.replace(/\s+/g, '')
+    const phoneNumber = normalizeEmergencyContactPhone(input.phoneNumber)
+    if (!phoneNumber) throw new BadRequestException(EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE)
 
     if (await this.userDomainService.findUserWithEmailIgnoringCase(email)) {
       throw new errors.CourierEmailTakenException()

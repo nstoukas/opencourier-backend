@@ -3,13 +3,15 @@
 import { BadRequestException, HttpStatus } from '@nestjs/common'
 import { CodedSentence, refusalBody } from 'src/localization/coded-sentence'
 import { DETAIL_MARKERS, DetailMarker } from 'src/domains/privacy/notice-markers'
+import { withoutExtraZero } from 'src/utils/phone'
 
 // Long enough for a cooperative's full legal name or a full address, short enough for one line of a notice.
 const PRIVACY_DETAIL_MAX_LENGTH = 200
 
 // Digits only after spaces, dashes, dots and brackets are taken out, an optional leading +, at most 15 digits (the
 // international limit). The number is kept as typed, spaces included, because people read it in the notice.
-const PHONE_NUMBER = /^\+?[0-9]{3,15}$/
+// `(?!\+300)`: a Greek number that still has a 0 after its +30 can't be dialled (row 384).
+const PHONE_NUMBER = /^(?!\+300)\+?[0-9]{3,15}$/
 // Something before and after one @, and a dot in the part after it. Enough to catch a typo, not a full check.
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
@@ -17,7 +19,9 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 // blanks around it becomes ", ", so a pasted two line address reads as one line. '' clears it (allowed only while no
 // notice is approved, checked in the save).
 function normalizePrivacyDetail(setting: DetailMarker, typed: string): string | CodedSentence {
-  const value = typed.replace(/\s*[\r\n\u2028\u2029]+\s*/g, ', ').trim()
+  const oneLine = typed.replace(/\s*[\r\n\u2028\u2029]+\s*/g, ', ').trim()
+  // Row 384: "+30 (0)24210 12345" is stored and printed as "+30 24210 12345".
+  const value = setting === 'privacyPhone' ? withoutExtraZero(oneLine) : oneLine
   if (value === '') return ''
   if ([...value].length > PRIVACY_DETAIL_MAX_LENGTH) {
     return {
