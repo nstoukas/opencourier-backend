@@ -72,8 +72,6 @@ const TYPED: Array<[string, string | null]> = [
   [PHONE, null],
 ]
 
-// Jest has `test.failing`; the installed types don't know it yet.
-const failing = (test as unknown as { failing: typeof test }).failing
 
 // Every text and number anywhere in what the service was given.
 function valuesIn(value: unknown): unknown[] {
@@ -153,9 +151,7 @@ describe('Row 354: a search finds exactly what was typed', () => {
       expect(res.status).toBeLessThan(500)
     })
 
-    // A bug found writing this: the validation turns the object into the text "[object Object]" and searches for that.
-    // `test.failing` passes while the bug is there. Once it is fixed Jest reports it, and this becomes a plain `test`.
-    failing('a search sent with a key is refused, and nothing is searched', async () => {
+    test('a search sent with a key is refused, and nothing is searched', async () => {
       const res = await get(path, `${field}[x]=1`)
 
       expect(res.status).toBe(400)
