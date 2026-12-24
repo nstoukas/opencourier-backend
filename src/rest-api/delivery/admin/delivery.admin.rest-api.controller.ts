@@ -3,6 +3,7 @@ import * as swagger from '@nestjs/swagger'
 import * as errors from 'src/errors'
 import { EnumUserRole } from '@prisma/types'
 import { Roles } from 'src/decorators/roles.decorator'
+import { addressLine } from 'src/domains/location/address-line'
 import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
 import { DeliveryEventDomainService } from 'src/domains/delivery-event/delivery-event.domain.service'
 import { ADMIN_API_V1_PREFIX } from 'src/constants'
@@ -77,7 +78,8 @@ export class DeliveryAdminRestApiController {
   @Roles(EnumUserRole.ADMIN)
   async getDelivery(@common.Param('deliveryId') deliveryId: string): Promise<DeliveryAdminDto> {
     // Loads the quote too, so the page can show how the price and the rider's pay were built.
-    const { delivery, quote } = await this.deliveryDomainService.getByIdOrThrowWithQuote(deliveryId)
+    const { delivery, quote, pickupLocation, dropoffLocation } =
+      await this.deliveryDomainService.getByIdOrThrowWithQuote(deliveryId)
 
     const offerViews = await this.deliveryDomainService.getOfferViews([delivery])
     // Spec 0015, AC-13: a restaurant's cancellation charge, shown on the delivery's page.
@@ -96,6 +98,10 @@ export class DeliveryAdminRestApiController {
       waitCharges,
       offerReasons
     )
+    // Row 364: where the order starts and ends, as dispatch reads it. An erased customer's place is only an area
+    // (spec 0078), so none is sent for it.
+    dto.pickupAddress = pickupLocation ? addressLine(pickupLocation) : null
+    dto.dropoffAddress = dropoffLocation && !delivery.customerErasedAt ? addressLine(dropoffLocation) : null
     // Spec 0046 (AC-6, cross check 5): the order's legs with their status and rider, and any leg never sent.
     const order = await this.deliveryDomainService.getOrderLegs(delivery)
     dto.orderLegs = order.legs.map((leg) => new OrderLegAdminDto(leg))

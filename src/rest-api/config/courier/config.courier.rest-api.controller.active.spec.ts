@@ -13,6 +13,8 @@ describe('ConfigCourierRestApiController (row 72, spec 0021 AC-2/AC-11)', () => 
     getShiftsEnabled: jest.Mock
     getShiftDropNoticeHours: jest.Mock
     getAddressNoteRetentionDays: jest.Mock
+    getWaitPayEnabled: jest.Mock
+    getWaitPayCentsPerMinute: jest.Mock
   }
   let mockConfigDomainService: ConfigDomainService
 
@@ -25,6 +27,9 @@ describe('ConfigCourierRestApiController (row 72, spec 0021 AC-2/AC-11)', () => 
       getShiftDropNoticeHours: jest.fn().mockResolvedValue(12),
       // Spec 0053: address note retention days.
       getAddressNoteRetentionDays: jest.fn().mockResolvedValue(182),
+      // Row 363: waiting pay, off unless a test turns it on.
+      getWaitPayEnabled: jest.fn().mockResolvedValue(false),
+      getWaitPayCentsPerMinute: jest.fn().mockResolvedValue(0),
     }
 
     mockConfigDomainService = {
@@ -82,6 +87,20 @@ describe('ConfigCourierRestApiController (row 72, spec 0021 AC-2/AC-11)', () => 
       expect(off.shiftDropNoticeHours).toBe(12)
     })
 
+    // Row 363: the same rule the wait's pay uses (spec 0033): switched on, and a rate above 0.
+    it.each([
+      ['on with a rate', true, 10, true],
+      ['off, whatever the rate', false, 10, false],
+      ['on with rate 0', true, 0, false],
+    ])('row 363: waiting pay %s', async (_case, enabled, centsPerMinute, waitPayOn) => {
+      mockInstanceConfig.getWaitPayEnabled.mockResolvedValue(enabled)
+      mockInstanceConfig.getWaitPayCentsPerMinute.mockResolvedValue(centsPerMinute)
+
+      const result = await controller.getContact()
+
+      expect(result.waitPayOn).toBe(waitPayOn)
+    })
+
     it('is not decorated with @Public (only signed-in couriers can read it)', () => {
       const reflector = new Reflector()
       const isPublic = reflector.get<boolean>(IS_PUBLIC_KEY, controller.getContact)
@@ -97,7 +116,9 @@ describe('ConfigCourierRestApiController (row 72, spec 0021 AC-2/AC-11)', () => 
         shiftsEnabled: true,
         shiftDropNoticeHours: 12,
         addressNoteRetentionDays: 182,
+        waitPayOn: true,
       })
+      expect(dtoWithNumber.waitPayOn).toBe(true)
       expect(dtoWithNumber.dispatchPhoneNumber).toBe('+302421012345')
       expect(dtoWithNumber.arrivalRadiusMetres).toBe(50)
       expect(dtoWithNumber.shiftsEnabled).toBe(true)
@@ -110,7 +131,9 @@ describe('ConfigCourierRestApiController (row 72, spec 0021 AC-2/AC-11)', () => 
         shiftsEnabled: false,
         shiftDropNoticeHours: 0,
         addressNoteRetentionDays: 0,
+        waitPayOn: false,
       })
+      expect(dtoWithNull.waitPayOn).toBe(false)
       expect(dtoWithNull.shiftsEnabled).toBe(false)
       expect(dtoWithNull.shiftDropNoticeHours).toBe(0)
       expect(dtoWithNull.dispatchPhoneNumber).toBeNull()

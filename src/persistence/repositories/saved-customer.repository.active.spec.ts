@@ -115,7 +115,7 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
       expect(typeof result.total).toBe('number')
     })
 
-    it('escapes wildcards in name search as an ILIKE parameter and omits phone clause when search has fewer than 2 digits', async () => {
+    it('escapes wildcards in the folded name search parameter and omits phone clause when search has fewer than 2 digits', async () => {
       mockPrisma.$queryRaw
         .mockResolvedValueOnce([])
         .mockResolvedValueOnce([{ total: 0 }])
@@ -126,14 +126,14 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
       const countSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[1])
 
       expect(normaliseWhitespace(pageSql.sql)).toBe(
-        'SELECT * FROM "SavedCustomer" WHERE "partnerId" = ? AND "name" ILIKE ? ORDER BY COALESCE("lastUsedAt", "createdAt") DESC, "id" DESC LIMIT ? OFFSET ?'
+        'SELECT * FROM "SavedCustomer" WHERE "partnerId" = ? AND oc_search_fold(regexp_replace("name", \'\\s+\', \' \', \'g\')) LIKE ? ORDER BY COALESCE("lastUsedAt", "createdAt") DESC, "id" DESC LIMIT ? OFFSET ?'
       )
       expect(pageSql.sql).not.toContain('"phone" LIKE')
       expect(pageSql.strings.join('')).not.toContain('robe')
       expect(pageSql.values).toEqual([partnerId, '%robe\\_\\%1%', 20, 0])
 
       expect(normaliseWhitespace(countSql.sql)).toBe(
-        'SELECT count(*)::int AS total FROM "SavedCustomer" WHERE "partnerId" = ? AND "name" ILIKE ?'
+        'SELECT count(*)::int AS total FROM "SavedCustomer" WHERE "partnerId" = ? AND oc_search_fold(regexp_replace("name", \'\\s+\', \' \', \'g\')) LIKE ?'
       )
       expect(countSql.sql).not.toContain('"phone" LIKE')
       expect(countSql.values).toEqual([partnerId, '%robe\\_\\%1%'])
@@ -150,15 +150,15 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
       const countSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[1])
 
       expect(normaliseWhitespace(pageSql.sql)).toBe(
-        'SELECT * FROM "SavedCustomer" WHERE "partnerId" = ? AND ("name" ILIKE ? OR "phone" LIKE ?) ORDER BY COALESCE("lastUsedAt", "createdAt") DESC, "id" DESC LIMIT ? OFFSET ?'
+        'SELECT * FROM "SavedCustomer" WHERE "partnerId" = ? AND (oc_search_fold(regexp_replace("name", \'\\s+\', \' \', \'g\')) LIKE ? OR "phone" LIKE ?) ORDER BY COALESCE("lastUsedAt", "createdAt") DESC, "id" DESC LIMIT ? OFFSET ?'
       )
       expect(pageSql.strings.join('')).not.toContain('6912')
-      expect(pageSql.values).toEqual([partnerId, '%Tel: 69 12!%', '%6912%', 20, 0])
+      expect(pageSql.values).toEqual([partnerId, '%tel: 69 12!%', '%6912%', 20, 0])
 
       expect(normaliseWhitespace(countSql.sql)).toBe(
-        'SELECT count(*)::int AS total FROM "SavedCustomer" WHERE "partnerId" = ? AND ("name" ILIKE ? OR "phone" LIKE ?)'
+        'SELECT count(*)::int AS total FROM "SavedCustomer" WHERE "partnerId" = ? AND (oc_search_fold(regexp_replace("name", \'\\s+\', \' \', \'g\')) LIKE ? OR "phone" LIKE ?)'
       )
-      expect(countSql.values).toEqual([partnerId, '%Tel: 69 12!%', '%6912%'])
+      expect(countSql.values).toEqual([partnerId, '%tel: 69 12!%', '%6912%'])
     })
 
     it('matches search "+30" by name and by digits "30" in the phone clause (Job 8)', async () => {
@@ -172,12 +172,12 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
       const countSql = toPrismaSql(mockPrisma.$queryRaw.mock.calls[1])
 
       expect(normaliseWhitespace(pageSql.sql)).toBe(
-        'SELECT * FROM "SavedCustomer" WHERE "partnerId" = ? AND ("name" ILIKE ? OR "phone" LIKE ?) ORDER BY COALESCE("lastUsedAt", "createdAt") DESC, "id" DESC LIMIT ? OFFSET ?'
+        'SELECT * FROM "SavedCustomer" WHERE "partnerId" = ? AND (oc_search_fold(regexp_replace("name", \'\\s+\', \' \', \'g\')) LIKE ? OR "phone" LIKE ?) ORDER BY COALESCE("lastUsedAt", "createdAt") DESC, "id" DESC LIMIT ? OFFSET ?'
       )
       expect(pageSql.values).toEqual([partnerId, '%+30%', '%30%', 20, 0])
 
       expect(normaliseWhitespace(countSql.sql)).toBe(
-        'SELECT count(*)::int AS total FROM "SavedCustomer" WHERE "partnerId" = ? AND ("name" ILIKE ? OR "phone" LIKE ?)'
+        'SELECT count(*)::int AS total FROM "SavedCustomer" WHERE "partnerId" = ? AND (oc_search_fold(regexp_replace("name", \'\\s+\', \' \', \'g\')) LIKE ? OR "phone" LIKE ?)'
       )
       expect(countSql.values).toEqual([partnerId, '%+30%', '%30%'])
     })
@@ -196,10 +196,11 @@ describe('SavedCustomerRepository (AC-3, AC-5, AC-7, Invariant lastUsedAt)', () 
       expect(pageSql.sql).not.toContain('"phone" LIKE')
       expect(countSql.sql).not.toContain('"phone" LIKE')
       // The typed search text must never be pasted into the SQL template itself.
-      expect(pageSql.sql).not.toContain('DROP TABLE')
-      expect(countSql.sql).not.toContain('DROP TABLE')
-      expect(pageSql.values).toEqual([partnerId, `%${injectionLike}%`, 15, 0])
-      expect(countSql.values).toEqual([partnerId, `%${injectionLike}%`])
+      // Row 366: the text is folded to lower case first, so look for it in any case.
+      expect(pageSql.sql).not.toMatch(/drop table/i)
+      expect(countSql.sql).not.toMatch(/drop table/i)
+      expect(pageSql.values).toEqual([partnerId, `%${injectionLike.toLowerCase()}%`, 15, 0])
+      expect(countSql.values).toEqual([partnerId, `%${injectionLike.toLowerCase()}%`])
     })
 
     it('escapes backslashes, percent signs and underscores in name search and computes OFFSET from page and perPage', async () => {

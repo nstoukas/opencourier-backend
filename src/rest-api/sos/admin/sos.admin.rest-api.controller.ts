@@ -1,5 +1,6 @@
 import * as common from '@nestjs/common'
 import * as swagger from '@nestjs/swagger'
+import { SkipThrottle } from '@nestjs/throttler'
 import { EnumUserRole } from '@prisma/types'
 import { ADMIN_API_V1_PREFIX } from 'src/constants'
 import { CurrentUser } from 'src/decorators/currentUser.decorator'
@@ -26,7 +27,10 @@ export class SosAdminRestApiController {
 
   // `status=current`: active and awaiting close, all of them, for the banner every admin page polls
   // (AC-8). `status=closed`: closed ones, a page at a time, newest first (AC-9).
+  // @SkipThrottle leaves this route out of the limit of 30 requests a minute (row 360): one admin's open tabs count
+  // together, and a refused check would hide an SOS. Closing one is still counted.
   @common.Get('')
+  @SkipThrottle()
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: 'SOS incidents: current (all) or closed (paged)' })
   @Roles(EnumUserRole.ADMIN)
@@ -45,7 +49,9 @@ export class SosAdminRestApiController {
   }
 
   // One incident and its trail (AC-9). The trail is empty once the retention job deleted it.
+  // Not counted either (row 360): the SOS page reads it again and again while it is open.
   @common.Get(':id')
+  @SkipThrottle()
   @swagger.ApiOkResponse({ type: SosIncidentDetailAdminDto })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })

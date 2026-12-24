@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { Prisma, SavedCustomer } from '@prisma/types'
 
+import { foldSearchText } from '../../rest-api/common/search-fold'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 
@@ -31,7 +32,7 @@ export class SavedCustomerRepository extends EntityRepository {
 
   // A page of the restaurant's customers, newest first by the day each was last used, or added when no
   // order has used it yet: a customer just added starts at the top and sinks like any other (row 245).
-  // `search` matches the name anywhere (case insensitive), or, when it holds 2 or more digits, the
+  // `search` matches the name anywhere, whatever its accents and capitals (row 366), or, when it holds 2 or more digits, the
   // phone's digits. The list page and the order form's search both come here.
   async list(
     partnerId: string,
@@ -48,7 +49,12 @@ export class SavedCustomerRepository extends EntityRepository {
       // Wildcards are escaped (escapeLikePattern), or a search for "%" would list everyone. A stored
       // phone is "+" and digits only, so its digits contain the typed ones exactly when the phone
       // contains them. A search with fewer than 2 digits never matches by phone.
-      const byName = Prisma.sql`"name" ILIKE ${'%' + escapeLikePattern(search) + '%'}`
+      // Row 366: `oc_search_fold` (spec 0025) and `foldSearchText` drop accents and capitals by the same rule, so
+      // "ιωαννα" and "ΙΩΑΝΝΑ" both find "Ιωάννα". `foldSearchText` also makes several spaces one, so the stored name
+      // gets the same (`\\s+` is any run of spaces).
+      const byName = Prisma.sql`oc_search_fold(regexp_replace("name", '\\s+', ' ', 'g')) LIKE ${
+        '%' + escapeLikePattern(foldSearchText(search)) + '%'
+      }`
       searchSql =
         digits.length >= 2
           ? Prisma.sql`AND (${byName} OR "phone" LIKE ${'%' + digits + '%'})`

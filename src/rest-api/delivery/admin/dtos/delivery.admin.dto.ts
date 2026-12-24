@@ -157,6 +157,14 @@ export class DeliveryAdminDto implements Partial<DeliveryEntity> {
   @ApiProperty({ type: () => DeliveryChargeAdminDto, isArray: true, required: false })
   charges?: DeliveryChargeAdminDto[]
 
+  // Row 364: the two addresses on one line. Only the delivery page sends them (left out elsewhere); null when nothing is
+  // known, and for the drop off once the customer's details were erased.
+  @ApiProperty({ type: String, nullable: true, required: false })
+  pickupAddress?: string | null
+
+  @ApiProperty({ type: String, nullable: true, required: false })
+  dropoffAddress?: string | null
+
   @ApiProperty({ type: String })
   dropoffName: string
 

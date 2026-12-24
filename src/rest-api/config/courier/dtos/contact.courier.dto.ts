@@ -22,17 +22,23 @@ export class ContactCourierDto {
   @ApiProperty({ type: Number })
   addressNoteRetentionDays: number
 
+  // Row 363: whether waiting at a restaurant is paid now, so the split screen promises pay only when it is.
+  @ApiProperty({ type: Boolean })
+  waitPayOn: boolean
+
   constructor(data: {
     dispatchPhoneNumber: string | null
     arrivalRadiusMetres: number
     shiftsEnabled: boolean
     shiftDropNoticeHours: number
     addressNoteRetentionDays: number
+    waitPayOn: boolean
   }) {
     this.dispatchPhoneNumber = data.dispatchPhoneNumber
     this.arrivalRadiusMetres = data.arrivalRadiusMetres
     this.shiftsEnabled = data.shiftsEnabled
     this.shiftDropNoticeHours = data.shiftDropNoticeHours
     this.addressNoteRetentionDays = data.addressNoteRetentionDays
+    this.waitPayOn = data.waitPayOn
   }
 }

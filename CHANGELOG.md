@@ -9,6 +9,14 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 360 (the SOS check is never refused by the request limit) was built on the branch `fix/second-round-majors` on 24 December. The two admin reads of SOS records are not counted against the 30 requests a minute. Closing one still is.
+
+Scope row 363 (no promise of waiting pay while it is off, backend half) was built on the branch `fix/second-round-majors` on 24 December. The work rules text says a split's wait is paid only while waiting pay is on, and `GET courier/v1/config/contact` answers `waitPayOn`. No pay rule changed.
+
+Scope row 364 (the delivery page shows both addresses, backend half) was built on the branch `fix/second-round-majors` on 24 December. An admin's answer for one delivery carries `pickupAddress` and `dropoffAddress`, one line each. A house number may show twice, never go missing. The drop off is null once the customer is erased.
+
+Scope row 366 (customer search ignores accents and capitals) was built on the branch `fix/second-round-majors` on 24 December. The saved customers search folds names as the other lists do, and several spaces inside a saved name count as one.
+
 Scope row 329 (the rider's own food answer is saved in one step, spec 0106, GA) was built on the branch `feat/food-answer-one-step` on 23 December. The rider's answer about food cancelled after pickup and its event are saved in one transaction, so an answer that pays is always on the record. If the save fails the rider gets an error and taps again; before, the answer was kept without its event. The trip is still paid once. A Returned answer still ends the job at the tap; **a Not returned one now ends it at the cancellation**, however late the rider answers, as dispatch's own answer already did.
 
 Scope row 330 (a cancelled job with a missing event ends at the cancellation, GA) was built on the branch `fix/cancelled-job-missing-event` on 23 December. When a cancelled order's `CANCELED` event was never saved, its job ran on to the order's last event, which can be a payout days later. Time worked now reads the cancellation from the delivery itself, so the job ends at the food's return or at the cancellation. Nothing is written, and jobs with all their events count as before.

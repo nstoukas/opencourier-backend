@@ -656,6 +656,51 @@ describe('WorkRules Greek "How offers and pay work" (row 137, problem 15)', () =
       })
     })
 
+    // Row 363 (spec 0047, AC-3): the wait for a split is paid by the same rule as any wait, so neither language may
+    // promise pay while waiting pay is off or its rate is 0.
+    describe('The wait for a split', () => {
+      async function splitLines(waitPayEnabled: boolean, waitPayCentsPerMinute: number) {
+        ;(mockConfigDomainService.instanceConfig.getInstanceConfigSettings as jest.Mock).mockResolvedValue({
+          ...baseSettings,
+          waitPayEnabled,
+          waitPayCentsPerMinute,
+          // Unlike every other number in the settings, so it can only be the split's own.
+          splitAnswerMinutes: 17,
+        })
+        const en = await service.howItWorks('en')
+        const el = await service.howItWorks('el')
+        assertGreekParity(el, en)
+        const enLines = en.pay.filter((line) => line.includes('does not fit one box'))
+        const elLines = el.pay.filter((line) => line.includes('δεν χωράει σε ένα κουτί'))
+        expect(enLines).toHaveLength(1)
+        expect(elLines).toHaveLength(1)
+        return { en: enLines[0], el: elLines[0] }
+      }
+
+      it('waiting pay on with a rate: both languages say the wait is paid, and when the rider may leave', async () => {
+        const lines = await splitLines(true, 12)
+
+        expect(lines.en).toContain('you are paid while you wait for the split')
+        expect(lines.en).toContain('may leave after 17 minutes without an answer')
+        expect(lines.el).toContain('πληρώνεστε όσο περιμένετε τον διαχωρισμό')
+        expect(lines.el).toContain('μπορείτε να φύγετε μετά από 17 λεπτά χωρίς απάντηση')
+      })
+
+      it.each([
+        ['off', false, 12],
+        ['on with rate 0', true, 0],
+      ])('waiting pay %s: neither language speaks of pay, both still say when the rider may leave', async (_case, on, rate) => {
+        const lines = await splitLines(on, rate)
+
+        expect(lines.en).not.toMatch(/\bpa(id|y|ys)\b/i)
+        expect(lines.en).toContain('tell dispatch from the restaurant: you may leave after 17 minutes without an answer.')
+        expect(lines.el).not.toMatch(/πληρ[ωώ]|αμοιβ|αμείβ/i)
+        expect(lines.el).toContain(
+          'ενημερώστε τον συντονισμό από το κατάστημα: μπορείτε να φύγετε μετά από 17 λεπτά χωρίς απάντηση.'
+        )
+      })
+    })
+
     describe('Hand back on and off', () => {
       it('handBackSeconds > 0 shows handBack in Greek', async () => {
         ;(mockConfigDomainService.instanceConfig.getInstanceConfigSettings as jest.Mock).mockResolvedValue({

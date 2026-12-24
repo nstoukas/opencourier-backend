@@ -556,6 +556,8 @@ describe('DeliveryAdminRestApiController', () => {
       }
 
       mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({
+        pickupLocation: null,
+        dropoffLocation: null,
         delivery: mockCancelledDelivery as any,
         quote: null as any,
       })
@@ -576,6 +578,8 @@ describe('DeliveryAdminRestApiController', () => {
       }
 
       mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({
+        pickupLocation: null,
+        dropoffLocation: null,
         delivery: mockActiveDelivery as any,
         quote: null as any,
       })
@@ -598,6 +602,8 @@ describe('DeliveryAdminRestApiController', () => {
       ]
 
       mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({
+        pickupLocation: null,
+        dropoffLocation: null,
         delivery: mockActiveDelivery as any,
         quote: null as any,
       })
@@ -655,6 +661,8 @@ describe('DeliveryAdminRestApiController', () => {
       ]
 
       mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({
+        pickupLocation: null,
+        dropoffLocation: null,
         delivery: mockCancelledDelivery as any,
         quote: null as any,
       })
@@ -672,6 +680,8 @@ describe('DeliveryAdminRestApiController', () => {
 
     it('returns empty payments and charges arrays (distinct from undefined) for a cancelled delivery where no money moved (Row 253)', async () => {
       mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({
+        pickupLocation: null,
+        dropoffLocation: null,
         delivery: {
           id: mockDeliveryId,
           cancelledAt: new Date('2026-12-13T11:00:00Z'),
@@ -692,6 +702,8 @@ describe('DeliveryAdminRestApiController', () => {
 
     it('does not call getPaymentsAndCharges and leaves payments and charges undefined on a non-cancelled delivery (Row 253 ruling)', async () => {
       mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({
+        pickupLocation: null,
+        dropoffLocation: null,
         delivery: {
           id: mockDeliveryId,
           cancelledAt: null,
@@ -706,6 +718,94 @@ describe('DeliveryAdminRestApiController', () => {
       expect(mockDeliveryDomainService.getPaymentsAndCharges).not.toHaveBeenCalled()
       expect(dto.payments).toBeUndefined()
       expect(dto.charges).toBeUndefined()
+    })
+  })
+
+  describe('the two addresses on the delivery page (row 364)', () => {
+    const pickupLocation = {
+      id: 'loc-pickup',
+      street: 'Ιάσονος',
+      houseNumber: '12',
+      addressLine1: null,
+      addressLine2: null,
+      formattedAddress: 'Ιάσονος 12, Βόλος, GR',
+      area: null,
+      city: 'Βόλος',
+      zipCode: '38221',
+    }
+    const dropoffLocation = {
+      id: 'loc-dropoff',
+      street: 'Κουμουνδούρου',
+      houseNumber: '20',
+      addressLine1: 'Κουμουνδούρου 20',
+      addressLine2: 'δίπλα στο φαρμακείο',
+      formattedAddress: 'Κουμουνδούρου 20, Βόλος 382 21',
+      area: 'Μεταμόρφωση',
+      city: 'Βόλος',
+      zipCode: '38221',
+    }
+
+    async function getWith(places: { pickup: unknown; dropoff: unknown; customerErasedAt?: Date | null }) {
+      mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({
+        pickupLocation: places.pickup,
+        dropoffLocation: places.dropoff,
+        delivery: {
+          id: mockDeliveryId,
+          cancelledAt: null,
+          status: EnumDeliveryStatus.ACCEPTED,
+          customerErasedAt: places.customerErasedAt ?? null,
+        },
+        quote: null,
+      } as any)
+      mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
+      return controller.getDelivery(mockDeliveryId)
+    }
+
+    it('answers each place on one line, each in its own field', async () => {
+      const dto = await getWith({ pickup: pickupLocation, dropoff: dropoffLocation })
+
+      expect(dto.pickupAddress).toBe('Ιάσονος 12, Βόλος')
+      expect(dto.dropoffAddress).toBe('Κουμουνδούρου 20, δίπλα στο φαρμακείο, Μεταμόρφωση, Βόλος')
+    })
+
+    it('answers null, not a missing field, for a place nothing is known about', async () => {
+      const unknown = { street: null, houseNumber: null, addressLine1: null, addressLine2: null }
+      const nothing = { ...unknown, formattedAddress: '', area: null, city: null }
+      const dto = await getWith({ pickup: nothing, dropoff: nothing })
+
+      expect(dto.pickupAddress).toBeNull()
+      expect(dto.dropoffAddress).toBeNull()
+    })
+
+    it('sends no part of the place once the customer is erased, and keeps the pickup', async () => {
+      // What an erased place still holds is the area and the town (spec 0078). The street is left in here as well, so
+      // the test does not lean on the eraser having run over the place too.
+      const dto = await getWith({
+        pickup: pickupLocation,
+        dropoff: dropoffLocation,
+        customerErasedAt: new Date('2026-12-20T02:00:00Z'),
+      })
+
+      expect(dto.dropoffAddress).toBeNull()
+      expect(dto.pickupAddress).toBe('Ιάσονος 12, Βόλος')
+      const sent = JSON.stringify(dto)
+      for (const part of ['Κουμουνδούρου', 'φαρμακείο', 'Μεταμόρφωση']) expect(sent).not.toContain(part)
+    })
+
+    it('the list of deliveries carries neither address, even when its rows hold the places', async () => {
+      mockDeliveryDomainService.getMany.mockResolvedValue({
+        data: [{ id: 'del-1', status: EnumDeliveryStatus.ACCEPTED, pickupLocation, dropoffLocation } as any],
+      } as any)
+      mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
+
+      const result = await controller.getDeliveries({})
+
+      // As sent: a field left undefined is not in the JSON.
+      const [row] = JSON.parse(JSON.stringify(result)).data
+      expect(row.id).toBe('del-1')
+      expect(row).not.toHaveProperty('pickupAddress')
+      expect(row).not.toHaveProperty('dropoffAddress')
+      expect(JSON.stringify(row)).not.toContain('Κουμουνδούρου')
     })
   })
 
