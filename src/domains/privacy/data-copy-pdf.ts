@@ -99,14 +99,8 @@ function valueText(
 // A code in words, or the text as it is. Picked by section and field only, never by what the text looks like, so a
 // person's own words are printed as they wrote them.
 function codeText(section: CopySection, field: string, value: string, row: CopyRow, language: CopyLanguage): string {
-  // A calendar day or month, not a moment: shifts and bills.
-  if (section.key === 'shifts' && field === 'date') return dayText(value)
-  if (section.key === 'bills' && field === 'month') return monthName(value, language)
-  if (section.key === 'removalRequests' && field === 'reasonEl') return ''
-  if (section.key === 'removalRequests' && field === 'reason') return removalReasonText(value, row, language)
-  if (section.key === 'accountChanges' && (field === 'from' || field === 'to')) {
-    return accountValueText(value, row, language)
-  }
+  const special = specialText(section.key, field, value, row, language)
+  if (special !== null) return special
   const list = jsonText(section.key, field, value, language)
   if (list !== null) return list
   const word = COPY_WORDS[section.key]?.[field]?.[value]?.[language]
@@ -122,6 +116,32 @@ function codeText(section: CopySection, field: string, value: string, row: CopyR
   const worded = translate(language, key)
   // A code the server has no words for reads as itself.
   return worded === key ? value : worded
+}
+
+// The fields worded by a rule of their own instead of a list of words. Null: not one of them.
+function specialText(
+  key: CopySection['key'],
+  field: string,
+  value: string,
+  row: CopyRow,
+  language: CopyLanguage
+): string | null {
+  switch (`${key}.${field}`) {
+    // A calendar day or month, not a moment.
+    case 'shifts.date':
+      return dayText(value)
+    case 'bills.month':
+      return monthName(value, language)
+    case 'removalRequests.reason':
+      return removalReasonText(value, row, language)
+    case 'removalRequests.reasonEl':
+      return ''
+    case 'accountChanges.from':
+    case 'accountChanges.to':
+      return accountValueText(value, row, language)
+    default:
+      return null
+  }
 }
 
 // The reason in the reader's language, so the Greek one never has a line of its own. With no Greek one, the English.
