@@ -2,6 +2,10 @@ import { Request, Response, NextFunction } from 'express'
 import { Injectable, NestMiddleware } from '@nestjs/common'
 import { ParsedQs } from 'qs'
 
+// Row 354: what somebody typed in a search box. It stays text: read as JSON, "1e5" would be searched as 100000, "12.50"
+// as 12.5, and "null" as no search at all. A new search field uses one of these two names.
+const TYPED_TEXT = new Set(['search', 'q'])
+
 @Injectable()
 export class QueryMiddleware implements NestMiddleware {
   use(req: Request, res: Response, next: NextFunction) {
@@ -11,7 +15,9 @@ export class QueryMiddleware implements NestMiddleware {
     for (const key of Object.keys(filteredQuery)) {
       req.query = {
         ...req.query,
-        [key]: this.parseValue(filteredQuery[key] as string | string[] | ParsedQs | ParsedQs[] | undefined),
+        [key]: TYPED_TEXT.has(key)
+          ? filteredQuery[key]
+          : this.parseValue(filteredQuery[key] as string | string[] | ParsedQs | ParsedQs[] | undefined),
       }
     }
 
