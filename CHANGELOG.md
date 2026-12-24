@@ -9,6 +9,8 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 356 (the unused Expo push code is gone) was built on the branch `chore/remove-unused-expo-push` on 24 December. `src/integrations/expo/`, the base class only it used, and the package `expo-server-sdk` are removed. Push messages go through Firebase, as before.
+
 Scope row 348 (a restaurant isn't told to have food ready that already left, backend half) was built on the branch `fix/restaurant-food-already-left` on 24 December. Every partner API answer, and the webhook, now carries `foodLeftShop`: true once a rider has picked the food up, also after the order was given to another rider and is looking for one again.
 
 Scope row 349 (a Greek number with an extra 0 is saved so it can be dialled) was built on the branch `fix/greek-number-extra-zero` on 24 December. "+30 (0)691 234 5678" is saved as +306912345678, for a rider's emergency contact and the co-op's dispatch line; any other number with a 0 after +30 is refused. Numbers of other countries stay as typed.
