@@ -9,6 +9,7 @@ import {
   Prisma,
 } from '@prisma/types'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
+import { PICKED_UP_STATUSES } from 'src/domains/delivery/ready-signals'
 import { LocationEntity } from 'src/domains/location/entities/location.entity'
 import { DeliveryPickupPartnerDto } from './delivery-pickup.partner.dto'
 import { DeliveryDropoffPartnerDto } from './delivery-dropoff.partner.dto'
@@ -135,6 +136,11 @@ export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
   @ApiProperty({ enum: EnumDeliveryStatus })
   status: EnumDeliveryStatus
 
+  // Row 348: a rider has picked the food up, now or before. An order given to another rider after its pickup goes back to
+  // looking for a rider, and its status alone would read as if the food were still at the restaurant.
+  @ApiProperty({ type: Boolean, description: 'Whether a rider has already picked the food up' })
+  foodLeftShop: boolean
+
   @ApiProperty({ type: [String] })
   customerNotes: string[]
 
@@ -212,6 +218,8 @@ export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
     this.orderTotalValue = data.orderTotalValue
     this.orderItems = data.orderItems
     this.status = data.status
+    // What the status proves by itself; `fillFoodLeftShop` asks the record for the others.
+    this.foodLeftShop = data.status === EnumDeliveryStatus.DROPPED_OFF || PICKED_UP_STATUSES.includes(data.status)
     this.customerNotes = data.customerNotes
     this.currencyCode = data.currencyCode
     this.totalCost = data.totalCost

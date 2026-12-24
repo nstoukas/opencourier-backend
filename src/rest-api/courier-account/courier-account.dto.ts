@@ -3,6 +3,7 @@ import { EnumCourierAccountChangeKind } from '@prisma/types'
 import { IsEmail, IsOptional, IsString, MaxLength, MinLength } from 'class-validator'
 import { Transform } from 'class-transformer'
 import { DEACTIVATION_REASON_MAX } from 'src/domains/courier/account-upkeep'
+import { dialableEmergencyPhone } from 'src/domains/courier/emergency-contact-phone'
 import { AccountChangeWithActor } from 'src/persistence/repositories/courier-account.repository'
 
 // Spec 0051 (row 108): the inputs and answers of rider account upkeep, for both audiences.
@@ -57,7 +58,7 @@ export class CourierAccountAdminDto {
     this.deactivatedAt = data.deactivatedAt
     this.personalErasedAt = data.personalErasedAt
     this.emergencyContactName = data.emergencyContactName
-    this.emergencyContactPhone = data.emergencyContactPhone
+    this.emergencyContactPhone = dialableEmergencyPhone(data.emergencyContactPhone)
   }
 }
 
