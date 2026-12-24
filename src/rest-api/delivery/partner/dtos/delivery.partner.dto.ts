@@ -4,6 +4,7 @@ import {
   EnumCancelledBy,
   EnumDeliverableAction,
   EnumDeliveryStatus,
+  EnumFoodOutcome,
   EnumPartnerChargeReason,
   EnumUndeliverableAction,
   Prisma,
@@ -90,6 +91,11 @@ export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
 
   @ApiProperty({ type: Date, nullable: true })
   cancelledAt: Date | null
+
+  // Row 386: what happened to food picked up before the cancel; null until it is recorded. Never the note, and no
+  // time: foodOutcomeAt is when it was recorded, not when the food came back.
+  @ApiProperty({ enum: EnumFoodOutcome, nullable: true })
+  foodOutcome: EnumFoodOutcome | null
 
   // Row 243: this restaurant's CANCELLATION charge for this order, or null when there is none. The
   // controller fills it in (one read for a whole list), like splitOutcome above.
@@ -211,6 +217,7 @@ export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
     this.cancelledBy = data.cancelledBy ?? null
     this.cancelledFromStatus = data.cancelledFromStatus ?? null
     this.cancelledAt = data.cancelledAt ?? null
+    this.foodOutcome = data.foodOutcome ?? null
 
     this.dropoffReadyAt = data.dropoffReadyAt
     this.dropoffEta = data.dropoffEta
