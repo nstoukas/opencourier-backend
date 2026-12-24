@@ -3,6 +3,11 @@
 // request-web's DELIVERY_NOTE_COLUMN_MAX (src/modules/manual-request/utils/orderForm.ts) says the same before sending.
 const DELIVERY_NOTE_MAX = 255
 
+// Row 401: the longest order reference a partner create or edit may send. request-web stops the restaurant at 100
+// (ORDER_REFERENCE_MAX_LENGTH, orderForm.ts); this is larger because the legs of an order store the typed text, a # and
+// a quote id of 25 characters, and request-web sends that stored value back when it adds a missing box.
+export const ORDER_REFERENCE_MAX = 150
+
 // The refusals a restaurant reads: fixed sentences, each with its own code in src/localization/error-sentences.ts, so
 // each app can word it in the reader's language. Both drop off notes share one: to the restaurant they are one note.
 export const PICKUP_NOTE_LENGTH_SENTENCE = 'Write the pickup note in 255 characters or fewer.'

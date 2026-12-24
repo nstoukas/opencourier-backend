@@ -7,6 +7,7 @@ import {
   IsOptional,
   IsString,
   Max,
+  MaxLength,
   Min,
   ValidateIf,
   ValidateNested,
@@ -17,6 +18,7 @@ import { Type } from 'class-transformer'
 import { DeliveryUpdateDetails } from 'src/shared-types/index'
 import { RefuseIfNotSentAsNumber } from 'src/decorators/refuseIfNotSentAsNumber.decorator'
 import { RefuseIfNotSentAsString } from 'src/decorators/refuseIfNotSentAsString.decorator'
+import { ORDER_REFERENCE_MAX } from 'src/domains/delivery/note-limits'
 import { pointLeftOut, TIP_CENTS_CEILING } from 'src/domains/delivery/partner-edit'
 
 export class DeliveryUpdatePartnerInput implements DeliveryUpdateDetails {
@@ -49,6 +51,7 @@ export class DeliveryUpdatePartnerInput implements DeliveryUpdateDetails {
   @ApiProperty({
     required: false,
     type: String,
+    maxLength: ORDER_REFERENCE_MAX,
     description: 'Left out: stays as it is (row 178).',
   })
   // Row 178: left out keeps the stored value; a sent value (null included) is checked as before. See dropoffNotes.
@@ -56,6 +59,7 @@ export class DeliveryUpdatePartnerInput implements DeliveryUpdateDetails {
   // Row 198: only JSON text, as dropoffNotes.
   @RefuseIfNotSentAsString()
   @IsString()
+  @MaxLength(ORDER_REFERENCE_MAX)
   orderReference?: string
 
   @ApiProperty({
