@@ -4023,6 +4023,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
     const baseCreateInput = (overrides: Record<string, unknown> = {}) =>
       ({
         quoteId: 'quote-249',
+        dropoffPhoneNumber: '+306912345678',
         pickupName: 'Nikos',
         pickupBusinessName: 'Nosh',
         dropoffName: 'Maria',
@@ -4357,6 +4358,7 @@ describe('DeliveryPartnerRestApiService (Spec 0017, AC-2 & AC-3)', () => {
     const createInput = (overrides: Record<string, unknown> = {}) =>
       ({
         quoteId: 'quote-281',
+        dropoffPhoneNumber: '+306912345678',
         pickupName: 'Nikos',
         pickupBusinessName: 'Nosh',
         pickupNotes: 'Back door',

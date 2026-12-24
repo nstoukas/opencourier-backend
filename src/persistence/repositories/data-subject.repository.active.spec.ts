@@ -353,4 +353,48 @@ describe('DataSubjectRepository (spec 0078, AC-14, AC-18, AC-19, AC-28)', () => 
       expect(db.get('partner', 'p-1')).toMatchObject({ phoneNumber: null, webhookUrl: null })
     })
   })
+
+  // Row 384: numbers written with the extra 0 before the rule are still the same person's.
+  describe('a number stored with the extra 0 (row 384)', () => {
+    test("an order and its quote that hold it as typed are found", async () => {
+      addDelivery(db, 'd-0', NOW, { dropoffPhoneNumber: '+30 (0)691 234 5678' })
+      db.get('deliveryQuote', 'quote-d-0').dropoffPhoneNumber = '+30 (0)691 234 5678'
+
+      const match = await repository.findCustomer('+306912345678')
+
+      expect(match.deliveryIds).toEqual(['d-0'])
+      expect(match.quoteIds).toEqual(['quote-d-0'])
+    })
+
+    // Before this row, normalisePhone stored "+30 (0)691 234 5678" as "+3006912345678", so such saved customers exist.
+    // The same typing now gives "+306912345678", and a request or an erasure must still reach that row.
+    test('a saved customer stored by the old rule, with the 0 kept, is found', async () => {
+      db.add('savedCustomer', { id: 'sc-old', partnerId: 'partner-1', phone: '+3006912345678' })
+
+      const stored = normalisePhone('+30 (0)691 234 5678') ?? ''
+      const match = await repository.findCustomer(stored)
+
+      expect(match.savedCustomers.map((row) => row.id)).toEqual(['sc-old'])
+    })
+
+    test("both stored forms of one Greek number are found together, and nobody else's", async () => {
+      db.add('savedCustomer', { id: 'sc-new', partnerId: 'partner-1', phone: '+306912345678' })
+      db.add('savedCustomer', { id: 'sc-old', partnerId: 'partner-2', phone: '+3006912345678' })
+      db.add('savedCustomer', { id: 'sc-else', partnerId: 'partner-1', phone: '+306912345679' })
+      db.add('savedCustomer', { id: 'sc-else-old', partnerId: 'partner-1', phone: '+3006912345679' })
+
+      const match = await repository.findCustomer('+306912345678')
+
+      expect(match.savedCustomers.map((row) => row.id)).toEqual(['sc-new', 'sc-old'])
+    })
+
+    test('a foreign number finds no row that has a 0 put after its code', async () => {
+      db.add('savedCustomer', { id: 'sc-fr', partnerId: 'partner-1', phone: '+33612345678' })
+      db.add('savedCustomer', { id: 'sc-fr-0', partnerId: 'partner-1', phone: '+330612345678' })
+      db.add('savedCustomer', { id: 'sc-gr', partnerId: 'partner-1', phone: '+300612345678' })
+      const match = await repository.findCustomer('+33612345678')
+
+      expect(match.savedCustomers.map((row) => row.id)).toEqual(['sc-fr'])
+    })
+  })
 })

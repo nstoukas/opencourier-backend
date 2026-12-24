@@ -5,9 +5,13 @@ import { EnumUserRole } from '@prisma/types'
 import { ADDRESS_SEARCH_THROTTLE, PARTNER_API_V1_PREFIX } from 'src/constants'
 import { IS_API_KEY_AUTH } from 'src/decorators/api-key-auth.decorator'
 import { ROLES_KEY } from 'src/decorators/roles.decorator'
+import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { GeocoderService } from 'src/services/geocoder/geocoder.service'
 import { AddressSearchPartnerRestApiController } from './address-search.partner.rest-api.controller'
 import { ADDRESS_SEARCH_DEFAULT_LIMIT } from './queries/address-search.args'
+
+// The co-op's served area as the config holds it (row 385).
+const REGION = { type: 'Polygon', coordinates: [[[22.88, 39.33], [23.02, 39.33], [23.02, 39.41], [22.88, 39.33]]] }
 
 describe('AddressSearchPartnerRestApiController (Spec 0073, AC-2, AC-7)', () => {
   let controller: AddressSearchPartnerRestApiController
@@ -17,7 +21,10 @@ describe('AddressSearchPartnerRestApiController (Spec 0073, AC-2, AC-7)', () => 
     mockGeocoderService = {
       search: jest.fn(),
     }
-    controller = new AddressSearchPartnerRestApiController(mockGeocoderService as unknown as GeocoderService)
+    controller = new AddressSearchPartnerRestApiController(
+      mockGeocoderService as unknown as GeocoderService,
+      { instanceConfig: { getDetails: async () => ({ region: REGION }) } } as unknown as ConfigDomainService
+    )
   })
 
   describe('AC-2 search delegation', () => {
@@ -37,7 +44,7 @@ describe('AddressSearchPartnerRestApiController (Spec 0073, AC-2, AC-7)', () => 
 
       expect(ADDRESS_SEARCH_DEFAULT_LIMIT).toBe(10)
       expect(mockGeocoderService.search).toHaveBeenCalledTimes(1)
-      expect(mockGeocoderService.search).toHaveBeenCalledWith('Κουμουνδούρου 20', 10)
+      expect(mockGeocoderService.search).toHaveBeenCalledWith('Κουμουνδούρου 20', 10, REGION)
       expect(result).toEqual(expected)
     })
 
@@ -46,7 +53,7 @@ describe('AddressSearchPartnerRestApiController (Spec 0073, AC-2, AC-7)', () => 
 
       const result = await controller.search({ q: ' Ιάσονος 5 ', limit: 1 })
 
-      expect(mockGeocoderService.search).toHaveBeenCalledWith('Ιάσονος 5', 1)
+      expect(mockGeocoderService.search).toHaveBeenCalledWith('Ιάσονος 5', 1, REGION)
       expect(result).toEqual([])
     })
   })

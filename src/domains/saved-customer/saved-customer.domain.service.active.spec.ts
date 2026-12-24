@@ -782,4 +782,18 @@ describe('SavedCustomerDomainService (AC-4, AC-5, AC-6, AC-7, AC-9, AC-10)', () 
       expect(repository.update).not.toHaveBeenCalled()
     })
   })
+
+  // Row 384: the extra 0 of "+30 (0)…" is dropped before the number is stored, so one phone is one customer.
+  describe('a Greek number typed with the extra 0 (row 384)', () => {
+    test.each(['+30 (0)691 234 5678', '0030 (0)691 234 5678', '+30 0691 234 5678'])(
+      'create stores %j as +306912345678',
+      async (phone) => {
+        repository.create.mockResolvedValue(existingCustomerRecord)
+
+        await service.create(partnerId, { ...validInput, phone }, 'refuse', false)
+
+        expect(repository.create).toHaveBeenCalledWith(partnerId, expect.objectContaining({ phone: '+306912345678' }), false)
+      }
+    )
+  })
 })

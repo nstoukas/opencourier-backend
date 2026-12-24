@@ -5,10 +5,10 @@ import { isPositionInRegion, normalizeRegionForPostGIS } from 'src/utils/geoJson
 export function viewboxOf(region: unknown): string | null {
   const area = normalizeRegionForPostGIS(region)
   if (area?.type !== 'Polygon' && area?.type !== 'MultiPolygon') return null
-  // `flat` turns the nested lists of points into one list: longitude, latitude, longitude, latitude…
-  const numbers = (area.coordinates as unknown[]).flat(area.type === 'Polygon' ? 2 : 3) as number[]
-  const longitudes = numbers.filter((_, index) => index % 2 === 0)
-  const latitudes = numbers.filter((_, index) => index % 2 === 1)
+  // `flat` turns the nested lists into one list of points. A point is longitude, latitude and sometimes a height.
+  const points = (area.type === 'Polygon' ? area.coordinates.flat() : area.coordinates.flat(2)) as [number, number][]
+  const longitudes = points.map((point) => point[0])
+  const latitudes = points.map((point) => point[1])
   if (longitudes.length === 0) return null
   return [Math.min(...longitudes), Math.max(...latitudes), Math.max(...longitudes), Math.min(...latitudes)].join(',')
 }

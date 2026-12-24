@@ -182,4 +182,51 @@ describe('the co-op details (spec 0078, AC-23)', () => {
       expect(details.name).toBe('Coop')
     })
   })
+
+  // Row 384: the privacy phone is printed in the notice, so it stays as typed, but without a 0 no phone can dial.
+  describe('the privacy phone and the extra 0 (row 384)', () => {
+    test.each([
+      ['+30 (0)24210 12345', '+30 24210 12345'],
+      ['+30 0 24210 12345', '+30 24210 12345'],
+      ['0030 (0) 24210-12345', '0030 24210-12345'],
+      ['+30(0)6912345678', '+306912345678'],
+    ])('%j is saved as %j', (typed, saved) => {
+      expect(privacyDetailsToSave({ privacyPhone: typed })).toEqual({ privacyPhone: saved })
+    })
+
+    test.each(['+33 (0)6 12 34 56 78', '+39 06 1234 5678', '24210 12345'])('%j is kept as typed', (typed) => {
+      expect(privacyDetailsToSave({ privacyPhone: typed })).toEqual({ privacyPhone: typed })
+    })
+
+    test.each(['+300', '+30012345678', '+30 (0)2421', '(+30) (0)24210 12345'])(
+      '%j would keep a 0 after +30: refused as a phone',
+      (typed) => {
+        try {
+          privacyDetailsToSave({ privacyPhone: typed })
+          throw new Error('It was not refused')
+        } catch (error) {
+          expect(error).toBeInstanceOf(BadRequestException)
+          expect((error as BadRequestException).getResponse()).toMatchObject({ code: 'PRIVACY_PHONE_INVALID' })
+        }
+      }
+    )
+
+    test('an email and a name that hold such a number are left alone', () => {
+      const name = 'Co-op +30 (0)24210 12345'
+      expect(privacyDetailsToSave({ privacyControllerName: name, privacyEmail: 'a+30(0)2421012345@coop.gr' })).toEqual({
+        privacyControllerName: name,
+        privacyEmail: 'a+30(0)2421012345@coop.gr',
+      })
+    })
+  })
+
+  // Row 384: the length is checked before the pattern that drops the 0, which is slow on a very long text.
+  test('a very long hostile privacy phone is refused quickly (row 384)', () => {
+    const hostile = '+300' + ' '.repeat(100_000) + 'x'
+    const started = Date.now()
+
+    expect(() => privacyDetailsToSave({ privacyPhone: hostile })).toThrow(BadRequestException)
+
+    expect(Date.now() - started).toBeLessThan(500)
+  })
 })

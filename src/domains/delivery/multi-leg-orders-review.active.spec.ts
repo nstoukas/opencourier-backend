@@ -234,6 +234,7 @@ describe('Multi leg orders: review fixes (spec 0046)', () => {
     const body = (orderReference: string, labels: Record<string, unknown> = { legNumber: 1, legCount: 2 }): any => ({
       quoteId: 'quote-leg',
       orderReference,
+      dropoffPhoneNumber: '+306912345678',
       pickupAddress: {},
       dropoffAddress: {},
       ...labels,

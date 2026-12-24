@@ -1,6 +1,6 @@
 import * as fs from 'fs'
 import * as path from 'path'
-import { SEARCH_FOLD_FROM, SEARCH_FOLD_TO, escapeLikeText, foldSearchText, searchDigits } from './search-fold'
+import { SEARCH_FOLD_FROM, SEARCH_FOLD_TO, escapeLikeText, foldSearchText, searchDigits, searchWords, withoutHash } from './search-fold'
 
 // Spec 0025 (row 98): the typed search text is folded the same way the database folds the stored
 // text (`oc_search_fold` in migration 20261103060000_add_search_fold).
@@ -281,5 +281,26 @@ describe('search-fold (spec 0025)', () => {
       )
       expect(offenders).toEqual([])
     })
+  })
+})
+
+// Row 396: the screens print an order's code as "#nxykvk".
+describe('withoutHash (row 396)', () => {
+  test.each([
+    ['#nxykvk', 'nxykvk'],
+    ['##nxykvk', 'nxykvk'],
+    ['maria #nxykvk #abc', 'maria nxykvk abc'],
+    ['  #nxykvk ', '  nxykvk '],
+  ])('%j becomes %j', (typed, searched) => {
+    expect(withoutHash(typed)).toBe(searched)
+  })
+
+  test.each(['nx#ykvk', 'nxykvk#', '#', '# 5', 'a # b', '##', ''])('%j stays as typed', (typed) => {
+    expect(withoutHash(typed)).toBe(typed)
+  })
+
+  test('searchWords, which the admin searches share, ignores it', () => {
+    expect(searchWords('#NXYKVK  Μαρία')).toEqual(['nxykvk', 'μαρια'])
+    expect(searchWords('#')).toEqual(['#'])
   })
 })

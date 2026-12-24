@@ -1,4 +1,4 @@
-import { nationalDigits, normalisePhone } from './phone'
+import { nationalDigits, normalisePhone, withoutExtraZero } from './phone'
 
 describe('normalisePhone (AC-4)', () => {
   it('normalises Greek mobile numbers in different formats to E.164 (+30...)', () => {
@@ -59,5 +59,74 @@ describe('nationalDigits (spec 0078 AC-14, row 296)', () => {
 
   it('falls back to digits only when the input cannot be parsed as a phone', () => {
     expect(nationalDigits('123-456')).toBe('123456')
+  })
+})
+
+// Row 384: a Greek number written with a 0 before it, "+30 (0)691…", cannot be dialled.
+describe('the extra 0 of a Greek number (row 384)', () => {
+  it.each([
+    '+30 (0)691 234 5678',
+    '+30 ( 0 ) 691 234 5678',
+    '+30(0)6912345678',
+    '+30 0691 234 5678',
+    '+30-(0)-691-234-5678',
+    '+30.0.691.234.5678',
+    '  +30 (0)691 234 5678  ',
+    '0030 (0)691 234 5678',
+    '00 30 (0)691 234 5678',
+  ])('stores %j as +306912345678', (typed) => {
+    expect(normalisePhone(typed)).toBe('+306912345678')
+  })
+
+  it('drops it from a landline too', () => {
+    expect(normalisePhone('+30 (0)24210 12345')).toBe('+302421012345')
+  })
+
+  // Greek numbers never start with 0 after +30, so none of these can be dialled as written. Stored with the 0 they
+  // would reach the rider as a call button that fails.
+  it.each(['(+30) (0)691 234 5678', '0691 234 5678', '+30 (0)691/234/5678'])(
+    'never stores %j with a 0 after +30: it is fixed or refused',
+    (typed) => {
+      expect([null, '+306912345678']).toContain(normalisePhone(typed))
+    }
+  )
+
+  it('keeps the spaces and brackets around the 0, for a number shown as typed', () => {
+    expect(withoutExtraZero('+30 (0)24210 12345')).toBe('+30 24210 12345')
+    expect(withoutExtraZero('0030 (0) 24210-12345')).toBe('0030 24210-12345')
+  })
+
+  it.each([
+    // Countries that write such a 0 are the library's business, and Italy's 0 is part of the number.
+    '+39 06 1234 5678',
+    '+33 (0)6 12 34 56 78',
+    '+44 (0)20 7946 0958',
+    '+306912345678',
+    '2421012345',
+    // Not a whole Greek number after the 0: left for the check that follows to judge.
+    '+30 (0)691 234 567',
+    'no phone',
+    '',
+  ])('leaves %j as it is', (typed) => {
+    expect(withoutExtraZero(typed)).toBe(typed)
+  })
+
+  it("keeps Italy's 0 and reads a French (0) through the library", () => {
+    expect(normalisePhone('+39 06 1234 5678')).toBe('+390612345678')
+    expect(normalisePhone('+33 (0)6 12 34 56 78')).toBe('+33612345678')
+  })
+
+  it('drops the 0 with text typed after the number', () => {
+    expect(normalisePhone('+30 069 1234 5678 x')).toBe('+306912345678')
+  })
+
+  // A request body can hold this much; a pattern that tries every split of the spaces would take seconds.
+  it('answers a very long hostile text quickly', () => {
+    const hostile = '+300' + ' '.repeat(100_000) + 'x'
+    const started = Date.now()
+
+    normalisePhone(hostile)
+
+    expect(Date.now() - started).toBeLessThan(500)
   })
 })

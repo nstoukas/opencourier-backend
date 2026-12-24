@@ -1,6 +1,7 @@
 import { BadRequestException, ConflictException, NotFoundException } from '@nestjs/common'
 import { EnumDataRequestOutcome, EnumDataRequestRefusalReason, EnumDataRequestStatus } from '@prisma/types'
 import { codeForSentence } from 'src/localization/error-sentences'
+import { DataRequestRepository } from 'src/persistence/repositories/data-request.repository'
 import { DataCopy } from './data-copy'
 import {
   actionsOf,
@@ -597,5 +598,60 @@ describe('DataRequestService (spec 0078, AC-13 to AC-16, AC-20)', () => {
   test('ConflictException is what each 409 above is thrown as', async () => {
     const id = await openRequest(world)
     await expect(world.service.erase(id, true, ADMIN, NOW)).rejects.toBeInstanceOf(ConflictException)
+  })
+
+  // Row 384: the number a request names is stored in the dialable form, however it was typed.
+  describe('a phone typed with the extra 0 (row 384)', () => {
+    test.each(['+30 (0)691 234 5678', '0030 (0)691 234 5678'])('%j is stored as the one form', async (phone) => {
+      const id = await openRequest(world, { phone })
+      expect(world.db.get('dataRequest', id).phone).toBe(PHONE)
+    })
+  })
+
+  // Row 400: once who is asking is confirmed, "could not confirm who was asking" is no longer a reason.
+  describe('a refusal reason already ruled out (row 400)', () => {
+    const RULED_OUT = EnumDataRequestRefusalReason.IDENTITY_NOT_CONFIRMED
+    const close = (id: string, reason: EnumDataRequestRefusalReason) =>
+      world.service.close(id, EnumDataRequestOutcome.REFUSED, reason, ADMIN, NOW)
+
+    test('after confirmation it is refused with 409 and its code, and nothing is written', async () => {
+      const id = await openRequest(world, { confirmed: true })
+      const before = JSON.stringify(world.db.tables)
+
+      expect(await refusal(close(id, RULED_OUT))).toEqual({
+        status: 409,
+        code: 'DATA_REQUEST_IDENTITY_WAS_CONFIRMED',
+      })
+
+      expect(JSON.stringify(world.db.tables)).toBe(before)
+    })
+
+    test('before confirmation it is accepted', async () => {
+      const id = await openRequest(world)
+      await expect(close(id, RULED_OUT)).resolves.toMatchObject({ status: 'CLOSED', refusalReason: RULED_OUT })
+    })
+
+    test.each(Object.values(EnumDataRequestRefusalReason).filter((reason) => reason !== RULED_OUT))(
+      'after confirmation the reason %s is accepted',
+      async (reason) => {
+        const id = await openRequest(world, { confirmed: true })
+        await expect(close(id, reason)).resolves.toMatchObject({ status: 'CLOSED', refusalReason: reason })
+      }
+    )
+
+    test('the check reads the locked row: a confirmation that landed just before the lock counts', async () => {
+      const id = await openRequest(world)
+      // What another admin's confirm leaves for the one who takes the lock next; the unlocked row does not show it.
+      jest.spyOn(DataRequestRepository.prototype, 'findLocked').mockResolvedValue({
+        ...world.db.get('dataRequest', id),
+        identityConfirmedAt: NOW,
+      } as never)
+
+      expect(await refusal(close(id, RULED_OUT))).toEqual({
+        status: 409,
+        code: 'DATA_REQUEST_IDENTITY_WAS_CONFIRMED',
+      })
+      expect(world.db.get('dataRequest', id).status).toBe('OPEN')
+    })
   })
 })

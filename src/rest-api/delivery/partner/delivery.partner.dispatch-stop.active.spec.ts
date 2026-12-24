@@ -79,7 +79,7 @@ describe('Delivery Partner RestApiService - Dispatch Stop (Spec 0014, AC-6)', ()
   test('delivery creation answers 503 before any quote lookup, expiration check or delivery creation', async () => {
     mockDispatchStopRepository.findOn.mockResolvedValue(activeStop)
 
-    const input: any = { quoteId: 'quote-123' }
+    const input: any = { quoteId: 'quote-123', dropoffPhoneNumber: '+306912345678' }
 
     await expect(service.create(partnerId, input)).rejects.toThrow(
       new ServiceUnavailableException('Delivery is stopped until 17:00 (heat).')
@@ -100,7 +100,7 @@ describe('Delivery Partner RestApiService - Dispatch Stop (Spec 0014, AC-6)', ()
       reasonText: 'Κλειστός δρόμος στο λιμάνι',
     })
 
-    const thrown = await service.create(partnerId, { quoteId: 'quote-123' } as any).catch((error) => error)
+    const thrown = await service.create(partnerId, { quoteId: 'quote-123', dropoffPhoneNumber: '+306912345678' } as any).catch((error) => error)
 
     expect(thrown).toBeInstanceOf(ServiceUnavailableException)
     expect(thrown.getResponse()).toEqual({

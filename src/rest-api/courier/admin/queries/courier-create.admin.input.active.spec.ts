@@ -174,4 +174,36 @@ describe('CourierCreateAdminInput validation and transformation (Spec 0013 AC-3)
       expect(errors.some((e) => e.property === 'password')).toBe(true)
     })
   })
+
+  // Row 384: a new rider's phone is cleaned by the emergency contact's rule before it is checked.
+  describe('phoneNumber that can be dialled (row 384)', () => {
+    test.each([
+      '+30 (0)690 000 0000',
+      '+30-690-000-0000',
+      '+30 (690) 000.0000',
+      '+30 0690 000 0000',
+    ])('%j becomes +306900000000', async (phoneNumber) => {
+      const input = plainToInstance(CourierCreateAdminInput, { ...validData, phoneNumber })
+
+      expect(await validate(input)).toHaveLength(0)
+      expect(input.phoneNumber).toBe('+306900000000')
+    })
+
+    test("keeps Italy's 0", async () => {
+      const input = plainToInstance(CourierCreateAdminInput, { ...validData, phoneNumber: '+39 06 1234 5678' })
+
+      expect(await validate(input)).toHaveLength(0)
+      expect(input.phoneNumber).toBe('+390612345678')
+    })
+
+    test.each(['+30 (0)690 000', '+300690000', '00 30 690 000 0000', 'no phone', ''])(
+      '%j is refused',
+      async (phoneNumber) => {
+        const input = plainToInstance(CourierCreateAdminInput, { ...validData, phoneNumber })
+
+        const errors = await validate(input)
+        expect(errors.some((e) => e.property === 'phoneNumber')).toBe(true)
+      }
+    )
+  })
 })

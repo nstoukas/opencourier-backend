@@ -19,7 +19,7 @@ describe('DeliveryPartnerRestApiService - Availability checks (spec 0029, AC-4)'
   let mockQuoteToDeliveryConversionService: any
   let mockDispatchStopRepository: any
 
-  const baseInput: any = { quoteId: 'quote-123' }
+  const baseInput: any = { quoteId: 'quote-123', dropoffPhoneNumber: '+306912345678' }
 
   const activeDispatchStop = {
     id: 'stop-heat-1',

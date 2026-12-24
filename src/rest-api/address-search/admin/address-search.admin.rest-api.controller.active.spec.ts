@@ -11,6 +11,8 @@ import { sign, verify } from 'jsonwebtoken'
 import request from 'supertest'
 import { JWT_SECRET_KEY } from 'src/constants'
 import { JwtStrategy } from 'src/domains/auth/jwt/jwt.strategy'
+import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { InstanceConfigDomainService } from 'src/domains/config/instance-config.domain.service'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { AuthHttpGuard } from 'src/guards/auth-http.guard'
@@ -57,6 +59,9 @@ const USERS = {
   // One account that may call both routes, so a shared count between the two routes would show.
   both: user('both-1', [EnumUserRole.ADMIN, EnumUserRole.PARTNER]),
 }
+// The co-op's served area as the config holds it (row 385).
+const REGION = { type: 'Polygon', coordinates: [[[22.88, 39.33], [23.02, 39.33], [23.02, 39.41], [22.88, 39.33]]] }
+
 const byEmail = (email: string) => Object.values(USERS).find((u) => u.email === email) ?? null
 const tokenFor = (who: keyof typeof USERS) => sign({ email: USERS[who].email }, SECRET)
 
@@ -97,6 +102,11 @@ describe('GET /api/admin/v1/address-search (spec 0105, AC-1)', () => {
     })
       .overrideProvider(GeocoderService)
       .useValue({ search })
+      // The config reads are stubbed too: in the app they come from the database (row 385).
+      .overrideProvider(ConfigDomainService)
+      .useValue({ instanceConfig: { getDetails: async () => ({ region: REGION }) } })
+      .overrideProvider(InstanceConfigDomainService)
+      .useValue({})
       .compile()
     app = moduleRef.createNestApplication()
 
@@ -183,32 +193,32 @@ describe('GET /api/admin/v1/address-search (spec 0105, AC-1)', () => {
       const res = await get({ q: 'a'.repeat(200) })
 
       expect(res.status).toBe(200)
-      expect(search).toHaveBeenCalledWith('a'.repeat(200), 10)
+      expect(search).toHaveBeenCalledWith('a'.repeat(200), 10, REGION)
     })
 
     test('limit left out is 10', async () => {
       await get({ q: 'Ιάσονος 5' })
 
-      expect(search).toHaveBeenCalledWith('Ιάσονος 5', 10)
+      expect(search).toHaveBeenCalledWith('Ιάσονος 5', 10, REGION)
     })
 
     test.each([1, 10])('limit %i reaches the service as a number', async (limit) => {
       const res = await get({ q: 'Ιάσονος 5', limit: String(limit) })
 
       expect(res.status).toBe(200)
-      expect(search).toHaveBeenCalledWith('Ιάσονος 5', limit)
+      expect(search).toHaveBeenCalledWith('Ιάσονος 5', limit, REGION)
     })
 
     test('q is trimmed before the service is asked', async () => {
       await get({ q: '   Ιάσονος 5  ' })
 
-      expect(search).toHaveBeenCalledWith('Ιάσονος 5', 10)
+      expect(search).toHaveBeenCalledWith('Ιάσονος 5', 10, REGION)
     })
 
     test('the address service down: 503 ADDRESS_SEARCH_UNAVAILABLE', async () => {
       // The real GeocoderService with no GEOCODER_URL set, which is how it refuses when there is no service to ask.
       const down = new GeocoderService({} as HttpService, { get: () => undefined } as unknown as ConfigService)
-      search.mockImplementation((q: string, limit: number) => down.search(q, limit))
+      search.mockImplementation((q: string, limit: number, region: unknown) => down.search(q, limit, region))
 
       const res = await get({ q: 'Ιάσονος 5' })
 

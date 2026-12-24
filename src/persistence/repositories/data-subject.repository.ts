@@ -66,7 +66,8 @@ export class DataSubjectRepository extends EntityRepository {
     `
     const deliveryIds = samePhone(deliveryRows, phone)
     const savedCustomers = await this.prisma.savedCustomer.findMany({
-      where: { phone },
+      // Before row 384 "+30 (0)691…" was saved with its 0, as "+300691…": the same person, so that form is found too.
+      where: { phone: { in: [phone, phone.replace(/^\+30(?!0)/, '+300')] } },
       select: { id: true, partnerId: true },
       orderBy: { id: 'asc' },
     })

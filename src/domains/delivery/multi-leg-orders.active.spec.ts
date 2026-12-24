@@ -243,6 +243,7 @@ describe('Multi leg orders (spec 0046)', () => {
     const input = (overrides: Record<string, unknown> = {}): any => ({
       quoteId: 'quote-leg',
       orderReference: 'order-77',
+      dropoffPhoneNumber: '+306912345678',
       pickupAddress: {},
       dropoffAddress: {},
       ...overrides,

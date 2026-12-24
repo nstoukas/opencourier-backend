@@ -411,4 +411,40 @@ describe('LocationNoteDomainService (Spec 0053 AC-2, AC-3, AC-4, AC-5, AC-6, AC-
       await expect(service.adminDismissFlags('note-missing')).rejects.toThrow(NotFoundException)
     })
   })
+
+  // Row 396: the page shows a note's address with its number; searching for that finds the note.
+  describe('adminSearch by the address as the page shows it (row 396)', () => {
+    const note = (id: string, locations: Record<string, unknown>) =>
+      ({
+        id,
+        latitude: 39.364,
+        longitude: 22.948,
+        locations: { formattedAddress: null, addressLine1: null, street: null, houseNumber: null, city: null, ...locations },
+        couriers: null,
+        flags: [],
+      } as any)
+
+    const found = async (search: string) => (await service.adminSearch(search, 1, 10)).data.map((row) => row.id)
+
+    beforeEach(() => {
+      mockLocationNoteRepo.findAllForAdmin.mockResolvedValue([
+        // Only the parts: the shown line is built from them.
+        note('parts', { street: 'Ιάσονος', houseNumber: '12', city: 'Βόλος' }),
+        // The map's long text has no number; the number is its own column.
+        note('no-number-in-text', { formattedAddress: 'Δημητριάδος, Βόλος', street: 'Δημητριάδος', houseNumber: '25', city: 'Βόλος' }),
+        note('other', { street: 'Ερμού', houseNumber: '7', city: 'Βόλος' }),
+      ])
+    })
+
+    test('street and house number', async () => {
+      expect(await found('Ιάσονος 12')).toEqual(['parts'])
+      expect(await found('δημητριαδος 25')).toEqual(['no-number-in-text'])
+    })
+
+    test('the exact line shown', async () => {
+      const shown = (await service.adminSearch('', 1, 10)).data.map((row) => [row.id, row.address as string] as const)
+      expect(shown).toContainEqual(['parts', 'Ιάσονος 12, Βόλος'])
+      for (const [id, address] of shown) expect(await found(address)).toEqual([id])
+    })
+  })
 })

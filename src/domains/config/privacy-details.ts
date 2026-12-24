@@ -19,9 +19,13 @@ const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 // blanks around it becomes ", ", so a pasted two line address reads as one line. '' clears it (allowed only while no
 // notice is approved, checked in the save).
 function normalizePrivacyDetail(setting: DetailMarker, typed: string): string | CodedSentence {
-  const oneLine = typed.replace(/\s*[\r\n\u2028\u2029]+\s*/g, ', ').trim()
+  // `filter(Boolean)` drops the empty lines. Cut at the breaks and trimmed, because one pattern doing both is slow on a long
+  // run of spaces.
+  const lines = typed.split(/[\r\n\u2028\u2029]+/).map((line) => line.trim())
+  const oneLine = lines.filter(Boolean).join(', ')
   // Row 384: "+30 (0)24210 12345" is stored and printed as "+30 24210 12345".
-  const value = setting === 'privacyPhone' ? withoutExtraZero(oneLine) : oneLine
+  const isPhone = setting === 'privacyPhone' && oneLine.length <= PRIVACY_DETAIL_MAX_LENGTH
+  const value = isPhone ? withoutExtraZero(oneLine) : oneLine
   if (value === '') return ''
   if ([...value].length > PRIVACY_DETAIL_MAX_LENGTH) {
     return {

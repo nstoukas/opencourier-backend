@@ -451,3 +451,19 @@ describe('delivery-list-filter', () => {
     })
   })
 })
+
+// Row 396: a code copied from the screen, "#" included, finds what the code alone finds.
+describe('adminDeliveryListWhere and the printed # (row 396)', () => {
+  test.each([
+    ['#nxykvk', 'nxykvk'],
+    [' #NXYKVK ', 'nxykvk'],
+  ])('%j searches as %j', (typed, code) => {
+    expect(adminDeliveryListWhere({ search: typed })).toEqual(adminDeliveryListWhere({ search: code }))
+    expect(JSON.stringify(adminDeliveryListWhere({ search: typed }))).not.toContain('#')
+  })
+
+  test('a # inside the text stays', () => {
+    const typed = 'nx#ykvk'
+    expect(JSON.stringify(adminDeliveryListWhere({ search: typed }))).toContain('nx#ykvk')
+  })
+})

@@ -126,6 +126,33 @@ describe('CourierAdminRestApiService (Spec 0013 AC-1, AC-3, AC-4, AC-5, AC-10)',
     jest.restoreAllMocks()
   })
 
+  // Row 384: the service cleans the phone itself too, for a caller that did not go through the input check.
+  describe('createCourier: the phone can be dialled (row 384)', () => {
+    const rider = (phoneNumber: string): CourierCreateAdminInput => ({
+      firstName: 'Nikos',
+      lastName: 'Pap',
+      phoneNumber,
+      email: 'nikos.pap@coop.gr',
+      password: 'plainSecretPassword888',
+    })
+
+    test('the extra 0 and the dashes go before the uniqueness question and the write', async () => {
+      await service.createCourier(rider('+30 (0)690-000-0000'), 'admin-1')
+
+      expect(mockCourierRepository.findByPhoneNumber).toHaveBeenCalledWith('+306900000000')
+      expect(mockCourierRepository.createWithLogin).toHaveBeenCalledWith(
+        expect.objectContaining({ phoneNumber: '+306900000000' })
+      )
+    })
+
+    test.each(['no phone', '6900000000', '+30 (0)690', '+0306900000000', '   '])('%j is refused and nothing is created', async (typed) => {
+      await expect(service.createCourier(rider(typed), 'admin-1')).rejects.toMatchObject({ status: 400 })
+
+      expect(mockCourierRepository.createWithLogin).not.toHaveBeenCalled()
+      expect(mockPasswordService.hash).not.toHaveBeenCalled()
+    })
+  })
+
   describe('createCourier (AC-1, AC-3, AC-10)', () => {
     const validInput: CourierCreateAdminInput = {
       firstName: 'Kostas',

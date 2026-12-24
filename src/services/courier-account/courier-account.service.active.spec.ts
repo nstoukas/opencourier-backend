@@ -2429,4 +2429,83 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       ).toEqual(['emergencyContactName'])
     })
   })
+
+  // Row 384: the rider's own phone follows the emergency contact's rule, so the restaurant and dispatch can dial it.
+  describe("editByAdmin: the rider's own phone can be dialled (row 384)", () => {
+    test.each([
+      '+30 (0)691 111 1111',
+      '+30 691-111-1111',
+      '+30 (691) 111.1111',
+      '(+30) (0)691 111 1111',
+      '+30 0691 111 1111',
+    ])('%j is stored as +306911111111, asked for uniqueness on that form, with one row', async (typed) => {
+      await service.editByAdmin(COURIER_ID, { phoneNumber: typed }, ADMIN_ID)
+
+      expect(courierRepository.findByPhoneNumber).toHaveBeenCalledWith('+306911111111')
+      expect(tx.courier.update).toHaveBeenCalledWith({ where: { id: COURIER_ID }, data: { phoneNumber: '+306911111111' } })
+      expect(recordedRows().map((row) => row.field)).toEqual(['phoneNumber'])
+    })
+
+    test('another rider holding the stored form refuses the number typed another way', async () => {
+      courierRepository.findByPhoneNumber.mockImplementation(async (phone: string) =>
+        phone === '+306911111111' ? { id: 'courier-other' } : null
+      )
+
+      await expect(
+        service.editByAdmin(COURIER_ID, { phoneNumber: '+30 (0)691-111-1111' }, ADMIN_ID)
+      ).rejects.toBeInstanceOf(errors.CourierPhoneTakenException)
+      expect(prisma.$transaction).not.toHaveBeenCalled()
+    })
+
+    test.each(['123', '6911111111', '0030 691 111 1111', 'no phone', '+30 (0)691', '+0691 111 1111'])(
+      'a new %j is refused with 400 and nothing is written, the status included',
+      async (typed) => {
+        prisma.courier.findUnique.mockResolvedValue(storedRow({ status: EnumCourierStatus.ONLINE }))
+
+        const call = service.editByAdmin(
+          COURIER_ID,
+          { status: EnumCourierStatus.OFFLINE, firstName: 'Nikolaos', phoneNumber: typed },
+          ADMIN_ID
+        )
+
+        await expect(call).rejects.toBeInstanceOf(BadRequestException)
+        await expect(call).rejects.toMatchObject({ message: EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE })
+        expect(order).toEqual([])
+        expect(prisma.$transaction).not.toHaveBeenCalled()
+        expect(accounts.record).not.toHaveBeenCalled()
+      }
+    )
+
+    test.each([
+      ['a local number', '6912345678'],
+      ['one with the extra 0', '+3006912345678'],
+      ['one stored with spaces', '691 234 5678'],
+    ])('%s stored before the rule and sent back unchanged saves the name, and leaves no phone row', async (_n, stored) => {
+      prisma.courier.findUnique.mockResolvedValue(storedRow({ phoneNumber: stored }))
+
+      await service.editByAdmin(COURIER_ID, { firstName: 'Nikolaos', phoneNumber: stored }, ADMIN_ID)
+
+      expect(tx.courier.update).toHaveBeenCalledWith({ where: { id: COURIER_ID }, data: { firstName: 'Nikolaos' } })
+      expect(recordedRows().map((row) => row.field)).toEqual(['firstName'])
+      expect(courierRepository.findByPhoneNumber).not.toHaveBeenCalled()
+    })
+
+    test('the stored number typed with the extra 0 is no change', async () => {
+      await service.editByAdmin(COURIER_ID, { firstName: 'Nikolaos', phoneNumber: '+30 (0)690 000 0000' }, ADMIN_ID)
+
+      expect(recordedRows().map((row) => row.field)).toEqual(['firstName'])
+      expect(courierRepository.findByPhoneNumber).not.toHaveBeenCalled()
+    })
+
+    test.each([
+      ['null', null],
+      ['empty', ''],
+      ['only spaces', '   '],
+    ])('%s clears the phone, as before', async (_n, typed) => {
+      await service.editByAdmin(COURIER_ID, { phoneNumber: typed as string | null }, ADMIN_ID)
+
+      expect(tx.courier.update).toHaveBeenCalledWith({ where: { id: COURIER_ID }, data: { phoneNumber: null } })
+      expect(recordedRows().map((row) => row.field)).toEqual(['phoneNumber'])
+    })
+  })
 })

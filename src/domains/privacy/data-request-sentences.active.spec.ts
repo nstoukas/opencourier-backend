@@ -21,6 +21,7 @@ const CODES: Record<keyof typeof DATA_REQUEST_SENTENCES, string> = {
   riderActive: 'DATA_REQUEST_RIDER_ACTIVE',
   restaurantOpen: 'DATA_REQUEST_RESTAURANT_OPEN',
   outcome: 'DATA_REQUEST_OUTCOME',
+  identityWasConfirmed: 'DATA_REQUEST_IDENTITY_WAS_CONFIRMED',
   stillWaiting: 'DATA_REQUEST_STILL_WAITING',
 }
 
