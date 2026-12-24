@@ -214,7 +214,8 @@ describe('DeliveryEventService - Offers Timed to Food Readiness (Spec 0031: AC-1
         'del-timing-off',
         'courier-1',
         { status: EnumDeliveryStatus.ASSIGNING_COURIER, matchedCourierId: null, courierId: null },
-        expect.objectContaining({ matchedCourierId: 'courier-1' })
+        expect.objectContaining({ matchedCourierId: 'courier-1' }),
+        true
       )
 
       // Event message must be today's standard message without timing note (no ", ready ...")
@@ -366,7 +367,8 @@ describe('DeliveryEventService - Offers Timed to Food Readiness (Spec 0031: AC-1
         'del-due-now',
         'courier-1',
         expect.anything(),
-        expect.objectContaining({ matchedCourierId: 'courier-1' })
+        expect.objectContaining({ matchedCourierId: 'courier-1' }),
+        true
       )
 
       // AC-6: OFFERED event message includes ready clock, travel ~6 min, lead 3 min
@@ -709,7 +711,8 @@ describe('DeliveryEventService - Offers Timed to Food Readiness (Spec 0031: AC-1
         'del-delayed-held',
         courier.id,
         expect.anything(),
-        expect.objectContaining({ matchedCourierId: courier.id })
+        expect.objectContaining({ matchedCourierId: courier.id }),
+        true
       )
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -771,6 +774,7 @@ describe('DeliveryEventService - Offers Timed to Food Readiness (Spec 0031: AC-1
         'del-waiting-1',
         expect.anything(),
         expect.anything(),
+        expect.anything(),
         expect.anything()
       )
 
@@ -779,7 +783,8 @@ describe('DeliveryEventService - Offers Timed to Food Readiness (Spec 0031: AC-1
         'del-waiting-2',
         'courier-2',
         expect.anything(),
-        expect.objectContaining({ matchedCourierId: 'courier-2' })
+        expect.objectContaining({ matchedCourierId: 'courier-2' }),
+        true
       )
 
       // AC-8: NOT_DUE records NO NO_COURIER_AVAILABLE event
@@ -838,7 +843,8 @@ describe('DeliveryEventService - Offers Timed to Food Readiness (Spec 0031: AC-1
         'del-admin-test',
         'courier-1',
         expect.anything(),
-        expect.objectContaining({ matchedCourierId: 'courier-1' })
+        expect.objectContaining({ matchedCourierId: 'courier-1' }),
+        true
       )
     })
   })

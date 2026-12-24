@@ -718,17 +718,22 @@ describe('Box Model: Matcher & Offer Claim Capacity (AC-5)', () => {
       spy.mockResolvedValueOnce({ outcome: 'CLAIMED', heldUnits: 10, deliveryUnits: 30 })
       const res1 = await deliveryRepo.claimOfferWithinBox('del-1', 'courier-1', { status: EnumDeliveryStatus.CREATED }, {})
       expect(res1).toBe('CLAIMED')
-      expect(spy).toHaveBeenLastCalledWith('del-1', 'courier-1', { status: EnumDeliveryStatus.CREATED }, {}, false)
+      expect(spy).toHaveBeenLastCalledWith('del-1', 'courier-1', { status: EnumDeliveryStatus.CREATED }, {}, false, undefined, false, false)
 
       spy.mockResolvedValueOnce({ outcome: 'BOX_FULL', heldUnits: 80, deliveryUnits: 30 })
       const res2 = await deliveryRepo.claimOfferWithinBox('del-1', 'courier-1', { status: EnumDeliveryStatus.CREATED }, {})
       expect(res2).toBe('BOX_FULL')
-      expect(spy).toHaveBeenLastCalledWith('del-1', 'courier-1', { status: EnumDeliveryStatus.CREATED }, {}, false)
+      expect(spy).toHaveBeenLastCalledWith('del-1', 'courier-1', { status: EnumDeliveryStatus.CREATED }, {}, false, undefined, false, false)
 
       spy.mockResolvedValueOnce({ outcome: 'NOT_WAITING', heldUnits: 10, deliveryUnits: 30 })
       const res3 = await deliveryRepo.claimOfferWithinBox('del-1', 'courier-1', { status: EnumDeliveryStatus.CREATED }, {})
       expect(res3).toBe('NOT_WAITING')
-      expect(spy).toHaveBeenLastCalledWith('del-1', 'courier-1', { status: EnumDeliveryStatus.CREATED }, {}, false)
+      expect(spy).toHaveBeenLastCalledWith('del-1', 'courier-1', { status: EnumDeliveryStatus.CREATED }, {}, false, undefined, false, false)
+
+      spy.mockResolvedValueOnce({ outcome: 'RIDER_BUSY', heldUnits: 0, deliveryUnits: 0 })
+      const res4 = await deliveryRepo.claimOfferWithinBox('del-1', 'courier-1', { status: EnumDeliveryStatus.CREATED }, {}, true)
+      expect(res4).toBe('RIDER_BUSY')
+      expect(spy).toHaveBeenLastCalledWith('del-1', 'courier-1', { status: EnumDeliveryStatus.CREATED }, {}, false, undefined, false, true)
 
       spy.mockRestore()
     })

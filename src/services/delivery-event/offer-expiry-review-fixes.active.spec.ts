@@ -459,7 +459,8 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
         expect.objectContaining({
           matchedCourierId: 'courier-matched',
           offeredAt: expect.any(Date),
-        })
+        }),
+        true
       )
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({

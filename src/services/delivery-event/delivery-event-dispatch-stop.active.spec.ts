@@ -304,7 +304,8 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
         'del-race-1',
         'courier-race',
         { status: EnumDeliveryStatus.ASSIGNING_COURIER, matchedCourierId: null, courierId: null },
-        expect.objectContaining({ matchedCourierId: 'courier-race' })
+        expect.objectContaining({ matchedCourierId: 'courier-race' }),
+        true
       )
       // updateIfMatches took the claim back on the exact claim written
       expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalledWith(

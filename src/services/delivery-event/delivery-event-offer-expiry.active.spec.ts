@@ -8,6 +8,7 @@ import {
   EnumEventActor,
   Prisma,
 } from '@prisma/types'
+import { EnumCourierMatcherType } from 'src/shared-types/courier-matching'
 import { DeliveryEventService } from './delivery-event.service'
 import { WebsocketDispatcher } from '../websocket/models/WebsocketDispatcher'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
@@ -255,7 +256,8 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
           totalCompensation: 800,
           fee: 200,
           feePercentage: 20,
-        })
+        }),
+        true
       )
 
       // Verify offerExpiresAt is approximately offeredAt + 20 seconds
@@ -350,7 +352,8 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
           matchedCourierId: 'courier-2',
           offeredAt: expect.any(Date),
           offerExpiresAt: null,
-        })
+        }),
+        true
       )
 
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
@@ -1435,6 +1438,81 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
       const event = await record({ withdrawn: new Error('db'), skipped: new Error('redis') })
 
       expect(event.messageCode).toBe('NO_COURIER_AVAILABLE')
+    })
+  })
+
+  // Row 367: the claim asks again, under the rider's lock, whether the rider an automatic matcher chose is still free.
+  describe('Row 367: the free rider claim', () => {
+    beforeEach(() => {
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-claim',
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        matchedCourierId: null,
+        courierId: null,
+      } as any)
+      mockDeliveryRepository.findById.mockResolvedValue({
+        id: 'del-claim',
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        matchedCourierId: null,
+        courierId: null,
+      } as any)
+    })
+
+    const matchBy = (strategy: string) =>
+      mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValue({
+        courier: { id: 'courier-1', userId: 'user-courier-1' },
+        delivery: {},
+        pickupLocation: {},
+        travelSeconds: null,
+        reason: { strategy, values: {} },
+      } as any)
+
+    test.each([
+      [EnumCourierMatcherType.NEAREST_COURIER, true],
+      [EnumCourierMatcherType.FAIRNESS, true],
+      [EnumCourierMatcherType.COURIER_SENIORITY, true],
+      // The test matcher gives every order to one rider, busy or not.
+      [EnumCourierMatcherType.STATIC, false],
+    ])('%s asks for a free rider only: %s', async (strategy, freeRiderOnly) => {
+      matchBy(strategy)
+
+      await service.offerOrWait('del-claim')
+
+      expect(mockDeliveryRepository.claimOfferWithinBox).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryRepository.claimOfferWithinBox.mock.calls[0]![4]).toBe(freeRiderOnly)
+    })
+
+    function expectNothingOffered() {
+      const types = mockDeliveryEventRepository.create.mock.calls.map(([event]: any) => event.type)
+      expect(types).not.toContain(EnumDeliveryEventType.OFFERED)
+      expect(mockWebsocketDispatcher.sendOfferToCourier).not.toHaveBeenCalled()
+      expect((service as any).offerPushService.newOffer).not.toHaveBeenCalled()
+      expect(mockBullMQService.addJob).not.toHaveBeenCalledWith('offer-expiry', expect.anything(), expect.anything())
+      return types
+    }
+
+    it('a rider given something meanwhile: nothing offered, the order waits as if nobody were free', async () => {
+      matchBy(EnumCourierMatcherType.FAIRNESS)
+      mockDeliveryRepository.claimOfferWithinBox.mockResolvedValue('RIDER_BUSY')
+
+      await service.offerOrWait('del-claim')
+
+      expect(expectNothingOffered()).toEqual([EnumDeliveryEventType.NO_COURIER_AVAILABLE])
+      expect(mockBullMQService.addJob).toHaveBeenCalledWith('no-courier-retry', { deliveryId: 'del-claim' }, expect.anything())
+    })
+
+    it('on a retry job: nothing offered and the next retry is scheduled', async () => {
+      matchBy(EnumCourierMatcherType.FAIRNESS)
+      mockDeliveryRepository.claimOfferWithinBox.mockResolvedValue('RIDER_BUSY')
+
+      await service.handleNoCourierRetryJob({ deliveryId: 'del-claim' })
+
+      expect(expectNothingOffered()).toEqual([])
+      expect(mockBullMQService.addJob).toHaveBeenCalledWith(
+        'no-courier-retry',
+        { deliveryId: 'del-claim' },
+        expect.objectContaining({ delay: 30 * 1000 })
+      )
     })
   })
 })
