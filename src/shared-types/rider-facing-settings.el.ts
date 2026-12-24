@@ -95,7 +95,9 @@ function formatShiftSlot(value: unknown): string {
   if (isMissing(value) || typeof value !== 'object') return 'καμία'
   const slot = value as { weekday?: number; startMinute?: number; endMinute?: number; riderCap?: number }
   const day = WEEKDAYS[(slot.weekday ?? 1) - 1] ?? 'Μια μέρα'
-  return `${day} ${clock(slot.startMinute ?? 0)} ως ${clock(slot.endMinute ?? 0)}, έως ${slot.riderCap ?? 0} διανομείς`
+  const cap = slot.riderCap ?? 0
+  const riders = cap === 1 ? 'έως 1 διανομέας' : `έως ${cap} διανομείς`
+  return `${day} ${clock(slot.startMinute ?? 0)} ως ${clock(slot.endMinute ?? 0)}, ${riders}`
 }
 
 // `typeof RIDER_FACING_SETTINGS` keys: the compiler cannot list them (the English object is a plain

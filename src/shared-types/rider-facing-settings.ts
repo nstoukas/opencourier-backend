@@ -94,7 +94,9 @@ function formatShiftSlot(value: unknown): string {
   if (isMissing(value) || typeof value !== 'object') return 'none'
   const slot = value as { weekday?: number; startMinute?: number; endMinute?: number; riderCap?: number }
   const day = WEEKDAYS[(slot.weekday ?? 1) - 1] ?? 'A day'
-  return `${day} ${clock(slot.startMinute ?? 0)} to ${clock(slot.endMinute ?? 0)}, up to ${slot.riderCap ?? 0} riders`
+  const cap = slot.riderCap ?? 0
+  const riders = cap === 1 ? 'up to 1 rider' : `up to ${cap} riders`
+  return `${day} ${clock(slot.startMinute ?? 0)} to ${clock(slot.endMinute ?? 0)}, ${riders}`
 }
 
 export const RIDER_FACING_SETTINGS: Record<string, RiderFacingSetting> = {

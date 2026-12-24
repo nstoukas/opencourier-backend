@@ -9,15 +9,9 @@ import { LocationEntity } from 'src/domains/location/entities/location.entity'
 import { streetLine } from 'src/domains/location/street-line'
 import { OFFER_EXPIRY_GRACE_SECONDS } from 'src/constants'
 
-const formatAddress = (address: LocationEntity) => {
-  const { city, state } = address
-  const street = streetLine(address)
-  let formattedAddress = ''
-  if (street) formattedAddress += `${street}, `
-  if (city) formattedAddress += `${city}, `
-  if (state) formattedAddress += state
-  return formattedAddress
-}
+// Row 403: only the parts that are there, with a comma between them and none at the end.
+const formatAddress = (address: LocationEntity) =>
+  [streetLine(address), address.city, address.state].filter(Boolean).join(', ')
 
 
 // Row 33 (wishlist item 17): riders call customers from their own phones, so the number reaches the
