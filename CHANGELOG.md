@@ -9,6 +9,8 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 355 (tidying up an unused address can't take an order with it) was built on the branch `fix/tidy-unused-address-locked` on 24 December. The address row is locked before it is checked and deleted, so an order saved on it at the same moment is kept.
+
 Scope row 348 (a restaurant isn't told to have food ready that already left, backend half) was built on the branch `fix/restaurant-food-already-left` on 24 December. Every partner API answer, and the webhook, now carries `foodLeftShop`: true once a rider has picked the food up, also after the order was given to another rider and is looking for one again.
 
 Scope row 349 (a Greek number with an extra 0 is saved so it can be dialled) was built on the branch `fix/greek-number-extra-zero` on 24 December. "+30 (0)691 234 5678" is saved as +306912345678, for a rider's emergency contact and the co-op's dispatch line; any other number with a 0 after +30 is refused. Numbers of other countries stay as typed.
