@@ -24,7 +24,11 @@ export class DataCopyRepository extends EntityRepository {
 
   // ---- A customer, found by deliveries, quotes and saved entries (the ids come from the search) ----
 
-  async customerCopy(ids: { deliveryIds: string[]; quoteIds: string[]; savedCustomerIds: string[] }): Promise<DataCopy> {
+  async customerCopy(ids: {
+    deliveryIds: string[]
+    quoteIds: string[]
+    savedCustomerIds: string[]
+  }): Promise<DataCopy> {
     const deliveries = await this.prisma.delivery.findMany({
       where: { id: { in: ids.deliveryIds } },
       orderBy: { createdAt: 'asc' },
@@ -76,7 +80,15 @@ export class DataCopyRepository extends EntityRepository {
     const complaints = await this.prisma.complaint.findMany({
       where: { deliveryId: { in: ids.deliveryIds }, about: { in: [EnumComplaintAbout.CUSTOMER] } },
       orderBy: { createdAt: 'asc' },
-      select: { createdAt: true, category: true, text: true, finding: true, outcome: true, decidedAt: true, photoKey: true },
+      select: {
+        createdAt: true,
+        category: true,
+        text: true,
+        finding: true,
+        outcome: true,
+        decidedAt: true,
+        photoKey: true,
+      },
     })
 
     return {
@@ -235,7 +247,15 @@ export class DataCopyRepository extends EntityRepository {
         this.prisma.reviewRequest.findMany({
           where,
           orderBy: { createdAt: 'asc' },
-          select: { createdAt: true, topic: true, note: true, status: true, outcome: true, answer: true, answeredAt: true },
+          select: {
+            createdAt: true,
+            topic: true,
+            note: true,
+            status: true,
+            outcome: true,
+            answer: true,
+            answeredAt: true,
+          },
         }),
         this.prisma.deliveryRemovalRequest.findMany({
           where,
@@ -259,7 +279,14 @@ export class DataCopyRepository extends EntityRepository {
         this.prisma.splitRequest.findMany({
           where,
           orderBy: { createdAt: 'asc' },
-          select: { createdAt: true, status: true, proposedLegs: true, finalLegs: true, adminNote: true, answeredAt: true },
+          select: {
+            createdAt: true,
+            status: true,
+            proposedLegs: true,
+            finalLegs: true,
+            adminNote: true,
+            answeredAt: true,
+          },
         }),
         this.prisma.sosIncident.findMany({
           where,
@@ -315,7 +342,15 @@ export class DataCopyRepository extends EntityRepository {
     const changes = await this.prisma.courierAccountChange.findMany({
       where,
       orderBy: { createdAt: 'asc' },
-      select: { createdAt: true, kind: true, field: true, oldValue: true, newValue: true, reason: true, actorIsRider: true },
+      select: {
+        createdAt: true,
+        kind: true,
+        field: true,
+        oldValue: true,
+        newValue: true,
+        reason: true,
+        actorIsRider: true,
+      },
     })
 
     return {
@@ -338,8 +373,14 @@ export class DataCopyRepository extends EntityRepository {
           },
         ]),
         section('settings', rider.settings ? [jsonRow(rider.settings)] : []),
-        section('statusChanges', statusChanges.map((s) => ({ date: s.createdAt, from: s.fromStatus, to: s.toStatus, cause: s.cause }))),
-        section('shifts', shifts.map((s) => ({ date: s.date, starts: s.startsAt, ends: s.endsAt, status: s.status }))),
+        section(
+          'statusChanges',
+          statusChanges.map((s) => ({ date: s.createdAt, from: s.fromStatus, to: s.toStatus, cause: s.cause }))
+        ),
+        section(
+          'shifts',
+          shifts.map((s) => ({ date: s.date, starts: s.startsAt, ends: s.endsAt, status: s.status }))
+        ),
         // No customer: the area only, never the door.
         section(
           'deliveries',
@@ -428,7 +469,10 @@ export class DataCopyRepository extends EntityRepository {
           }))
         ),
         section('productReports', productReports),
-        section('problemReports', issues.map((i) => ({ date: i.createdAt, reason: i.reason, note: i.note, handled: i.handledAt }))),
+        section(
+          'problemReports',
+          issues.map((i) => ({ date: i.createdAt, reason: i.reason, note: i.note, handled: i.handledAt }))
+        ),
         section(
           'splitRequests',
           splits.map((s) => ({
@@ -454,9 +498,18 @@ export class DataCopyRepository extends EntityRepository {
           }))
         ),
         section('chat', chat),
-        section('comments', comments.map((c) => ({ date: c.createdAt, text: c.text }))),
-        section('addressNotes', notes.map((n) => ({ date: n.createdAt, note: n.note, latitude: n.latitude, longitude: n.longitude }))),
-        section('addressNoteFlags', flags.map((f) => ({ date: f.createdAt, reason: f.reason }))),
+        section(
+          'comments',
+          comments.map((c) => ({ date: c.createdAt, text: c.text }))
+        ),
+        section(
+          'addressNotes',
+          notes.map((n) => ({ date: n.createdAt, note: n.note, latitude: n.latitude, longitude: n.longitude }))
+        ),
+        section(
+          'addressNoteFlags',
+          flags.map((f) => ({ date: f.createdAt, reason: f.reason }))
+        ),
         // Who changed it: the rider themself, or "the co-op".
         section(
           'accountChanges',
@@ -510,7 +563,15 @@ export class DataCopyRepository extends EntityRepository {
       this.prisma.complaint.findMany({
         where: { filerPartnerId: partnerId },
         orderBy: { createdAt: 'asc' },
-        select: { createdAt: true, category: true, text: true, finding: true, outcome: true, decidedAt: true, withdrawnReason: true },
+        select: {
+          createdAt: true,
+          category: true,
+          text: true,
+          finding: true,
+          outcome: true,
+          decidedAt: true,
+          withdrawnReason: true,
+        },
       }),
       this.prisma.savedCustomer.count({ where }),
     ])
@@ -550,11 +611,23 @@ export class DataCopyRepository extends EntityRepository {
         ),
         section(
           'charges',
-          charges.map((c) => ({ date: c.createdAt, amount: c.amount, currency: c.currencyCode, reason: c.reason, billed: c.invoicedAt }))
+          charges.map((c) => ({
+            date: c.createdAt,
+            amount: c.amount,
+            currency: c.currencyCode,
+            reason: c.reason,
+            billed: c.invoicedAt,
+          }))
         ),
         section(
           'bills',
-          bills.map((b) => ({ month: b.month, reference: b.reference, date: b.createdAt, undone: b.undoneAt, undoReason: b.undoReason }))
+          bills.map((b) => ({
+            month: b.month,
+            reference: b.reference,
+            date: b.createdAt,
+            undone: b.undoneAt,
+            undoReason: b.undoReason,
+          }))
         ),
         // The rider stays hidden: "a rider".
         section(
@@ -594,7 +667,15 @@ export class DataCopyRepository extends EntityRepository {
     const events = await this.prisma.deliveryEvent.findMany({
       where: { deliveryId: { in: deliveryIds }, transitionSuccessful: true },
       orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-      select: { id: true, deliveryId: true, type: true, oldStatus: true, courierId: true, occurredAt: true, createdAt: true },
+      select: {
+        id: true,
+        deliveryId: true,
+        type: true,
+        oldStatus: true,
+        courierId: true,
+        occurredAt: true,
+        createdAt: true,
+      },
     })
     const byId = new Map(deliveries.map((delivery) => [delivery.id, delivery]))
     // Jobs come oldest first, and a later one replaces an earlier one here, so a job taken twice is listed once, as it

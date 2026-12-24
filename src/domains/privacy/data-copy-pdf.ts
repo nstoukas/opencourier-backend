@@ -6,7 +6,16 @@ import { dayjs } from 'src/core/utils/time'
 import { FONT_DIR } from 'src/domains/statement/statement-pdf'
 import { dayText, formatMoney, monthName, STATEMENT_LABELS } from 'src/domains/statement/statement-labels'
 import { translate } from 'src/localization/translate'
-import { CODE_LABELS, COPY_LABELS, CopyLanguage, CopyRow, CopySection, CopyValue, DataCopy, MONEY_FIELDS } from './data-copy'
+import {
+  CODE_LABELS,
+  COPY_LABELS,
+  CopyLanguage,
+  CopyRow,
+  CopySection,
+  CopyValue,
+  DataCopy,
+  MONEY_FIELDS,
+} from './data-copy'
 import { jsonText } from './data-copy-json-text'
 import { COPY_WORDS, DELIVERY_SETTING } from './data-copy-words'
 
@@ -33,7 +42,10 @@ export function dataCopyPdf(copy: DataCopy, language: CopyLanguage, coopName: st
   })
 
   doc.font(BOLD).fontSize(15).text(`${labels.title[copy.subjectKind]} · ${coopName}`)
-  doc.font(REGULAR).fontSize(9).text(`${labels.madeAt} ${day(madeAt, 'DD/MM/YYYY HH:mm')}`)
+  doc
+    .font(REGULAR)
+    .fontSize(9)
+    .text(`${labels.madeAt} ${day(madeAt, 'DD/MM/YYYY HH:mm')}`)
   doc.moveDown(0.3).text(labels.intro)
 
   for (const section of copy.sections) {
@@ -67,7 +79,13 @@ function rowText(section: CopySection, row: CopyRow, language: CopyLanguage): st
     .join(' · ')
 }
 
-function valueText(section: CopySection, field: string, value: CopyValue, row: CopyRow, language: CopyLanguage): string {
+function valueText(
+  section: CopySection,
+  field: string,
+  value: CopyValue,
+  row: CopyRow,
+  language: CopyLanguage
+): string {
   const labels = COPY_LABELS[language]
   if (value === null) return ''
   if (value instanceof Date) return day(value, 'DD/MM/YYYY HH:mm')
@@ -129,7 +147,12 @@ interface MonthTotals {
 
 // Per calendar month in Athens, the month the rider accepted the job, as Earnings counts it (row 295). The Deliveries
 // section says how many were delivered; the Pay section says the money: for deliveries, other pay, and both together.
-function writeMonthlyTotals(doc: PDFKit.PDFDocument, copy: DataCopy, section: CopySection, language: CopyLanguage): void {
+function writeMonthlyTotals(
+  doc: PDFKit.PDFDocument,
+  copy: DataCopy,
+  section: CopySection,
+  language: CopyLanguage
+): void {
   const labels = COPY_LABELS[language]
   const isCount = section.key === 'deliveries'
   const months = [...monthlyTotals(copy).entries()]

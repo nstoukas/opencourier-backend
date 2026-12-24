@@ -150,11 +150,7 @@ export function statementPdf(model: StatementModel): Promise<Buffer> {
     doc
       .font(REGULAR)
       .fontSize(SIZE)
-      .text(
-        `* ${clock(job.acceptedAt)} ${job.pickupName}: ${otherNote(job, labels)}`,
-        MARGIN,
-        y
-      )
+      .text(`* ${clock(job.acceptedAt)} ${job.pickupName}: ${otherNote(job, labels)}`, MARGIN, y)
     y += ROW_HEIGHT
   }
 

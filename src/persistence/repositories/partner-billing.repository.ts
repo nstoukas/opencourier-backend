@@ -63,7 +63,9 @@ export class PartnerBillingRepository extends EntityRepository {
   }
 
   // These charges, by id, with what a bill must check about them.
-  async findChargesByIds(ids: string[]): Promise<{ id: string; partnerId: string; createdAt: Date; billId: string | null }[]> {
+  async findChargesByIds(
+    ids: string[]
+  ): Promise<{ id: string; partnerId: string; createdAt: Date; billId: string | null }[]> {
     return this.prisma.partnerCharge.findMany({
       where: { id: { in: ids } },
       select: { id: true, partnerId: true, createdAt: true, billId: true },
