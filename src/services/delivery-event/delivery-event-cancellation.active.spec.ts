@@ -8,7 +8,7 @@ import {
   EnumEventActor,
   EnumPartnerChargeReason,
 } from '@prisma/types'
-import { DeliveryEventService } from './delivery-event.service'
+import { DeliveryEventService, unchangedStatusOutcome } from './delivery-event.service'
 import { WebsocketDispatcher } from '../websocket/models/WebsocketDispatcher'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
@@ -687,8 +687,11 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
         })
       )
 
-      // 2. FOOD_RETURNED
-      await service.recordCancellationEvent(
+      // 2. FOOD_RETURNED (saved with the rider's answer since spec 0106)
+      await service.writeWithEvent(
+        deliveryId,
+        {},
+        {},
         {
           deliveryId,
           type: EnumDeliveryEventType.FOOD_RETURNED,
@@ -696,18 +699,23 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
           source: EnumDeliveryEventSource.OPENCOURIER,
           courierId: 'rider-456',
         },
-        EnumDeliveryStatus.CANCELED
+        unchangedStatusOutcome(EnumDeliveryStatus.CANCELED)
       )
 
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           type: EnumDeliveryEventType.FOOD_RETURNED,
           courierId: 'rider-456',
-        })
+        }),
+        // The second argument is the transaction the row is written in.
+        fakeTx
       )
 
       // 3. FOOD_NOT_RETURNED
-      await service.recordCancellationEvent(
+      await service.writeWithEvent(
+        deliveryId,
+        {},
+        {},
         {
           deliveryId,
           type: EnumDeliveryEventType.FOOD_NOT_RETURNED,
@@ -716,14 +724,16 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
           courierId: 'rider-789',
           message: 'Restaurant closed',
         },
-        EnumDeliveryStatus.CANCELED
+        unchangedStatusOutcome(EnumDeliveryStatus.CANCELED)
       )
 
       expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({
           type: EnumDeliveryEventType.FOOD_NOT_RETURNED,
           courierId: 'rider-789',
-        })
+        }),
+        // The second argument is the transaction the row is written in.
+        fakeTx
       )
     })
   })

@@ -80,12 +80,10 @@ import {
   DeliveryCourierPaidForRemovalEvent,
   DeliveryPartnerChargedForRemovalEvent,
   DeliveryCourierPaidForReturnTripEvent,
-  DeliveryFoodReturnedEvent,
   DeliveryAddOnJoinedEvent,
   DeliveryAddOnLeftEvent,
   DeliveryDropoffPointCorrectedEvent,
   DeliveryBoxEvent,
-  DeliveryFoodNotReturnedEvent,
   DELIVERY_ONGOING_STATUSES,
   OfferEndedMessage,
   OfferEndedReason,
@@ -3542,11 +3540,11 @@ export class DeliveryEventService {
     }
   }
 
-  // Spec 0015. Records a cancellation event (the pay, a food outcome) on a delivery whose status does
+  // Spec 0015. Records a cancellation event (the pay) on a delivery whose status does
   // not change: never through processDeliveryEvent, which would drop it (no legal transition). The
   // status is CANCELED, or FAILED if the cancelled delivery has failed since.
   async recordCancellationEvent(
-    event: DeliveryCourierPaidForCancellationEvent | DeliveryFoodReturnedEvent | DeliveryFoodNotReturnedEvent,
+    event: DeliveryCourierPaidForCancellationEvent,
     status: EnumDeliveryStatus
   ): Promise<void> {
     await this.saveDeliveryEvent(event, { transitionSuccessful: true, oldStatus: status, newStatus: status })
@@ -4140,8 +4138,8 @@ export class DeliveryEventService {
     return this.deliveryEventRepository.findLatestSuccessfulOccurredAt(deliveryId, [EnumDeliveryEventType.CANCELED])
   }
 
-  // Spec 0081 (AC-7): whether an answer about the food is on the record. The rider's own route can save the answer
-  // and lose its event.
+  // Spec 0081 (AC-7): whether an answer about the food is on the record. An answer saved before spec 0106
+  // may have lost its event.
   async hasFoodOutcomeEvent(deliveryId: string): Promise<boolean> {
     const occurredAt = await this.deliveryEventRepository.findLatestSuccessfulOccurredAt(deliveryId, [
       EnumDeliveryEventType.FOOD_RETURNED,
