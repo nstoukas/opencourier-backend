@@ -9,6 +9,8 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 334 (an offer an admin accepts for a rider is recorded as the admin's, GA) was built on the branch `feat/admin-accept-on-record` on 23 December. When an admin gives an order to the rider it is already offered to, the server accepts it for them. The `ACCEPTED` event now has the actor `ADMIN` and its own sentence with the admin's name (`ACCEPTED_BY_ADMIN`), not the rider's. The rider's timeline says dispatch did it. Pay, time worked and the rider's own accepts are as before.
+
 Scope row 355 (tidying up an unused address can't take an order with it) was built on the branch `fix/tidy-unused-address-locked` on 24 December. The address row is locked before it is checked and deleted, so an order saved on it at the same moment is kept.
 
 Scope row 354 (the lists' search finds exactly what was typed) was built on the branch `fix/search-text-as-typed` on 24 December. The query fields `search` and `q` are no longer read as JSON, so `1e5`, `12.50` and `null` are searched as typed.

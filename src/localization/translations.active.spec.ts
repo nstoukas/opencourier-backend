@@ -284,6 +284,17 @@ describe('Server translations (spec 0054, AC-8)', () => {
     expect(elMsg).toContain('del-single-42')
   })
 
+  test('ACCEPTED_BY_ADMIN says which admin accepted for which rider, in both languages (row 334)', () => {
+    const params = { admin: 'Maria (rep@coop.gr)', courierId: 'courier-r', deliveryId: 'del-334' }
+
+    expect(renderEventMessage('en', 'ACCEPTED_BY_ADMIN', params)).toBe(
+      'Admin Maria (rep@coop.gr) accepted delivery del-334 for courier courier-r'
+    )
+    expect(renderEventMessage('el', 'ACCEPTED_BY_ADMIN', params)).toBe(
+      'Ο διαχειριστής Maria (rep@coop.gr) αποδέχτηκε την παραγγελία del-334 για τον διανομέα courier-r'
+    )
+  })
+
   // Row 172 reviews (decision 172.4): ACCEPT_GIVEN_BACK template pins courierId and reason, and renders with each reason
   test('ACCEPT_GIVEN_BACK event message renders in English and Greek with each reason (row 172 reviews)', () => {
     expect(EVENT_MESSAGE_CODES.ACCEPT_GIVEN_BACK).toEqual(['courierId', 'reason'])

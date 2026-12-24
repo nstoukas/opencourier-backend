@@ -57,6 +57,7 @@ export const en = {
       ACCEPTED_BY_SWEEP:
         'Courier {{courierId}} accepted delivery {{deliveryId}} as part of two orders offered together; completed by the minute sweep',
       ACCEPTED_ALONE_BY_SWEEP: 'Courier {{courierId}} accepted delivery {{deliveryId}}; completed by the minute sweep',
+      ACCEPTED_BY_ADMIN: 'Admin {{admin}} accepted delivery {{deliveryId}} for courier {{courierId}}',
       ACCEPT_GIVEN_BACK:
         'Courier {{courierId}} accepted, but the accept was not completed ($t(server.enum.acceptGivenBackReason.{{reason}})); the order waits for a rider again',
       REJECTED: 'Courier {{courierId}} rejected delivery {{deliveryId}}',

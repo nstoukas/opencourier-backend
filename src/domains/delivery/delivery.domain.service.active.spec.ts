@@ -1438,20 +1438,21 @@ describe('DeliveryDomainService', () => {
       } as any)
       const acceptSpy = jest.spyOn(service, 'acceptDelivery').mockResolvedValueOnce({} as any)
 
-      await service.submitDeliveryEvent({
-        deliveryId: 'del-1',
-        eventType: EnumDeliveryEventType.ACCEPTED,
-        courierId: 'courier-matched',
-      })
+      const admin = { id: 'admin-1', email: 'rep@coop.gr', username: null }
+      await service.submitDeliveryEvent(
+        { deliveryId: 'del-1', eventType: EnumDeliveryEventType.ACCEPTED, courierId: 'courier-matched' },
+        undefined,
+        admin
+      )
 
       expect(mockDeliveryEventService.refuseIfCourierOffline).toHaveBeenCalledWith('courier-matched')
       expect(mockDeliveryEventService.refuseIfCourierInSos).toHaveBeenCalledWith('courier-matched')
-      expect(acceptSpy).toHaveBeenCalledWith('del-1', 'courier-matched', false, true)
+      expect(acceptSpy).toHaveBeenCalledWith('del-1', 'courier-matched', false, admin)
       expect(mockDeliveryEventService.offerDeliveryToCourierAsAdmin).not.toHaveBeenCalled()
       acceptSpy.mockRestore()
     })
 
-    test('acceptDelivery with alone = true accepts single order without invoking acceptStack even if offerGroupId is present (decision 80.5)', async () => {
+    test('acceptDelivery by an admin accepts single order without invoking acceptStack even if offerGroupId is present (decision 80.5)', async () => {
       mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce({
         id: 'del-alone-1',
         status: EnumDeliveryStatus.ASSIGNING_COURIER,
@@ -1467,7 +1468,11 @@ describe('DeliveryDomainService', () => {
         courierId: 'courier-matched',
       } as any)
 
-      await service.acceptDelivery('del-alone-1', 'courier-matched', false, true)
+      await service.acceptDelivery('del-alone-1', 'courier-matched', false, {
+        id: 'admin-1',
+        email: 'rep@coop.gr',
+        username: null,
+      })
 
       expect(acceptStackSpy).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledWith(
@@ -1512,6 +1517,95 @@ describe('DeliveryDomainService', () => {
         null
       )
       expect(acceptSpy).not.toHaveBeenCalled()
+    })
+
+    describe('Row 334: an offer an admin accepts for a rider is recorded as the admin\'s', () => {
+      const admin = { id: 'admin-1', email: 'rep@coop.gr', username: null, displayName: 'Maria' }
+      // An offer already out to the rider, nobody has taken it yet.
+      const offer = (offerGroupId: string | null = null) =>
+        ({
+          id: 'del-334',
+          status: EnumDeliveryStatus.ASSIGNING_COURIER,
+          matchedCourierId: 'courier-r',
+          courierId: null,
+          offerGroupId,
+        }) as any
+      const accept = { deliveryId: 'del-334', eventType: EnumDeliveryEventType.ACCEPTED, courierId: 'courier-r' }
+      const savedEvents = () => mockDeliveryEventService.processDeliveryEvent.mock.calls.map(([e]) => e)
+
+      test('saves one ACCEPTED by ADMIN naming the admin and still the rider, in its own words', async () => {
+        mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(offer())
+
+        await service.submitDeliveryEvent(accept, undefined, admin)
+
+        expect(savedEvents()).toEqual([
+          {
+            deliveryId: 'del-334',
+            type: EnumDeliveryEventType.ACCEPTED,
+            actor: EnumEventActor.ADMIN,
+            // The rider stays on the event: pay and time worked read it.
+            courierId: 'courier-r',
+            source: EnumDeliveryEventSource.OPENCOURIER,
+            messageCode: 'ACCEPTED_BY_ADMIN',
+            messageParams: { admin: 'Maria (rep@coop.gr)', courierId: 'courier-r', deliveryId: 'del-334' },
+            message: 'Admin Maria (rep@coop.gr) accepted delivery del-334 for courier courier-r',
+          },
+        ])
+      })
+
+      test('of an open pair accepts that order alone', async () => {
+        mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(offer('grp-1'))
+        mockDeliveryRepository.takeOfferGroup = jest.fn()
+
+        await service.submitDeliveryEvent(accept, undefined, admin)
+
+        expect(mockDeliveryRepository.takeOfferGroup).not.toHaveBeenCalled()
+        expect(savedEvents()).toEqual([expect.objectContaining({ deliveryId: 'del-334', actor: EnumEventActor.ADMIN })])
+        expect(mockDeliveryRepository.updateIfMatches.mock.calls.map(([id]) => id)).toEqual(['del-334'])
+      })
+
+      test('with no admin to name it is refused and nothing is saved', async () => {
+        mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(offer())
+
+        await expect(service.submitDeliveryEvent(accept)).rejects.toBeInstanceOf(BadRequestException)
+
+        expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+        expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
+        expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+      })
+
+      test.each([
+        [false, 'ACCEPTED'],
+        [true, 'ACCEPTED_AUTOMATICALLY'],
+      ] as const)('the rider\'s own accept (automatic %p) reads as before: actor COURIER, %s', async (automatic, code) => {
+        mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(offer())
+
+        await service.acceptDelivery('del-334', 'courier-r', automatic)
+
+        expect(savedEvents()).toEqual([
+          expect.objectContaining({
+            actor: EnumEventActor.COURIER,
+            courierId: 'courier-r',
+            ...eventText(code, { courierId: 'courier-r', deliveryId: 'del-334' }),
+          }),
+        ])
+      })
+
+      test.each([false, true])('a rider\'s pair accept (automatic %p) saves both as COURIER', async (automatic) => {
+        const first = offer('grp-1')
+        const second = { ...offer('grp-1'), id: 'del-334-b' }
+        mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(first)
+        mockDeliveryRepository.takeOfferGroup = jest.fn().mockResolvedValue(true)
+        mockDeliveryRepository.findTakenGroupMembers = jest.fn().mockResolvedValue([first, second])
+
+        await service.acceptDelivery('del-334', 'courier-r', automatic)
+
+        const code = automatic ? 'ACCEPTED_TOGETHER_AUTOMATICALLY' : 'ACCEPTED_TOGETHER'
+        expect(savedEvents().map((e: any) => [e.deliveryId, e.actor, e.messageCode])).toEqual([
+          ['del-334', EnumEventActor.COURIER, code],
+          ['del-334-b', EnumEventActor.COURIER, code],
+        ])
+      })
     })
 
     // Row 254: a step only a rider takes (DISPATCHED, PICKED_UP) is refused on the admin route with a coded 400
