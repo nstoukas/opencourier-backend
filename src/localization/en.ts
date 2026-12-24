@@ -331,6 +331,7 @@ export const en = {
       SETTING_MAX: '{{setting}} must be {{max}} or less',
       // Row 252: the settings save's other refusals, coded like the number ones above.
       SETTING_NOT_BOOLEAN: '{{setting}} must be true or false',
+      SETTINGS_CHANGED: 'The settings changed meanwhile, so nothing was saved. Look at the new values and save again.',
       SETTING_NOT_A_CHOICE: '{{setting}} must be one of: {{choices}}',
       SETTING_FEE_ABOVE_CEILING:
         "{{setting}} can be at most {{ceiling}}, the co-op's fee ceiling. Raise the ceiling first if the co-op decided a higher fee.",

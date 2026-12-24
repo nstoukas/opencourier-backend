@@ -543,4 +543,12 @@ export class InstanceConfigSettingsAdminInput implements InstanceConfigSettingsI
   @IsOptional()
   @IsString()
   reassignmentPayoutDefaultPolicy?: string
+
+  // Row 399: the `updatedAt` of the settings the page started from. Not a setting: the save is refused (409) when the
+  // settings have changed since. Left out by an older page, and then nothing is checked.
+  @ApiProperty({ required: false, type: String, nullable: true })
+  @IsOptional()
+  @IsString()
+  @RefuseIfNotSentAsString({ allowNull: true })
+  basedOnUpdatedAt?: string | null
 }

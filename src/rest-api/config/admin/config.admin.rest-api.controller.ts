@@ -37,7 +37,12 @@ export class ConfigAdminRestApiController {
     @common.Body() data: InstanceConfigSettingsAdminInput,
     @CurrentUser() admin: UserEntity
   ): Promise<InstanceConfigSettingsDto> {
-    const result = await this.configDomainService.instanceConfig.setInstanceConfigSettings(data, admin.id)
+    const result = await this.configDomainService.instanceConfig.setInstanceConfigSettings(
+      data,
+      admin.id,
+      null,
+      data.basedOnUpdatedAt
+    )
     return new InstanceConfigSettingsDto(result)
   }
 

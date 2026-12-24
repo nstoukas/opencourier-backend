@@ -1,4 +1,4 @@
-import { Injectable, Logger, BadRequestException, HttpStatus } from '@nestjs/common'
+import { Injectable, Logger, BadRequestException, ConflictException, HttpStatus } from '@nestjs/common'
 import { takeSettingsLock } from 'src/persistence/settings-lock'
 import { refusalBody } from 'src/localization/coded-sentence'
 import { ChatPreset } from 'src/shared-types/config'
@@ -637,6 +637,9 @@ export class InstanceConfigDomainService {
   constructor(private configRepository: ConfigRepository, private fileConfigService: ConfigService) {}
 
   async getInstanceConfigSettings(): Promise<InstanceConfigSettings> {
+    // Row 399: read first. If a save lands while the rest is read, the stamp is the old one, so the worst is one needless
+    // refusal; read later, old values could carry the new stamp and be written back unnoticed.
+    const updatedAt = await this.getUpdatedAt()
     // Instance settings
     const courierMatcherType = await this.getCourierMatcherTypeSetting()
     const quoteCalculationType = await this.getQuoteCalculationTypeSetting()
@@ -660,7 +663,6 @@ export class InstanceConfigDomainService {
     const distanceUnit = await this.getDistanceUnit()
     const currency = await this.getCurrency()
     const details = await this.getDetails()
-    const updatedAt = await this.getUpdatedAt()
     const registeredRegistries = await this.getRegisteredRegistries()
     const reassignmentPayoutPolicies = await this.getReassignmentPayoutPolicies()
     const reassignmentPayoutDefaultPolicy = await this.getReassignmentPayoutDefaultPolicy()
@@ -827,7 +829,9 @@ export class InstanceConfigDomainService {
     changedByUserId: string | null = null,
     // Spec 0074 (AC-3b): why the app itself made this save, recorded on each history row it writes.
     // Left out (null) on an admin's save.
-    reason: string | null = null
+    reason: string | null = null,
+    // Row 399: the `updatedAt` the admin's page started from (null: nothing was ever saved). Left out = not checked.
+    basedOnUpdatedAt?: string | null
   ): Promise<InstanceConfigSettings> {
     // Phase 1 — validate everything first. A rejected write must leave the Config table
     // completely untouched, so no saveByKey may run before this block has passed.
@@ -1361,6 +1365,17 @@ export class InstanceConfigDomainService {
       // values this one wrote, so its "before" is never stale and no change is recorded twice.
       await takeSettingsLock(tx)
       const before: Record<string, unknown> = { ...(await this.getInstanceConfigSettings()) }
+      // Row 399: someone saved after this page read the settings, so its old values may be stale. Under the lock, so of
+      // two saves at once the second is refused.
+      if (basedOnUpdatedAt !== undefined && basedOnUpdatedAt !== before.updatedAt) {
+        throw new ConflictException(
+          refusalBody(HttpStatus.CONFLICT, {
+            code: 'SETTINGS_CHANGED',
+            params: {},
+            message: 'The settings changed meanwhile, so nothing was saved. Look at the new values and save again.',
+          })
+        )
+      }
       // Spec 0074 (AC-3b): the reader answers BY_DISTANCE for a stored SURGE, which would make the
       // startup replacement look like no change and leave no history row. Record what is really stored.
       const storedQuoteCalculationType = await this.getStoredQuoteCalculationType()
