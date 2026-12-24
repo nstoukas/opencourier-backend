@@ -45,7 +45,8 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
       latitude: 39.3622,
       longitude: 22.9425,
     },
-    courierCompensations: [{ amount: 450 }],
+    courierCompensations: [{ amount: 450, reason: 'CANCELLATION', splitWaitOf: null }],
+    splitRequests: [],
     removalRequests: [],
   }
 
@@ -118,6 +119,8 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
         'payAmount',
         'currencyCode',
         'foodOutcome',
+        'leftSplit',
+        'splitWaitPayAmount',
       ].sort()
 
       expect(Object.keys(dto).sort()).toEqual(expectedAllowListKeys)
@@ -306,7 +309,11 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
 
       it('answers the award amount when an award row exists and removalRequests is empty', async () => {
         mockDeliveryRepository.findCancelledJobsForCourier.mockResolvedValueOnce([
-          { ...sampleCancelledRow, courierCompensations: [{ amount: 450 }], removalRequests: [] } as any,
+          {
+            ...sampleCancelledRow,
+            courierCompensations: [{ amount: 450, reason: 'CANCELLATION', splitWaitOf: null }],
+            removalRequests: [],
+          } as any,
         ])
 
         const jobs = await service.getMyCancelledJobs(courierId)
@@ -317,7 +324,7 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
         mockDeliveryRepository.findCancelledJobsForCourier.mockResolvedValueOnce([
           {
             ...sampleCancelledRow,
-            courierCompensations: [{ amount: 450 }],
+            courierCompensations: [{ amount: 450, reason: 'CANCELLATION', splitWaitOf: null }],
             removalRequests: [{ id: 'req-unpaid-1' }],
           } as any,
         ])
@@ -334,6 +341,62 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
         const jobs = await service.getMyCancelledJobs(courierId)
         expect(jobs[0]!.payAmount).toBeNull()
       })
+    })
+  })
+
+  describe('a rider who left an unanswered split (row 377)', () => {
+    const award = { amount: 450, reason: 'CANCELLATION', splitWaitOf: null }
+    const wait = { amount: 120, reason: 'WAITING', splitWaitOf: 'split-1' }
+    const answer = async (row: Record<string, unknown>) => {
+      mockDeliveryRepository.findCancelledJobsForCourier.mockResolvedValueOnce([
+        { ...sampleCancelledRow, ...row } as any,
+      ])
+      return (await service.getMyCancelledJobs(courierId))[0]!
+    }
+
+    it.each([
+      ['the cancellation first', [award, wait]],
+      ['the wait first', [wait, award]],
+    ])('answers both amounts, each from its own row, with %s', async (_, courierCompensations) => {
+      const dto = await answer({ courierCompensations, splitRequests: [{ id: 'split-1', waitOwedAt: null }] })
+
+      expect(dto).toMatchObject({ leftSplit: true, payAmount: 450, splitWaitPayAmount: 120 })
+    })
+
+    it('keeps payAmount null while only the wait is written', async () => {
+      const dto = await answer({ courierCompensations: [wait], splitRequests: [{ id: 'split-1', waitOwedAt: null }] })
+
+      expect(dto).toMatchObject({ leftSplit: true, payAmount: null, splitWaitPayAmount: 120 })
+    })
+
+    it('answers 0 for the wait when none is owed and none was paid', async () => {
+      const dto = await answer({ courierCompensations: [award], splitRequests: [{ id: 'split-1', waitOwedAt: null }] })
+
+      expect(dto).toMatchObject({ leftSplit: true, payAmount: 450, splitWaitPayAmount: 0 })
+    })
+
+    it('answers null for the wait while its pay is still owed', async () => {
+      const dto = await answer({
+        courierCompensations: [award],
+        splitRequests: [{ id: 'split-1', waitOwedAt: new Date('2026-11-01T10:00:00Z') }],
+      })
+
+      expect(dto).toMatchObject({ leftSplit: true, payAmount: 450, splitWaitPayAmount: null })
+    })
+
+    it('answers the written wait though its stamp is not cleared yet', async () => {
+      const dto = await answer({
+        courierCompensations: [award, wait],
+        splitRequests: [{ id: 'split-1', waitOwedAt: new Date('2026-11-01T10:00:00Z') }],
+      })
+
+      expect(dto.splitWaitPayAmount).toBe(120)
+    })
+
+    it('says an ordinary cancel is not a left split, and counts no wait', async () => {
+      const dto = await answer({ courierCompensations: [award], splitRequests: [] })
+
+      expect(dto).toMatchObject({ leftSplit: false, payAmount: 450, splitWaitPayAmount: 0 })
     })
   })
 

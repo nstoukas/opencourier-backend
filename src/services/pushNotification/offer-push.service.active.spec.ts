@@ -813,6 +813,28 @@ describe('OfferPushService - Spec 0003 AC-2, AC-6, AC-7, AC-10 Push Offers & Ins
       )
     })
 
+    test('row 377: says the rider left the job themselves, only when they did', async () => {
+      await service.sendJobCancelled('courier-1', 'del-left', true)
+      await service.sendJobCancelled('courier-1', 'del-other', false)
+
+      expect(mockPushNotificationService.sendData.mock.calls.map((call) => call[1])).toEqual([
+        { type: NotificationEventType.JOB_CANCELLED, deliveryId: 'del-left', leftSplit: 'true' },
+        { type: NotificationEventType.JOB_CANCELLED, deliveryId: 'del-other' },
+      ])
+    })
+
+    test('row 377: jobCancelled hands leftSplit on to the send', async () => {
+      const send = jest.spyOn(service, 'sendJobCancelled').mockResolvedValue(undefined)
+
+      service.jobCancelled('courier-1', 'del-left', true)
+      service.jobCancelled('courier-1', 'del-other')
+
+      expect(send.mock.calls).toEqual([
+        ['courier-1', 'del-left', true],
+        ['courier-1', 'del-other', false],
+      ])
+    })
+
     test('returns immediately without sending when push is disabled', async () => {
       mockPushNotificationService.isEnabled.mockReturnValue(false)
 

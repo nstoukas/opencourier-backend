@@ -413,8 +413,27 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
         )
 
         // 3. Alert pushed to rider's phone
-        expect(mockOfferPushService.jobCancelled).toHaveBeenCalledWith(courierId, deliveryId)
+        expect(mockOfferPushService.jobCancelled).toHaveBeenCalledWith(courierId, deliveryId, false)
       })
+    })
+
+    it.each([
+      ['SPLIT_LEFT_CANCELLED' as const, true],
+      [undefined, false],
+    ])('row 377: a cancel with message code %s tells the phone leftSplit %s', async (messageCode, leftSplit) => {
+      const delivery = makeDelivery({ status: EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION })
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(delivery)
+
+      await service.processDeliveryEvent({
+        deliveryId,
+        type: EnumDeliveryEventType.CANCELED,
+        actor: EnumEventActor.SYSTEM,
+        source: EnumDeliveryEventSource.OPENCOURIER,
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        messageCode,
+      })
+
+      expect(mockOfferPushService.jobCancelled).toHaveBeenCalledWith(courierId, deliveryId, leftSplit)
     })
 
     it('settleCancellation called twice writes nothing more (idempotent)', async () => {

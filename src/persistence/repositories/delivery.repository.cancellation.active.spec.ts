@@ -6,6 +6,7 @@ import {
   EnumFoodOutcome,
   EnumPartnerChargeReason,
   EnumRemovalRequestStatus,
+  EnumSplitRequestStatus,
 } from '@prisma/types'
 import { DeliveryRepository } from './delivery.repository'
 import { CourierCompensationRepository } from './courier-compensation.repository'
@@ -143,7 +144,17 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
         include: {
           pickupLocation: true,
           courierCompensations: {
-            where: { reason: EnumCourierCompensationReason.CANCELLATION, courierId: 'courier-1' },
+            where: {
+              courierId: 'courier-1',
+              OR: [
+                { reason: EnumCourierCompensationReason.CANCELLATION },
+                { reason: EnumCourierCompensationReason.WAITING, splitWaitOf: { not: null } },
+              ],
+            },
+          },
+          splitRequests: {
+            where: { status: EnumSplitRequestStatus.LEFT, courierId: 'courier-1' },
+            select: { id: true, waitOwedAt: true },
           },
           removalRequests: {
             where: {
@@ -178,7 +189,17 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
         include: {
           pickupLocation: true,
           courierCompensations: {
-            where: { reason: EnumCourierCompensationReason.CANCELLATION, courierId: 'courier-1' },
+            where: {
+              courierId: 'courier-1',
+              OR: [
+                { reason: EnumCourierCompensationReason.CANCELLATION },
+                { reason: EnumCourierCompensationReason.WAITING, splitWaitOf: { not: null } },
+              ],
+            },
+          },
+          splitRequests: {
+            where: { status: EnumSplitRequestStatus.LEFT, courierId: 'courier-1' },
+            select: { id: true, waitOwedAt: true },
           },
           removalRequests: {
             where: {
