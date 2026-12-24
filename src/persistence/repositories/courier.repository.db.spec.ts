@@ -177,9 +177,20 @@ describe('CourierRepository heldBoxDeliveriesWhere on a real Postgres (row 303)'
         boxUnits: 40,
       })
 
-      const held = await new CourierRepository(prisma).heldBoxUnits(rider.id)
+      // Nor an order still waiting for any rider, another rider's open offer, or food another rider takes back.
+      await addDelivery(prisma, { status: EnumDeliveryStatus.ASSIGNING_COURIER, boxUnits: 60 })
+      await addDelivery(prisma, {
+        matchedCourierId: otherRider.id,
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        boxUnits: 60,
+      })
+      await addReturnTrip(prisma, otherRider.id, { boxUnits: 60 })
 
-      expect(held).toBe(50)
+      const repository = new CourierRepository(prisma)
+
+      expect(await repository.heldBoxUnits(rider.id)).toBe(50)
+      expect(await repository.liveDeliveryCount(rider.id)).toBe(2)
+      expect(await repository.heldDeliveryCount(rider.id)).toBe(2)
     })
   })
 
@@ -368,6 +379,17 @@ const SHARED_SITUATIONS: Situation[] = [
     },
   },
   {
+    what: 'while another rider holds the other leg of the order',
+    offered: true,
+    setUp: async (prisma) => {
+      const partnerId = (await addRestaurant(prisma)).id
+      const leg = { partnerId, orderReference: 'A 12', legCount: 2 }
+      const courierId = (await addRider(prisma)).id
+      await addDelivery(prisma, { ...leg, legNumber: 1, courierId, status: EnumDeliveryStatus.ACCEPTED })
+      return { siblingOfDeliveryId: (await addDelivery(prisma, { ...leg, legNumber: 2 })).id }
+    },
+  },
+  {
     what: 'who finished another leg of the same order',
     offered: true,
     setUp: async (prisma, courierId) => {
@@ -496,6 +518,27 @@ const FREE_RIDER_SITUATIONS: Situation[] = [
         courierId: (await addRider(prisma)).id,
         status: EnumDeliveryStatus.PICKED_UP,
       })),
+  },
+  {
+    what: 'free while an order waits for a rider',
+    offered: true,
+    setUp: async (prisma) =>
+      void (await addDelivery(prisma, { status: EnumDeliveryStatus.ASSIGNING_COURIER, boxUnits: 60 })),
+  },
+  {
+    what: 'free while another rider has an open offer',
+    offered: true,
+    setUp: async (prisma) =>
+      void (await addDelivery(prisma, {
+        matchedCourierId: (await addRider(prisma)).id,
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+        boxUnits: 60,
+      })),
+  },
+  {
+    what: 'free while another rider is taking food back',
+    offered: true,
+    setUp: async (prisma) => void (await addReturnTrip(prisma, (await addRider(prisma)).id, { boxUnits: 60 })),
   },
   {
     what: 'whose box this order fills exactly',
@@ -790,6 +833,14 @@ describe('Row 351: who is offered an add on', () => {
     expect(await riderIds({ ...ORDER, boxUnits: 51 }, 10)).toEqual([])
   })
 
+  test('offers a rider with one job and a full box, when the order has no size', async () => {
+    const { prisma } = database
+    const rider = await addFreeRider(prisma)
+    await addDelivery(prisma, { courierId: rider.id, status: EnumDeliveryStatus.ACCEPTED, boxUnits: 100 })
+
+    expect(await riderIds({ ...ORDER, boxUnits: undefined }, 10)).toEqual([rider.id])
+  })
+
   // Spec 0046 (AC-4): no rider holds two legs of the same order at once.
   test('leaves out a rider whose one job is itself another leg of the order, and offers them any other', async () => {
     const { prisma } = database
@@ -1039,7 +1090,13 @@ describe('Row 351: a change of status and its record', () => {
     [ONLINE, LAST_CALL],
   ])('%s to %s: the new status and one row that says who and when', async (fromStatus, toStatus) => {
     const { prisma } = database
-    const rider = await addRider(prisma, { status: fromStatus, updatedAt: new Date('2026-01-01T10:00:00Z') })
+    const currentLocationAt = new Date('2026-12-01T10:00:00Z')
+    const rider = await addRider(prisma, {
+      status: fromStatus,
+      updatedAt: new Date('2026-01-01T10:00:00Z'),
+      position: VOLOS_POINT,
+      currentLocationAt,
+    })
     const other = await addRider(prisma, { status: fromStatus })
     const admin = await addUser(prisma)
 
@@ -1049,6 +1106,10 @@ describe('Row 351: a change of status and its record', () => {
 
     expect(await statusOf(rider.id)).toBe(toStatus)
     expect(await statusOf(other.id)).toBe(fromStatus)
+    // Spec 0038: the stored position stays, with its time, unless the rider is now Offline.
+    expect(await repository().getCurrentLocation(rider.id)).toEqual(toStatus === OFFLINE ? null : VOLOS_POINT)
+    const { currentLocationAt: storedAt } = await prisma.courier.findUniqueOrThrow({ where: { id: rider.id } })
+    expect(storedAt).toEqual(toStatus === OFFLINE ? null : currentLocationAt)
     const rows = await prisma.courierStatusChange.findMany()
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ courierId: rider.id, fromStatus, toStatus, cause: ADMIN, adminUserId: admin.id })

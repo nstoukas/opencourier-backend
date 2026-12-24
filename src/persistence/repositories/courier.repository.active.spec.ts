@@ -179,7 +179,7 @@ describe('CourierRepository - busy riders matching (scope row 62)', () => {
 
   describe('createWithLogin (Spec 0013 AC-1 nested write)', () => {
     test('creates User with COURIER role, email, password and nested Courier with names and phone', async () => {
-      (mockPrisma as any).user.create.mockResolvedValue({
+      ;(mockPrisma as any).user.create.mockResolvedValue({
         id: 'user-new',
         email: 'kostas@coop.gr',
         courier: sampleCourierRecord,
@@ -215,7 +215,7 @@ describe('CourierRepository - busy riders matching (scope row 62)', () => {
     })
 
     test('throws InternalServerError if user created without courier relation', async () => {
-      (mockPrisma as any).user.create.mockResolvedValue({
+      ;(mockPrisma as any).user.create.mockResolvedValue({
         id: 'user-new',
         email: 'kostas@coop.gr',
         courier: null,
