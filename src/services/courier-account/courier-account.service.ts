@@ -20,6 +20,7 @@ import {
   EMERGENCY_PHONE_NOT_INTERNATIONAL_MESSAGE,
   emergencyPhoneEdit,
   normalizeEmergencyContactPhone,
+  dialableEmergencyPhone,
 } from 'src/domains/courier/emergency-contact-phone'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { freeLoginEmail, isEmailTakenError } from 'src/domains/user/login-email'
@@ -425,7 +426,7 @@ export class CourierAccountService {
       where: { id: courierId },
       select: { emergencyContactName: true, emergencyContactPhone: true },
     })
-    return { name: row?.emergencyContactName ?? null, phone: row?.emergencyContactPhone ?? null }
+    return { name: row?.emergencyContactName ?? null, phone: dialableEmergencyPhone(row?.emergencyContactPhone ?? null) }
   }
 
   // Cross checks 2 and 11: a deactivation or a changed email drops any reset code in flight and its guards,

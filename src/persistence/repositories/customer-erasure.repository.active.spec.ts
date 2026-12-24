@@ -266,7 +266,10 @@ describe('CustomerErasureRepository (spec 0078)', () => {
 
       await erase('d')
 
-      expect(db.log.filter((line) => line.startsWith('lock Location'))).toEqual(['lock Location a', 'lock Location b'])
+      // An address already locked is asked for again before its delete (row 355), which waits for nobody: only the order
+      // in which each is first locked counts. A Set keeps each line once, where it first came.
+      const locks = new Set(db.log.filter((line) => line.startsWith('lock Location')))
+      expect([...locks]).toEqual(['lock Location a', 'lock Location b'])
     })
 
     test('a quote priced for another address (the pin moved since) loses that one too', async () => {

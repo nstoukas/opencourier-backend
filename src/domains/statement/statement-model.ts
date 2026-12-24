@@ -143,13 +143,18 @@ export function jobRow(job: WorkedJob, tipsCents: number, now: Date): StatementJ
   return row
 }
 
+// The month's money: the statement's total, and the amount beside the month in the rider's list (row 352).
+export function moneyOfDays(days: Pick<PeriodFigures, 'moneyCents'>[]): number {
+  return days.reduce((total, day) => total + day.moneyCents, 0)
+}
+
 // Cross check 6: the sums come from the days (money, drop offs, km, seconds), € per hour and € per paid km
 // from summarisePeriod over the whole month, exactly as the screen's own figures are made.
 export function statementTotals(source: StatementSource, timeRecorded: boolean): StatementTotals {
   const sum = (pick: (day: PeriodFigures) => number) => source.days.reduce((total, day) => total + pick(day), 0)
   const month = summarisePeriod(source.jobsInShifts, source.days)
   return {
-    moneyCents: sum((day) => day.moneyCents),
+    moneyCents: moneyOfDays(source.days),
     dropOffCount: sum((day) => day.dropOffCount),
     paidKm: sum((day) => day.paidKm),
     workSeconds: timeRecorded ? sum((day) => day.workSeconds) : null,

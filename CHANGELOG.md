@@ -15,6 +15,20 @@ Scope row 330 (a cancelled job with a missing event ends at the cancellation, GA
 
 Scope row 334 (an offer an admin accepts for a rider is recorded as the admin's, GA) was built on the branch `feat/admin-accept-on-record` on 23 December. When an admin gives an order to the rider it is already offered to, the server accepts it for them. The `ACCEPTED` event now has the actor `ADMIN` and its own sentence with the admin's name (`ACCEPTED_BY_ADMIN`), not the rider's. The rider's timeline says dispatch did it. Pay, time worked and the rider's own accepts are as before.
 
+Scope row 355 (tidying up an unused address can't take an order with it) was built on the branch `fix/tidy-unused-address-locked` on 24 December. The address row is locked before it is checked and deleted, so an order saved on it at the same moment is kept.
+
+Scope row 354 (the lists' search finds exactly what was typed) was built on the branch `fix/search-text-as-typed` on 24 December. The query fields `search` and `q` are no longer read as JSON, so `1e5`, `12.50` and `null` are searched as typed.
+
+Scope row 357 (the server's public pages wear the new design) was built on the branch `feat/public-pages-new-design` on 24 December. The terms, rules, description, about and privacy pages use the design system's colours, type and spacing (`public-page.ts`). Nothing they say changed.
+
+Scope row 356 (the unused Expo push code is gone) was built on the branch `chore/remove-unused-expo-push` on 24 December. `src/integrations/expo/`, the base class only it used, and the package `expo-server-sdk` are removed. Push messages go through Firebase, as before.
+
+Scope row 348 (a restaurant isn't told to have food ready that already left, backend half) was built on the branch `fix/restaurant-food-already-left` on 24 December. Every partner API answer, and the webhook, now carries `foodLeftShop`: true once a rider has picked the food up, also after the order was given to another rider and is looking for one again.
+
+Scope row 349 (a Greek number with an extra 0 is saved so it can be dialled) was built on the branch `fix/greek-number-extra-zero` on 24 December. "+30 (0)691 234 5678" is saved as +306912345678, for a rider's emergency contact and the co-op's dispatch line; any other number with a 0 after +30 is refused. Numbers of other countries stay as typed.
+
+Scope row 352 (an amount per month on the rider's statements, backend half) was built on the branch `feat/statement-amounts` on 24 December. New route `GET courier/v1/earnings/statements/amounts`: the amount of each month a rider can download, from the same days its statement adds up. A month that can't be read is left out.
+
 Scope row 341 (a rider with no location hears that the co-op closed the SOS, backend half) was built on the branch `feat/sos-own-state` on 23 December. New route `GET courier/v1/sos/:id`: a rider's own SOS and its state (`ACTIVE`, `AWAITING_CLOSE`, `CLOSED`), never a position; another rider's is the same 404 as none.
 
 Scope row 332 (a restaurant's address is checked before it is stored) was built on the branch `fix/street-checked-before-stored` on 23 December. The docs said `streetAddress` is text while the server read a list, so "Κοραή 5" sent as text was stored as "Κ". **On quotes, orders and the admin test route the street is now taken as text or as a list of texts and stored whole**; left out, empty or only spaces means no street. Anything else, or more than 255 characters, is a 400 with a plain sentence (a missing street and a long one were a 500). The API docs say so, and the order route's docs now show the address's fields.
