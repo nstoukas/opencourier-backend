@@ -2540,7 +2540,7 @@ export class DeliveryEventService {
   // never leave an offer with no timer behind (flow 1).
   private async offerToNextCourier(
     deliveryId: string,
-    options: { ignoreTiming?: boolean } = {}
+    options: { ignoreTiming?: boolean; secondLook?: boolean } = {}
   ): Promise<OfferStepResult> {
     // The one gate for every automatic offer (spec 0014, AC-4): while dispatch is stopped, nobody is
     // offered anything. The end of the stop matches every waiting delivery again.
@@ -2665,9 +2665,10 @@ export class DeliveryEventService {
       match.reason?.strategy !== EnumCourierMatcherType.STATIC
     )
     if (claim === 'RIDER_BUSY') {
-      // Another matching gave this rider an order a moment ago. This one waits as if none were free; its retry is pending.
+      // Another matching gave this rider an order a moment ago. Another rider may be free, so look once more: the matchers
+      // now read this one as busy. Only once, so two matchings can never keep each other going; then it waits for its retry.
       this.logger.log(`Courier ${courier.id} was given another order meanwhile; delivery ${deliveryId} is not offered to them`)
-      return 'NO_COURIER'
+      return options.secondLook ? 'NO_COURIER' : this.offerToNextCourier(deliveryId, { ...options, secondLook: true })
     }
     if (claim === 'TWO_HELD') {
       // Spec 0048 (cross check 10): only the Static matcher can name a rider who holds two already. The limit

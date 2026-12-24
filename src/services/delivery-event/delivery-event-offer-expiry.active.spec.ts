@@ -1501,6 +1501,86 @@ describe('DeliveryEventService - Offer Expiry (Spec 0002)', () => {
       expect(mockBullMQService.addJob).toHaveBeenCalledWith('no-courier-retry', { deliveryId: 'del-claim' }, expect.anything())
     })
 
+    // The second look: the matchers now read the first rider as busy, so another free rider gets the order.
+    const riders = (...ids: (string | null)[]) => {
+      for (const id of ids) {
+        mockDeliveryMatchingService.findCourierForDelivery.mockResolvedValueOnce(
+          id === null
+            ? undefined
+            : ({
+                courier: { id, userId: `user-${id}` },
+                delivery: {},
+                pickupLocation: {},
+                travelSeconds: null,
+                reason: { strategy: EnumCourierMatcherType.FAIRNESS, values: {} },
+              } as any)
+        )
+      }
+    }
+    const events = () => mockDeliveryEventRepository.create.mock.calls.map(([event]: any) => event)
+
+    it('the first rider busy, another free: one offer, to the other rider, and no "nobody free" record', async () => {
+      riders('courier-1', 'courier-2')
+      mockDeliveryRepository.claimOfferWithinBox.mockResolvedValueOnce('RIDER_BUSY').mockResolvedValueOnce('CLAIMED')
+
+      await service.offerOrWait('del-claim')
+
+      expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenCalledTimes(2)
+      expect(mockDeliveryRepository.claimOfferWithinBox.mock.calls.map((call) => call[1])).toEqual([
+        'courier-1',
+        'courier-2',
+      ])
+      expect(events().map((event: any) => [event.type, event.courierId])).toEqual([
+        [EnumDeliveryEventType.OFFERED, 'courier-2'],
+      ])
+      expect((service as any).offerPushService.newOffer).toHaveBeenCalledTimes(1)
+      expect(mockWebsocketDispatcher.sendOfferToCourier).toHaveBeenCalledTimes(1)
+      expect(mockWebsocketDispatcher.sendOfferToCourier).toHaveBeenCalledWith('user-courier-2', expect.anything())
+      expect(mockBullMQService.addJob).not.toHaveBeenCalledWith('no-courier-retry', expect.anything(), expect.anything())
+    })
+
+    it('busy twice: matches exactly twice, then waits with its record and retry', async () => {
+      riders('courier-1', 'courier-2', 'courier-3')
+      // Bounded, so a lost "only once" ends in a failed count and not an endless loop.
+      mockDeliveryRepository.claimOfferWithinBox
+        .mockResolvedValue('CLAIMED')
+        .mockResolvedValueOnce('RIDER_BUSY')
+        .mockResolvedValueOnce('RIDER_BUSY')
+
+      await service.offerOrWait('del-claim')
+
+      expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenCalledTimes(2)
+      expect(mockDeliveryRepository.claimOfferWithinBox).toHaveBeenCalledTimes(2)
+      expect(expectNothingOffered()).toEqual([EnumDeliveryEventType.NO_COURIER_AVAILABLE])
+      expect(mockBullMQService.addJob).toHaveBeenCalledWith('no-courier-retry', { deliveryId: 'del-claim' }, expect.anything())
+    })
+
+    it('busy, then nobody found: recorded as waiting, with a retry', async () => {
+      riders('courier-1', null)
+      mockDeliveryRepository.claimOfferWithinBox.mockResolvedValueOnce('RIDER_BUSY')
+
+      await service.offerOrWait('del-claim')
+
+      expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenCalledTimes(2)
+      expect(expectNothingOffered()).toEqual([EnumDeliveryEventType.NO_COURIER_AVAILABLE])
+      expect(mockBullMQService.addJob).toHaveBeenCalledWith('no-courier-retry', { deliveryId: 'del-claim' }, expect.anything())
+    })
+
+    it("an offer made now (the admin's test route) is not held on the second look either", async () => {
+      riders('courier-1', 'courier-2')
+      mockDeliveryRepository.claimOfferWithinBox.mockResolvedValueOnce('RIDER_BUSY').mockResolvedValueOnce('CLAIMED')
+      // If timing were asked, it would hold the order for ten minutes.
+      const timing = jest.spyOn(service as any, 'offerTimingOf').mockResolvedValue({ dueInMs: 600_000, note: [] })
+
+      await service.offerWaitingDeliveryNow('del-claim')
+
+      expect(timing).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.claimOfferWithinBox).toHaveBeenCalledTimes(2)
+      expect(events().map((event: any) => [event.type, event.courierId])).toEqual([
+        [EnumDeliveryEventType.OFFERED, 'courier-2'],
+      ])
+    })
+
     it('on a retry job: nothing offered and the next retry is scheduled', async () => {
       matchBy(EnumCourierMatcherType.FAIRNESS)
       mockDeliveryRepository.claimOfferWithinBox.mockResolvedValue('RIDER_BUSY')
