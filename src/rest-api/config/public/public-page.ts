@@ -31,6 +31,8 @@ export function escapeHtml(text: string): string {
   return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
+// Row 357: the look is the design system's (`design-system-new/opencourier/tokens.css` in the workspace), written out
+// because the page loads nothing from anywhere else: a colour changed there is changed here by hand.
 // `content` is HTML already made safe (markdownToSafeHtml, or built from escaped parts). `language` sets the page's
 // `lang`, so a screen reader reads Greek as Greek.
 export function renderPublicPage(
@@ -48,65 +50,43 @@ export function renderPublicPage(
           <meta name="viewport" content="width=device-width, initial-scale=1.0">
           <title>${name} - ${escapeHtml(title)}</title>
           <style>
+            * { box-sizing: border-box; }
             body {
-              font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'Roboto', 'Oxygen', 'Ubuntu', 'Cantarell', sans-serif;
-              max-width: 900px;
-              margin: 0 auto;
-              padding: 40px 20px;
-              line-height: 1.6;
-              color: #333;
-              background-color: #f9f9f9;
+              margin: 0;
+              padding: 32px 16px 48px;
+              font: 16px/24px ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+              color: #393938;
+              background-color: #ffffff;
+              overflow-wrap: break-word;
             }
-            .container {
-              background-color: white;
-              padding: 40px;
-              border-radius: 8px;
-              box-shadow: 0 2px 8px rgba(0,0,0,0.1);
-            }
+            .container { max-width: 720px; margin: 0 auto; }
             .header {
               display: flex;
               align-items: center;
-              margin-bottom: 30px;
-              border-bottom: 2px solid #eee;
-              padding-bottom: 20px;
+              gap: 16px;
+              margin-bottom: 32px;
+              padding-bottom: 24px;
+              border-bottom: 1px solid #e9e7e2;
             }
-            .logo {
-              width: 60px;
-              height: 60px;
-              margin-right: 20px;
-              border-radius: 8px;
-              background-color: #f0f0f0;
-              overflow: hidden;
-              flex: 0 0 60px;
-            }
-            .logo img {
-              width: 60px;
-              height: 60px;
-              object-fit: cover;
-              border-radius: 8px;
-            }
-            .header-text h1 {
-              margin: 0;
-              font-size: 28px;
-            }
-            .header-text p {
-              margin: 0px 0 0 0;
-              color: #666;
-              font-size: 16px;
-            }
-            .content {
-              font-size: 16px;
-              line-height: 1.8;
-              color: #444;
-            }
-            .content h2, .content h3 { color: #222; }
-            .content a { color: #0066cc; text-decoration: none; }
-            .content a:hover { text-decoration: underline; }
-            .content ul, .content ol { margin: 15px 0; }
-            .content li { margin: 8px 0; }
-            .notice-status { margin: 0 0 24px 0; padding: 12px 16px; border-radius: 6px; background-color: #f0f0f0; }
-            .notice-status.draft { background-color: #fff4d6; font-weight: 600; }
-            .notice-links { margin: 0 0 24px 0; }
+            .logo img { display: block; width: 56px; height: 56px; object-fit: contain; border-radius: 10px; }
+            .header-text { min-width: 0; }
+            .header-text h1 { margin: 0; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.025em; }
+            .header-text p { margin: 0; color: #62615f; }
+            .content h1, .content h2 { margin: 32px 0 8px; font-size: 24px; line-height: 32px; font-weight: 600; letter-spacing: -0.025em; }
+            .content h3 { margin: 24px 0 8px; font-size: 18px; line-height: 28px; font-weight: 600; }
+            .content > :first-child { margin-top: 0; }
+            .content p { margin: 0 0 16px; }
+            .content a { color: inherit; text-decoration: underline; text-underline-offset: 4px; }
+            .content a:focus-visible { outline: 2px solid #393938; outline-offset: 2px; border-radius: 6px; }
+            .content ul, .content ol { margin: 0 0 16px; padding-left: 24px; }
+            .content li { margin: 4px 0; }
+            .content img { max-width: 100%; height: auto; }
+            /* A wide table scrolls by itself, so the page never does. */
+            .content table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: 0 0 16px; }
+            .content th, .content td { padding: 8px 12px; border: 1px solid #e9e7e2; text-align: left; vertical-align: top; }
+            .content .notice-status { margin: 0 0 24px; padding: 12px 16px; border-radius: 10px; background-color: #f6f6f6; }
+            .content .notice-status.draft { background-color: #fdf7dc; font-weight: 600; }
+            .content .notice-links { margin: 0 0 24px; }
           </style>
         </head>
         <body>
