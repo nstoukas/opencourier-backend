@@ -499,4 +499,18 @@ describe('owed-pay-check on a real Postgres (spec 0109)', () => {
     await expect(written(byNobody)).resolves.toEqual(types.map((type) => `${type} nobody`))
     expect(errors).not.toHaveBeenCalled()
   })
+
+  test('AC-4, AC-6: a split wait closed while wait pay was off writes nothing and clears its stamp, though it is on now', async () => {
+    await changedSince(ConfigKey.WAIT_PAY_ENABLED, false, true)
+    await setSetting(ConfigKey.WAIT_PAY_CENTS_PER_MINUTE, 10)
+    // Stamped all the same, as the close does when it cannot read the settings.
+    const split = await splitWait()
+    await build().check.checkOwedPay(now)
+    expect(await awardsOf(split.deliveryId)).toEqual([])
+    expect(await eventsOf(split.deliveryId, 'COURIER_PAID_FOR_WAIT')).toEqual([])
+    expect(await chargesOf(split.deliveryId)).toEqual([])
+    const request = await database.prisma.splitRequest.findUniqueOrThrow({ where: { id: split.id } })
+    expect(request.waitOwedAt).toBeNull()
+    expect(errors).not.toHaveBeenCalled()
+  })
 })
