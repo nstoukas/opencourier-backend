@@ -1,4 +1,3 @@
-import './telemetry'
 import { ClassSerializerInterceptor, ValidationPipe } from '@nestjs/common'
 import { HttpAdapterHost, NestFactory, Reflector } from '@nestjs/core'
 import { WinstonModule } from 'nest-winston'
