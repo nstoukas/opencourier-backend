@@ -2,6 +2,7 @@ import { Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { InstanceConfigDomainService } from 'src/domains/config/instance-config.domain.service'
+import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
 import { ConfigRepository } from 'src/persistence/repositories/config.repository'
 import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
@@ -23,6 +24,7 @@ import {
   addSplitRequest,
   addUser,
 } from 'src/persistence/test-rows.spec'
+import { LeaveWaitCourierService } from 'src/rest-api/delivery/courier/leave-wait.courier.service'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { OwedMoneyService } from 'src/services/owed-money/owed-money.service'
 import { RemovalRequestService } from 'src/services/removal-request/removal-request.service'
@@ -111,7 +113,7 @@ describe('owed-pay-check on a real Postgres (spec 0109)', () => {
       events,
       owedMoney
     )
-    return { check, deliveryEvents, owedMoney, settingChanges }
+    return { check, configDomain, deliveries, deliveryEvents, owedMoney, settingChanges }
   }
 
   async function setSetting(key: ConfigKey, value: unknown) {
@@ -851,6 +853,175 @@ describe('owed-pay-check on a real Postgres (spec 0109)', () => {
     expect(await waitMark(order.id)).toBeNull()
     expect(await awardsOf(order.id)).toEqual([])
   })
+
+  // AC-4, AC-5: a rider taps Picked up, or leaves, with no signal, and the step reaches the server later. What the wait
+  // earned is decided by the settings at the tap. Run through the services the rider's own endpoints call.
+  type Step = (built: ReturnType<typeof build>, orderId: string, riderId: string, tapAgeMs?: number) => Promise<unknown>
+  const STEPS: [string, string, Step][] = [
+    [
+      'Picked up',
+      'PICKED_UP',
+      ({ deliveries, deliveryEvents, configDomain }, orderId, _riderId, tapAgeMs) =>
+        new DeliveryDomainService(
+          deliveries,
+          silent(),
+          silent(),
+          deliveryEvents,
+          new CourierRepository(database.prisma),
+          new CourierCompensationRepository(database.prisma),
+          configDomain,
+          silent()
+        ).markAsPickedUp(orderId, tapAgeMs === undefined ? undefined : { receivedAt: new Date(), tapAgeMs }),
+    ],
+    [
+      'Leave',
+      'WAIT_UNDISPATCHED',
+      ({ deliveries, deliveryEvents, configDomain }, orderId, riderId, tapAgeMs) =>
+        new LeaveWaitCourierService(
+          deliveries,
+          configDomain,
+          deliveryEvents,
+          new SplitRequestRepository(database.prisma)
+        ).leave(orderId, riderId, tapAgeMs),
+    ],
+  ]
+
+  const TAP_AGE = 10 * MINUTE
+
+  // Arrived when the food was due and tapped 17 minutes later, so 12 minutes are paid at 5 free. `tapAge` is how long
+  // the tap has been on its way.
+  async function tappedAfter17Minutes(tapAge = TAP_AGE) {
+    await waitSettings()
+    const riderId = await rider()
+    const arrivedAt = new Date(Date.now() - tapAge - 17 * MINUTE)
+    const order = await addDelivery(database.prisma, {
+      status: 'COURIER_ARRIVED_AT_PICKUP_LOCATION',
+      courierId: riderId,
+      createdAt: new Date(arrivedAt.getTime() - 30 * MINUTE),
+      promisedReadyAt: arrivedAt,
+      arrivedAtPickupAt: arrivedAt,
+    })
+    await addEvent(database.prisma, {
+      deliveryId: order.id,
+      type: 'ARRIVED_AT_PICKUP_LOCATION',
+      courierId: riderId,
+      occurredAt: arrivedAt,
+      createdAt: arrivedAt,
+    })
+    return { order, riderId }
+  }
+
+  async function changedMinutesAgo(minutes: number, key: ConfigKey, oldValue: any, newValue: any) {
+    await setSetting(key, newValue)
+    await database.prisma.settingChange.create({
+      data: { key, oldValue, newValue, createdAt: new Date(Date.now() - minutes * MINUTE) },
+    })
+  }
+
+  // Every write that set the "pay is owed" mark. Read from the writes, because a settle that finds nothing owed clears
+  // a wrong mark again at once.
+  function watchMarks() {
+    const writes = jest.spyOn(DeliveryRepository.prototype, 'updateIfMatches')
+    return () => writes.mock.calls.filter(([, , data]) => data.waitPayOwedAt instanceof Date)
+  }
+
+  const PAID_AT_THE_TAP = (riderId: string) => ({
+    awards: [{ courierId: riderId, amount: 120, minutes: 12 }],
+    events: [riderId],
+    charges: [120],
+  })
+  const NOTHING = { awards: [], events: [], charges: [] }
+
+  // [what changed, the key, the value that pays, the value that pays nothing]
+  const CHANGES: [string, ConfigKey, unknown, unknown][] = [
+    ['delay pay on or off', ConfigKey.WAIT_PAY_ENABLED, true, false],
+    ['the rate', ConfigKey.WAIT_PAY_CENTS_PER_MINUTE, 10, 0],
+    ['the free minutes', ConfigKey.WAIT_PAY_FREE_MINUTES, 5, 60],
+  ]
+  const STEPS_AND_CHANGES = STEPS.flatMap(([step, endType, act]) =>
+    CHANGES.map(([what, key, pays, paysNothing]) => ({ step, endType, act, what, key, pays, paysNothing }))
+  )
+
+  test.each(STEPS_AND_CHANGES)(
+    'AC-4, AC-5: $step tapped without signal, $what changed to pay nothing before it arrives: paid once as at the tap',
+    async ({ act, endType, key, pays, paysNothing }) => {
+      const { order, riderId } = await tappedAfter17Minutes()
+      await changedMinutesAgo(3, key, pays, paysNothing)
+      const built = build()
+      const marks = watchMarks()
+
+      await act(built, order.id, riderId, TAP_AGE)
+
+      expect(await eventsOf(order.id, endType)).toMatchObject([{ transitionSuccessful: true }])
+      expect(marks()).toHaveLength(1)
+      expect(await paid(order.id)).toEqual(PAID_AT_THE_TAP(riderId))
+      expect(await waitMark(order.id)).toBeNull()
+
+      const after = await everything()
+      await built.deliveryEvents.settleWaitPay(order.id)
+      await built.check.checkOwedPay(inTwoDays())
+      await expect(everything()).resolves.toEqual(after)
+    }
+  )
+
+  test.each(STEPS_AND_CHANGES)(
+    'AC-4, AC-5: $step tapped without signal, $what changed to pay only after the tap: never marked, nothing paid',
+    async ({ act, endType, key, pays, paysNothing }) => {
+      const { order, riderId } = await tappedAfter17Minutes()
+      await changedMinutesAgo(3, key, paysNothing, pays)
+      const built = build()
+      const marks = watchMarks()
+
+      await act(built, order.id, riderId, TAP_AGE)
+
+      expect(await eventsOf(order.id, endType)).toMatchObject([{ transitionSuccessful: true }])
+      expect(marks()).toEqual([])
+      expect(await waitMark(order.id)).toBeNull()
+      await built.check.checkOwedPay(inTwoDays())
+      expect(await paid(order.id)).toEqual(NOTHING)
+    }
+  )
+
+  test.each(STEPS)(
+    'row 406, AC-6: %s arrives late while the record of changes cannot be read: marked, then paid once as at the tap',
+    async (_step, endType, act) => {
+      const { order, riderId } = await tappedAfter17Minutes()
+      // Off now, so only the unreadable record can tell that it was on at the tap.
+      await changedMinutesAgo(3, ConfigKey.WAIT_PAY_ENABLED, true, false)
+      const built = build()
+      const read = jest.spyOn(built.settingChanges, 'findChangesSince').mockRejectedValue(new Error('record unreadable'))
+
+      await act(built, order.id, riderId, TAP_AGE)
+
+      expect(await eventsOf(order.id, endType)).toMatchObject([{ transitionSuccessful: true }])
+      expect(await waitMark(order.id)).not.toBeNull()
+      expect(await paid(order.id)).toEqual(NOTHING)
+
+      read.mockRestore()
+      await built.check.checkOwedPay(inTwoDays())
+      expect(await paid(order.id)).toEqual(PAID_AT_THE_TAP(riderId))
+      expect(await waitMark(order.id)).toBeNull()
+    }
+  )
+
+  test.each(STEPS)('AC-4: %s sent online, no setting changed: paid at once', async (_step, _endType, act) => {
+    const { order, riderId } = await tappedAfter17Minutes(0)
+    await act(build(), order.id, riderId)
+    expect(await paid(order.id)).toEqual(PAID_AT_THE_TAP(riderId))
+    expect(await waitMark(order.id)).toBeNull()
+  })
+
+  test.each(STEPS_AND_CHANGES)(
+    'AC-4: $step sent online, $what changed to pay nothing during the wait: never marked, nothing paid',
+    async ({ act, key, pays, paysNothing }) => {
+      const { order, riderId } = await tappedAfter17Minutes(0)
+      await changedMinutesAgo(3, key, pays, paysNothing)
+      const marks = watchMarks()
+      await act(build(), order.id, riderId)
+      expect(marks()).toEqual([])
+      expect(await paid(order.id)).toEqual(NOTHING)
+    }
+  )
 
   test('spec 0107: each late payment names the admin whose act earned it, and nobody when there was none', async () => {
     await ratesChangedSince()

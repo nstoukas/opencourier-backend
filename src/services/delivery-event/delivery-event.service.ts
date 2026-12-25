@@ -2333,16 +2333,17 @@ export class DeliveryEventService {
     return true
   }
 
-  // Spec 0033, AC-1 and AC-2: whether this wait earns delay pay under the settings in force now. Read
-  // before the status write, so the same write can set the mark. True means "set the mark": also when the settings
+  // Spec 0033, AC-1 and AC-2: whether this wait earns delay pay, under the settings in force when it ended (spec 0109,
+  // AC-4): a tap that waited for signal can arrive after a setting changed. Read before the status write, so the same
+  // write can set the mark. True means "set the mark": also when the settings
   // cannot be read, because settleWaitPay works out later whether money is really owed.
   private async isWaitPayOwed(delivery: DeliveryEntity, endedAt: Date): Promise<boolean> {
     if (!delivery.arrivedAtPickupAt || !delivery.promisedReadyAt) return false
     try {
       const config = this.configDomainService.instanceConfig
-      if (!(await config.getWaitPayEnabled())) return false
-      if ((await config.getWaitPayCentsPerMinute()) <= 0) return false
-      const freeMinutes = await config.getWaitPayFreeMinutes()
+      if (!(await config.getWaitPayEnabled(endedAt))) return false
+      if ((await config.getWaitPayCentsPerMinute(endedAt)) <= 0) return false
+      const freeMinutes = await config.getWaitPayFreeMinutes(endedAt)
       // Row 11 review: the split windows are left out here too, as the settle leaves them out. If the trail
       // cannot be read, nothing is left out: the wait is stamped and the settle, which reads the trail
       // again, decides (an unpaid rider is the worse mistake, value 4).

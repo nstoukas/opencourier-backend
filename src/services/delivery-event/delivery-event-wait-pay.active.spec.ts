@@ -1233,6 +1233,74 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
     })
   })
 
+  // Spec 0109 (AC-4, AC-5): a step tapped without signal arrives after a setting changed. The settings below answer by
+  // the moment they are asked about, as the real ones do; asked about no moment, they answer with the value now.
+  describe('a step that arrives after a setting changed (spec 0109, AC-4 and AC-5)', () => {
+    const CHANGED_AT = new Date('2026-11-09T10:20:00.000Z')
+    const SETTINGS: [string, 'getWaitPayEnabled' | 'getWaitPayCentsPerMinute' | 'getWaitPayFreeMinutes', any, any][] = [
+      ['delay pay on or off', 'getWaitPayEnabled', true, false],
+      ['the rate', 'getWaitPayCentsPerMinute', 10, 0],
+      ['the free minutes', 'getWaitPayFreeMinutes', 5, 60],
+    ]
+    const STEPS: [string, () => Promise<unknown>][] = [
+      [
+        'a pickup',
+        () =>
+          service.processDeliveryEvent({
+            deliveryId: DELIVERY_ID,
+            type: EnumDeliveryEventType.PICKED_UP,
+            actor: EnumEventActor.COURIER,
+            source: EnumDeliveryEventSource.OPENCOURIER,
+            occurredAt: PICKED_UP_AT,
+          }),
+      ],
+      ['a leave', () => service.leaveWait({ ...baseDelivery }, COURIER_ID, PICKED_UP_AT)],
+    ]
+    const CASES = STEPS.flatMap(([step, act]) =>
+      SETTINGS.map(([what, getter, pays, paysNothing]) => ({ step, act, what, getter, pays, paysNothing }))
+    )
+
+    const changes = (getter: string, before: unknown, after: unknown) =>
+      mockConfigDomainService.instanceConfig[getter].mockImplementation(async (at?: Date) =>
+        at && at < CHANGED_AT ? before : after
+      )
+    const marks = () =>
+      mockDeliveryRepository.updateIfMatches.mock.calls.filter(([, , data]) => data.waitPayOwedAt instanceof Date)
+
+    beforeEach(() => jest.spyOn(service as any, 'offerOrWait').mockResolvedValue(undefined))
+
+    it.each(CASES)('$step, $what changed to pay nothing after the tap: marked', async ({ act, getter, pays, paysNothing }) => {
+      changes(getter, pays, paysNothing)
+      await act()
+      expect(marks()).toHaveLength(1)
+      // 10:00 to 10:15 less 5 free minutes, at 10 cents.
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 100, waitMinutes: 10, courierId: COURIER_ID }),
+        fakeTx
+      )
+    })
+
+    it.each(CASES)('$step, $what changed to pay only after the tap: not marked', async ({ act, getter, pays, paysNothing }) => {
+      changes(getter, paysNothing, pays)
+      await act()
+      expect(mockDeliveryRepository.updateIfMatches).toHaveBeenCalled()
+      expect(marks()).toEqual([])
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+    })
+
+    it.each(CASES)('$step, the record of $what cannot be read: marked (row 406), not paid', async ({ act, getter, paysNothing }) => {
+      // The value now can be read, and pays nothing; only what it was at the tap cannot.
+      mockConfigDomainService.instanceConfig[getter].mockImplementation(async (at?: Date) => {
+        if (at) throw new Error('record unreadable')
+        return paysNothing
+      })
+      await act()
+      expect(marks()).toHaveLength(1)
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+    })
+  })
+
   describe('Audit Event Courier ID Storage & Status Step Fields', () => {
     it('PICKED_UP event stores the rider in courierId column and stamps waitPayOwedAt if wait pay owed', async () => {
       mockDeliveryRepository.findByIdOrThrow
