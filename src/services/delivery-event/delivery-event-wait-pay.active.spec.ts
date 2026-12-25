@@ -454,8 +454,8 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
     })
 
     it('switch off at settle but stamp set (pay earned while on): still pays', async () => {
-      // Delay pay was switched off after the wait earned pay (waitPayOwedAt already set)
-      mockConfigDomainService.instanceConfig.getWaitPayEnabled.mockResolvedValue(false)
+      // Delay pay was switched off after the wait earned pay (waitPayOwedAt already set): on at the wait's end, off now.
+      mockConfigDomainService.instanceConfig.getWaitPayEnabled.mockImplementation(async (at?: Date) => !!at)
       mockDeliveryRepository.findById.mockResolvedValue({
         ...baseDelivery,
         waitPayOwedAt: baseDelivery.waitPayOwedAt,
@@ -531,7 +531,12 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
       )
     })
 
-    it('with an earlier unpaid wait on the trail and the newest end event missing: that earlier wait is not newly paid and the stamp stays', async () => {
+    it('with an earlier unpaid wait on the trail and the newest end event missing: that earlier wait is paid (row 405) and the stamp stays', async () => {
+      // The mark is made by the write that ended the newest wait, at 10:35.
+      mockDeliveryRepository.findById.mockResolvedValue({
+        ...baseDelivery,
+        waitPayOwedAt: new Date(Date.UTC(2026, 10, 9, 10, 35)),
+      })
       const loggerErrorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation()
 
       // Trail: Rider 1 arrived and left (earlier wait, 10 min, unpaid).
@@ -564,10 +569,12 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
 
       await service.settleWaitPay(DELIVERY_ID)
 
-      // That earlier wait is not newly paid!
-      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
-      expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
-      expect(mockPartnerChargeRepository.createWaitChargeOnce).not.toHaveBeenCalled()
+      // The earlier wait is owed whatever became of the newer one (row 405).
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ courierId: 'courier-1', waitOf: waitOfKey(DELIVERY_ID, 'evt-leave-1') }),
+        fakeTx
+      )
 
       // And the stamp stays (clearing write is NOT called)
       expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalledWith(
@@ -579,6 +586,11 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
     })
 
     it('with an earlier paid wait on the trail and the newest end event missing: that earlier wait is not newly paid and the stamp stays', async () => {
+      // The mark is made by the write that ended the newest wait, at 10:35.
+      mockDeliveryRepository.findById.mockResolvedValue({
+        ...baseDelivery,
+        waitPayOwedAt: new Date(Date.UTC(2026, 10, 9, 10, 35)),
+      })
       const loggerErrorSpy = jest.spyOn((service as any).logger, 'error').mockImplementation()
 
       const atTime = (h: number, m: number) => new Date(Date.UTC(2026, 10, 9, h, m))
@@ -662,9 +674,12 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
     })
 
     it('a wait that ended while pay was off is not paid when a later wait settles (decision 23.9)', async () => {
+      // Delay pay was off until 10:15, the end of the first wait.
+      mockConfigDomainService.instanceConfig.getWaitPayEnabled.mockImplementation(
+        async (at?: Date) => !!at && at > new Date(Date.UTC(2026, 10, 9, 10, 15))
+      )
       // First wait ended at 10:15 (e.g. while pay was off, so not paid).
       // Second wait ended at 10:30 (when pay is on).
-      // Only the newest wait (at 10:30) can start a payment!
       const waitEvents = [
         // Wait 1: rider 1 arrived 09:58, left 10:15 (10 min)
         {
@@ -697,7 +712,7 @@ describe('DeliveryEventService - Wait Pay and Leaving (Spec 0033 AC-1 to AC-8)',
 
       await service.settleWaitPay(DELIVERY_ID)
 
-      // Only newest wait ('evt-pickup-2') is paid, NOT 'evt-leave-1'
+      // Each wait is judged at its own end (row 405): only 'evt-pickup-2' is paid, NOT 'evt-leave-1'
       expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
       expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
         expect.objectContaining({

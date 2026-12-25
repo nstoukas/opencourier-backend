@@ -94,9 +94,9 @@ describe('ready time ownership guard (spec 0023, AC-10, AC-11)', () => {
     )
   })
 
-  test('in DeliveryEventService only holdAfterRiderLeft, isWaitPayOwed, notifyReadyUpdated, offerTimingOf and settleWaitPay use them, and never as a write', () => {
+  test('in DeliveryEventService only holdAfterRiderLeft, isWaitPayOwed, notifyReadyUpdated, offerTimingOf and waitEarnings use them, and never as a write', () => {
     expect([...methodsMentioning('services/delivery-event/delivery-event.service.ts')].sort()).toEqual(
-      ['holdAfterRiderLeft', 'isWaitPayOwed', 'notifyReadyUpdated', 'offerTimingOf', 'settleWaitPay'].sort()
+      ['holdAfterRiderLeft', 'isWaitPayOwed', 'notifyReadyUpdated', 'offerTimingOf', 'waitEarnings'].sort()
     )
   })
 

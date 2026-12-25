@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { InstanceConfigDomainService } from 'src/domains/config/instance-config.domain.service'
@@ -153,34 +154,96 @@ describe('OwedMoneyService on a real Postgres (spec 0109)', () => {
     })
   })
 
+  // Row 405: an order can hold the waits of two riders, so only the marked wait's own award counts. The marked wait is
+  // the newest one that ended by the time of the mark, here rider B's; A's ended 10 minutes earlier.
   describe('waits', () => {
-    const wait = () => addDelivery(database.prisma, { waitPayOwedAt: EARNED })
-    const waitAward = async (deliveryId: string, createdAt: Date) => {
-      const rider = await addRider(database.prisma)
-      return addCompensation(database.prisma, {
-        deliveryId,
-        courierId: rider.id,
-        reason: 'WAITING',
-        waitOf: `${deliveryId}:evt-${createdAt.getTime()}`,
-        createdAt,
-      })
+    const minutesFromMark = (n: number) => new Date(EARNED.getTime() + n * 60_000)
+
+    type Step = 'ARRIVED_AT_PICKUP_LOCATION' | 'WAIT_UNDISPATCHED' | 'PICKED_UP'
+    async function twoWaits({ bEndSaved = true }: { bEndSaved?: boolean } = {}) {
+      const riderA = (await addRider(database.prisma)).id
+      const riderB = (await addRider(database.prisma)).id
+      const order = await addDelivery(database.prisma, { waitPayOwedAt: EARNED, courierId: riderB })
+      const step = (type: Step, courierId: string, minute: number) => {
+        const at = minutesFromMark(minute)
+        return addEvent(database.prisma, { deliveryId: order.id, type, courierId, occurredAt: at, createdAt: at })
+      }
+      await step('ARRIVED_AT_PICKUP_LOCATION', riderA, -30)
+      const aEnd = await step('WAIT_UNDISPATCHED', riderA, -10)
+      await step('ARRIVED_AT_PICKUP_LOCATION', riderB, -8)
+      const bEnd = bEndSaved ? await step('PICKED_UP', riderB, 0) : null
+      // Written after the mark unless the test says otherwise: a late payment.
+      const pay = (end: { id: string } | null, courierId: string, minute = 60) =>
+        addCompensation(database.prisma, {
+          deliveryId: order.id,
+          courierId,
+          reason: 'WAITING',
+          waitOf: `${order.id}:${end!.id}`,
+          createdAt: minutesFromMark(minute),
+        })
+      return { order, riderA, riderB, aEnd, bEnd, step, pay }
     }
 
+    const owed = async () => (await find('WAIT')).map((item) => [item.deliveryId, item.riderOwed])
+
     test('a marked wait with no award is owed, and names no rider', async () => {
-      const order = await wait()
+      const { order } = await twoWaits()
       await expect(find('WAIT')).resolves.toMatchObject([{ deliveryId: order.id, riderOwed: true, courierId: null }])
     })
 
-    test('an award of an earlier wait does not count', async () => {
-      const order = await wait()
-      await waitAward(order.id, new Date(EARNED.getTime() - 60_000))
-      await expect(find('WAIT')).resolves.toMatchObject([{ riderOwed: true }])
+    test('row 405: A paid after the mark does not pay the marked wait of B', async () => {
+      const { order, riderA, aEnd, pay } = await twoWaits()
+      await pay(aEnd, riderA)
+      await expect(owed()).resolves.toEqual([[order.id, true]])
     })
 
-    test.each([0, 60_000])('an award written %s ms after the mark leaves only records unfinished', async (ms) => {
-      const order = await wait()
-      await waitAward(order.id, new Date(EARNED.getTime() + ms))
-      await expect(find('WAIT')).resolves.toMatchObject([{ riderOwed: false }])
+    // No event and no restaurant charge is on record here.
+    test.each([0, 60])(
+      'row 405: the marked wait’s own award, written %s min after the mark, leaves only records unfinished',
+      async (minute) => {
+        const { order, riderB, bEnd, pay } = await twoWaits()
+        await pay(bEnd, riderB, minute)
+        await expect(owed()).resolves.toEqual([[order.id, false]])
+      }
+    )
+
+    test('row 405: B’s end was never saved: still owed, though A was paid after the mark', async () => {
+      const { order, riderA, aEnd, pay } = await twoWaits({ bEndSaved: false })
+      await pay(aEnd, riderA)
+      await expect(owed()).resolves.toEqual([[order.id, true]])
+    })
+
+    test('row 405: a wait that ended after the mark is not the marked one', async () => {
+      const { order, riderA, riderB, bEnd, step, pay } = await twoWaits()
+      await step('ARRIVED_AT_PICKUP_LOCATION', riderA, 2)
+      await step('PICKED_UP', riderA, 20)
+      await pay(bEnd, riderB)
+      await expect(owed()).resolves.toEqual([[order.id, false]])
+    })
+
+    test('row 405: waits that cannot be read count as owed, are logged, and leave other orders alone', async () => {
+      const broken = await twoWaits()
+      const fine = await twoWaits()
+      await broken.pay(broken.bEnd, broken.riderB)
+      await fine.pay(fine.bEnd, fine.riderB)
+      const real = DeliveryEventRepository.prototype.findWaitEvents
+      const read = jest
+        .spyOn(DeliveryEventRepository.prototype, 'findWaitEvents')
+        .mockImplementation(function (this: DeliveryEventRepository, id: string) {
+          return id === broken.order.id ? Promise.reject(new Error('database down')) : real.call(this, id)
+        })
+      const errors = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => {})
+
+      await expect(owed()).resolves.toEqual(
+        expect.arrayContaining([
+          [broken.order.id, true],
+          [fine.order.id, false],
+        ])
+      )
+      expect(errors).toHaveBeenCalledTimes(1)
+      expect(errors).toHaveBeenCalledWith(expect.stringContaining(broken.order.id))
+      read.mockRestore()
+      errors.mockRestore()
     })
   })
 

@@ -3,8 +3,8 @@ import {
   paidWaitMinutes,
   waitPaidFrom,
   waitLeaveFrom,
-  completedWaits,
-  latestCompletedWait,
+  endedWaits,
+  isMarkedWaitWhole,
   waitOfKey,
   WAIT_END_EVENTS,
   WaitEvent,
@@ -200,28 +200,22 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
     })
   })
 
-  describe('completedWaits (AC-2, AC-3, AC-6)', () => {
+  // Row 405: `endedWaits` lists every wait that is over, whether it earned or not. Each one's minutes, as the settle
+  // works them out (the service tests cover what it then pays).
+  const waitMinutes = (events: WaitEvent[], promisedReadyAt: Date, foodReadyAt: Date | null, freeMinutes: number) =>
+    endedWaits(events).map(({ endEventId, courierId, ...wait }) => ({
+      endEventId,
+      courierId,
+      minutes: paidWaitMinutes({ ...wait, promisedReadyAt, foodReadyAt, freeMinutes }),
+    }))
+
+  // The mark is made by the write that ended the wait, so here at the trail's last event.
+  const wholeAtLastEvent = (events: WaitEvent[]) => isMarkedWaitWhole(events, events[events.length - 1]!.occurredAt)
+
+  describe('endedWaits and their minutes (AC-2, AC-3, AC-6)', () => {
     const promisedReadyAt = at(10, 0)
     const foodReadyAt = null
     const freeMinutes = 5
-
-    it('returns empty array when delivery has no promisedReadyAt (no promise pays nothing)', () => {
-      const events: WaitEvent[] = [
-        {
-          id: 'evt-arr',
-          type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION,
-          occurredAt: at(9, 58),
-          courierId: 'courier-1',
-        },
-        {
-          id: 'evt-pickup',
-          type: EnumDeliveryEventType.PICKED_UP,
-          occurredAt: at(10, 15),
-          courierId: 'courier-1',
-        },
-      ]
-      expect(completedWaits(events, null, foodReadyAt, freeMinutes)).toEqual([])
-    })
 
     it('returns completed wait for ARRIVED_AT_PICKUP_LOCATION followed by PICKED_UP', () => {
       const events: WaitEvent[] = [
@@ -239,7 +233,7 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
         },
       ]
 
-      const result = completedWaits(events, promisedReadyAt, foodReadyAt, freeMinutes)
+      const result = waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)
       expect(result).toEqual([
         {
           endEventId: 'evt-pickup',
@@ -265,7 +259,7 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
         },
       ]
 
-      const result = completedWaits(events, promisedReadyAt, foodReadyAt, freeMinutes)
+      const result = waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)
       expect(result).toEqual([
         {
           endEventId: 'evt-leave',
@@ -275,7 +269,7 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
       ])
     })
 
-    it('does not include a wait with 0 paid minutes', () => {
+    it('lists a wait with 0 paid minutes, which earns nothing', () => {
       const events: WaitEvent[] = [
         {
           id: 'evt-arr',
@@ -291,7 +285,9 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
         },
       ]
 
-      expect(completedWaits(events, promisedReadyAt, foodReadyAt, freeMinutes)).toEqual([])
+      expect(waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)).toEqual([
+        { endEventId: 'evt-pickup', courierId: 'courier-1', minutes: 0 },
+      ])
     })
 
     it('pairs multiple waits on one delivery in order (e.g. rider 1 leaves, rider 2 picks up)', () => {
@@ -324,7 +320,7 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
         },
       ]
 
-      const result = completedWaits(events, promisedReadyAt, foodReadyAt, freeMinutes)
+      const result = waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)
       expect(result).toEqual([
         {
           endEventId: 'evt-leave-1',
@@ -365,13 +361,10 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
       ]
 
       // Since HANDED_BACK does not end a wait and Rider 2 had no arrival, no completed wait is recorded
-      expect(completedWaits(events, promisedReadyAt, foodReadyAt, freeMinutes)).toEqual([])
+      expect(waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)).toEqual([])
     })
 
-    test.each([
-      EnumDeliveryEventType.REASSIGNED,
-      EnumDeliveryEventType.RETURNED_TO_WAITING,
-    ])(
+    test.each([EnumDeliveryEventType.REASSIGNED, EnumDeliveryEventType.RETURNED_TO_WAITING])(
       'clears arrival when handover event %s occurs so rider 1 arrival is not paired with rider 2 pickup',
       (handOverType) => {
         const events: WaitEvent[] = [
@@ -399,7 +392,7 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
         ]
 
         // Rider 1 gets their wait up to handover, and arrival is cleared so Rider 2 has no wait
-        expect(completedWaits(events, promisedReadyAt, foodReadyAt, freeMinutes)).toEqual([
+        expect(waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)).toEqual([
           {
             endEventId: 'evt-handover',
             courierId: 'courier-1',
@@ -433,7 +426,7 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
         },
       ]
 
-      const result = completedWaits(events, promisedReadyAt, foodReadyAt, freeMinutes)
+      const result = waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)
       // Exactly 1 wait is returned (for Rider 1), none for Rider 2
       expect(result).toEqual([
         {
@@ -467,7 +460,7 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
         },
       ]
 
-      const result = completedWaits(events, promisedReadyAt, foodReadyAt, freeMinutes)
+      const result = waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)
       expect(result).toHaveLength(1)
       expect(result[0]?.endEventId).toBe('evt-pickup')
     })
@@ -493,8 +486,8 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
           },
         ]
 
-        const result = completedWaits(events, at(10, 0), at(10, 5), 10)
-        expect(result).toEqual([])
+        const result = waitMinutes(events, at(10, 0), at(10, 5), 10)
+        expect(result).toEqual([{ endEventId: 'evt-pickup', courierId: 'courier-1', minutes: 0 }])
       })
 
       it('late rider who arrived before the food was ready produces one', () => {
@@ -517,7 +510,7 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
           },
         ]
 
-        const result = completedWaits(events, at(10, 0), at(10, 20), 10)
+        const result = waitMinutes(events, at(10, 0), at(10, 20), 10)
         expect(result).toEqual([
           {
             endEventId: 'evt-pickup',
@@ -529,12 +522,12 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
     })
   })
 
-  describe('latestCompletedWait (review fix)', () => {
+  describe('every wait on the trail, and whether the marked one is whole (row 405, spec 0109 AC-5)', () => {
     const promisedReadyAt = at(10, 0)
     const foodReadyAt = null
     const freeMinutes = 5
 
-    it('returns the wait closed by the newest end event', () => {
+    it('lists every wait, the older one too, and the marked one is whole', () => {
       const events: WaitEvent[] = [
         // Wait 1: rider 1 arrived 09:58 and left 10:15 (10 min)
         {
@@ -564,15 +557,14 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
         },
       ]
 
-      const result = latestCompletedWait(events, promisedReadyAt, foodReadyAt, freeMinutes)
-      expect(result).toEqual({
-        endEventId: 'evt-pickup-2',
-        courierId: 'courier-2',
-        minutes: 15,
-      })
+      expect(waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)).toEqual([
+        { endEventId: 'evt-leave-1', courierId: 'courier-1', minutes: 10 },
+        { endEventId: 'evt-pickup-2', courierId: 'courier-2', minutes: 15 },
+      ])
+      expect(wholeAtLastEvent(events)).toBe(true)
     })
 
-    it('returns null when the newest end has no arrival on the trail, even when an earlier wait exists', () => {
+    it('a marked end with no arrival on the trail is not whole, though an earlier wait is still listed', () => {
       const events: WaitEvent[] = [
         // Earlier wait: rider 1 arrived 09:58 and left 10:15 (10 min completed wait)
         {
@@ -596,12 +588,13 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
         },
       ]
 
-      // Even though wait 1 completed, newest end (evt-pickup-2) has no arrival, so latestCompletedWait is null
-      const result = latestCompletedWait(events, promisedReadyAt, foodReadyAt, freeMinutes)
-      expect(result).toBeNull()
+      expect(waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)).toEqual([
+        { endEventId: 'evt-leave-1', courierId: 'courier-1', minutes: 10 },
+      ])
+      expect(wholeAtLastEvent(events)).toBe(false)
     })
 
-    it('returns null when the newest end earned no minutes, even when an earlier wait exists', () => {
+    it('a newest wait of 0 minutes is whole, and the earlier one keeps its own minutes', () => {
       const events: WaitEvent[] = [
         // Earlier wait: rider 1 arrived 09:58 and left 10:15 (10 min completed wait)
         {
@@ -631,12 +624,14 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
         },
       ]
 
-      // Even though wait 1 earned 10 minutes, newest end earned 0 minutes, so latestCompletedWait is null
-      const result = latestCompletedWait(events, promisedReadyAt, foodReadyAt, freeMinutes)
-      expect(result).toBeNull()
+      expect(waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)).toEqual([
+        { endEventId: 'evt-leave-1', courierId: 'courier-1', minutes: 10 },
+        { endEventId: 'evt-pickup-2', courierId: 'courier-2', minutes: 0 },
+      ])
+      expect(wholeAtLastEvent(events)).toBe(true)
     })
 
-    it('returns null when there are no end events on the trail', () => {
+    it('with no end event there is no wait, and nothing whole', () => {
       const events: WaitEvent[] = [
         {
           id: 'evt-arr-1',
@@ -646,12 +641,14 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
         },
       ]
 
-      expect(latestCompletedWait(events, promisedReadyAt, foodReadyAt, freeMinutes)).toBeNull()
-      expect(latestCompletedWait([], promisedReadyAt, foodReadyAt, freeMinutes)).toBeNull()
+      expect(endedWaits(events)).toEqual([])
+      expect(endedWaits([])).toEqual([])
+      expect(wholeAtLastEvent(events)).toBe(false)
+      expect(isMarkedWaitWhole([], at(10, 0))).toBe(false)
     })
 
-    describe('Spec 0035 AC-20: move events and latestCompletedWait', () => {
-      it('a wait ended by a pickup, then an admin reassign with no open arrival, still returns the pickup wait (decision 24.16)', () => {
+    describe('Spec 0035 AC-20: move events', () => {
+      it('a wait ended by a pickup, then an admin reassign with no open arrival, keeps the pickup wait, whole (decision 24.16)', () => {
         const events: WaitEvent[] = [
           {
             id: 'evt-arr-1',
@@ -674,19 +671,19 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
           },
         ]
 
-        const result = latestCompletedWait(events, promisedReadyAt, foodReadyAt, freeMinutes)
-        expect(result).toEqual({
-          endEventId: 'evt-pickup-1',
-          courierId: 'courier-1',
-          minutes: 15,
-        })
+        expect(waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)).toEqual([
+          { endEventId: 'evt-pickup-1', courierId: 'courier-1', minutes: 15 },
+        ])
+        // Whether the mark was made at the pickup, or the move is read too.
+        expect(isMarkedWaitWhole(events, at(10, 20))).toBe(true)
+        expect(isMarkedWaitWhole(events, at(10, 25))).toBe(true)
       })
 
       it.each([
         EnumDeliveryEventType.REASSIGNED,
         EnumDeliveryEventType.REMOVAL_APPROVED,
         EnumDeliveryEventType.RETURNED_TO_WAITING,
-      ])('a move (%s) that DOES close an open arrival returns that wait as the newest completed wait', (moveType) => {
+      ])("a move (%s) that DOES close an open arrival is that wait's end, and it is whole", (moveType) => {
         const events: WaitEvent[] = [
           {
             id: 'evt-arr-1',
@@ -702,15 +699,13 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
           },
         ]
 
-        const result = latestCompletedWait(events, promisedReadyAt, foodReadyAt, freeMinutes)
-        expect(result).toEqual({
-          endEventId: 'evt-move-1',
-          courierId: 'courier-dropped',
-          minutes: 15,
-        })
+        expect(waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)).toEqual([
+          { endEventId: 'evt-move-1', courierId: 'courier-dropped', minutes: 15 },
+        ])
+        expect(wholeAtLastEvent(events)).toBe(true)
       })
 
-      it('a wait that earned no minutes, and an older wait, are never returned in place of a lost newest one', () => {
+      it('a move that ends a 0 minute wait is whole, and each wait keeps its own rider and minutes', () => {
         const events: WaitEvent[] = [
           // Older wait that earned 10 minutes
           {
@@ -729,29 +724,31 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
           {
             id: 'evt-arr-new',
             type: EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION,
-            occurredAt: at(10, 0),
+            occurredAt: at(10, 20),
             courierId: 'courier-new',
           },
           {
             id: 'evt-move-new',
             type: EnumDeliveryEventType.REMOVAL_APPROVED,
-            occurredAt: at(10, 3), // 3 minutes < 5 free minutes -> 0 paid minutes
+            occurredAt: at(10, 20, 40), // 40 seconds -> 0 paid minutes
             courierId: 'courier-new',
           },
         ]
 
-        // Should NOT return the older completed wait
-        const result = latestCompletedWait(events, promisedReadyAt, foodReadyAt, freeMinutes)
-        expect(result).toBeNull()
+        expect(waitMinutes(events, promisedReadyAt, foodReadyAt, freeMinutes)).toEqual([
+          { endEventId: 'evt-pickup-old', courierId: 'courier-old', minutes: 10 },
+          { endEventId: 'evt-move-new', courierId: 'courier-new', minutes: 0 },
+        ])
+        expect(isMarkedWaitWhole(events, at(10, 20, 40))).toBe(true)
       })
     })
 
     describe('with non-null foodReadyAt (decision 23.14)', () => {
-      it('late rider who found the food ready produces no wait (returns null)', () => {
+      it('late rider who found the food ready earns nothing', () => {
         // Promise 10:00, free 10 min -> free until 10:10.
         // Food marked ready at 10:05.
         // Rider arrives late at 10:15 and picks up at 10:25.
-        // Order was ready before arrival, so wait earned 0 minutes -> latestCompletedWait returns null.
+        // Order was ready before arrival, so the wait earned 0 minutes.
         const events: WaitEvent[] = [
           {
             id: 'evt-arr',
@@ -767,8 +764,9 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
           },
         ]
 
-        const result = latestCompletedWait(events, at(10, 0), at(10, 5), 10)
-        expect(result).toBeNull()
+        expect(waitMinutes(events, at(10, 0), at(10, 5), 10)).toEqual([
+          { endEventId: 'evt-pickup', courierId: 'courier-1', minutes: 0 },
+        ])
       })
 
       it('late rider who arrived before the food was ready produces one', () => {
@@ -791,15 +789,12 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
           },
         ]
 
-        const result = latestCompletedWait(events, at(10, 0), at(10, 20), 10)
-        expect(result).toEqual({
-          endEventId: 'evt-pickup',
-          courierId: 'courier-1',
-          minutes: 10,
-        })
+        expect(waitMinutes(events, at(10, 0), at(10, 20), 10)).toEqual([
+          { endEventId: 'evt-pickup', courierId: 'courier-1', minutes: 10 },
+        ])
       })
 
-      it('returns null when newest end is a late rider who found food ready, even when an earlier wait completed', () => {
+      it('a late newest rider who found food ready earns nothing, and the earlier wait keeps its minutes', () => {
         // Earlier wait: Rider 1 arrived at 09:58 and left at 10:15 (earned 5 min with free 10 min from 10:00)
         // Newest wait: Rider 2 arrived late at 10:20, food was ready at 10:05, picked up at 10:30 (earned 0 min)
         const events: WaitEvent[] = [
@@ -829,8 +824,10 @@ describe('wait-pay domain logic (Spec 0033 AC-1, AC-2, AC-3, AC-6)', () => {
           },
         ]
 
-        const result = latestCompletedWait(events, at(10, 0), at(10, 5), 10)
-        expect(result).toBeNull()
+        expect(waitMinutes(events, at(10, 0), at(10, 5), 10)).toEqual([
+          { endEventId: 'evt-leave-1', courierId: 'courier-1', minutes: 5 },
+          { endEventId: 'evt-pickup-2', courierId: 'courier-2', minutes: 0 },
+        ])
       })
     })
   })
