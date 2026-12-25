@@ -230,6 +230,7 @@ export class DeliveryAdminRestApiController {
   @swagger.ApiOkResponse({ type: DeliveryAdminDto })
   // Spec 0056 (AC-2): among other refusals, REJECTED is refused with code ADMIN_REJECTED_REFUSED.
   // Row 254: DISPATCHED and PICKED_UP with no rider on the delivery are refused with code ADMIN_STEP_NEEDS_RIDER.
+  // Row 411: FAILED is always refused, with a sentence that points to CANCELED.
   @swagger.ApiBadRequestResponse({ type: errors.BadRequestException })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiForbiddenResponse({
