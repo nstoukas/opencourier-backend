@@ -10,6 +10,7 @@ import {
 import { IsEnum, IsInt, IsOptional, IsString, Max, MaxLength, Min } from 'class-validator'
 import { adminLabel } from 'src/domains/user/admin-label'
 import { DataRequestBlock, DataRequestDetails } from 'src/domains/privacy/data-request.service'
+import { Language, languageOf } from 'src/localization/translate'
 import { DataRequestActionRow, DataRequestRow } from 'src/persistence/repositories/data-request.repository'
 
 // Spec 0078 (AC-13 to AC-20): what admin sends and reads about people's requests about their data.
@@ -100,6 +101,9 @@ export class DataRequestAdminDto {
   @ApiProperty({ type: Date, nullable: true, description: "When the rider's or restaurant's name was erased for good" })
   subjectErasedAt: Date | null
   @ApiProperty({ type: String, nullable: true }) partnerId: string | null
+  // Spec 0078: the copy of their data starts from this language, not the admin's (row 408).
+  @ApiProperty({ enum: ['el', 'en'], description: 'The language the person uses the app in; Greek for a customer' })
+  subjectLanguage: Language
   @ApiProperty() receivedAt: Date
   @ApiProperty() dueAt: Date
   @ApiProperty({ type: Date, nullable: true }) identityConfirmedAt: Date | null
@@ -124,6 +128,7 @@ export class DataRequestAdminDto {
         ? row.partner.name
         : null
     this.subjectErasedAt = (row.courier ?? row.partner)?.personalErasedAt ?? null
+    this.subjectLanguage = languageOf((row.courier ?? row.partner)?.user?.language)
     this.receivedAt = row.receivedAt
     this.dueAt = row.dueAt
     this.identityConfirmedAt = row.identityConfirmedAt

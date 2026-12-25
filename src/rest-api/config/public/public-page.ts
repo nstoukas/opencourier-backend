@@ -22,7 +22,8 @@ export async function markdownToSafeHtml(
       ...(images ? { img: ['src', 'alt', 'title'] } : {}),
       a: ['href', 'name', 'target', 'rel'],
     },
-    allowedSchemes: ['http', 'https', 'mailto'],
+    // `tel`: a phone number a reader can tap (row 408).
+    allowedSchemes: ['http', 'https', 'mailto', 'tel'],
   })
 }
 

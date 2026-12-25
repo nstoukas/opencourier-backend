@@ -19,8 +19,19 @@ import { EntityRepository } from '../EntityRepository'
 export type ActionCounts = Record<string, number>
 
 const REQUEST_INCLUDE = {
-  courier: { select: { id: true, firstName: true, lastName: true, deactivatedAt: true, personalErasedAt: true } },
-  partner: { select: { id: true, name: true, disabledAt: true, personalErasedAt: true } },
+  courier: {
+    select: {
+      id: true,
+      firstName: true,
+      lastName: true,
+      deactivatedAt: true,
+      personalErasedAt: true,
+      user: { select: { language: true } },
+    },
+  },
+  partner: {
+    select: { id: true, name: true, disabledAt: true, personalErasedAt: true, user: { select: { language: true } } },
+  },
   closedBy: { select: ADMIN_LABEL_SELECT },
 } satisfies Prisma.DataRequestInclude
 
