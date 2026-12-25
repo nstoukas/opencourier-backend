@@ -1,6 +1,7 @@
 import { Injectable, Logger } from '@nestjs/common'
 import { EnumCancelledBy, EnumCourierCompensationReason } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { endedWaits, isMarkedWaitWhole, waitOfKey } from 'src/domains/delivery/wait-pay'
 import { returnTripPay } from 'src/domains/delivery/return-trip-pay'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { OwedMoneyRepository } from 'src/persistence/repositories/owed-money.repository'
@@ -64,13 +65,30 @@ export class OwedMoneyService {
 
   private async waits(from: Date, to: Date): Promise<OwedMoneyItem[]> {
     const rows = await this.owedMoneyRepository.findWaits(from, to)
-    return rows.flatMap((row) => {
-      const owedAt = row.waitPayOwedAt
-      if (!owedAt) return []
-      // An award written before the mark paid an earlier wait on the same order.
-      const paid = row.courierCompensations.some((award) => award.createdAt.getTime() >= owedAt.getTime())
-      return [item('WAIT', row.id, owedAt, !paid, null)]
-    })
+    const items: OwedMoneyItem[] = []
+    for (const row of rows) {
+      if (!row.waitPayOwedAt) continue
+      const paid = await this.isMarkedWaitPaid(row.id, row.waitPayOwedAt, row.courierCompensations)
+      items.push(item('WAIT', row.id, row.waitPayOwedAt, !paid, null))
+    }
+    return items
+  }
+
+  // Row 405: an order can have the paid waits of two riders, so only the award of the marked wait itself counts: the
+  // newest wait that ended by the time of the mark. When the trail cannot be read or does not show that wait whole, the
+  // rider counts as still owed: a person had better look.
+  private async isMarkedWaitPaid(deliveryId: string, markedAt: Date, awards: { waitOf: string | null }[]) {
+    try {
+      const events = await this.deliveryEventRepository.findWaitEvents(deliveryId)
+      if (!isMarkedWaitWhole(events, markedAt)) return false
+      const marked = endedWaits(events)
+        .filter((wait) => wait.endedAt <= markedAt)
+        .pop()
+      return !!marked && awards.some((award) => award.waitOf === waitOfKey(deliveryId, marked.endEventId))
+    } catch (error) {
+      this.logger.error(`Could not read the waits of delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
+      return false
+    }
   }
 
   private async splitWaits(from: Date, to: Date): Promise<OwedMoneyItem[]> {

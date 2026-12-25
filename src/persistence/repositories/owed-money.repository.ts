@@ -68,7 +68,7 @@ export class OwedMoneyRepository extends EntityRepository {
       select: {
         id: true,
         waitPayOwedAt: true,
-        courierCompensations: { where: { waitOf: { not: null } }, select: { createdAt: true } },
+        courierCompensations: { where: { waitOf: { not: null } }, select: { waitOf: true } },
       },
       orderBy: [{ waitPayOwedAt: 'asc' }, { id: 'asc' }],
     })
