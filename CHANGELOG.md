@@ -9,6 +9,10 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 408 (small privacy fixes) was built on the branch `fix/small-privacy-fixes` on 25 December. No migration. A phone link in a public notice can be tapped, and a data request says the language of its person, so the copy of their data starts from it.
+
+Scope row 409 (a late Leave is judged by the wait limit at the tap, GA) was built on the branch `fix/late-leave-limit` on 25 December. No migration. A Leave that arrives with the age of its tap counts by the shorter of the limit at the tap and today's. Today's courier app sends a Leave at once, so no rider was refused by this.
+
 The second review of scope rows 404 to 406 (GA, by fresh Claude agents, 25 December) found one fault, fixed on the branch `fix/wait-marked-when-settings-unreadable`. No migration. When a pickup or a leave was tapped without signal and a wait pay setting changed before it arrived, the server decided by today's settings whether the wait was owed, so pay earned at the tap could be lost. It now decides by the settings in force when the wait ended, as the payment itself already did (spec 0109, AC-4).
 
 Scope row 406 (a wait is marked as owed when the settings cannot be read as it ends, GA) was built on the branch `fix/wait-marked-when-settings-unreadable` on 25 December. No migration. Before, such a wait was taken as not owed and nothing ever tried again. Now it is marked, and the retry works out what it earned at the settings of its own time; a mark worth nothing clears itself.
