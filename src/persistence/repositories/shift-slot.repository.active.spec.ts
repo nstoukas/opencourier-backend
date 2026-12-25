@@ -160,6 +160,19 @@ describe('ShiftSlotRepository (spec 0026, AC-2, AC-3)', () => {
       const after = mockTx.shiftSlotChange.create.mock.calls[0][0].data.after
       expect(Object.keys(after).sort()).toEqual(['endMinute', 'minRiders', 'riderCap', 'startMinute', 'weekday'])
     })
+
+    it('stores a non-null minRiders on the slot and in both change records (spec 0111, AC-7, AC-9)', async () => {
+      const withMin = { ...fields, minRiders: 3 }
+      mockTx.shiftSlot.create.mockResolvedValue({ ...slotRow, minRiders: 3 })
+      await repository.create(withMin, ADMIN)
+      expect(mockTx.shiftSlot.create).toHaveBeenCalledWith({ data: withMin })
+      expect(mockTx.shiftSlotChange.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ after: withMin }),
+      })
+      expect(mockTx.settingChange.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ key: 'shiftSlot', newValue: withMin }),
+      })
+    })
   })
 
   describe('updateIfUnchanged', () => {
@@ -232,6 +245,26 @@ describe('ShiftSlotRepository (spec 0026, AC-2, AC-3)', () => {
       expect(mockTx.shiftSlotChange.create).not.toHaveBeenCalled()
       expect(mockTx.settingChange.create).not.toHaveBeenCalled()
       expect(mockPrisma.shiftSlotChange.create).not.toHaveBeenCalled()
+    })
+
+    it('includes minRiders in the conditional where clause, data, and both change rows (spec 0111)', async () => {
+      const read = { ...fields, minRiders: 2 }
+      const nextWithMin = { ...fields, minRiders: 4 }
+      mockTx.shiftSlot.updateMany.mockResolvedValue({ count: 1 })
+      mockTx.shiftSlot.findUnique.mockResolvedValue({ ...slotRow, minRiders: 4 })
+
+      await repository.updateIfUnchanged('slot-1', read, nextWithMin, ADMIN)
+
+      expect(mockTx.shiftSlot.updateMany).toHaveBeenCalledWith({
+        where: { id: 'slot-1', removedAt: null, ...read },
+        data: nextWithMin,
+      })
+      expect(mockTx.shiftSlotChange.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ before: read, after: nextWithMin }),
+      })
+      expect(mockTx.settingChange.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({ oldValue: read, newValue: nextWithMin }),
+      })
     })
   })
 

@@ -19,6 +19,8 @@ describe('ShiftOfflineService (spec 0049)', () => {
   // A booked shift 20:00 to 24:00 Athens.
   const booking = {
     id: 'booking-1',
+    shiftSlotId: 'slot-fri',
+    date: '2026-11-20',
     courierId: 'rider-1',
     startsAt: new Date('2026-11-20T18:00:00.000Z'),
     endsAt: new Date('2026-11-20T22:00:00.000Z'),
@@ -50,6 +52,7 @@ describe('ShiftOfflineService (spec 0049)', () => {
   let taskBus: { registerTaskHandler: jest.Mock }
   let cacheStore: Map<string, string>
   let cacheService: { get: jest.Mock; save: jest.Mock }
+  let dateChanges: { find: jest.Mock }
   let service: ShiftOfflineService
 
   beforeEach(() => {
@@ -76,14 +79,15 @@ describe('ShiftOfflineService (spec 0049)', () => {
         cacheStore.set(key, value)
       }),
     }
+    // Spec 0111: no date is closed unless a test says so.
+    dateChanges = { find: jest.fn().mockResolvedValue(null) }
     service = new ShiftOfflineService(
       bookings as unknown as ShiftBookingRepository,
       { instanceConfig } as unknown as ConfigDomainService,
       bullMQ as unknown as BullMQService,
       taskBus as unknown as TaskBusService,
       cacheService as unknown as CacheService,
-      // Spec 0111: no date is closed unless a test says so.
-      { find: jest.fn().mockResolvedValue(null) } as unknown as ShiftDateChangeRepository
+      dateChanges as unknown as ShiftDateChangeRepository
     )
   })
 
@@ -580,6 +584,45 @@ describe('ShiftOfflineService (spec 0049)', () => {
       expect(refusal).toBeInstanceOf(ConflictException)
       expect((refusal as ConflictException).getStatus()).toBe(409)
       expect((refusal as Error).message).toBe('This item was already followed up.')
+    })
+  })
+
+  // Spec 0111 (AC-22): going Offline on a closed date leaves no record and still counts as judged.
+  describe('spec 0111 (AC-22): closed dates leave no Offline record', () => {
+    test('writes no Offline record when the booking is on a closed date, and advances the watermark', async () => {
+      dateChanges.find.mockResolvedValue({
+        id: 'dc-1',
+        shiftSlotId: 'slot-fri',
+        date: '2026-11-20',
+        closed: true,
+        riderCap: null,
+        note: 'Holiday',
+      })
+
+      expect(await service.sweep(now)).toBe(0)
+      expect(dateChanges.find).toHaveBeenCalledWith('slot-fri', '2026-11-20')
+      expect(bookings.createOfflineEvent).not.toHaveBeenCalled()
+      // Counts as judged: watermark advances to upTo (19:30Z).
+      expect(cacheStore.get(SHIFT_OFFLINE_WATERMARK_KEY)).toBe(new Date('2026-11-20T19:30:00.000Z').toISOString())
+    })
+
+    test('still writes an Offline record on a normal date or an open changed date (lowered cap / note)', async () => {
+      dateChanges.find.mockResolvedValueOnce(null)
+      expect(await service.sweep(now)).toBe(1)
+      expect(bookings.createOfflineEvent).toHaveBeenCalledTimes(1)
+
+      // Open change on another sweep window: closed is false, so Offline is still recorded.
+      dateChanges.find.mockResolvedValueOnce({
+        id: 'dc-2',
+        shiftSlotId: 'slot-fri',
+        date: '2026-11-20',
+        closed: false,
+        riderCap: 2,
+        note: 'Quiet night',
+      })
+      const later = new Date(now.getTime() + 60_000)
+      expect(await service.sweep(later)).toBe(1)
+      expect(bookings.createOfflineEvent).toHaveBeenCalledTimes(2)
     })
   })
 })

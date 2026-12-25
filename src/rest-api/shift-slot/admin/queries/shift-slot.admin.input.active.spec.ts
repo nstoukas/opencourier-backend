@@ -35,6 +35,7 @@ describe('Shift slot admin inputs (spec 0026, AC-4)', () => {
   const START = 'The start must be a whole minute from 00:00 to 23:59.'
   const END = 'The end must be a whole minute from 00:01 to 24:00.'
   const CAP = 'The rider cap must be a whole number from 1 to 50.'
+  const MIN = 'The minimum must be a whole number from 1 to 50.'
 
   describe('ShiftSlotCreateAdminInput', () => {
     it('passes a valid slot through as real numbers', async () => {
@@ -101,6 +102,26 @@ describe('Shift slot admin inputs (spec 0026, AC-4)', () => {
     it.each(['weekday', 'startMinute', 'endMinute', 'riderCap'])('refuses %s sent as null', async (key) => {
       await expect(createBody({ ...valid, [key]: null })).rejects.toBeInstanceOf(BadRequestException)
     })
+
+    // Spec 0111 (AC-7): optional minimum riders on create.
+    it('accepts minRiders omitted, null, 1 and 50', async () => {
+      expect(((await createBody(valid)) as ShiftSlotCreateAdminInput).minRiders).toBeUndefined()
+      expect(((await createBody({ ...valid, minRiders: null })) as ShiftSlotCreateAdminInput).minRiders).toBeNull()
+      expect(((await createBody({ ...valid, minRiders: 1 })) as ShiftSlotCreateAdminInput).minRiders).toBe(1)
+      expect(((await createBody({ ...valid, minRiders: 50 })) as ShiftSlotCreateAdminInput).minRiders).toBe(50)
+    })
+
+    it.each([
+      ['minRiders 0', 0, MIN],
+      ['minRiders 51', 51, MIN],
+      ['fractional minRiders', 2.5, MIN],
+      ['minRiders as text ("3")', '3', 'minRiders must be sent as a number'],
+      ['minRiders as empty string ("")', '', 'minRiders cannot be empty'],
+      ['minRiders as true', true, 'minRiders must be sent as a number'],
+      ['minRiders as false', false, 'minRiders must be sent as a number'],
+    ])('refuses %s on create', async (_label, minRiders, sentence) => {
+      expect(await refusal(createBody({ ...valid, minRiders }))).toContain(sentence)
+    })
   })
 
   describe('ShiftSlotUpdateAdminInput', () => {
@@ -145,6 +166,26 @@ describe('Shift slot admin inputs (spec 0026, AC-4)', () => {
       for (const bad of ['12', true, false]) {
         expect(await refusal(updateBody({ [key]: bad }))).toContain(`${key} must be sent as a number`)
       }
+    })
+
+    // Spec 0111 (AC-7): on edit, null clears the minimum and omitted leaves it unchanged.
+    it('accepts minRiders omitted, null, 1 and 50 on an edit', async () => {
+      expect(((await updateBody({})) as ShiftSlotUpdateAdminInput).minRiders).toBeUndefined()
+      expect(((await updateBody({ minRiders: null })) as ShiftSlotUpdateAdminInput).minRiders).toBeNull()
+      expect(((await updateBody({ minRiders: 1 })) as ShiftSlotUpdateAdminInput).minRiders).toBe(1)
+      expect(((await updateBody({ minRiders: 50 })) as ShiftSlotUpdateAdminInput).minRiders).toBe(50)
+    })
+
+    it.each([
+      ['minRiders 0', 0, MIN],
+      ['minRiders 51', 51, MIN],
+      ['fractional minRiders', 1.5, MIN],
+      ['minRiders as text ("3")', '3', 'minRiders must be sent as a number'],
+      ['minRiders as empty string ("")', '', 'minRiders cannot be empty'],
+      ['minRiders as true', true, 'minRiders must be sent as a number'],
+      ['minRiders as false', false, 'minRiders must be sent as a number'],
+    ])('refuses %s on an edit', async (_label, minRiders, sentence) => {
+      expect(await refusal(updateBody({ minRiders }))).toContain(sentence)
     })
   })
 })

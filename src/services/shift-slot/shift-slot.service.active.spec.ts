@@ -80,6 +80,32 @@ describe('ShiftSlotService (spec 0026, AC-2 to AC-4)', () => {
       await expect(promise).rejects.toThrow(END_SENTENCE)
       expect(repository.create).not.toHaveBeenCalled()
     })
+
+    // Spec 0111 (AC-7): minimum riders on a new slot.
+    it('accepts a minimum from 1 up to the rider limit (equal included), and null or omitted as no minimum', async () => {
+      repository.create.mockResolvedValue({ ...stored, minRiders: 6 })
+      await service.create({ weekday: 5, startMinute: 1140, endMinute: 1380, riderCap: 6, minRiders: 6 }, ADMIN)
+      expect(repository.create).toHaveBeenLastCalledWith(
+        { weekday: 5, startMinute: 1140, endMinute: 1380, riderCap: 6, minRiders: 6 },
+        ADMIN
+      )
+
+      await service.create({ weekday: 5, startMinute: 1140, endMinute: 1380, riderCap: 6, minRiders: null }, ADMIN)
+      expect(repository.create).toHaveBeenLastCalledWith(
+        { weekday: 5, startMinute: 1140, endMinute: 1380, riderCap: 6, minRiders: null },
+        ADMIN
+      )
+    })
+
+    it('refuses a minimum above the rider limit with 400 and writes nothing (AC-7)', async () => {
+      const promise = service.create(
+        { weekday: 5, startMinute: 1140, endMinute: 1380, riderCap: 4, minRiders: 5 },
+        ADMIN
+      )
+      await expect(promise).rejects.toBeInstanceOf(BadRequestException)
+      await expect(promise).rejects.toThrow("The minimum can't be above the rider limit.")
+      expect(repository.create).not.toHaveBeenCalled()
+    })
   })
 
   describe('update', () => {
@@ -174,6 +200,79 @@ describe('ShiftSlotService (spec 0026, AC-2 to AC-4)', () => {
       const promise = service.update('slot-1', { riderCap: 9 }, ADMIN)
       await expect(promise).rejects.toBeInstanceOf(ConflictException)
       await expect(promise).rejects.toThrow(CHANGED)
+    })
+
+    // Spec 0111 (AC-7): minimum riders on update.
+    describe('minRiders on update (spec 0111, AC-7)', () => {
+      const storedWithMin: ShiftSlot = { ...stored, minRiders: 4 }
+      const storedWithMinFields = { ...storedFields, minRiders: 4 }
+
+      it('leaves the stored minimum alone when minRiders is omitted from the edit', async () => {
+        repository.findById.mockResolvedValue(storedWithMin)
+        repository.updateIfUnchanged.mockResolvedValue({ ...storedWithMin, riderCap: 8 })
+        await service.update('slot-1', { riderCap: 8 }, ADMIN)
+        expect(repository.updateIfUnchanged).toHaveBeenCalledWith(
+          'slot-1',
+          storedWithMinFields,
+          { ...storedWithMinFields, riderCap: 8 },
+          ADMIN
+        )
+      })
+
+      it('clears the stored minimum when minRiders is sent as null', async () => {
+        repository.findById.mockResolvedValue(storedWithMin)
+        repository.updateIfUnchanged.mockResolvedValue({ ...storedWithMin, minRiders: null })
+        await service.update('slot-1', { minRiders: null }, ADMIN)
+        expect(repository.updateIfUnchanged).toHaveBeenCalledWith(
+          'slot-1',
+          storedWithMinFields,
+          { ...storedWithMinFields, minRiders: null },
+          ADMIN
+        )
+      })
+
+      it('refuses lowering riderCap below the stored minimum without lowering the minimum too', async () => {
+        repository.findById.mockResolvedValue(storedWithMin)
+        const promise = service.update('slot-1', { riderCap: 3 }, ADMIN)
+        await expect(promise).rejects.toBeInstanceOf(BadRequestException)
+        await expect(promise).rejects.toThrow("The minimum can't be above the rider limit.")
+        expect(repository.updateIfUnchanged).not.toHaveBeenCalled()
+      })
+
+      it('refuses raising minRiders above the stored riderCap', async () => {
+        repository.findById.mockResolvedValue(stored)
+        const promise = service.update('slot-1', { minRiders: 7 }, ADMIN)
+        await expect(promise).rejects.toBeInstanceOf(BadRequestException)
+        await expect(promise).rejects.toThrow("The minimum can't be above the rider limit.")
+        expect(repository.updateIfUnchanged).not.toHaveBeenCalled()
+      })
+
+      it('accepts lowering riderCap and minRiders together when the new minimum fits the new limit', async () => {
+        repository.findById.mockResolvedValue(storedWithMin)
+        repository.updateIfUnchanged.mockResolvedValue({ ...storedWithMin, riderCap: 3, minRiders: 3 })
+        await service.update('slot-1', { riderCap: 3, minRiders: 3 }, ADMIN)
+        expect(repository.updateIfUnchanged).toHaveBeenCalledWith(
+          'slot-1',
+          storedWithMinFields,
+          { ...storedWithMinFields, riderCap: 3, minRiders: 3 },
+          ADMIN
+        )
+      })
+
+      it('writes nothing when minRiders is unchanged, and writes when only minRiders changes', async () => {
+        repository.findById.mockResolvedValue(storedWithMin)
+        expect(await service.update('slot-1', { minRiders: 4 }, ADMIN)).toBe(storedWithMin)
+        expect(repository.updateIfUnchanged).not.toHaveBeenCalled()
+
+        repository.updateIfUnchanged.mockResolvedValue({ ...storedWithMin, minRiders: 2 })
+        await service.update('slot-1', { minRiders: 2 }, ADMIN)
+        expect(repository.updateIfUnchanged).toHaveBeenCalledWith(
+          'slot-1',
+          storedWithMinFields,
+          { ...storedWithMinFields, minRiders: 2 },
+          ADMIN
+        )
+      })
     })
   })
 

@@ -354,6 +354,12 @@ describe('WorkRules Greek "How offers and pay work" (row 137, problem 15)', () =
         assertGreekParity(el, en)
         expect(el.offers[3]).toContain('Όσο οι βάρδιες είναι ενεργές')
         expect(el.offers[3]).toContain('βάρος 10')
+        // Spec 0111 (AC-22): both English and Greek say that a kept booking on a closed date still counts for offers
+        // AND that going Offline during it is not written.
+        expect(en.offers[4]).toContain('still counts for offers')
+        expect(en.offers[4]).toContain('going Offline during it is not written')
+        expect(el.offers[4]).toContain('μετρά ακόμη στις προτάσεις')
+        expect(el.offers[4]).toContain('εκτός σύνδεσης μέσα σε αυτήν δεν γράφεται τίποτα')
       })
 
       it('FAIRNESS matcher without shifts', async () => {
@@ -368,6 +374,8 @@ describe('WorkRules Greek "How offers and pay work" (row 137, problem 15)', () =
 
         assertGreekParity(el, en)
         expect(el.offers.join(' ')).not.toContain('Όσο οι βάρδιες είναι ενεργές')
+        expect(en.offers.join(' ')).not.toContain('closes a shift you have booked')
+        expect(el.offers.join(' ')).not.toContain('δηλώσει κλειστή μια βάρδια')
       })
 
       it('NEAREST_COURIER matcher', async () => {
@@ -1168,6 +1176,62 @@ describe('WorkRules Greek "How offers and pay work" (row 137, problem 15)', () =
       for (const line of english.data) {
         expect(GREEK_REGEX.test(`${line.label}${line.oldText}${line.newText}`)).toBe(false)
       }
+    })
+
+    // Spec 0111 (AC-9, AC-17): shiftDate and shiftSlot minRiders appear in riders' "What changed" without naming the admin.
+    it('formats shiftDate and shiftSlot minRiders changes in English and Greek, never naming the admin', async () => {
+      pageOf(
+        {
+          ...change(
+            'shiftDate',
+            null,
+            { date: '2026-12-25', startMinute: 1080, endMinute: 1380, closed: true, riderCap: null, note: 'Christmas' }
+          ),
+          changedByUserId: 'admin-secret-id',
+          changedBy: { email: 'secret@coop.gr', displayName: 'Secret Admin' },
+        } as any,
+        {
+          ...change(
+            'shiftSlot',
+            { weekday: 5, startMinute: 1080, endMinute: 1380, riderCap: 6, minRiders: null },
+            { weekday: 5, startMinute: 1080, endMinute: 1380, riderCap: 6, minRiders: 3 }
+          ),
+          changedByUserId: 'admin-secret-id',
+          changedBy: { email: 'secret@coop.gr', displayName: 'Secret Admin' },
+        } as any
+      )
+
+      const en = await service.riderChanges({ page: 1, perPage: 20 }, 'en')
+      const el = await service.riderChanges({ page: 1, perPage: 20 }, 'el')
+
+      expect(en.data.map(({ label, oldText, newText }) => ({ label, oldText, newText }))).toEqual([
+        {
+          label: 'Shift on one date',
+          oldText: 'as usual',
+          newText: 'Friday 25 December 2026, 18:00 to 23:00: closed (Christmas)',
+        },
+        {
+          label: 'Shift',
+          oldText: 'Friday 18:00 to 23:00, up to 6 riders',
+          newText: 'Friday 18:00 to 23:00, up to 6 riders, at least 3',
+        },
+      ])
+      expect(el.data.map(({ label, oldText, newText }) => ({ label, oldText, newText }))).toEqual([
+        {
+          label: 'Βάρδια σε μία ημερομηνία',
+          oldText: 'όπως συνήθως',
+          newText: 'Παρασκευή 25 Δεκεμβρίου 2026, 18:00 ως 23:00: κλειστή (Christmas)',
+        },
+        {
+          label: 'Βάρδια',
+          oldText: 'Παρασκευή 18:00 ως 23:00, έως 6 διανομείς',
+          newText: 'Παρασκευή 18:00 ως 23:00, έως 6 διανομείς, τουλάχιστον 3',
+        },
+      ])
+      for (const line of [...en.data, ...el.data]) {
+        expect(Object.keys(line).sort()).toEqual(['at', 'label', 'newText', 'oldText'])
+      }
+      expect(JSON.stringify({ en, el })).not.toMatch(/admin-secret-id|secret@coop\.gr|Secret Admin|changedBy/)
     })
   })
 })

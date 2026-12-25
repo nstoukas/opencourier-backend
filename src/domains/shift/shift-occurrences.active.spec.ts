@@ -1,5 +1,6 @@
 import {
   SHIFT_SCHEDULE_DAYS,
+  athensClock,
   athensDate,
   athensInstant,
   clockText,
@@ -179,6 +180,22 @@ describe('shift occurrences (spec 0027, AC-2 times)', () => {
       [1440, '24:00'],
     ])('%i minutes is %s', (minute, text) => {
       expect(clockText(minute)).toBe(text)
+    })
+  })
+
+  describe('athensClock', () => {
+    it('reads HH:mm in Athens for winter and summer instants', () => {
+      expect(athensClock(new Date('2026-11-06T17:00:00.000Z'), '2026-11-06')).toBe('19:00')
+      expect(athensClock(new Date('2026-07-17T16:00:00.000Z'), '2026-07-17')).toBe('19:00')
+    })
+
+    it('reads midnight on the shift date as 00:00 and midnight on the next date as 24:00', () => {
+      // 2026-11-05T22:00Z is 2026-11-06 00:00 Athens.
+      expect(athensClock(new Date('2026-11-05T22:00:00.000Z'), '2026-11-06')).toBe('00:00')
+      // 2026-11-06T22:00Z is 2026-11-07 00:00 Athens: the end of a 2026-11-06 shift.
+      expect(athensClock(new Date('2026-11-06T22:00:00.000Z'), '2026-11-06')).toBe('24:00')
+      // Summer midnight end: 2026-07-17T21:00Z is 2026-07-18 00:00 Athens.
+      expect(athensClock(new Date('2026-07-17T21:00:00.000Z'), '2026-07-17')).toBe('24:00')
     })
   })
 

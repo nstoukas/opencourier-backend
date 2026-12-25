@@ -905,7 +905,30 @@ async function seedDatabase(prisma: PrismaService) {
       startMinute: 600,
       endMinute: 900,
       riderCap: 4,
+      minRiders: 2,
       removedAt: daysAgo(1),
+    },
+  })
+  // Spec 0111: two date change rows cover the CHECK constraint that closed rows have riderCap null, so both `closed`
+  // (true) and `riderCap` (non-zero) hold telling values for the kept-column check.
+  await prisma.shiftDateChange.create({
+    data: {
+      shiftSlotId: shiftSlot.id,
+      date: '2026-12-25',
+      closed: true,
+      riderCap: null,
+      note: 'Christmas holiday',
+      changedByUserId: adminUser.id,
+    },
+  })
+  await prisma.shiftDateChange.create({
+    data: {
+      shiftSlotId: shiftSlot.id,
+      date: '2026-12-26',
+      closed: false,
+      riderCap: 2,
+      note: 'Quiet day',
+      changedByUserId: adminUser.id,
     },
   })
   await prisma.shiftSlotChange.create({

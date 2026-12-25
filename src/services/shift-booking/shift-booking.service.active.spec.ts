@@ -1055,4 +1055,174 @@ describe('ShiftBookingService (spec 0027)', () => {
       expect(result.id).toBe('booking-new')
     })
   })
+
+  // Spec 0111 (row 415): date changes, lowered limits, closed dates and hidden minimums for riders.
+  describe('spec 0111: date changes and closed dates (AC-9, AC-16, AC-20, AC-21, AC-23)', () => {
+    const CLOSED_SENTENCE = 'This shift is closed on that date.'
+    const closedChange = {
+      id: 'dc-1',
+      shiftSlotId: 'slot-fri',
+      date: '2026-11-06',
+      closed: true,
+      riderCap: null,
+      note: 'Public holiday',
+      changedByUserId: 'admin-1',
+      createdAt: new Date('2026-11-02T00:00:00.000Z'),
+      updatedAt: new Date('2026-11-02T00:00:00.000Z'),
+    }
+
+    it('AC-23 & AC-9: closed shift reports riderCap 0, closed true, note, openSwap null; schedule carries no minRiders', async () => {
+      slots.list.mockResolvedValue([{ ...friSlot, riderCap: 6, minRiders: 3 }])
+      dateChanges.onDates.mockResolvedValue(new Map([['slot-fri:2026-11-06', closedChange]]))
+      // Another rider had offered a swap before the date closed: it must be hidden on a closed shift (AC-20).
+      bookings.openSwapsNotBy.mockResolvedValue([
+        booking({ id: 'swap-closed', courierId: GIVER, swapOfferedAt: new Date('2026-11-01T00:00:00.000Z') }),
+      ])
+      bookings.currentBookingsOf.mockResolvedValue([booking({ id: 'mine-closed' })])
+
+      const result = await service.schedule(RIDER, now)
+      const closedOcc = result.occurrences.find((o) => o.date === '2026-11-06')!
+      const normalOcc = result.occurrences.find((o) => o.date === '2026-11-13')!
+
+      expect(closedOcc.closed).toBe(true)
+      expect(closedOcc.note).toBe('Public holiday')
+      expect(closedOcc.riderCap).toBe(0)
+      expect(closedOcc.openSwap).toBeNull()
+
+      // AC-9: neither occurrences nor myBookings carry minRiders or cover.
+      expect(Object.keys(normalOcc).sort()).toEqual([
+        'closed',
+        'date',
+        'endTime',
+        'endsAt',
+        'myBookingId',
+        'note',
+        'openSwap',
+        'placesTaken',
+        'riderCap',
+        'shiftSlotId',
+        'startTime',
+        'startsAt',
+      ])
+      expect('minRiders' in normalOcc).toBe(false)
+      expect('cover' in normalOcc).toBe(false)
+
+      // AC-21: own booking on a closed date carries dateClosed, dateNote, and dropUntil = startsAt (not start - notice).
+      const mine = result.myBookings[0]!
+      expect(mine.dateClosed).toBe(true)
+      expect(mine.dateNote).toBe('Public holiday')
+      expect(mine.dropUntil).toEqual(new Date('2026-11-06T17:00:00.000Z'))
+      expect('minRiders' in mine).toBe(false)
+    })
+
+    it('AC-16: book uses the date limit (4 booked with limit 2 is full; 1 booked with limit 2 succeeds and records capAtBooking 2)', async () => {
+      slots.findById.mockResolvedValue({ ...friSlot, riderCap: 6 })
+      dateChanges.find.mockResolvedValue({ ...closedChange, closed: false, riderCap: 2, note: 'Quiet night' })
+
+      bookings.countBooked.mockResolvedValue(4)
+      expect(await refusal(service.book(RIDER, 'slot-fri', '2026-11-06', now))).toEqual({
+        type: ConflictException,
+        message: 'This shift just filled up.',
+      })
+
+      bookings.countBooked.mockResolvedValue(2)
+      expect(await refusal(service.book(RIDER, 'slot-fri', '2026-11-06', now))).toEqual({
+        type: ConflictException,
+        message: 'This shift just filled up.',
+      })
+
+      bookings.countBooked.mockResolvedValue(1)
+      await service.book(RIDER, 'slot-fri', '2026-11-06', now)
+      expect(bookings.createBooking).toHaveBeenCalledWith(
+        tx,
+        expect.objectContaining({ capAtBooking: 2 }),
+        { otherCourierId: null }
+      )
+    })
+
+    it('AC-16: taking a swap still works when the date limit was lowered below the booked count', async () => {
+      dateChanges.find.mockResolvedValue({ ...closedChange, closed: false, riderCap: 2, note: null })
+      bookings.findBooking.mockImplementation((id: string) =>
+        Promise.resolve(
+          id === 'swap-1'
+            ? booking({ id: 'swap-1', courierId: GIVER, swapOfferedAt: new Date('2026-11-02T00:00:00.000Z') })
+            : booking({ id })
+        )
+      )
+      bookings.countBooked.mockResolvedValue(4)
+
+      await service.take(RIDER, 'swap-1', now)
+      expect(bookings.createBooking).toHaveBeenCalledTimes(1)
+    })
+
+    it('AC-20: book on a closed date reads the change under both locks and refuses with the spec sentence (even if already booked)', async () => {
+      dateChanges.find = tracked('dateChanges.find', () => closedChange)
+      bookings.alreadyBooked.mockResolvedValue(true)
+
+      expect(await refusal(service.book(RIDER, 'slot-fri', '2026-11-06', now))).toEqual({
+        type: ConflictException,
+        message: CLOSED_SENTENCE,
+      })
+      expect(dateChanges.find).toHaveBeenCalledWith('slot-fri', '2026-11-06', tx)
+      expect(calls.indexOf('dateChanges.find')).toBeGreaterThan(calls.indexOf('lockOccurrence'))
+      expect(bookings.createBooking).not.toHaveBeenCalled()
+    })
+
+    it('AC-20: offerSwap and take are refused on a closed date with the spec sentence, while withdrawSwap still works', async () => {
+      dateChanges.find = tracked('dateChanges.find', () => closedChange)
+
+      // offerSwap refused
+      bookings.findBooking.mockResolvedValue(booking({ id: 'booking-1', courierId: RIDER }))
+      expect(await refusal(service.offerSwap(RIDER, 'booking-1', now))).toEqual({
+        type: ConflictException,
+        message: CLOSED_SENTENCE,
+      })
+      expect(bookings.updateIf).not.toHaveBeenCalled()
+
+      // take refused (under both locks)
+      bookings.findBooking.mockResolvedValue(
+        booking({ id: 'swap-1', courierId: GIVER, swapOfferedAt: new Date('2026-11-02T00:00:00.000Z') })
+      )
+      expect(await refusal(service.take(RIDER, 'swap-1', now))).toEqual({
+        type: ConflictException,
+        message: CLOSED_SENTENCE,
+      })
+      expect(dateChanges.find).toHaveBeenLastCalledWith('slot-fri', '2026-11-06', tx)
+      expect(bookings.createBooking).not.toHaveBeenCalled()
+
+      // withdrawSwap still allowed on a closed date
+      bookings.findBooking.mockResolvedValue(
+        booking({ id: 'booking-1', courierId: RIDER, swapOfferedAt: new Date('2026-11-02T00:00:00.000Z') })
+      )
+      await service.withdrawSwap(RIDER, 'booking-1', now)
+      expect(bookings.updateIf).toHaveBeenCalledTimes(1)
+    })
+
+    it('AC-21: drop on a closed date is allowed inside the drop notice up to the start, and refused after the start', async () => {
+      dateChanges.find.mockResolvedValue(closedChange)
+      // Shift starts 2026-11-06T17:00:00Z; normal 12h drop deadline is 05:00Z.
+      const insideNotice = new Date('2026-11-06T16:30:00.000Z')
+      const atStart = new Date('2026-11-06T17:00:00.000Z')
+      const afterStart = new Date('2026-11-06T17:00:00.001Z')
+
+      await service.drop(RIDER, 'booking-1', insideNotice)
+      expect(bookings.updateIf).toHaveBeenCalledTimes(1)
+
+      await service.drop(RIDER, 'booking-1', atStart)
+      expect(bookings.updateIf).toHaveBeenCalledTimes(2)
+
+      // After the start on a closed date: answers "already started", not the drop-too-late swap sentence.
+      expect(await refusal(service.drop(RIDER, 'booking-1', afterStart))).toEqual({
+        type: ConflictException,
+        message: 'This shift has already started.',
+      })
+      expect(bookings.updateIf).toHaveBeenCalledTimes(2)
+
+      // On an open date with only a note, normal drop notice still applies.
+      dateChanges.find.mockResolvedValue({ ...closedChange, closed: false, note: 'Busy night' })
+      expect((await refusal(service.drop(RIDER, 'booking-1', insideNotice))).message).toContain(
+        'This shift can no longer be dropped.'
+      )
+    })
+  })
 })

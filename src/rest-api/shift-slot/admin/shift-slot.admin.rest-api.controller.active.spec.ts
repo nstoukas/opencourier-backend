@@ -26,6 +26,7 @@ describe('ShiftSlotAdminRestApiController (spec 0026)', () => {
     startMinute: 1140,
     endMinute: 1380,
     riderCap: 6,
+    minRiders: 3 as number | null,
     createdAt: new Date('2026-11-01T10:00:00.000Z'),
     updatedAt: new Date('2026-11-01T10:00:00.000Z'),
     removedAt: null,

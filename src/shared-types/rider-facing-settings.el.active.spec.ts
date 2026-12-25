@@ -131,6 +131,71 @@ describe('RIDER_FACING_SETTINGS_EL (row 137 review)', () => {
       expect(RIDER_FACING_SETTINGS[SHIFT_SLOT_KEY]!.format(slot, context)).toBe(`Thursday 10:00 to 14:00, ${english}`)
     })
 
+    // Spec 0111 (AC-9): a weekly slot's minimum shows in riders' "What changed" in both languages.
+    it('adds the minimum to shiftSlot in English and Greek when set, and omits it when null', () => {
+      const withMin = { weekday: 5, startMinute: 1080, endMinute: 1380, riderCap: 6, minRiders: 3 }
+      const withoutMin = { weekday: 5, startMinute: 1080, endMinute: 1380, riderCap: 6, minRiders: null }
+
+      expect(RIDER_FACING_SETTINGS[SHIFT_SLOT_KEY]!.format(withMin, context)).toBe(
+        'Friday 18:00 to 23:00, up to 6 riders, at least 3'
+      )
+      expect(format(SHIFT_SLOT_KEY, withMin)).toBe('Παρασκευή 18:00 ως 23:00, έως 6 διανομείς, τουλάχιστον 3')
+      expect(RIDER_FACING_SETTINGS[SHIFT_SLOT_KEY]!.format(withoutMin, context)).toBe(
+        'Friday 18:00 to 23:00, up to 6 riders'
+      )
+      expect(format(SHIFT_SLOT_KEY, withoutMin)).toBe('Παρασκευή 18:00 ως 23:00, έως 6 διανομείς')
+    })
+
+    // Spec 0111 (AC-11, AC-17): shiftDate label and formatter in English and Greek (note stays as typed).
+    it('formats shiftDate in English and Greek for null, closed, cap 1, cap 2, and note alone', () => {
+      expect(RIDER_FACING_SETTINGS[SHIFT_DATE_KEY]!.label).toBe('Shift on one date')
+      expect(RIDER_FACING_SETTINGS_EL[SHIFT_DATE_KEY]!.label).toBe('Βάρδια σε μία ημερομηνία')
+
+      expect(RIDER_FACING_SETTINGS[SHIFT_DATE_KEY]!.format(null, context)).toBe('as usual')
+      expect(format(SHIFT_DATE_KEY, null)).toBe('όπως συνήθως')
+
+      const closed = {
+        date: '2026-12-25',
+        startMinute: 1080,
+        endMinute: 1380,
+        closed: true,
+        riderCap: null,
+        note: 'Christmas',
+      }
+      expect(RIDER_FACING_SETTINGS[SHIFT_DATE_KEY]!.format(closed, context)).toBe(
+        'Friday 25 December 2026, 18:00 to 23:00: closed (Christmas)'
+      )
+      // Note stays verbatim, never translated (AC-11).
+      expect(format(SHIFT_DATE_KEY, closed)).toBe('Παρασκευή 25 Δεκεμβρίου 2026, 18:00 ως 23:00: κλειστή (Christmas)')
+
+      const capOne = {
+        date: '2026-12-25',
+        startMinute: 1080,
+        endMinute: 1380,
+        closed: false,
+        riderCap: 1,
+        note: null,
+      }
+      expect(RIDER_FACING_SETTINGS[SHIFT_DATE_KEY]!.format(capOne, context)).toBe(
+        'Friday 25 December 2026, 18:00 to 23:00: up to 1 rider'
+      )
+      expect(format(SHIFT_DATE_KEY, capOne)).toBe('Παρασκευή 25 Δεκεμβρίου 2026, 18:00 ως 23:00: έως 1 διανομέας')
+
+      const capTwo = { ...capOne, riderCap: 2 }
+      expect(RIDER_FACING_SETTINGS[SHIFT_DATE_KEY]!.format(capTwo, context)).toBe(
+        'Friday 25 December 2026, 18:00 to 23:00: up to 2 riders'
+      )
+      expect(format(SHIFT_DATE_KEY, capTwo)).toBe('Παρασκευή 25 Δεκεμβρίου 2026, 18:00 ως 23:00: έως 2 διανομείς')
+
+      const noteAlone = { ...capOne, riderCap: null, note: 'Heavy rain' }
+      expect(RIDER_FACING_SETTINGS[SHIFT_DATE_KEY]!.format(noteAlone, context)).toBe(
+        'Friday 25 December 2026, 18:00 to 23:00: as usual (Heavy rain)'
+      )
+      expect(format(SHIFT_DATE_KEY, noteAlone)).toBe(
+        'Παρασκευή 25 Δεκεμβρίου 2026, 18:00 ως 23:00: όπως συνήθως (Heavy rain)'
+      )
+    })
+
     it('never answers a set value of a Config key with the "not set" wording', () => {
       const samples: Record<string, unknown> = {
         courierMatcherType: 'FAIRNESS',
