@@ -71,6 +71,8 @@ describe('a dispatcher and complaints (spec 0108)', () => {
   // AC-9: listing, opening, deciding and withdrawing stay with admins (and the photo and a rider's reply).
   test.each([
     ['get', '', 'listForAdmin'],
+    // Row 413: nor one order's list.
+    ['get', '?deliveryId=del-1', 'listForAdmin'],
     ['get', '/comp-1', 'get'],
     ['get', '/comp-1/photo', 'photoForAdmin'],
     ['post', '/comp-1/decide', 'decide'],

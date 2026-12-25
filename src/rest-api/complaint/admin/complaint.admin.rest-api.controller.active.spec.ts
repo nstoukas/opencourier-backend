@@ -94,19 +94,25 @@ describe('ComplaintAdminRestApiController (Spec 0052, AC-3, AC-5, AC-6, AC-9, cr
     expect(result.data[0]!.id).toBe('comp-admin-1')
   })
 
-  // Spec 0075 (row 267), AC-6: the finding filter reaches the service, beside status and about only.
-  it('list passes the finding filter on with status and about, and nothing else', async () => {
+  // Spec 0075 (row 267), AC-6, and row 413: the finding and delivery filters reach the service, and no other.
+  it('list passes the finding and delivery filters on with status and about, and nothing else', async () => {
     const args = {
       status: EnumComplaintStatus.DECIDED,
       finding: 'UPHELD' as const,
+      deliveryId: 'del-100',
       page: 2,
       perPage: 20,
     }
     await controller.list(args)
 
     const [filters] = mockComplaintService.listForAdmin.mock.calls[0]!
-    expect(filters).toEqual({ status: EnumComplaintStatus.DECIDED, about: undefined, finding: 'UPHELD' })
-    expect(Object.keys(filters).sort()).toEqual(['about', 'finding', 'status'])
+    expect(filters).toEqual({
+      status: EnumComplaintStatus.DECIDED,
+      about: undefined,
+      finding: 'UPHELD',
+      deliveryId: 'del-100',
+    })
+    expect(Object.keys(filters).sort()).toEqual(['about', 'deliveryId', 'finding', 'status'])
   })
 
   // Spec 0075, AC-2: an absent note reaches the service as null; the finding goes as sent, for the service to check.
