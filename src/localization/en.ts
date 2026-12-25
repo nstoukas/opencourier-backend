@@ -565,6 +565,11 @@ export const en = {
         '{{rider}} asks to come off this order: {{label}} (Paid). Food already picked up: approving cancels the order.',
       REMOVAL_NOT_PAID_PICKED_UP:
         '{{rider}} asks to come off this order: {{label}} (Not paid). Food already picked up: approving cancels the order.',
+      // Spec 0109 (AC-9, AC-10): money unfinished more than a day after it was earned; after 30 days nothing retries it.
+      PAY_OWED: 'Pay still owed to the rider. The app keeps trying.',
+      PAY_OWED_STOPPED: 'Pay still owed to the rider. The app stopped trying, it needs fixing by hand.',
+      MONEY_RECORDS_UNFINISHED: 'Payment records unfinished. The app keeps trying.',
+      MONEY_RECORDS_UNFINISHED_STOPPED: 'Payment records unfinished. The app stopped trying, they need fixing by hand.',
     },
 
     // Row 251: lines the server writes into a chat thread, in the thread owner's language.

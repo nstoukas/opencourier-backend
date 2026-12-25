@@ -3,12 +3,15 @@ import { EnumCourierStatus, EnumDeliveryIssueReason, EnumDeliveryStatus } from '
 import { DISPATCH_ATTENTION_ROW_LIMIT, INSTANCE_TIMEZONE } from 'src/constants'
 import { dayjs } from 'src/core/utils/time'
 import { SentenceParams } from 'src/localization/coded-sentence'
+import { translate } from 'src/localization/translate'
 import { median } from 'src/domains/partner/wait-record'
 import { DeliveryOfferView } from 'src/domains/delivery/types/delivery-offer-view.type'
 import { addOnFigures, addOnJobIdOf, isAddOnOffer } from 'src/domains/delivery/add-on'
 import { DeliveredToday, LiveDelivery, WorkingCourier } from 'src/persistence/repositories/dispatch-board.repository'
 import { OpenDeliveryIssue } from 'src/persistence/repositories/delivery-issue.repository'
 import { SosIncidentWithPeople } from 'src/persistence/repositories/sos-incident.repository'
+import { OwedMoneyOrder } from 'src/persistence/repositories/owed-money.repository'
+import { OwedMoneyItem, oldestRetried } from 'src/services/owed-money/owed-money'
 import { OpenRemovalRequest } from 'src/persistence/repositories/removal-request.repository'
 import { DELIVERY_ISSUE_REASON_TO_HUMAN, DELIVERY_PICKED_UP_STATUSES } from 'src/shared-types'
 
@@ -37,6 +40,8 @@ export const ATTENTION_KIND = {
   RIDER_REPORT: 'RIDER_REPORT',
   REMOVAL_REQUEST: 'REMOVAL_REQUEST',
   UNREAD_MESSAGE: 'UNREAD_MESSAGE',
+  // Spec 0109: a payment, charge or money record still missing more than a day after it was earned.
+  MONEY_UNFINISHED: 'MONEY_UNFINISHED',
 } as const
 
 export type AttentionRow = {
@@ -510,6 +515,40 @@ export function unreadMessageRows(threads: ChatUnreadThread[]): AttentionRow[] {
   })
 }
 
+// What the money rows are built from: the unfinished items, and the orders and rider names they need.
+export type OwedMoneyForBoard = { items: OwedMoneyItem[]; orders: OwedMoneyOrder[]; riderNames: Map<string, string> }
+
+// Spec 0109 (AC-9, AC-10): one row for each order with money unfinished. One item speaks for the order: the oldest pay
+// the rider is owed, else the oldest unfinished record. No amount, and nothing counted per rider (AC-13).
+export function moneyUnfinishedRows({ items, orders, riderNames }: OwedMoneyForBoard, now: Date): AttentionRow[] {
+  const oldestFirst = [...items].sort((a, b) => a.earnedAt.getTime() - b.earnedAt.getTime())
+  return orders.flatMap((order) => {
+    const mine = oldestFirst.filter((item) => item.deliveryId === order.id)
+    const speaks = mine.find((item) => item.riderOwed) ?? mine[0]
+    if (!speaks) return []
+    // Past 30 days no job retries it, so the row says a person must.
+    const stopped = speaks.earnedAt.getTime() < oldestRetried(now).getTime()
+    const code = `${speaks.riderOwed ? 'PAY_OWED' : 'MONEY_RECORDS_UNFINISHED'}${stopped ? '_STOPPED' : ''}`
+    return [
+      {
+        id: `${ATTENTION_KIND.MONEY_UNFINISHED}:${order.id}`,
+        kind: ATTENTION_KIND.MONEY_UNFINISHED,
+        since: speaks.earnedAt,
+        sortAt: speaks.earnedAt,
+        deliveryId: order.id,
+        ...NO_SOURCE_IDS,
+        ...deliveryFields(order),
+        // The rider the money is about, who may not be the one on the order now.
+        courierId: speaks.courierId,
+        riderName: speaks.courierId ? riderNames.get(speaks.courierId) ?? null : null,
+        detail: translate('en', `server.board.${code}`),
+        ...codedDetail(code, {}),
+        held: false,
+      },
+    ]
+  })
+}
+
 // AC-8. Every incident active or awaiting close. No position on the row.
 export function sosRows(incidents: SosIncidentWithPeople[]): AttentionRow[] {
   return incidents.map((incident) => {
@@ -537,13 +576,16 @@ export function sosRows(incidents: SosIncidentWithPeople[]): AttentionRow[] {
 }
 
 // AC-3: SOS first, then every other row, each group oldest first, cut at the limit. Spec 0069 (AC-2): stuck offers come
-// right after SOS (value 3 keeps SOS on top) and are never cut; the limit cuts only the rows after them.
+// right after SOS (value 3 keeps SOS on top) and are never cut; the limit cuts only the rows after them. Spec 0109 (AC-9):
+// unfinished money comes last, whatever its age, so rows that are days old never push down or cut a live one.
 export function orderAttentionRows(rows: AttentionRow[]): { attention: AttentionRow[]; attentionMore: number } {
   const byOldest = (a: AttentionRow, b: AttentionRow) =>
     a.sortAt.getTime() - b.sortAt.getTime() || a.id.localeCompare(b.id)
   const sos = rows.filter((r) => r.kind === ATTENTION_KIND.SOS).sort(byOldest)
   const stuck = rows.filter((r) => r.kind !== ATTENTION_KIND.SOS && r.stuck === true).sort(byOldest)
-  const others = rows.filter((r) => r.kind !== ATTENTION_KIND.SOS && r.stuck !== true).sort(byOldest)
+  const isMoney = (r: AttentionRow) => r.kind === ATTENTION_KIND.MONEY_UNFINISHED
+  const live = rows.filter((r) => r.kind !== ATTENTION_KIND.SOS && r.stuck !== true && !isMoney(r)).sort(byOldest)
+  const others = [...live, ...rows.filter(isMoney).sort(byOldest)]
   const room = Math.max(0, DISPATCH_ATTENTION_ROW_LIMIT - sos.length - stuck.length)
   return {
     // Neither SOS nor stuck rows are ever cut (value 3 keeps SOS on top; agy review); the limit cuts only the rest.

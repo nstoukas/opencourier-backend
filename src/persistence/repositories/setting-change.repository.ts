@@ -89,6 +89,16 @@ export class SettingChangeRepository extends EntityRepository {
     return { data, pagination: buildPagination(total, page, perPage, data.length) }
   }
 
+  // Spec 0109 (AC-4): the changes of one Config key after `since`, oldest first, for working out what it was then. Pay
+  // is worked out from these rows, so no retention job may ever delete them.
+  async findChangesSince(key: string, since: Date): Promise<Array<{ oldValue: Prisma.JsonValue; createdAt: Date }>> {
+    return this.prisma.settingChange.findMany({
+      where: { key, subject: null, createdAt: { gt: since } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      select: { oldValue: true, createdAt: true },
+    })
+  }
+
   // The first row's time, for "Recorded since <date>" on the admin page. Null while none exists.
   async findOldest(): Promise<SettingChange | null> {
     return this.prisma.settingChange.findFirst({ orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] })

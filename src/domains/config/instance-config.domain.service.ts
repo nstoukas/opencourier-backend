@@ -175,7 +175,8 @@ import { emptiedPrivacyDetail, privacyDetailInUseRefusal, privacyDetailsToSave }
 import { DETAIL_MARKERS, DetailMarker } from 'src/domains/privacy/notice-markers'
 import { payoutPolicyNamesOrNull, POLICY_NAME_MAX_LENGTH } from './payout-policy-names'
 import { checkChatQuickReplies, storedChatQuickReplies } from './chat-quick-replies'
-import { writeSettingChange } from 'src/persistence/repositories/setting-change.repository'
+import { SettingChangeRepository, writeSettingChange } from 'src/persistence/repositories/setting-change.repository'
+import { settingValueAt } from './setting-value-at'
 import { BoxSize } from '@prisma/types'
 import { boxUnitsOrderRefusal } from 'src/domains/delivery/box'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
@@ -635,7 +636,13 @@ export function isSupportedQuoteCalculationType(value: unknown): value is EnumQu
 export class InstanceConfigDomainService {
   private readonly logger = new Logger(InstanceConfigDomainService.name)
 
-  constructor(private configRepository: ConfigRepository, private fileConfigService: ConfigService) {}
+  constructor(
+    private configRepository: ConfigRepository,
+    private fileConfigService: ConfigService,
+    // Spec 0109: optional for the tests that build this service by hand; Nest always injects it (the persistence
+    // module is global).
+    private settingChangeRepository?: SettingChangeRepository
+  ) {}
 
   async getInstanceConfigSettings(): Promise<InstanceConfigSettings> {
     // Row 399: read first. If a save lands while the rest is read, the stamp is the old one, so the worst is one needless
@@ -1758,12 +1765,21 @@ export class InstanceConfigDomainService {
     await this.configRepository.saveByKey(ConfigKey.REGISTERED_REGISTRIES, JSON.stringify(registries))
   }
 
-  async getReassignmentPayoutPolicies(): Promise<Record<string, number>> {
+  // Spec 0109 (AC-4, AC-6): what `key` was at a past moment. `current` must be read before this is called: a save
+  // landing in between is then seen as a change, with the right old value. A failed read throws, so whoever pays writes
+  // nothing and tries again, rather than paying at a guessed rate.
+  private async valueInForceAt(key: ConfigKey, current: unknown, at: Date): Promise<unknown> {
+    if (!this.settingChangeRepository) throw new Error(`No settings record to read ${key} from`)
+    return settingValueAt(current, await this.settingChangeRepository.findChangesSince(key, at), at)
+  }
+
+  // `at` (spec 0109): the menu as it was at that moment; left out, the menu now.
+  async getReassignmentPayoutPolicies(at?: Date): Promise<Record<string, number>> {
     const config = await this.getConfigValueOrDefault(
       ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
       () => FALLBACK_REASSIGNMENT_PAYOUT_POLICIES
     )
-    const val = config.value
+    const val = at ? await this.valueInForceAt(ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, config.value, at) : config.value
     let parsed: unknown = val
     if (typeof val === 'string') {
       try {
@@ -1851,10 +1867,12 @@ export class InstanceConfigDomainService {
   }
 
   // Spec 0033: restaurant delay pay, off until a representative switches it on.
-  async getWaitPayEnabled(): Promise<boolean> {
+  // `at` (spec 0109), here and on the two rates below: the value as it was at that moment; left out, the value now.
+  async getWaitPayEnabled(at?: Date): Promise<boolean> {
     const enabled = await this.getConfigValueOrDefault(ConfigKey.WAIT_PAY_ENABLED, DEFAULT_WAIT_PAY_ENABLED)
+    const value = at ? await this.valueInForceAt(ConfigKey.WAIT_PAY_ENABLED, enabled.value, at) : enabled.value
 
-    return enabled.value === true
+    return value === true
   }
 
   // Spec 0041: the highest fee % a save accepts. Read only by the save check and the settings page.
@@ -1877,21 +1895,23 @@ export class InstanceConfigDomainService {
     )
   }
 
-  async getWaitPayFreeMinutes(): Promise<number> {
+  async getWaitPayFreeMinutes(at?: Date): Promise<number> {
     return this.getWholeNumberInRange(
       ConfigKey.WAIT_PAY_FREE_MINUTES,
       DEFAULT_WAIT_PAY_FREE_MINUTES,
       WAIT_PAY_FREE_MINUTES_MIN,
-      WAIT_PAY_FREE_MINUTES_MAX
+      WAIT_PAY_FREE_MINUTES_MAX,
+      at
     )
   }
 
-  async getWaitPayCentsPerMinute(): Promise<number> {
+  async getWaitPayCentsPerMinute(at?: Date): Promise<number> {
     return this.getWholeNumberInRange(
       ConfigKey.WAIT_PAY_CENTS_PER_MINUTE,
       DEFAULT_WAIT_PAY_CENTS_PER_MINUTE,
       WAIT_PAY_CENTS_PER_MINUTE_MIN,
-      WAIT_PAY_CENTS_PER_MINUTE_MAX
+      WAIT_PAY_CENTS_PER_MINUTE_MAX,
+      at
     )
   }
 
@@ -1915,13 +1935,32 @@ export class InstanceConfigDomainService {
   }
 
   // Spec 0035: the share of the distance fee a return trip pays.
-  async getReturnTripPayPercent(): Promise<number> {
+  // `at` (spec 0109): the share as it was at that moment; left out, the share now.
+  async getReturnTripPayPercent(at?: Date): Promise<number> {
     return this.getWholeNumberInRange(
       ConfigKey.RETURN_TRIP_PAY_PERCENT,
       DEFAULT_RETURN_TRIP_PAY_PERCENT,
       RETURN_TRIP_PAY_PERCENT_MIN,
-      RETURN_TRIP_PAY_PERCENT_MAX
+      RETURN_TRIP_PAY_PERCENT_MAX,
+      at
     )
+  }
+
+  // Spec 0109: the same share at any moment since `since`, with one read of the settings and their changes, for a list
+  // of trips. It answers a function: call it with each trip's own moment.
+  async getReturnTripPayPercentSince(since: Date): Promise<(at: Date) => number> {
+    if (!this.settingChangeRepository) throw new Error('No settings record to read returnTripPayPercent from')
+    // The current value first, then the changes (see valueInForceAt).
+    const current = await this.getReturnTripPayPercent()
+    const changes = await this.settingChangeRepository.findChangesSince(ConfigKey.RETURN_TRIP_PAY_PERCENT, since)
+    return (at) =>
+      this.inRangeOrDefault(
+        ConfigKey.RETURN_TRIP_PAY_PERCENT,
+        settingValueAt(current, changes, at),
+        DEFAULT_RETURN_TRIP_PAY_PERCENT,
+        RETURN_TRIP_PAY_PERCENT_MIN,
+        RETURN_TRIP_PAY_PERCENT_MAX
+      )
   }
 
   // Spec 0043: the box units each size takes, and the size an order sent with none counts as.
@@ -2568,16 +2607,28 @@ export class InstanceConfigDomainService {
 
   // The rule in force: the stored key, or FULL_COMPENSATION. Whether it is on the menu is checked
   // when it is used (resolveCancellationPayout), so a broken row never stops a rider being paid.
-  async getCancellationPayoutPolicy(): Promise<string> {
-    return (await this.getStoredCancellationPayoutPolicy()) ?? FALLBACK_CANCELLATION_PAYOUT_POLICY
+  // `at` (spec 0109): the rule as it was at that moment; left out, the rule now.
+  async getCancellationPayoutPolicy(at?: Date): Promise<string> {
+    const current = (await this.getStoredCancellationPayoutPolicy()) ?? FALLBACK_CANCELLATION_PAYOUT_POLICY
+    if (!at) return current
+    const then = await this.valueInForceAt(ConfigKey.CANCELLATION_PAYOUT_POLICY, current, at)
+    return typeof then === 'string' && then !== '' ? then : FALLBACK_CANCELLATION_PAYOUT_POLICY
   }
 
   // Saving already refuses anything outside the range, so a bad stored value means someone edited
   // the table by hand. Rather than end offers after 0 s, retry in a tight loop or delete every saved
   // customer, use the default and log a warning so it gets fixed.
-  private async getWholeNumberInRange(key: ConfigKey, fallback: number, min: number, max: number): Promise<number> {
+  // `at` (spec 0109): the value as it was at that moment, held to the same range; left out, the value now.
+  private async getWholeNumberInRange(
+    key: ConfigKey,
+    fallback: number,
+    min: number,
+    max: number,
+    at?: Date
+  ): Promise<number> {
     const stored = await this.getConfigValueOrDefault(key, fallback)
-    return this.inRangeOrDefault(key, stored.value, fallback, min, max)
+    const value = at ? await this.valueInForceAt(key, stored.value, at) : stored.value
+    return this.inRangeOrDefault(key, value, fallback, min, max)
   }
 
   // The same read for a setting whose row is missing until a representative first saves it: a missing row is the
@@ -2600,7 +2651,8 @@ export class InstanceConfigDomainService {
 
   private inRangeOrDefault(
     key: ConfigKey,
-    value: string | number | boolean | null,
+    // `unknown`: an old value from the settings record can be any JSON, and is checked here like a stored one.
+    value: unknown,
     fallback: number,
     min: number,
     max: number

@@ -152,9 +152,15 @@ import { CourierCompensationRepository } from 'src/persistence/repositories/cour
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { resolveCancellationPayout } from 'src/domains/delivery/utils/cancellation-payout.util'
 import { eventLogLine } from 'src/domains/delivery-event/utils/event-log-line'
-import { latestCompletedWait, paidWaitMinutes, splitWindowsUntil, waitOfKey } from 'src/domains/delivery/wait-pay'
+import {
+  isNewestWaitWhole,
+  latestCompletedWait,
+  paidWaitMinutes,
+  splitWindowsUntil,
+  waitOfKey,
+} from 'src/domains/delivery/wait-pay'
 import { RemovalRequestRepository } from 'src/persistence/repositories/removal-request.repository'
-import { roundMoney } from 'src/core/utils/money'
+import { returnTripPay } from 'src/domains/delivery/return-trip-pay'
 import { EventText, eventPart, eventText, storedEventText } from 'src/domains/delivery-event/event-text'
 import { EventPart } from 'src/shared-types/event-messages'
 import { describeErrorForLog, errorNoteForRecord, errorSummaryForLog } from 'src/utils/errorForLog'
@@ -2371,15 +2377,15 @@ export class DeliveryEventService {
   // is still missing. Only the newest wait can start a payment: an earlier one ended either paid or
   // while delay pay was off. Safe to call any number of times (right after the wait and from the
   // minute sweep). Never throws: waitPayOwedAt stays set on a failure, so the sweep tries again.
-  // The free minutes and rate are read here: only a retry after a representative changes one differs.
+  // Spec 0109 (AC-4): at the free minutes and rate in force when the wait ended, whenever this runs.
   async settleWaitPay(deliveryId: string): Promise<void> {
     try {
       const delivery = await this.deliveryRepository.findById(deliveryId)
       if (!delivery?.waitPayOwedAt) return
 
       const config = this.configDomainService.instanceConfig
-      const freeMinutes = await config.getWaitPayFreeMinutes()
-      const centsPerMinute = await config.getWaitPayCentsPerMinute()
+      const freeMinutes = await config.getWaitPayFreeMinutes(delivery.waitPayOwedAt)
+      const centsPerMinute = await config.getWaitPayCentsPerMinute(delivery.waitPayOwedAt)
       const events = await this.deliveryEventRepository.findWaitEvents(deliveryId)
       const newest = latestCompletedWait(events, delivery.promisedReadyAt, delivery.foodReadyAt, freeMinutes)
 
@@ -2387,8 +2393,13 @@ export class DeliveryEventService {
       const adminWhoEnded = (waitOf: string | null) =>
         events.find((event) => waitOfKey(deliveryId, event.id) === waitOf)?.adminUserId
       let awards = await this.courierCompensationRepository.findWaitAwards(deliveryId)
-      // A rate set to 0 since the wait ended writes nothing (decision 23.10).
-      if (newest && centsPerMinute > 0 && !awards.some((award) => award.waitOf === waitOfKey(deliveryId, newest.endEventId))) {
+      // Spec 0109 (AC-5): a rate that was already 0 when the wait ended writes nothing; one set to 0 since does not
+      // take the pay away (this replaces that part of decision 23.10).
+      if (
+        newest &&
+        centsPerMinute > 0 &&
+        !awards.some((award) => award.waitOf === waitOfKey(deliveryId, newest.endEventId))
+      ) {
         if (newest.courierId) {
           const courierId = newest.courierId
           const waitOf = waitOfKey(deliveryId, newest.endEventId)
@@ -2428,8 +2439,14 @@ export class DeliveryEventService {
       }
 
       // Nothing on the trail to pay from, though the status write said pay is owed: an event was never
-      // saved. The stamp stays, so the sweep keeps trying for a day and the gap shows in the log.
-      if (!newest) {
+      // saved. The stamp stays, so the sweeps keep trying (for 30 days, spec 0109) and the gap shows in the log and on
+      // the dispatch board. A wait the trail shows whole and that earned 0 minutes is not owed: its stamp goes.
+      // Without a promised time the minutes cannot be worked out, so that stamp stays too.
+      if (!newest && delivery.promisedReadyAt && isNewestWaitWhole(events)) {
+        this.logger.warn(
+          `WAIT_PAY_NOTHING_OWED ${JSON.stringify({ deliveryId })}: 0 paid minutes at the rates of its time`
+        )
+      } else if (!newest) {
         this.logger.error(`WAIT_PAY_NOT_ON_TRAIL ${JSON.stringify({ deliveryId })}`)
         return
       }
@@ -3479,7 +3496,7 @@ export class DeliveryEventService {
         const { policy, amount } =
           approved && approved.payAmount !== null && approved.payPolicy
             ? { policy: approved.payPolicy, amount: approved.payAmount }
-            : await this.cancellationPayoutNow(delivery)
+            : await this.cancellationPayoutThen(delivery)
         logContext.amount = amount
         logContext.policy = policy
         const written = await this.savePayoutWithRecord(
@@ -3530,14 +3547,17 @@ export class DeliveryEventService {
     }
   }
 
-  // The amount a cancellation with no removal approval behind it pays, read from the settings now.
-  private async cancellationPayoutNow(delivery: DeliveryEntity): Promise<{ policy: string; amount: number }> {
-    const menu = await this.configDomainService.instanceConfig.getReassignmentPayoutPolicies()
-    // The rule in force at the cancellation (decision 32.18); a delivery cancelled before that
-    // column existed, or whose read failed, falls back to the rule in force now.
+  // The amount a cancellation with no removal approval behind it pays, from the settings in force when it was cancelled
+  // (spec 0109, AC-4), however late this runs.
+  private async cancellationPayoutThen(delivery: DeliveryEntity): Promise<{ policy: string; amount: number }> {
+    // Always set here (settleCancellation checks it). `?? undefined` only turns the type's null into "now".
+    const cancelledAt = delivery.cancelledAt ?? undefined
+    const menu = await this.configDomainService.instanceConfig.getReassignmentPayoutPolicies(cancelledAt)
+    // The rule stored with the cancellation (decision 32.18); a delivery cancelled before that column existed, or
+    // whose read failed, takes the rule of that moment from the settings record.
     const storedPolicy =
       delivery.cancellationPayoutPolicy ??
-      (await this.configDomainService.instanceConfig.getCancellationPayoutPolicy())
+      (await this.configDomainService.instanceConfig.getCancellationPayoutPolicy(cancelledAt))
     const { policy, amount, warnings } = resolveCancellationPayout(menu, storedPolicy, delivery.totalCompensation)
     for (const warning of warnings) {
       this.logger.warn(`Cancellation pay for delivery ${delivery.id}: ${warning}`)
@@ -3651,8 +3671,11 @@ export class DeliveryEventService {
       const endedAt = request.answeredAt ?? stamp
       const chargeRestaurant =
         request.status === EnumSplitRequestStatus.CONFIRMED || request.status === EnumSplitRequestStatus.LEFT
-      // The rate is read now, like spec 0033's settle: a rate set to 0 since the close writes nothing.
-      const centsPerMinute = await this.configDomainService.instanceConfig.getWaitPayCentsPerMinute()
+      // Spec 0109 (AC-4): the rate in force at the close. Off or 0 then writes nothing (the close stamps the wait
+      // anyway when it could not read the settings).
+      const config = this.configDomainService.instanceConfig
+      const waitPayOn = await config.getWaitPayEnabled(endedAt)
+      const centsPerMinute = waitPayOn ? await config.getWaitPayCentsPerMinute(endedAt) : 0
       const minutes = splitWaitMinutes(request.createdAt, endedAt)
       if (centsPerMinute > 0 && minutes > 0) {
         const delivery = await this.deliveryRepository.findByIdOrThrow(request.deliveryId)
@@ -3708,7 +3731,7 @@ export class DeliveryEventService {
       }
       await this.splitRequestRepository.clearWaitOwed(request.id, stamp)
     } catch (error) {
-      // The stamp stays, so the minute sweep tries again for a day.
+      // The stamp stays, so the sweeps try again (every minute for a day, then hourly up to 30 days, spec 0109).
       this.logger.error(`SPLIT_WAIT_PAY_FAILED split ${requestId}: ${errorSummaryForLog(error)}`)
     }
   }
@@ -3999,8 +4022,11 @@ export class DeliveryEventService {
 
       let award = await this.courierCompensationRepository.findReturnTripAward(deliveryId)
       if (!award) {
-        const percent = await this.configDomainService.instanceConfig.getReturnTripPayPercent()
-        const amount = roundMoney((quote.distanceFee * percent) / 100)
+        // Spec 0109 (AC-4): the percent in force when the answer was recorded, however late this runs.
+        const percent = await this.configDomainService.instanceConfig.getReturnTripPayPercent(
+          delivery.foodOutcomeAt ?? undefined
+        )
+        const amount = returnTripPay(quote.distanceFee, percent)
         if (amount <= 0) return
         const courierId = delivery.courierId
         // Row 265: the row and its COURIER_PAID_FOR_RETURN_TRIP event in one transaction.

@@ -1,0 +1,142 @@
+import { Injectable } from '@nestjs/common'
+import { EnumCancelledBy, EnumCourierCompensationReason } from '@prisma/types'
+import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { returnTripPay } from 'src/domains/delivery/return-trip-pay'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { OwedMoneyRepository } from 'src/persistence/repositories/owed-money.repository'
+import { OWED_MONEY_KINDS, OwedMoneyItem, OwedMoneyKind } from './owed-money'
+
+// Spec 0109: the one place that says what money is still unfinished. The hourly check settles exactly what it answers,
+// and the dispatch board shows it, so the two can never disagree about what "owed" means.
+@Injectable()
+export class OwedMoneyService {
+  constructor(
+    private readonly owedMoneyRepository: OwedMoneyRepository,
+    private readonly deliveryEventRepository: DeliveryEventRepository,
+    private readonly configDomainService: ConfigDomainService
+  ) {}
+
+  // Everything unfinished that was earned from `from` to `to`, all six kinds.
+  async findUnfinished(from: Date, to: Date): Promise<OwedMoneyItem[]> {
+    const items: OwedMoneyItem[] = []
+    for (const kind of OWED_MONEY_KINDS) items.push(...(await this.findUnfinishedOfKind(kind, from, to)))
+    return items
+  }
+
+  // One kind, oldest first. Throws when it cannot be read.
+  async findUnfinishedOfKind(kind: OwedMoneyKind, from: Date, to: Date): Promise<OwedMoneyItem[]> {
+    switch (kind) {
+      case 'CANCELLATION':
+        return this.cancellations(from, to)
+      case 'WAIT':
+        return this.waits(from, to)
+      case 'SPLIT_WAIT':
+        return this.splitWaits(from, to)
+      case 'REMOVAL':
+        return this.removals(from, to)
+      case 'RETURN_TRIP':
+        return this.returnTrips(from, to)
+      case 'TAKEN_AWAY':
+        return this.takenAwayPayouts(from, to)
+    }
+  }
+
+  private async cancellations(from: Date, to: Date): Promise<OwedMoneyItem[]> {
+    const rows = await this.owedMoneyRepository.findCancellations(from, to)
+    return rows.flatMap((row) => {
+      // The query asks for a time, so it is never null here; this tells TypeScript so.
+      if (!row.cancelledAt) return []
+      // The rule settleCancellation follows: only this rider's own removal, approved after pickup for an unpaid reason,
+      // takes the award away. An earlier rider's removal says nothing about this one's pay.
+      const paysNothing = row.removalRequests.some((request) => request.courierId === row.courierId)
+      const ridersPay = row.courierId !== null && !paysNothing
+      const riderOwed = ridersPay && row.courierCompensations.length === 0
+      const eventMissing = ridersPay && row.deliveryEvent.length === 0
+      const chargeMissing =
+        row.cancelledBy === EnumCancelledBy.RESTAURANT && row.partnerId !== null && row.partnerCharges.length === 0
+      if (!riderOwed && !eventMissing && !chargeMissing) return []
+      return [item('CANCELLATION', row.id, row.cancelledAt, riderOwed, row.courierId)]
+    })
+  }
+
+  private async waits(from: Date, to: Date): Promise<OwedMoneyItem[]> {
+    const rows = await this.owedMoneyRepository.findWaits(from, to)
+    return rows.flatMap((row) => {
+      const owedAt = row.waitPayOwedAt
+      if (!owedAt) return []
+      // An award written before the mark paid an earlier wait on the same order.
+      const paid = row.courierCompensations.some((award) => award.createdAt.getTime() >= owedAt.getTime())
+      return [item('WAIT', row.id, owedAt, !paid, null)]
+    })
+  }
+
+  private async splitWaits(from: Date, to: Date): Promise<OwedMoneyItem[]> {
+    const rows = await this.owedMoneyRepository.findSplitWaits(from, to)
+    const paid = await this.owedMoneyRepository.findPaidRequestIds(
+      'splitWaitOf',
+      rows.map((row) => row.id)
+    )
+    return rows.flatMap((row) => {
+      const earnedAt = row.answeredAt ?? row.waitOwedAt
+      if (!earnedAt) return []
+      return [
+        item('SPLIT_WAIT', row.deliveryId, earnedAt, !paid.has(row.id), row.courierId, row.id, row.answeredByUserId),
+      ]
+    })
+  }
+
+  private async removals(from: Date, to: Date): Promise<OwedMoneyItem[]> {
+    const rows = await this.owedMoneyRepository.findRemovals(from, to)
+    const paid = await this.owedMoneyRepository.findPaidRequestIds(
+      'removalOf',
+      rows.map((row) => row.id)
+    )
+    return rows.flatMap((row) => {
+      if (!row.decidedAt) return []
+      // After pickup the order was cancelled, and the cancellation says whether the rider is owed.
+      const riderOwed = !row.afterPickup && row.paidToRider && !paid.has(row.id)
+      return [item('REMOVAL', row.deliveryId, row.decidedAt, riderOwed, row.courierId, row.id, row.decidedByUserId)]
+    })
+  }
+
+  private async returnTrips(from: Date, to: Date): Promise<OwedMoneyItem[]> {
+    const rows = await this.owedMoneyRepository.findReturnTrips(from, to)
+    if (rows.length === 0) return []
+    const percentAt = await this.configDomainService.instanceConfig.getReturnTripPayPercentSince(from)
+    return rows.flatMap((row) => {
+      if (!row.foodOutcomeAt) return []
+      const riderOwed = row.courierCompensations.length === 0
+      // A trip worth 0 is never written, so it is not owed.
+      if (riderOwed && returnTripPay(row.delivery.distanceFee, percentAt(row.foodOutcomeAt)) <= 0) return []
+      return [item('RETURN_TRIP', row.id, row.foodOutcomeAt, riderOwed, row.courierId)]
+    })
+  }
+
+  private async takenAwayPayouts(from: Date, to: Date): Promise<OwedMoneyItem[]> {
+    const rows = await this.owedMoneyRepository.findTakenAwayPayouts(from, to)
+    // By delivery: an order with two such payouts is settled, and shown, once.
+    const items = new Map<string, OwedMoneyItem>()
+    for (const row of rows) {
+      if (items.has(row.deliveryId) || !row.delivery.dropoffReadyAt) continue
+      if (row.reason === EnumCourierCompensationReason.REASSIGNMENT) {
+        // A Reassign payout counts only when its reassign landed (spec 0068), and only then is there one to settle.
+        const standing = await this.deliveryEventRepository.findStandingReassignAwardIds(row.deliveryId)
+        if (!standing.has(row.id)) continue
+      }
+      items.set(row.deliveryId, item('TAKEN_AWAY', row.deliveryId, row.delivery.dropoffReadyAt, false, row.courierId))
+    }
+    return [...items.values()]
+  }
+}
+
+function item(
+  kind: OwedMoneyKind,
+  deliveryId: string,
+  earnedAt: Date,
+  riderOwed: boolean,
+  courierId: string | null,
+  requestId: string | null = null,
+  adminUserId: string | null = null
+): OwedMoneyItem {
+  return { kind, deliveryId, earnedAt, riderOwed, courierId, requestId, adminUserId }
+}

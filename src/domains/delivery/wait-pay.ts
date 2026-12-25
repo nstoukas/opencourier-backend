@@ -157,32 +157,45 @@ export function splitWindowsUntil(events: WaitEvent[], endedAt: Date): TimeWindo
   return windows
 }
 
+// The newest event on the trail that ended a wait, or null when there is none, and whether its arrival is on the trail
+// too. `hasArrival` is false as well when a later arrival is still open: that wait's own end was never saved.
+// Spec 0035 (AC-20): a move with no arrival open is skipped. An admin reassign after a pickup ended
+// nothing, and must not make the pickup's wait, which the sweep may still be retrying, look lost.
+function newestWaitEnd(events: WaitEvent[]): { eventId: string; hasArrival: boolean } | null {
+  let arrivalOpen = false
+  let newest: { eventId: string; hasArrival: boolean } | null = null
+  for (const event of events) {
+    if (event.type === EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION) {
+      arrivalOpen = true
+    } else if (WAIT_END_EVENTS.includes(event.type)) {
+      if (arrivalOpen || !MOVE_EVENTS.includes(event.type)) newest = { eventId: event.id, hasArrival: arrivalOpen }
+      arrivalOpen = false
+    } else if (HAND_OVER_EVENTS.includes(event.type)) {
+      arrivalOpen = false
+    }
+  }
+  return newest && { ...newest, hasArrival: newest.hasArrival && !arrivalOpen }
+}
+
+// Spec 0109 (AC-5): whether the trail shows the newest wait whole, from its arrival to its end. When it does and
+// `latestCompletedWait` still answers null, that wait really earned 0 minutes.
+export function isNewestWaitWhole(events: WaitEvent[]): boolean {
+  return newestWaitEnd(events)?.hasArrival === true
+}
+
 // The wait closed by the newest end event on the trail, or null when the trail cannot show one: the
 // end or its arrival was never saved, or it earned no minutes. A wait from earlier in the delivery's
 // history is never returned, so it cannot be paid in place of the one that is owed.
-// Spec 0035 (AC-20): a move with no arrival open is skipped. An admin reassign after a pickup ended
-// nothing, and must not make the pickup's wait, which the sweep may still be retrying, look lost.
 export function latestCompletedWait(
   events: WaitEvent[],
   promisedReadyAt: Date | null,
   foodReadyAt: Date | null,
   freeMinutes: number
 ): CompletedWait | null {
-  let arrivalOpen = false
-  let newestEndId: string | null = null
-  for (const event of events) {
-    if (event.type === EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION) {
-      arrivalOpen = true
-    } else if (WAIT_END_EVENTS.includes(event.type)) {
-      if (arrivalOpen || !MOVE_EVENTS.includes(event.type)) newestEndId = event.id
-      arrivalOpen = false
-    } else if (HAND_OVER_EVENTS.includes(event.type)) {
-      arrivalOpen = false
-    }
-  }
+  const newestEnd = newestWaitEnd(events)
   const waits = completedWaits(events, promisedReadyAt, foodReadyAt, freeMinutes)
   const last = waits[waits.length - 1]
-  return last && last.endEventId === newestEndId ? last : null
+  return last && last.endEventId === newestEnd?.eventId ? last : null
 }
 
 export function waitOfKey(deliveryId: string, endEventId: string): string {

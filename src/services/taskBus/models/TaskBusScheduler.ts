@@ -14,6 +14,8 @@ export type TaskName =
   | 'dispatch-stop-tick'
   // Every minute: completes a cancelled job's pay or a restaurant's charge that failed (spec 0015).
   | 'cancellation-award-sweep'
+  // Spec 0109: every hour, finishes pay and charges still missing more than a day after they were earned.
+  | 'owed-pay-check'
   // Spec 0022: every day, deletes the SOS position points older than sosLocationRetentionDays.
   | 'sos-location-retention'
   // Spec 0034 (chat): every day, deletes chat messages older than chatRetentionDays.

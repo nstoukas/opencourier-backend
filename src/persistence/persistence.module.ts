@@ -28,6 +28,7 @@ import { SavedCustomerRepository } from './repositories/saved-customer.repositor
 import { RemovalRequestRepository } from './repositories/removal-request.repository'
 import { SplitRequestRepository } from './repositories/split-request.repository'
 import { SettingChangeRepository } from './repositories/setting-change.repository'
+import { OwedMoneyRepository } from './repositories/owed-money.repository'
 import { TimeWorkedRepository } from './repositories/time-worked.repository'
 import { ReviewRequestRepository } from './repositories/review-request.repository'
 import { PartnerBillingRepository } from './repositories/partner-billing.repository'
@@ -76,6 +77,7 @@ import { DashboardLoginRepository } from './repositories/dashboard-login.reposit
     RemovalRequestRepository,
     SplitRequestRepository,
     SettingChangeRepository,
+    OwedMoneyRepository,
     TimeWorkedRepository,
     ReviewRequestRepository,
     ChatRepository,
@@ -123,6 +125,7 @@ import { DashboardLoginRepository } from './repositories/dashboard-login.reposit
     RemovalRequestRepository,
     SplitRequestRepository,
     SettingChangeRepository,
+    OwedMoneyRepository,
     TimeWorkedRepository,
     ReviewRequestRepository,
     ChatRepository,

@@ -11,6 +11,8 @@ import { RemovalRequestRepository } from 'src/persistence/repositories/removal-r
 import { RemovalRequestService } from 'src/services/removal-request/removal-request.service'
 import { SplitRequestService } from 'src/services/split-request/split-request.service'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
+import { OWED_MONEY_KINDS, OwedMoneyItem, oldestRetried, oneDayBefore } from 'src/services/owed-money/owed-money'
+import { OwedMoneyService } from 'src/services/owed-money/owed-money.service'
 
 // Spec 0015, AC-10. Every minute, completes the settlement of any cancellation still missing a piece
 // (the rider's award, its event, a restaurant's charge): a write that failed when the job was
@@ -18,6 +20,10 @@ import { errorSummaryForLog } from 'src/utils/errorForLog'
 // stop tick, so neither can stop the other.
 const CANCELLATION_SWEEP_JOB = 'cancellation-award-sweep'
 const EVERY_MINUTE = '* * * * *'
+// Spec 0109. Every hour, at minute 23, finishes the money the minute job no longer looks at: earned from 30 days to 1
+// day ago. A job of its own, so after an outage of days nothing owed is lost.
+const OWED_PAY_CHECK_JOB = 'owed-pay-check'
+const EVERY_HOUR = '23 * * * *'
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
 // The inline settlement right after a cancel takes milliseconds; leaving the newest minute alone keeps
 // the sweep from racing it to write the same event.
@@ -38,10 +44,15 @@ export class CancellationSweepService implements OnModuleInit {
     // Spec 0047: optional for the tests that build this service by hand; Nest always injects it.
     private readonly splitRequestService?: SplitRequestService,
     // Spec 0107: names the admin behind a payment finished late. Optional for the same tests.
-    private readonly deliveryEventRepository?: DeliveryEventRepository
+    private readonly deliveryEventRepository?: DeliveryEventRepository,
+    // Spec 0109: what the hourly check settles. Optional for the same tests.
+    private readonly owedMoneyService?: OwedMoneyService
   ) {
     this.taskBusService.registerTaskHandler(CANCELLATION_SWEEP_JOB, async () => {
       await this.sweep(new Date())
+    })
+    this.taskBusService.registerTaskHandler(OWED_PAY_CHECK_JOB, async () => {
+      await this.checkOwedPay(new Date())
     })
   }
 
@@ -55,6 +66,73 @@ export class CancellationSweepService implements OnModuleInit {
       await this.bullMQService.addRepeatableJob(CANCELLATION_SWEEP_JOB, {}, EVERY_MINUTE)
     } catch (error) {
       this.logger.error(`Could not schedule the cancellation sweep: ${errorSummaryForLog(error)}`)
+    }
+    try {
+      await this.bullMQService.addRepeatableJob(OWED_PAY_CHECK_JOB, {}, EVERY_HOUR)
+    } catch (error) {
+      this.logger.error(`Could not schedule the owed pay check: ${errorSummaryForLog(error)}`)
+    }
+  }
+
+  // Spec 0109 (AC-1 to AC-3): settles everything OwedMoneyService finds, through the same functions as the minute job, so
+  // each piece is still written once. Each kind and each order on its own: one that fails never stops the next.
+  async checkOwedPay(now: Date): Promise<void> {
+    if (!this.owedMoneyService) return
+    const startedAt = Date.now()
+    const found: Record<string, number> = {}
+    for (const kind of OWED_MONEY_KINDS) {
+      let items: OwedMoneyItem[]
+      try {
+        items = await this.owedMoneyService.findUnfinishedOfKind(kind, oldestRetried(now), oneDayBefore(now))
+      } catch (error) {
+        this.logger.error(`The owed pay check could not read ${kind}: ${errorSummaryForLog(error)}`)
+        continue
+      }
+      if (items.length > 0) found[kind] = items.length
+      for (const owed of items) {
+        try {
+          await this.settleOwed(owed, now)
+        } catch (error) {
+          this.logger.error(
+            `The owed pay check failed on ${kind} of delivery ${owed.deliveryId}: ${errorSummaryForLog(error)}`
+          )
+        }
+      }
+    }
+    // How many it tried, not how many worked: a settle that fails logs its own line. The time matters because offers wait
+    // in the same queue.
+    if (Object.keys(found).length > 0) {
+      this.logger.warn(`OWED_PAY_CHECK ${JSON.stringify({ found, tookMs: Date.now() - startedAt })}`)
+    }
+  }
+
+  private async settleOwed(owed: OwedMoneyItem, now: Date): Promise<void> {
+    const { deliveryId, courierId, requestId, adminUserId } = owed
+    switch (owed.kind) {
+      case 'CANCELLATION':
+        return this.inNameOfAdminBehind(deliveryId, EnumDeliveryEventType.CANCELED, () =>
+          this.deliveryEventService.settleCancellation(deliveryId)
+        )
+      case 'WAIT':
+        return this.deliveryEventService.settleWaitPay(deliveryId)
+      case 'SPLIT_WAIT':
+        if (!requestId) return
+        return runAsAdmin(adminUserId, () => this.deliveryEventService.settleSplitWait(requestId))
+      case 'REMOVAL': {
+        // Read again: the settle of the cancellation just before may have finished it.
+        const request = requestId ? await this.removalRequestRepository.findById(requestId) : null
+        if (!request || request.settledAt) return
+        return runAsAdmin(adminUserId, () => this.removalRequestService.sweepApprovedUnsettled(request, now))
+      }
+      case 'RETURN_TRIP':
+        return this.inNameOfAdminBehind(deliveryId, EnumDeliveryEventType.FOOD_RETURNED, () =>
+          this.deliveryEventService.settleReturnTrip(deliveryId)
+        )
+      case 'TAKEN_AWAY':
+        if (!courierId) return
+        return this.inNameOfAdminBehind(deliveryId, EnumDeliveryEventType.DROPPED_OFF, () =>
+          this.deliveryEventService.settlePayoutsAtDropOffGuarded(deliveryId, courierId)
+        )
     }
   }
 
