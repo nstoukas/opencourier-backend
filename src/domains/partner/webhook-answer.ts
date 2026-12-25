@@ -12,6 +12,8 @@ export const INTERNAL_ERROR = 'internal error'
 export const NO_ANSWER = `no answer in ${WEBHOOK_TIMEOUT_MS / 1000} s`
 export const CONNECTION_REFUSED = 'connection refused'
 export const ADDRESS_NOT_FOUND = 'address not found'
+// Row 412: the address leads into the server's own network, so nothing was sent.
+export const NOT_PUBLIC = 'address not public'
 export const CONNECTION_ERROR = 'connection error'
 
 // Stored reason → its code, a key of `server.notice` in src/localization/en.ts and el.ts.
@@ -22,6 +24,7 @@ const FIXED_REASON_CODES = new Map<string, string>([
   [INTERNAL_ERROR, 'WEBHOOK_INTERNAL_ERROR'],
   [CONNECTION_REFUSED, 'WEBHOOK_CONNECTION_REFUSED'],
   [ADDRESS_NOT_FOUND, 'WEBHOOK_ADDRESS_NOT_FOUND'],
+  [NOT_PUBLIC, 'WEBHOOK_NOT_PUBLIC'],
   [CONNECTION_ERROR, 'WEBHOOK_CONNECTION_ERROR'],
 ])
 

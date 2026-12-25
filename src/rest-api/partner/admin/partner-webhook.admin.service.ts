@@ -4,6 +4,7 @@ import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { IPartnerUpdate, PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { RESTAURANT_ERASED_SENTENCE } from 'src/domains/partner/partner-availability'
 import { checkWebhookAddress, WEBHOOK_SENTENCES } from 'src/domains/partner/webhook-address'
+import { leadsInside } from 'src/domains/partner/webhook-network'
 import * as errors from 'src/errors'
 import { PartnerWebhookMessageRepository } from 'src/persistence/repositories/partner-webhook-message.repository'
 import { PartnerRepository } from 'src/persistence/repositories/partner.repository'
@@ -75,6 +76,13 @@ export class PartnerWebhookAdminService {
     }
     if (newWebhookSecret) logLines.push(`Admin ${adminUserId} made a webhook secret for partner ${partner.id}`)
     return { data, newWebhookSecret, logLines }
+  }
+
+  // Row 412: in production an address that leads into the server's own network is refused. Apart from addressUpdate
+  // because asking where a name leads (DNS) has to be awaited. Call it with the address addressUpdate accepted.
+  async refuseInnerAddress(address: string): Promise<void> {
+    if (process.env.NODE_ENV !== 'production') return
+    if (await leadsInside(address)) throw new UnprocessableEntityException(WEBHOOK_SENTENCES.addressNotPublic)
   }
 
   // The lines addressUpdate prepared, once the restaurant's row is written.
