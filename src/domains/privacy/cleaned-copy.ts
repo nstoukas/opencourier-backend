@@ -1,7 +1,7 @@
 import { createHash } from 'crypto'
 import { Prisma } from '@prisma/types'
 import { renderEventMessage } from 'src/localization/translate'
-import { EventMessageParams } from 'src/shared-types/event-messages'
+import { EventMessageCode, EventMessageParams } from 'src/shared-types/event-messages'
 import { PERSONAL_DATA_REGISTER, PersonalDataKind, TableRegister } from './personal-data-register'
 
 // Spec 0078 (AC-27): the cleaned copy kept for 5 years, made from a restored throwaway database. No customer details,
@@ -276,7 +276,12 @@ export function cleanedEventText(
   message: string | null
 ): { messageParams: EventMessageParams | null; message: string } | null {
   if (!messageCode) return message ? { messageParams: params, message: '' } : null
-  const cleaned = { ...(params ?? {}), ...wordsErased(params), ...doorErased(params), ...adminCoded(params) }
+  const cleaned = {
+    ...(params ?? {}),
+    ...wordsErased(params),
+    ...doorErased(messageCode, params),
+    ...adminCoded(params),
+  }
   const changed = Object.keys(cleaned).some((key) => cleaned[key] !== params?.[key])
   return changed ? { messageParams: cleaned, message: renderEventMessage('en', messageCode, cleaned) } : null
 }
@@ -286,8 +291,19 @@ function wordsErased(params: EventMessageParams | null): EventMessageParams {
   return isLeft(params?.note) ? { note: '', noteErased: true } : {}
 }
 
+// The events whose `from` and `to` say who cancelled (spec 0110), not a door, so the copy keeps them. On any other event
+// the two are cleaned, so a new event that holds a door can't slip through. The same list is asked in SQL (eventTextLeft
+// in cleaned-copy.repository.ts). `satisfies` makes TypeScript refuse a code that does not exist.
+export const WHO_CANCELLED_CODES = [
+  'CANCELLATION_CORRECTED',
+  'CANCELLATION_CORRECTED_CHARGE_ADDED',
+  'CANCELLATION_CORRECTED_CHARGE_WAIVED',
+  'CANCELLATION_CORRECTED_CHARGE_PUT_BACK',
+] satisfies EventMessageCode[] as string[]
+
 // The customer's door, twice, on a moved pin (customer-erasing.ts).
-function doorErased(params: EventMessageParams | null): EventMessageParams {
+function doorErased(messageCode: string, params: EventMessageParams | null): EventMessageParams {
+  if (WHO_CANCELLED_CODES.includes(messageCode)) return {}
   return isLeft(params?.from) || isLeft(params?.to) ? { from: '', to: '', pointErased: true } : {}
 }
 

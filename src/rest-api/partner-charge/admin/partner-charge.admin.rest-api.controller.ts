@@ -59,7 +59,10 @@ export class PartnerChargeAdminRestApiController {
   @swagger.ApiCreatedResponse({ description: 'The bill' })
   @swagger.ApiBadRequestResponse({ type: errors.BadRequestException })
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
-  @swagger.ApiConflictResponse({ description: '{ alreadyBilled: string[] }: some charges are already billed' })
+  @swagger.ApiConflictResponse({
+    description:
+      '{ alreadyBilled: string[] }: some charges are already billed. { waived: string[] }: some charges were waived',
+  })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @swagger.ApiOperation({ summary: "Mark some of a restaurant's charges for a month as billed" })
   @Roles(EnumUserRole.ADMIN)

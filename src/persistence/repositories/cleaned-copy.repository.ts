@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common'
 import { DeliveryEvent, Prisma } from '@prisma/types'
-import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS } from 'src/domains/privacy/cleaned-copy'
+import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS, WHO_CANCELLED_CODES } from 'src/domains/privacy/cleaned-copy'
 import {
   CUSTOMER_SOURCES,
   CustomerRow,
@@ -299,8 +299,9 @@ export class CleanedCopyRepository extends EntityRepository {
       (COALESCE("messageCode", '') = '' AND COALESCE("message", '') <> '')
       OR (COALESCE("messageCode", '') <> '' AND (
         COALESCE("messageParams"->>'note', '') <> ''
-        OR COALESCE("messageParams"->>'from', '') <> ''
-        OR COALESCE("messageParams"->>'to', '') <> ''
+        OR ("messageCode" NOT IN (${Prisma.join(WHO_CANCELLED_CODES)}) AND (
+          COALESCE("messageParams"->>'from', '') <> '' OR COALESCE("messageParams"->>'to', '') <> ''
+        ))
         OR ("messageParams"->>'admin' IS NOT NULL AND "messageParams"->>'admin' !~ ${ADMIN_CODE_PATTERN})
       ))
     `
