@@ -64,7 +64,8 @@ describe('owed-pay-check on a real Postgres (spec 0109)', () => {
 
   afterEach(() => jest.restoreAllMocks())
 
-  function build() {
+  // `calculation` works out a new rider's amounts, which only a reassignment asks for.
+  function build(calculation: any = silent()) {
     const { prisma } = database
     const settingChanges = new SettingChangeRepository(prisma)
     const configRepository = new ConfigRepository(prisma)
@@ -85,7 +86,7 @@ describe('owed-pay-check on a real Postgres (spec 0109)', () => {
       silent(),
       silent(),
       silent(),
-      silent(),
+      calculation,
       silent(),
       configDomain,
       silent(),
@@ -609,6 +610,142 @@ describe('owed-pay-check on a real Postgres (spec 0109)', () => {
       expect(errors).toHaveBeenCalledWith(expect.stringContaining('WAIT_PAY_NOT_ON_TRAIL'))
     }
   )
+
+  // Row 405: B's wait is written while A's cannot be, however often the check runs.
+  test('row 405: one rider’s wait that always fails to save does not hold back the other’s', async () => {
+    await waitSettings()
+    const { order, riderA, riderB, bArrives, bPicksUp } = await twoRiders()
+    await bArrives()
+    await bPicksUp()
+    const { check, deliveryEvents } = build()
+    const real = CourierCompensationRepository.prototype.create
+    const failing = jest
+      .spyOn(CourierCompensationRepository.prototype, 'create')
+      .mockImplementation(function (this: CourierCompensationRepository, ...args: Parameters<typeof real>) {
+        return args[0].courierId === riderA ? Promise.reject(new Error('database down')) : real.apply(this, args)
+      })
+    const onlyB = {
+      awards: [{ courierId: riderB, amount: 100, minutes: 10 }],
+      events: [riderB],
+      charges: [100],
+    }
+
+    await check.checkOwedPay(now)
+    expect(await paid(order.id)).toEqual(onlyB)
+    expect(await waitMark(order.id)).toEqual(minute(30))
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining('WAIT_PAY_SETTLE_FAILED'), expect.anything())
+    const afterFirst = await everything()
+
+    await check.checkOwedPay(now)
+    await deliveryEvents.settleWaitPay(order.id)
+    await expect(everything()).resolves.toEqual(afterFirst)
+    expect(await waitMark(order.id)).toEqual(minute(30))
+
+    failing.mockRestore()
+    await check.checkOwedPay(now)
+    expect(await paid(order.id)).toEqual({
+      awards: [
+        { courierId: riderB, amount: 100, minutes: 10 },
+        { courierId: riderA, amount: 120, minutes: 12 },
+      ],
+      events: [riderA, riderB].sort(),
+      charges: [100, 120],
+    })
+    expect(await waitMark(order.id)).toBeNull()
+    const afterAll = await everything()
+    await deliveryEvents.settleWaitPay(order.id)
+    await expect(everything()).resolves.toEqual(afterAll)
+  })
+
+  // Row 405: the acts that end a wait and mark it, run for real, so the mark and the event get the times the server gives
+  // them. An event later than its mark would read as a wait that never ended, and the mark would stay for ever.
+  type Deliveries = ReturnType<typeof build>['deliveryEvents']
+  type Act = (service: Deliveries, orderId: string, riderId: string, newRiderId: string) => Promise<unknown>
+  const read = (id: string) => new DeliveryRepository(database.prisma).findByIdOrThrow(id)
+
+  test.each<[string, string, Act]>([
+    [
+      'an admin presses Picked up, with no time sent',
+      'PICKED_UP',
+      (service, deliveryId) =>
+        service.processDeliveryEvent({ deliveryId, type: 'PICKED_UP', actor: 'ADMIN', source: 'OPENCOURIER' } as any),
+    ],
+    [
+      'an admin reassigns the order',
+      'REASSIGNED',
+      (service, deliveryId, riderId, newRiderId) =>
+        service.processDeliveryEvent({
+          deliveryId,
+          type: 'REASSIGNED',
+          actor: 'ADMIN',
+          source: 'OPENCOURIER',
+          courierId: newRiderId,
+          droppedCourierId: riderId,
+        } as any),
+    ],
+    [
+      'the rider leaves after the limit',
+      'WAIT_UNDISPATCHED',
+      async (service, deliveryId, riderId) => service.leaveWait(await read(deliveryId), riderId, new Date()),
+    ],
+    [
+      'a removal is approved',
+      'REMOVAL_APPROVED',
+      async (service, deliveryId, riderId) =>
+        service.removeRiderBeforePickup(await read(deliveryId), riderId, 'Vehicle broke down'),
+    ],
+    [
+      'a dispatch stop returns the order',
+      'RETURNED_TO_WAITING',
+      (service, deliveryId, riderId) =>
+        service.returnToWaitingForDispatchStop(deliveryId, riderId, 'ADMIN', { message: 'Dispatch stopped' } as any),
+    ],
+  ])('row 405: %s: the wait is paid once and the mark cleared', async (_name, endType, act) => {
+    await waitSettings()
+    const riderId = await rider()
+    const newRiderId = await rider()
+    // Arrived 17 minutes ago, when the food was due.
+    const arrivedAt = new Date(Date.now() - 17 * MINUTE)
+    const order = await addDelivery(database.prisma, {
+      status: 'COURIER_ARRIVED_AT_PICKUP_LOCATION',
+      courierId: riderId,
+      promisedReadyAt: arrivedAt,
+      arrivedAtPickupAt: arrivedAt,
+    })
+    await addEvent(database.prisma, {
+      deliveryId: order.id,
+      type: 'ARRIVED_AT_PICKUP_LOCATION',
+      courierId: riderId,
+      occurredAt: arrivedAt,
+    })
+    // A slow database: every write starts 20 ms late, so a time taken after the mark is surely later than it, not
+    // now and then in the same millisecond.
+    const slow = <T extends (...args: any[]) => Promise<any>>(real: T) =>
+      async function (this: unknown, ...args: Parameters<T>) {
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        return real.apply(this, args)
+      } as any
+    const { updateIfMatches, inTransaction } = DeliveryRepository.prototype
+    jest.spyOn(DeliveryRepository.prototype, 'inTransaction').mockImplementation(slow(inTransaction))
+    const writes = jest.spyOn(DeliveryRepository.prototype, 'updateIfMatches').mockImplementation(slow(updateIfMatches))
+    const amounts = { totalCost: 500, totalCompensation: 400, fee: 50, feePercentage: 10 }
+    const { deliveryEvents } = build({ calculateDeliveryAmountsForMatchedCourier: async () => amounts })
+
+    await act(deliveryEvents, order.id, riderId, newRiderId)
+
+    // The mark, as the settle's clearing write names it, or as it still stands.
+    const cleared = writes.mock.calls.find(([, , data]) => data.waitPayOwedAt === null)
+    const mark = (cleared?.[1].waitPayOwedAt as Date | undefined) ?? (await waitMark(order.id))!
+    const [end] = await eventsOf(order.id, endType as any)
+    expect(end!.occurredAt.getTime()).toBeLessThanOrEqual(mark.getTime())
+    expect(await paid(order.id)).toEqual({
+      awards: [{ courierId: riderId, amount: 120, minutes: 12 }],
+      events: [riderId],
+      charges: [120],
+    })
+    expect(await waitMark(order.id)).toBeNull()
+    expect(errors).not.toHaveBeenCalledWith(expect.stringContaining('WAIT_PAY_NOT_ON_TRAIL'))
+  })
 
   test('spec 0107: each late payment names the admin whose act earned it, and nobody when there was none', async () => {
     await ratesChangedSince()
