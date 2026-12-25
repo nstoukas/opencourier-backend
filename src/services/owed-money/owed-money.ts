@@ -25,7 +25,7 @@ const DAY_MS = 24 * HOUR_MS
 export const OWED_MONEY_RETRY_DAYS = 30
 
 // The dispatch board shows nothing earned before this moment: the test orders of the first months were never paid under
-// these rules (spec 0109, AC-11).
+// these rules (spec 0109, AC-11). Midnight UTC, so 02:00 in Volos.
 export const OWED_MONEY_SHOWN_FROM = new Date('2026-12-01T00:00:00Z')
 
 export function oneDayBefore(now: Date): Date {

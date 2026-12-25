@@ -1,15 +1,18 @@
-import { Injectable } from '@nestjs/common'
+import { Injectable, Logger } from '@nestjs/common'
 import { EnumCancelledBy, EnumCourierCompensationReason } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { returnTripPay } from 'src/domains/delivery/return-trip-pay'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { OwedMoneyRepository } from 'src/persistence/repositories/owed-money.repository'
+import { errorSummaryForLog } from 'src/utils/errorForLog'
 import { OWED_MONEY_KINDS, OwedMoneyItem, OwedMoneyKind } from './owed-money'
 
 // Spec 0109: the one place that says what money is still unfinished. The hourly check settles exactly what it answers,
 // and the dispatch board shows it, so the two can never disagree about what "owed" means.
 @Injectable()
 export class OwedMoneyService {
+  private readonly logger = new Logger(OwedMoneyService.name)
+
   constructor(
     private readonly owedMoneyRepository: OwedMoneyRepository,
     private readonly deliveryEventRepository: DeliveryEventRepository,
@@ -120,8 +123,14 @@ export class OwedMoneyService {
       if (items.has(row.deliveryId) || !row.delivery.dropoffReadyAt) continue
       if (row.reason === EnumCourierCompensationReason.REASSIGNMENT) {
         // A Reassign payout counts only when its reassign landed (spec 0068), and only then is there one to settle.
-        const standing = await this.deliveryEventRepository.findStandingReassignAwardIds(row.deliveryId)
-        if (!standing.has(row.id)) continue
+        // One order that cannot be read is skipped, not the whole list (AC-2); the next run asks again.
+        try {
+          const standing = await this.deliveryEventRepository.findStandingReassignAwardIds(row.deliveryId)
+          if (!standing.has(row.id)) continue
+        } catch (error) {
+          this.logger.error(`Could not read the reassigns of delivery ${row.deliveryId}: ${errorSummaryForLog(error)}`)
+          continue
+        }
       }
       items.set(row.deliveryId, item('TAKEN_AWAY', row.deliveryId, row.delivery.dropoffReadyAt, false, row.courierId))
     }

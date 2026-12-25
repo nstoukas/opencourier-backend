@@ -19,8 +19,8 @@ const TAKEN_AWAY_REASONS: EnumCourierCompensationReason[] = [
 ]
 
 // Spec 0109: the reads behind OwedMoneyService, one per kind of money, each over the time it was earned (`from` to `to`,
-// both included), oldest first and with no row limit. They answer what is there; the service decides what is owed. No
-// customer detail is read.
+// both included), oldest first and with no row limit. They answer what is there; the service decides what is owed. The
+// only customer detail read is the name the dispatch board shows on its other rows.
 @Injectable()
 export class OwedMoneyRepository extends EntityRepository {
   constructor(prisma: PrismaService) {
@@ -117,9 +117,11 @@ export class OwedMoneyRepository extends EntityRepository {
   async findPaidRequestIds(key: 'splitWaitOf' | 'removalOf', requestIds: string[]): Promise<Set<string>> {
     if (requestIds.length === 0) return new Set()
     const rows = await this.prisma.courierCompensation.findMany({
+      // `[key]` in square brackets uses the text in `key` as the field's name.
       where: { [key]: { in: requestIds } },
       select: { splitWaitOf: true, removalOf: true },
     })
+    // `?? []` leaves out a row with no value there: flatMap adds nothing for an empty list.
     return new Set(rows.flatMap((row) => row[key] ?? []))
   }
 

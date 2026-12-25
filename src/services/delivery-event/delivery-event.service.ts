@@ -153,6 +153,7 @@ import { PartnerChargeRepository } from 'src/persistence/repositories/partner-ch
 import { resolveCancellationPayout } from 'src/domains/delivery/utils/cancellation-payout.util'
 import { eventLogLine } from 'src/domains/delivery-event/utils/event-log-line'
 import {
+  completedWaits,
   isNewestWaitWhole,
   latestCompletedWait,
   paidWaitMinutes,
@@ -2441,8 +2442,12 @@ export class DeliveryEventService {
       // Nothing on the trail to pay from, though the status write said pay is owed: an event was never
       // saved. The stamp stays, so the sweeps keep trying (for 30 days, spec 0109) and the gap shows in the log and on
       // the dispatch board. A wait the trail shows whole and that earned 0 minutes is not owed: its stamp goes.
-      // Without a promised time the minutes cannot be worked out, so that stamp stays too.
-      if (!newest && delivery.promisedReadyAt && isNewestWaitWhole(events)) {
+      // Without a promised time the minutes cannot be worked out, so that stamp stays too. So does one on an order whose
+      // trail has an earlier wait with no award: the stamp may be that wait's, not the newest one's.
+      const everyWaitPaid = completedWaits(events, delivery.promisedReadyAt, delivery.foodReadyAt, freeMinutes).every(
+        (wait) => awards.some((award) => award.waitOf === waitOfKey(deliveryId, wait.endEventId))
+      )
+      if (!newest && delivery.promisedReadyAt && isNewestWaitWhole(events) && everyWaitPaid) {
         this.logger.warn(
           `WAIT_PAY_NOTHING_OWED ${JSON.stringify({ deliveryId })}: 0 paid minutes at the rates of its time`
         )
@@ -4022,7 +4027,8 @@ export class DeliveryEventService {
 
       let award = await this.courierCompensationRepository.findReturnTripAward(deliveryId)
       if (!award) {
-        // Spec 0109 (AC-4): the percent in force when the answer was recorded, however late this runs.
+        // Spec 0109 (AC-4): the percent in force when the answer was recorded, however late this runs. The answer and its
+        // time are always written together, so `?? undefined` only satisfies the type.
         const percent = await this.configDomainService.instanceConfig.getReturnTripPayPercent(
           delivery.foodOutcomeAt ?? undefined
         )

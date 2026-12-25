@@ -174,7 +174,8 @@ function newestWaitEnd(events: WaitEvent[]): { eventId: string; hasArrival: bool
       arrivalOpen = false
     }
   }
-  return newest && { ...newest, hasArrival: newest.hasArrival && !arrivalOpen }
+  if (!newest) return null
+  return { eventId: newest.eventId, hasArrival: newest.hasArrival && !arrivalOpen }
 }
 
 // Spec 0109 (AC-5): whether the trail shows the newest wait whole, from its arrival to its end. When it does and
