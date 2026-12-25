@@ -738,6 +738,92 @@ describe('DeliveryAdminRestApiController', () => {
       expect(dto.payments).toBeUndefined()
       expect(dto.charges).toBeUndefined()
     })
+
+    // Spec 0110 (AC-15): dispatcher gets no id, waiveReason, bill or putBackRefusal on a charge, key by key.
+    it('AC-15: dispatcher delivery answer strips id, waiveReason, bill and putBackRefusal from charges while keeping waivedAt and waivedByLabel', async () => {
+      jest.useFakeTimers()
+      jest.setSystemTime(new Date('2026-12-20T12:00:00Z'))
+      try {
+        const viewingDispatcher = new UserEntity({ id: 'viewing-dispatcher', role: [EnumUserRole.DISPATCHER] } as any)
+        const adminWithRole = new UserEntity({ id: 'viewing-admin', role: [EnumUserRole.ADMIN] } as any)
+
+        const mockDelivery = {
+          id: mockDeliveryId,
+          cancelledAt: new Date('2026-12-13T11:00:00Z'),
+          cancelledBy: EnumCancelledBy.RESTAURANT,
+          status: EnumDeliveryStatus.CANCELED,
+        }
+        const waivedAt = new Date('2026-12-15T09:00:00Z')
+        const bill = { id: 'bill-7', reference: 'INV-7', createdAt: new Date('2026-12-14T10:00:00Z'), month: '2026-12' }
+        const rawCharges = [
+          {
+            id: 'charge-waived',
+            reason: EnumPartnerChargeReason.CANCELLATION,
+            amount: 420,
+            currencyCode: 'EUR',
+            createdAt: new Date('2026-12-13T11:00:05Z'),
+            waivedAt,
+            waivedByLabel: 'Eleni (eleni@coop.gr)',
+            waiveReason: 'Private admin note about the restaurant',
+            bill: null,
+          },
+          {
+            id: 'charge-billed',
+            reason: EnumPartnerChargeReason.WAITING,
+            amount: 150,
+            currencyCode: 'EUR',
+            createdAt: new Date('2026-12-13T10:50:00Z'),
+            waivedAt: null,
+            waivedByLabel: null,
+            waiveReason: null,
+            bill,
+          },
+        ]
+        const rawWaitCharges = [
+          {
+            amount: 150,
+            currencyCode: 'EUR',
+            createdAt: new Date('2026-12-13T10:50:00Z'),
+            waivedAt,
+            waivedByLabel: 'Eleni (eleni@coop.gr)',
+          },
+        ]
+
+        mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({ delivery: mockDelivery, quote: null } as any)
+        mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
+        mockDeliveryDomainService.getPartnerCharge.mockResolvedValue(null)
+        mockDeliveryDomainService.getWaitCharges.mockResolvedValue(rawWaitCharges)
+        mockDeliveryDomainService.getPaymentsAndCharges.mockResolvedValue({ payments: [], charges: rawCharges })
+
+        const dispatcherDto = await controller.getDelivery(mockDeliveryId, viewingDispatcher)
+        expect(dispatcherDto.cancelledBy).toBe(EnumCancelledBy.RESTAURANT)
+        expect(dispatcherDto.partnerCharge).toBeNull()
+        expect(dispatcherDto.waitCharges).toEqual(rawWaitCharges)
+        expect(dispatcherDto.charges).toHaveLength(2)
+
+        // Key-by-key verification: dispatcher charges have ONLY these 6 keys.
+        const expectedDispatcherKeys = ['amount', 'createdAt', 'currencyCode', 'reason', 'waivedAt', 'waivedByLabel']
+        for (const ch of dispatcherDto.charges!) {
+          expect(Object.keys(ch).sort()).toEqual(expectedDispatcherKeys)
+          expect('id' in ch).toBe(false)
+          expect('waiveReason' in ch).toBe(false)
+          expect('bill' in ch).toBe(false)
+          expect('putBackRefusal' in ch).toBe(false)
+        }
+        expect(JSON.stringify(dispatcherDto)).not.toContain('Private admin note about the restaurant')
+        expect(JSON.stringify(dispatcherDto)).not.toContain('charge-waived')
+        expect(JSON.stringify(dispatcherDto)).not.toContain('bill-7')
+
+        // Admin receives all 10 keys including computed putBackRefusal.
+        const adminDto = await controller.getDelivery(mockDeliveryId, adminWithRole)
+        expect(adminDto.charges).toEqual([
+          { ...rawCharges[0], putBackRefusal: null },
+          { ...rawCharges[1], putBackRefusal: 'CHARGE_NOT_WAIVED' },
+        ])
+      } finally {
+        jest.useRealTimers()
+      }
+    })
   })
 
   describe('the two addresses on the delivery page (row 364)', () => {

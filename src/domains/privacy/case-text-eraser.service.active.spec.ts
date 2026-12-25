@@ -492,6 +492,22 @@ describe('CaseTextEraserService (spec 0078, AC-7)', () => {
         { amount: 350, currencyCode: 'EUR', reason: 'WAITING', courierId: 'rider-1' },
       ],
       ['partnerBill', 'undoReason', 'undoneAt', { month: '2024-10', reference: 'A-12', undoneByLabel: 'admin' }],
+      // Spec 0110 (AC-11): waived charge reason counted from waivedAt; amount, admin label, cause and waivedAt stay.
+      [
+        'partnerCharge',
+        'waiveReason',
+        'waivedAt',
+        {
+          partnerId: 'partner-1',
+          deliveryId: 'd1',
+          amount: 420,
+          currencyCode: 'EUR',
+          reason: 'CANCELLATION',
+          waivedCause: 'ADMIN',
+          waivedByUserId: 'admin-1',
+          waivedByLabel: 'Eleni',
+        },
+      ],
       ['partnerAvailabilityChange', 'reason', 'createdAt', { action: 'DISABLED', partnerId: 'partner-1' }],
       ['dispatchStop', 'reasonText', 'createdAt', { reason: 'OTHER', startsAt: OPENED, endsAt: null }],
       [
@@ -518,6 +534,75 @@ describe('CaseTextEraserService (spec 0078, AC-7)', () => {
       }
       expect(await service.eraseDue(NOW)).toBe(0)
       expect(db.get('partnerBill', 'b')).toEqual(bill)
+    })
+
+    // Spec 0110 (AC-11): nightly erasing removes the reason from BOTH the waived PartnerCharge and its DeliveryEvent,
+    // keeps amounts/admin label/dates, leaves unwaived charges untouched, and reports the due count in dryRun.
+    test('Spec 0110 AC-11: nightly dryRun counts waived charge reasons and eraseDue clears both charge reason and event note', async () => {
+      const dueCharge = {
+        ...db.add('partnerCharge', {
+          id: 'ch-old',
+          deliveryId: 'd1',
+          partnerId: 'partner-1',
+          amount: 420,
+          currencyCode: 'EUR',
+          reason: 'CANCELLATION',
+          createdAt: OPENED,
+          waivedAt: monthsAgo(24),
+          waivedCause: 'ADMIN',
+          waivedByUserId: 'admin-1',
+          waivedByLabel: 'Eleni',
+          waiveReason: WORDS,
+        }),
+      }
+      const unwaivedCharge = {
+        ...db.add('partnerCharge', {
+          id: 'ch-active',
+          deliveryId: 'd2',
+          partnerId: 'partner-1',
+          amount: 300,
+          currencyCode: 'EUR',
+          reason: 'CANCELLATION',
+          createdAt: OPENED,
+          waivedAt: null,
+          waiveReason: null,
+        }),
+      }
+      addEvent(db, 'ev-waived', 'd1', monthsAgo(24), {
+        type: 'PARTNER_CHARGE_WAIVED',
+        ...eventText('PARTNER_CHARGE_WAIVED', {
+          chargeReason: 'CANCELLATION',
+          amount: 420,
+          currency: 'EUR',
+          chargeId: 'ch-old',
+          note: WORDS,
+        }),
+      })
+
+      const preview = await service.dryRun(NOW)
+      expect(preview.due['waived charge reasons']).toBe(1)
+      expect(preview.due['event notes']).toBe(1)
+      // Dry run changed nothing.
+      expect(db.get('partnerCharge', 'ch-old').waiveReason).toBe(WORDS)
+
+      expect(await service.eraseDue(NOW)).toBe(2)
+
+      // Charge reason is null; amount, admin label, cause, waivedAt all stay.
+      expect(db.get('partnerCharge', 'ch-old')).toEqual({ ...dueCharge, waiveReason: null })
+      expect(db.get('partnerCharge', 'ch-active')).toEqual(unwaivedCharge)
+
+      // Event note is erased; amount, currency, chargeId, chargeReason stay.
+      const ev = db.get('deliveryEvent', 'ev-waived')
+      expect(JSON.stringify(ev)).not.toContain(WORDS)
+      expect(ev.messageParams).toEqual({
+        chargeReason: 'CANCELLATION',
+        amount: 420,
+        currency: 'EUR',
+        chargeId: 'ch-old',
+        note: '',
+        noteErased: true,
+      })
+      expect(ev.message).toContain('(text erased)')
     })
   })
 

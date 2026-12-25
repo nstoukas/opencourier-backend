@@ -625,6 +625,35 @@ describe('DataCopyRepository (spec 0078, AC-16)', () => {
         expect(text(copy)).not.toContain(secret)
       }
     })
+
+    // Spec 0110: the restaurant's own data copy includes waivedAt on its charges, without the reason or admin name.
+    test('Spec 0110: includes waivedAt on waived charges in the restaurant data copy, never waiveReason or waivedByLabel', async () => {
+      const db = world()
+      const waivedAt = at('2026-11-05')
+      db.partnerCharge = [
+        {
+          partnerId: 'partner-1',
+          createdAt: at('2026-11-03'),
+          amount: 420,
+          currencyCode: 'EUR',
+          reason: 'CANCELLATION',
+          invoicedAt: null,
+          deliveryId: 'd-1',
+          waivedAt,
+          waivedCause: 'ADMIN',
+          waivedByUserId: 'admin-1',
+          waivedByLabel: 'Secret Admin Name',
+          waiveReason: 'Secret Waive Reason',
+        },
+      ]
+      const waivedCopy = await new DataCopyRepository(standIn(db)).restaurantCopy('partner-1')
+      expect(rowsOf(waivedCopy, 'charges')).toEqual([
+        expect.objectContaining({ amount: 420, currency: 'EUR', reason: 'CANCELLATION', waived: waivedAt }),
+      ])
+      const rendered = text(waivedCopy)
+      expect(rendered).not.toContain('Secret Waive Reason')
+      expect(rendered).not.toContain('Secret Admin Name')
+    })
   })
 
   describe('row 295: true pay, accept dates, photos, SOS order, product reports, flags and no other people', () => {

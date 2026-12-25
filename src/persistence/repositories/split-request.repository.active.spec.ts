@@ -311,7 +311,7 @@ describe('the once only writers of the split wait and the split leg charge (spec
   })
 
   describe('PartnerChargeRepository.deleteUnbilledSplitLegCharge (cross check 5)', () => {
-    const legCharge = { id: 'charge-leg', amount: 356, currencyCode: 'EUR', splitLegOf: 'new-leg-2', billId: null }
+    const legCharge = { id: 'charge-leg', amount: 356, currencyCode: 'EUR', splitLegOf: 'new-leg-2', billId: null, waivedAt: null }
 
     it("deletes the leg's unbilled SPLIT_LEG charge and hands it back, so the event can name the amount", async () => {
       const prisma = {
@@ -321,7 +321,9 @@ describe('the once only writers of the split wait and the split leg charge (spec
       const result = await new PartnerChargeRepository(prisma as any).deleteUnbilledSplitLegCharge('new-leg-2')
 
       expect(prisma.partnerCharge.findUnique).toHaveBeenCalledWith({ where: { splitLegOf: 'new-leg-2' } })
-      expect(prisma.partnerCharge.deleteMany).toHaveBeenCalledWith({ where: { id: 'charge-leg', billId: null } })
+      expect(prisma.partnerCharge.deleteMany).toHaveBeenCalledWith({
+        where: { id: 'charge-leg', billId: null, waivedAt: null },
+      })
       expect(result).toEqual({ removed: legCharge, kept: null })
     })
 
@@ -355,8 +357,33 @@ describe('the once only writers of the split wait and the split leg charge (spec
         removed: null,
         kept: legCharge,
       })
-      // The delete itself only ever matches an unbilled row.
-      expect(prisma.partnerCharge.deleteMany).toHaveBeenCalledWith({ where: { id: 'charge-leg', billId: null } })
+      // The delete itself only ever matches an unbilled row with the same waivedAt that was read.
+      expect(prisma.partnerCharge.deleteMany).toHaveBeenCalledWith({
+        where: { id: 'charge-leg', billId: null, waivedAt: legCharge.waivedAt },
+      })
+    })
+
+    // Spec 0110 (AC-18): deleteUnbilledSplitLegCharge retries once if waivedAt changes between read and delete,
+    // so the caller sees the exact waivedAt of the row that was actually deleted.
+    it('Spec 0110 AC-18: retries once when waived between read and delete and returns the waived row', async () => {
+      const unwaived = { ...legCharge, waivedAt: null }
+      const waived = { ...legCharge, waivedAt: new Date('2026-12-20T10:00:00Z') }
+      const prisma = {
+        partnerCharge: {
+          findUnique: jest.fn().mockResolvedValueOnce(unwaived).mockResolvedValueOnce(waived),
+          deleteMany: jest.fn().mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 }),
+        },
+      }
+
+      const result = await new PartnerChargeRepository(prisma as any).deleteUnbilledSplitLegCharge('new-leg-2')
+
+      expect(result).toEqual({ removed: waived, kept: null })
+      expect(prisma.partnerCharge.deleteMany).toHaveBeenNthCalledWith(1, {
+        where: { id: 'charge-leg', billId: null, waivedAt: null },
+      })
+      expect(prisma.partnerCharge.deleteMany).toHaveBeenNthCalledWith(2, {
+        where: { id: 'charge-leg', billId: null, waivedAt: waived.waivedAt },
+      })
     })
   })
 

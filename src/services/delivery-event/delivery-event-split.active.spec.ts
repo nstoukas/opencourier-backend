@@ -1069,6 +1069,19 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       expect(warn.mock.calls.map((call) => String(call[0])).some((line) => line.includes('already billed'))).toBe(false)
     })
 
+    // Spec 0110 (AC-18): a waived split leg charge is deleted so it can never be put back, with NO voided event.
+    it('Spec 0110 AC-18: a waived split leg charge is deleted with no PARTNER_SPLIT_CHARGE_VOIDED event', async () => {
+      partnerChargeRepository.deleteUnbilledSplitLegCharge.mockResolvedValue({
+        removed: { ...voidedCharge, waivedAt: new Date('2026-12-20T10:00:00Z') },
+        kept: null,
+      })
+
+      await saveLegMoved(EnumDeliveryEventType.CANCELED, EnumDeliveryStatus.ASSIGNING_COURIER, EnumDeliveryStatus.CANCELED)
+
+      expect(partnerChargeRepository.deleteUnbilledSplitLegCharge).toHaveBeenCalledWith(LEG_ID)
+      expect(savedOfType(EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED)).toHaveLength(0)
+    })
+
     it('a leg that goes back to looking for a rider (not ended) keeps its charge', async () => {
       await saveLegMoved(EnumDeliveryEventType.OFFER_EXPIRED, EnumDeliveryStatus.ASSIGNING_COURIER, EnumDeliveryStatus.ASSIGNING_COURIER)
       await saveLegMoved(EnumDeliveryEventType.CREATED, EnumDeliveryStatus.CREATED, EnumDeliveryStatus.ASSIGNING_COURIER)

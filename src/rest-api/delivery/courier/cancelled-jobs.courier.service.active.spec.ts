@@ -89,6 +89,23 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
       expect(dto.pickedUp).toBe(true)
     })
 
+    // Spec 0110 (AC-17): after an admin corrects who cancelled, the rider's cancelled job card reflects the corrected
+    // cancelledBy while keeping the exact same payAmount.
+    it('AC-17: reflects corrected cancelledBy and preserves the same payAmount', async () => {
+      const correctedRow = {
+        ...sampleCancelledRow,
+        cancelledBy: EnumCancelledBy.CUSTOMER,
+        courierCompensations: [{ amount: 450, reason: 'CANCELLATION', splitWaitOf: null }],
+      }
+      mockDeliveryRepository.findCancelledJobsForCourier.mockResolvedValueOnce([correctedRow as any])
+
+      const result = await service.getMyCancelledJobs(courierId, new Date('2026-11-01T12:00:00.000Z'))
+
+      expect(result).toHaveLength(1)
+      expect(result[0]!.cancelledBy).toBe(EnumCancelledBy.CUSTOMER)
+      expect(result[0]!.payAmount).toBe(450)
+    })
+
     it('DTO contains EXACTLY its allow list keys and NEVER exposes customer data (AC-11)', async () => {
       // Create raw row with customer fields present on DB model
       const rowWithCustomerData = {

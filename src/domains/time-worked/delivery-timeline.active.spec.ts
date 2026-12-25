@@ -320,4 +320,37 @@ describe('Delivery Timeline (spec 0042 AC-11, decisions 75.7, 75.27, 75.32)', ()
       { type: EnumDeliveryEventType.ACCEPTED, at: new Date(at), who: EnumTimelineWho.DISPATCH, anotherRider: false },
     ])
   })
+
+  // Spec 0110 (AC-10): charge waivers, put-backs and cancellation corrections are between the co-op and the restaurant.
+  // Even a wait charge waived while the rider still holds the job must never appear on the rider's timeline.
+  test('never shows CANCELLATION_CORRECTED, PARTNER_CHARGE_WAIVED or PARTNER_CHARGE_PUT_BACK even inside the rider hold (Spec 0110, AC-10)', () => {
+    const holds: TimelineHold[] = [
+      {
+        acceptCreatedAt: new Date('2026-12-25T10:00:00Z').getTime(),
+        endCreatedAt: new Date('2026-12-25T10:45:00Z').getTime(),
+      },
+    ]
+
+    const events: TimelineEvent[] = [
+      makeEvent(EnumDeliveryEventType.ACCEPTED, EnumEventActor.COURIER, thisCourierId, '2026-12-25T10:00:00Z'),
+      // Wait charge waived while the rider is actively holding the job (createdAt inside hold).
+      makeEvent(EnumDeliveryEventType.PARTNER_CHARGE_WAIVED, EnumEventActor.ADMIN, null, '2026-12-25T10:15:00Z'),
+      // Put back during the hold too.
+      makeEvent(EnumDeliveryEventType.PARTNER_CHARGE_PUT_BACK, EnumEventActor.ADMIN, null, '2026-12-25T10:20:00Z'),
+      // Cancellation corrected (even if a courierId were ever present).
+      makeEvent(
+        EnumDeliveryEventType.CANCELLATION_CORRECTED,
+        EnumEventActor.ADMIN,
+        thisCourierId,
+        '2026-12-25T10:25:00Z'
+      ),
+      makeEvent(EnumDeliveryEventType.DROPPED_OFF, EnumEventActor.COURIER, thisCourierId, '2026-12-25T10:45:00Z'),
+    ]
+
+    const timeline = buildTimeline(thisCourierId, events, holds)
+    expect(timeline.map((line) => line.type)).toEqual([
+      EnumDeliveryEventType.ACCEPTED,
+      EnumDeliveryEventType.DROPPED_OFF,
+    ])
+  })
 })

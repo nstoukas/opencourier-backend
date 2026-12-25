@@ -658,4 +658,215 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
       expect(statement.partner.pickupAddress).toBeNull()
     })
   })
+
+  // Spec 0110 (AC-12, AC-13): waived charges in totals, counts, overview, partner month, getChargeLine, and 409 CHARGES_WAIVED.
+  describe('Waived charges in billing (Spec 0110, AC-12, AC-13)', () => {
+    const FIXED_NOW = new Date('2026-12-20T12:00:00Z')
+
+    beforeEach(() => {
+      jest.useFakeTimers()
+      jest.setSystemTime(FIXED_NOW)
+    })
+
+    afterEach(() => {
+      jest.useRealTimers()
+    })
+
+    it('AC-12: month overview excludes waived charges from count/totals, reports waived & waivedCount, and keeps a waived-only restaurant listed', async () => {
+      const billed = makeChargeRow({
+        id: 'c-billed',
+        partnerId: 'p-nosh',
+        partner: { name: 'Nosh' },
+        amount: 300,
+        billId: 'bill-1',
+        waivedAt: null,
+      })
+      const unbilled = makeChargeRow({
+        id: 'c-unbilled',
+        partnerId: 'p-nosh',
+        partner: { name: 'Nosh' },
+        amount: 500,
+        billId: null,
+        waivedAt: null,
+      })
+      const waived = makeChargeRow({
+        id: 'c-waived',
+        partnerId: 'p-nosh',
+        partner: { name: 'Nosh' },
+        amount: 250,
+        billId: null,
+        waivedAt: new Date('2026-12-15T10:00:00Z'),
+        waivedCause: 'ADMIN' as any,
+        waivedByLabel: 'Eleni (eleni@coop.gr)',
+        waiveReason: 'Wrong party',
+        delivery: { orderReference: 'ORD-3', cancelledAt: new Date('2026-12-14T10:00:00Z'), cancelledBy: 'RESTAURANT' },
+      })
+      const onlyWaived = makeChargeRow({
+        id: 'c-only-waived',
+        partnerId: 'p-waived-only',
+        partner: { name: 'Quiet Cafe' },
+        amount: 420,
+        billId: null,
+        waivedAt: new Date('2026-12-16T10:00:00Z'),
+        waivedCause: 'CORRECTION' as any,
+        waivedByLabel: 'Eleni (eleni@coop.gr)',
+        waiveReason: 'Customer cancelled',
+        delivery: { orderReference: 'ORD-4', cancelledAt: new Date('2026-12-15T10:00:00Z'), cancelledBy: 'CUSTOMER' },
+      })
+
+      mockRepo.findChargesWrittenBetween.mockResolvedValue([billed, unbilled, waived, onlyWaived])
+      mockRepo.findUnbilledWrittenBefore.mockResolvedValue([])
+
+      const overview = await service.getMonthOverview('2026-12')
+
+      expect(overview.restaurants).toEqual([
+        {
+          partnerId: 'p-nosh',
+          partnerName: 'Nosh',
+          count: 2,
+          waivedCount: 1,
+          totals: [{ currencyCode: 'EUR', charged: 800, billed: 300, unbilled: 500, waived: 250 }],
+        },
+        {
+          partnerId: 'p-waived-only',
+          partnerName: 'Quiet Cafe',
+          count: 0,
+          waivedCount: 1,
+          totals: [{ currencyCode: 'EUR', charged: 0, billed: 0, unbilled: 0, waived: 420 }],
+        },
+      ])
+
+      const noshWaivedLine = overview.charges.find((c) => c.id === 'c-waived')!
+      expect(noshWaivedLine).toMatchObject({
+        waivedAt: new Date('2026-12-15T10:00:00Z'),
+        waivedCause: 'ADMIN',
+        waivedByLabel: 'Eleni (eleni@coop.gr)',
+        waiveReason: 'Wrong party',
+        putBackRefusal: null, // CANCELLATION charge with cancelledBy === RESTAURANT within 30 days
+      })
+
+      const quietWaivedLine = overview.charges.find((c) => c.id === 'c-only-waived')!
+      expect(quietWaivedLine.putBackRefusal).toBe('CHARGE_FOLLOWS_CANCELLATION')
+
+      const countingLine = overview.charges.find((c) => c.id === 'c-unbilled')!
+      expect(countingLine.putBackRefusal).toBe('CHARGE_NOT_WAIVED')
+    })
+
+    it('AC-12 & AC-13: getPartnerMonth and getChargeLine report waived fields, totals, and putBackRefusal', async () => {
+      const waivedCharge = makeChargeRow({
+        id: 'c-w1',
+        amount: 350,
+        waivedAt: new Date('2026-11-10T12:00:00Z'), // > 30 days before FIXED_NOW (2026-12-20)
+        waivedCause: 'ADMIN' as any,
+        waivedByLabel: 'Maria',
+        waiveReason: 'Waived',
+      })
+      const activeCharge = makeChargeRow({ id: 'c-a1', amount: 400, billId: null, waivedAt: null })
+
+      mockRepo.findPartner.mockResolvedValue(mockPartner)
+      mockRepo.findChargesWrittenBetween.mockResolvedValue([waivedCharge, activeCharge])
+      mockRepo.findBills.mockResolvedValue([])
+
+      const month = await service.getPartnerMonth(MONTH, PARTNER_ID)
+      expect(month.totals).toEqual([{ currencyCode: 'EUR', charged: 400, billed: 0, unbilled: 400, waived: 350 }])
+      expect(month.charges[0]?.putBackRefusal).toBe('CHARGE_PUT_BACK_TOO_LATE')
+      expect(month.charges[1]?.putBackRefusal).toBe('CHARGE_NOT_WAIVED')
+
+      mockRepo.findChargeOrThrow = jest.fn().mockResolvedValue(waivedCharge)
+      const singleLine = await service.getChargeLine('c-w1')
+      expect(singleLine.id).toBe('c-w1')
+      expect(singleLine.putBackRefusal).toBe('CHARGE_PUT_BACK_TOO_LATE')
+    })
+
+    it('AC-13: createBill throws 409 CHARGES_WAIVED naming only the waived ids when a chosen charge is waived', async () => {
+      mockRepo.findPartner.mockResolvedValue(mockPartner)
+      mockRepo.findChargesByIds.mockResolvedValue([
+        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
+        {
+          id: 'c-waived',
+          partnerId: PARTNER_ID,
+          createdAt: new Date('2026-11-11T10:00:00Z'),
+          billId: null,
+          waivedAt: new Date('2026-11-12T10:00:00Z'),
+        },
+      ])
+
+      try {
+        await service.createBill({ partnerId: PARTNER_ID, month: MONTH, chargeIds: ['c-1', 'c-waived'] }, ADMIN)
+        fail('Expected PartnerChargesWaivedException')
+      } catch (err) {
+        expect(err).toBeInstanceOf(errors.PartnerChargesWaivedException)
+        const body = (err as errors.PartnerChargesWaivedException).getResponse() as {
+          code?: string
+          statusCode?: number
+          waived?: string[]
+        }
+        expect(body.statusCode).toBe(409)
+        expect(body.code).toBe('CHARGES_WAIVED')
+        expect(body.waived).toEqual(['c-waived'])
+      }
+      expect(mockRepo.createBillIfAllUnbilled).not.toHaveBeenCalled()
+    })
+
+    it('AC-13: createBill error precedence is 400 out-of-scope > 409 already billed > 409 waived', async () => {
+      mockRepo.findPartner.mockResolvedValue(mockPartner)
+
+      // 1. Out-of-scope (400) wins over waived (409)
+      mockRepo.findChargesByIds.mockResolvedValueOnce([
+        { id: 'c-wrong', partnerId: 'other-partner', createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
+        {
+          id: 'c-waived',
+          partnerId: PARTNER_ID,
+          createdAt: new Date('2026-11-10T10:00:00Z'),
+          billId: null,
+          waivedAt: new Date('2026-11-11T10:00:00Z'),
+        },
+      ])
+      await expect(
+        service.createBill({ partnerId: PARTNER_ID, month: MONTH, chargeIds: ['c-wrong', 'c-waived'] }, ADMIN)
+      ).rejects.toThrow(errors.BadRequestException)
+
+      // 2. Already billed (409 CHARGES_ALREADY_BILLED with ONLY billed ids) wins over waived (409 CHARGES_WAIVED)
+      mockRepo.findChargesByIds.mockResolvedValueOnce([
+        { id: 'c-billed', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: 'bill-9', waivedAt: null },
+        {
+          id: 'c-waived',
+          partnerId: PARTNER_ID,
+          createdAt: new Date('2026-11-10T10:00:00Z'),
+          billId: null,
+          waivedAt: new Date('2026-11-11T10:00:00Z'),
+        },
+      ])
+      try {
+        await service.createBill({ partnerId: PARTNER_ID, month: MONTH, chargeIds: ['c-billed', 'c-waived'] }, ADMIN)
+        fail('Expected PartnerChargesAlreadyBilledException')
+      } catch (err) {
+        expect(err).toBeInstanceOf(errors.PartnerChargesAlreadyBilledException)
+        const body = (err as errors.PartnerChargesAlreadyBilledException).getResponse() as { alreadyBilled?: string[] }
+        expect(body.alreadyBilled).toEqual(['c-billed'])
+      }
+    })
+
+    it('AC-13: createBill throws 409 CHARGES_WAIVED when a charge is waived in the race between check and claim', async () => {
+      mockRepo.findPartner.mockResolvedValue(mockPartner)
+      mockRepo.findChargesByIds
+        .mockResolvedValueOnce([
+          { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
+        ])
+        .mockResolvedValueOnce([
+          {
+            id: 'c-1',
+            partnerId: PARTNER_ID,
+            createdAt: new Date('2026-11-10T10:00:00Z'),
+            billId: null,
+            waivedAt: new Date('2026-11-15T10:00:00Z'),
+          },
+        ])
+      mockRepo.createBillIfAllUnbilled.mockResolvedValue(null)
+
+      await expect(
+        service.createBill({ partnerId: PARTNER_ID, month: MONTH, chargeIds: ['c-1'] }, ADMIN)
+      ).rejects.toThrow(errors.PartnerChargesWaivedException)
+    })
+  })
 })

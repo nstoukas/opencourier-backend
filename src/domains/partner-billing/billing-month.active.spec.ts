@@ -101,6 +101,23 @@ describe('billing-month (Spec 0036, AC-1, AC-2, AC-4, AC-9)', () => {
       expect(totals.find((t) => t.currencyCode === 'USD')?.charged).toBe(200)
     })
 
+    // Spec 0110 (AC-12): waived charges stay out of charged, billed and unbilled, and sum into waived.
+    it('Spec 0110 AC-12: leaves waived charges out of charged, billed and unbilled, keeps waived-only currencies', () => {
+      const waivedAt = new Date('2026-12-10T10:00:00Z')
+      const charges = [
+        { amount: 500, currencyCode: 'EUR', billId: null, waivedAt: null },
+        { amount: 300, currencyCode: 'EUR', billId: 'bill-1', waivedAt: null },
+        { amount: 250, currencyCode: 'EUR', billId: null, waivedAt },
+        // Currency whose ONLY charge is waived still keeps its line so a restaurant with only waived charges stays listed.
+        { amount: 180, currencyCode: 'USD', billId: null, waivedAt },
+      ]
+
+      expect(totalsByCurrency(charges)).toEqual([
+        { currencyCode: 'EUR', charged: 800, billed: 300, unbilled: 500, waived: 250 },
+        { currencyCode: 'USD', charged: 0, billed: 0, unbilled: 0, waived: 180 },
+      ])
+    })
+
     it('amountsByCurrency aggregates amounts by currency and sorts by currencyCode', () => {
       const charges = [
         { amount: 250, currencyCode: 'USD' },

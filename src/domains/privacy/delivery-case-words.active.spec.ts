@@ -146,6 +146,87 @@ describe('eraseCaseWordsOfDelivery (spec 0078, AC-17, AC-28)', () => {
     }
   )
 
+  // Spec 0110 (AC-11): a customer's erasure request (CLOSED) and erase-again (EVERY) erase the waive reason on BOTH the
+  // PartnerCharge row and the DeliveryEvent row for this delivery immediately, keeping amounts, admin name and dates.
+  test.each(['CLOSED', 'EVERY'] as const)(
+    '%s: erases waiveReason on the charge and note on the correction/waive events for this delivery only (Spec 0110, AC-11)',
+    async (scope) => {
+      const charge1 = {
+        id: 'ch-1',
+        deliveryId: 'd-1',
+        partnerId: 'partner-1',
+        amount: 420,
+        currencyCode: 'EUR',
+        reason: 'CANCELLATION',
+        waivedAt: NOW, // Waived right now — must still be erased immediately!
+        waivedCause: 'ADMIN',
+        waivedByUserId: 'admin-1',
+        waivedByLabel: 'Eleni (eleni@coop.gr)',
+        waiveReason: 'Customer Maria complained loudly',
+      }
+      const charge2 = {
+        ...charge1,
+        id: 'ch-2',
+        deliveryId: 'd-2',
+        waiveReason: 'Other delivery reason',
+      }
+      db.add('partnerCharge', { ...charge1 })
+      db.add('partnerCharge', { ...charge2 })
+
+      addEvent(db, 'ev-waive-1', 'd-1', daysAgo(1), {
+        type: 'PARTNER_CHARGE_WAIVED',
+        messageCode: 'PARTNER_CHARGE_WAIVED',
+        messageParams: {
+          chargeReason: 'CANCELLATION',
+          amount: 420,
+          currency: 'EUR',
+          chargeId: 'ch-1',
+          note: 'Customer Maria complained loudly',
+        },
+      })
+      addEvent(db, 'ev-corr-1', 'd-1', daysAgo(1), {
+        type: 'CANCELLATION_CORRECTED',
+        messageCode: 'CANCELLATION_CORRECTED_CHARGE_WAIVED',
+        messageParams: {
+          from: 'RESTAURANT',
+          to: 'CUSTOMER',
+          amount: 420,
+          currency: 'EUR',
+          chargeId: 'ch-1',
+          note: 'Customer Maria complained loudly',
+        },
+      })
+      addEvent(db, 'ev-waive-2', 'd-2', daysAgo(1), {
+        type: 'PARTNER_CHARGE_WAIVED',
+        messageCode: 'PARTNER_CHARGE_WAIVED',
+        messageParams: {
+          chargeReason: 'CANCELLATION',
+          amount: 420,
+          currency: 'EUR',
+          chargeId: 'ch-2',
+          note: 'Other delivery reason',
+        },
+      })
+
+      await eraseCaseWordsOfDelivery(texts, photoStorage, 'd-1', NOW, scope)
+
+      // d-1 charge: waiveReason is null, everything else stays intact.
+      expect(db.get('partnerCharge', 'ch-1')).toEqual({ ...charge1, waiveReason: null })
+      // d-2 charge: untouched.
+      expect(db.get('partnerCharge', 'ch-2')).toEqual(charge2)
+
+      // d-1 events: note gone, amounts / codes / ids stay.
+      for (const id of ['ev-waive-1', 'ev-corr-1']) {
+        const ev = db.get('deliveryEvent', id)
+        expect(JSON.stringify(ev)).not.toContain('Customer Maria complained loudly')
+        expect(ev.messageParams).toMatchObject({ amount: 420, currency: 'EUR', chargeId: 'ch-1', note: '', noteErased: true })
+        expect(ev.message).toContain('(text erased)')
+      }
+      // d-2 event: untouched.
+      expect(JSON.stringify(db.get('deliveryEvent', 'ev-waive-2'))).toContain('Other delivery reason')
+    }
+  )
+
   test('a case closed at this very moment is erased by CLOSED', async () => {
     db.get('complaint', 'closed-d-1').decidedAt = NOW
     await eraseCaseWordsOfDelivery(texts, photoStorage, 'd-1', NOW, 'CLOSED')
