@@ -264,6 +264,7 @@ describe('Row 265: Older payouts saved with their events in one transaction', ()
         QUARTER_COMPENSATION: 25,
       }),
       getCancellationPayoutPolicy: jest.fn().mockResolvedValue('FULL_COMPENSATION'),
+      getWaitPayEnabled: jest.fn().mockResolvedValue(true),
       getWaitPayFreeMinutes: jest.fn().mockResolvedValue(5),
       getWaitPayCentsPerMinute: jest.fn().mockResolvedValue(15),
       getReturnTripPayPercent: jest.fn().mockResolvedValue(75),

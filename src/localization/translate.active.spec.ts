@@ -271,5 +271,35 @@ describe('translate and formatting helpers (Spec 0054, AC-3)', () => {
     ] as const)('the board line in %s for %s', (language, code, words) => {
       expect(translate(language, `server.board.${code}`)).toBe(words)
     })
+
+    // Spec 0109 (AC-13): the four money sentences, word for word as the spec's table has them.
+    test.each([
+      ['en', 'PAY_OWED', 'Pay still owed to the rider. The app keeps trying.'],
+      ['el', 'PAY_OWED', 'Οφείλεται ακόμα αμοιβή στον διανομέα. Η εφαρμογή συνεχίζει να προσπαθεί.'],
+      ['en', 'PAY_OWED_STOPPED', 'Pay still owed to the rider. The app stopped trying, it needs fixing by hand.'],
+      [
+        'el',
+        'PAY_OWED_STOPPED',
+        'Οφείλεται ακόμα αμοιβή στον διανομέα. Η εφαρμογή σταμάτησε να προσπαθεί, χρειάζεται διόρθωση με το χέρι.',
+      ],
+      ['en', 'MONEY_RECORDS_UNFINISHED', 'Payment records unfinished. The app keeps trying.'],
+      [
+        'el',
+        'MONEY_RECORDS_UNFINISHED',
+        'Οι εγγραφές πληρωμής δεν έχουν ολοκληρωθεί. Η εφαρμογή συνεχίζει να προσπαθεί.',
+      ],
+      [
+        'en',
+        'MONEY_RECORDS_UNFINISHED_STOPPED',
+        'Payment records unfinished. The app stopped trying, they need fixing by hand.',
+      ],
+      [
+        'el',
+        'MONEY_RECORDS_UNFINISHED_STOPPED',
+        'Οι εγγραφές πληρωμής δεν έχουν ολοκληρωθεί. Η εφαρμογή σταμάτησε να προσπαθεί, χρειάζεται διόρθωση με το χέρι.',
+      ],
+    ] as const)('AC-13: the money row in %s for %s', (language, code, words) => {
+      expect(translate(language, `server.board.${code}`)).toBe(words)
+    })
   })
 })
