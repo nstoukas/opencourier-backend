@@ -1925,12 +1925,14 @@ export class InstanceConfigDomainService {
     )
   }
 
-  async getWaitLimitMinutes(): Promise<number> {
+  // `at` (row 409): the limit as it was at that moment; left out, the limit now.
+  async getWaitLimitMinutes(at?: Date): Promise<number> {
     return this.getWholeNumberInRange(
       ConfigKey.WAIT_LIMIT_MINUTES,
       DEFAULT_WAIT_LIMIT_MINUTES,
       WAIT_LIMIT_MINUTES_MIN,
-      WAIT_LIMIT_MINUTES_MAX
+      WAIT_LIMIT_MINUTES_MAX,
+      at
     )
   }
 

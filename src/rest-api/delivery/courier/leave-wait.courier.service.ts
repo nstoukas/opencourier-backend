@@ -1,6 +1,6 @@
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { SPLIT_SENTENCES } from 'src/domains/split/split'
-import { ConflictException, HttpStatus, Injectable } from '@nestjs/common'
+import { ConflictException, HttpStatus, Injectable, Logger } from '@nestjs/common'
 import { refusalBody } from 'src/localization/coded-sentence'
 import { EnumDeliveryStatus } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
@@ -8,6 +8,7 @@ import { DeliveryNotFoundException } from 'src/errors'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { waitLeaveFrom } from 'src/domains/delivery/wait-pay'
+import { errorSummaryForLog } from 'src/utils/errorForLog'
 
 export const NOT_WAITING_MESSAGE = 'You can only leave while you are waiting at the restaurant.'
 export const ORDER_CHANGED_MESSAGE = 'This order changed. Check your jobs.'
@@ -20,6 +21,8 @@ export function tooSoonMessage(limitMinutes: number): string {
 // checks come in the spec's order: is it theirs, are they waiting at the restaurant, has the time come.
 @Injectable()
 export class LeaveWaitCourierService {
+  private readonly logger = new Logger(LeaveWaitCourierService.name)
+
   constructor(
     private readonly deliveryRepository: DeliveryRepository,
     private readonly configDomainService: ConfigDomainService,
@@ -52,7 +55,12 @@ export class LeaveWaitCourierService {
     if (
       !delivery.promisedReadyAt ||
       !delivery.arrivedAtPickupAt ||
-      occurredAt < waitLeaveFrom(delivery.promisedReadyAt, delivery.arrivedAtPickupAt, limitMinutes)
+      occurredAt <
+        waitLeaveFrom(
+          delivery.promisedReadyAt,
+          delivery.arrivedAtPickupAt,
+          tapAgeMs === undefined ? limitMinutes : await this.shorterLimit(deliveryId, limitMinutes, occurredAt)
+        )
     ) {
       const tooSoon = { code: 'LEAVE_WAIT_TOO_SOON', params: { minutes: limitMinutes }, message: tooSoonMessage(limitMinutes) }
       throw new ConflictException(refusalBody(HttpStatus.CONFLICT, tooSoon))
@@ -63,5 +71,19 @@ export class LeaveWaitCourierService {
       throw new ConflictException(ORDER_CHANGED_MESSAGE)
     }
     return { status: EnumDeliveryStatus.ASSIGNING_COURIER }
+  }
+
+  // Row 409: a tap that waited for signal counts by the limit the co-op had at the tap, so a limit raised since then
+  // refuses no rider who was allowed to go. A limit lowered since then counts too: the shorter of the two.
+  private async shorterLimit(deliveryId: string, limitNow: number, tappedAt: Date): Promise<number> {
+    try {
+      return Math.min(limitNow, await this.configDomainService.instanceConfig.getWaitLimitMinutes(tappedAt))
+    } catch (error) {
+      // The record of changes cannot be read: today's limit decides, as before this row.
+      this.logger.error(
+        `Could not read the wait limit at the tap for delivery ${deliveryId}: ${errorSummaryForLog(error)}`
+      )
+      return limitNow
+    }
   }
 }
