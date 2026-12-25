@@ -70,3 +70,44 @@ describe('Row 357: the public page', () => {
     expect(page()).toContain('<html lang="en">')
   })
 })
+
+// Row 408: a phone number written as a link in a notice can be tapped, and nothing that runs code gets through with it.
+describe('Row 408: links in the markdown of a public page', () => {
+  // The same with pictures on (the rules) and off (the privacy notices).
+  const both: { images?: boolean }[] = [{}, { images: false }]
+  // The opening tag of the one link in the page, or null when the link is gone altogether.
+  const linkOf = (html: string) => /<a\b[^>]*>/.exec(html)?.[0] ?? null
+
+  test.each(both)('a phone link keeps its address, options %j', async (options) => {
+    const html = await markdownToSafeHtml('Call [2421 012345](tel:+302421012345)', options)
+
+    expect(html).toContain('<a href="tel:+302421012345">2421 012345</a>')
+  })
+
+  test.each(both)('a phone link written as HTML keeps its address too, options %j', async (options) => {
+    const html = await markdownToSafeHtml('<a href="tel:+302421012345" onclick="alert(1)">Call</a>', options)
+
+    expect(html).toContain('<a href="tel:+302421012345">Call</a>')
+  })
+
+  test.each(['https://coop.example/rules', 'http://coop.example/rules', 'mailto:hello@coop.example'])(
+    '%s still keeps its address',
+    async (address) => {
+      expect(linkOf(await markdownToSafeHtml(`[here](${address})`, { images: false }))).toBe(`<a href="${address}">`)
+    }
+  )
+
+  const DANGEROUS = ['javascript:alert(1)', 'JavaScript:alert(1)', 'data:text/html;base64,PHNjcmlwdD4=', 'vbscript:x']
+  test.each(both.flatMap((options) => DANGEROUS.map((address) => ({ address, options }))))(
+    'a link that could run something loses its address and keeps its words: $address, $options',
+    async ({ address, options }) => {
+      for (const markdown of [`[press me](${address})`, `<a href="${address}">press me</a>`]) {
+        const html = await markdownToSafeHtml(markdown, options)
+
+        expect(html).toContain('press me')
+        expect(linkOf(html) ?? '').not.toContain('href')
+        expect(html.toLowerCase()).not.toContain(address.toLowerCase())
+      }
+    }
+  )
+})
