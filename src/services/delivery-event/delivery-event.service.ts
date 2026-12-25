@@ -2334,7 +2334,7 @@ export class DeliveryEventService {
   }
 
   // Spec 0033, AC-1 and AC-2: whether this wait earns delay pay under the settings in force now. Read
-  // before the status write, so the same write can record that money is owed.
+  // before the status write, so the same write can record that money is owed. True also when that cannot be told.
   private async isWaitPayOwed(delivery: DeliveryEntity, endedAt: Date): Promise<boolean> {
     if (!delivery.arrivedAtPickupAt || !delivery.promisedReadyAt) return false
     try {
@@ -2365,7 +2365,9 @@ export class DeliveryEventService {
       this.logger.error(
         `Could not read the delay pay settings for delivery ${delivery.id}: ${errorSummaryForLog(error)}`
       )
-      return false
+      // Row 406: marked all the same, because nothing retries a wait with no mark. The settle works out what it earned,
+      // and clears the mark when that is nothing.
+      return true
     }
   }
 
