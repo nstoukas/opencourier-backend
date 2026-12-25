@@ -82,6 +82,8 @@ export class PartnerAdminRestApiService {
       input.webhookUrl !== undefined
         ? this.partnerWebhookAdminService.addressUpdate(partner, input.webhookUrl, adminUserId, new Date())
         : null
+    // Row 412: before anything is saved.
+    if (webhook?.data.webhookUrl) await this.partnerWebhookAdminService.refuseInnerAddress(webhook.data.webhookUrl)
 
     const newPickup = await this.newPickupOf(partner, input.pickupAddress)
 

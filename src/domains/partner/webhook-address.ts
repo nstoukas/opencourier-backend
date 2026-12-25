@@ -4,6 +4,7 @@ export const WEBHOOK_SENTENCES = {
   addressInvalid:
     'The webhook address must be a whole web address (http:// or https://), at most 255 characters, with no user name or password.',
   addressNotHttps: 'On this instance a webhook address must start with https://.',
+  addressNotPublic: "This webhook address is not on the public internet, so it can't be used.",
   addressMissing: 'Give this restaurant a webhook address first.',
   signingUnavailable: "Messages can't be signed: the server's WEBHOOK_SECRET_KEY is missing or wrong.",
   messageNotFound: 'This message does not exist.',

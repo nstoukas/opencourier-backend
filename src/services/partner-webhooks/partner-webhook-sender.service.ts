@@ -16,8 +16,10 @@ import {
   INTERNAL_ERROR,
   NO_ADDRESS,
   NO_ANSWER,
+  NOT_PUBLIC,
   WEBHOOK_TIMEOUT_MS,
 } from 'src/domains/partner/webhook-answer'
+import { NOT_PUBLIC_ERROR_CODE, PUBLIC_ONLY_REQUEST, refuseInnerIp } from 'src/domains/partner/webhook-network'
 import { PartnerWebhookTarget } from 'src/domains/partner/interfaces/IPartnerRepository'
 import { describeError, errorSummaryForLog } from 'src/utils/errorForLog'
 import { PartnerWebhookMessageBody } from './events/delivery-status-changed-event-payload'
@@ -188,7 +190,11 @@ export class PartnerWebhookSenderService implements OnApplicationBootstrap, OnMo
   }
 
   private async send(url: string, body: string, headers: Record<string, string>): Promise<TryResult> {
+    // Row 412: in production nothing is posted into the server's own network, whatever the name leads to by now. Elsewhere
+    // a test receiver on localhost keeps working.
+    const publicOnly = process.env.NODE_ENV === 'production'
     try {
+      if (publicOnly) refuseInnerIp(url)
       const response = await this.httpService.axiosRef.post(url, body, {
         headers,
         // A redirect is never followed (it could bounce a customer's details to another host) and counts as failed.
@@ -201,6 +207,8 @@ export class PartnerWebhookSenderService implements OnApplicationBootstrap, OnMo
         // Only the status is used, so the answer's body is never read: it arrives as a stream, closed at once below.
         // A server sending a huge answer then costs the backend nothing (row 291 review).
         responseType: 'stream',
+        // `...` copies the settings in, or nothing at all outside production.
+        ...(publicOnly ? PUBLIC_ONLY_REQUEST : {}),
       })
       // `?.`: a stream has destroy(); the call is skipped when there is no body object at all.
       response.data?.destroy?.()
@@ -239,5 +247,6 @@ function connectionFailure(error: unknown): string {
   if (code === 'ERR_CANCELED' || (error instanceof Error && error.name === 'TimeoutError')) return NO_ANSWER
   if (code === 'ECONNREFUSED') return CONNECTION_REFUSED
   if (code === 'ENOTFOUND') return ADDRESS_NOT_FOUND
+  if (code === NOT_PUBLIC_ERROR_CODE) return NOT_PUBLIC
   return CONNECTION_ERROR
 }
