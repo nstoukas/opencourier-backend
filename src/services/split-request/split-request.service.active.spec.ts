@@ -2140,6 +2140,52 @@ describe('SplitRequestService (spec 0047)', () => {
       expect(deliveryEventService.processDeliveryEvent).toHaveBeenCalledTimes(1)
     })
 
+    // Spec 0110: if an admin already waived the split charge before the sweep starts the leg late, the trail must not
+    // record PARTNER_CHARGED_FOR_SPLIT after the waiver.
+    it('starts a stranded leg whose split charge is already waived without writing PARTNER_CHARGED_FOR_SPLIT (spec 0110)', async () => {
+      const waivedCharge = {
+        amount: 356,
+        splitLegOf: 'leg-stranded',
+        waivedAt: new Date('2026-11-21T12:55:00.000Z'),
+      }
+      const { service, deliveryEventService } = sweepSetup([strandedLeg], waivedCharge, null)
+
+      await expect(service.startUnstartedLegs(now)).resolves.toBe(1)
+
+      expect(deliveryEventService.recordSplitEvent).not.toHaveBeenCalled()
+      expect(deliveryEventService.processDeliveryEvent).toHaveBeenCalledTimes(1)
+      expect(deliveryEventService.processDeliveryEvent).toHaveBeenCalledWith(
+        expect.objectContaining({ deliveryId: 'leg-stranded', type: EnumDeliveryEventType.CREATED })
+      )
+    })
+
+    it('in one sweep, skips PARTNER_CHARGED_FOR_SPLIT for a waived leg while still recording it for an unwaived leg (spec 0110)', async () => {
+      const waivedLeg = { ...strandedLeg, id: 'leg-waived', legNumber: 2 }
+      const activeLeg = { ...strandedLeg, id: 'leg-active', legNumber: 3 }
+      const { service, prisma, deliveryEventService } = sweepSetup([waivedLeg, activeLeg], null, null)
+      // First leg's charge was already waived; second leg's charge still counts (waivedAt is null).
+      prisma.partnerCharge.findUnique
+        .mockResolvedValueOnce({ amount: 356, splitLegOf: 'leg-waived', waivedAt: new Date('2026-11-21T12:55:00.000Z') })
+        .mockResolvedValueOnce({ amount: 356, splitLegOf: 'leg-active', waivedAt: null })
+
+      await expect(service.startUnstartedLegs(now)).resolves.toBe(2)
+
+      expect(deliveryEventService.recordSplitEvent).toHaveBeenCalledTimes(1)
+      expect(deliveryEventService.recordSplitEvent.mock.calls[0]?.[0]).toMatchObject({
+        deliveryId: 'leg-active',
+        type: EnumDeliveryEventType.PARTNER_CHARGED_FOR_SPLIT,
+      })
+      expect(deliveryEventService.processDeliveryEvent).toHaveBeenCalledTimes(2)
+      expect(deliveryEventService.processDeliveryEvent).toHaveBeenNthCalledWith(
+        1,
+        expect.objectContaining({ deliveryId: 'leg-waived', type: EnumDeliveryEventType.CREATED })
+      )
+      expect(deliveryEventService.processDeliveryEvent).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({ deliveryId: 'leg-active', type: EnumDeliveryEventType.CREATED })
+      )
+    })
+
     it('writes no charge event for a leg that has no charge (no restaurant)', async () => {
       const { service, deliveryEventService } = sweepSetup([strandedLeg], null, null)
       await service.startUnstartedLegs(now)

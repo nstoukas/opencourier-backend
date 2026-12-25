@@ -824,6 +824,92 @@ describe('DeliveryAdminRestApiController', () => {
         jest.useRealTimers()
       }
     })
+
+    // Spec 0110 (AC-15): chargeFor builds the dispatcher's object from an explicit allow list, so any new field added
+    // to the service's charge shape later cannot silently leak to dispatchers.
+    it('AC-15: dispatcher charge holds only the 6 allowed fields even when the service returns an extra unknown field, while admin still gets admin fields', async () => {
+      jest.useFakeTimers()
+      jest.setSystemTime(new Date('2026-12-20T12:00:00Z'))
+      try {
+        const viewingDispatcher = new UserEntity({ id: 'viewing-dispatcher', role: [EnumUserRole.DISPATCHER] } as any)
+        const adminWithRole = new UserEntity({ id: 'viewing-admin', role: [EnumUserRole.ADMIN] } as any)
+
+        const createdAt = new Date('2026-12-13T11:00:05Z')
+        const waivedAt = new Date('2026-12-15T09:00:00Z')
+        const bill = { id: 'bill-9', reference: 'INV-9', createdAt: new Date('2026-12-14T10:00:00Z'), month: '2026-12' }
+        const mockDelivery = {
+          id: mockDeliveryId,
+          cancelledAt: new Date('2026-12-13T11:00:00Z'),
+          cancelledBy: EnumCancelledBy.RESTAURANT,
+          status: EnumDeliveryStatus.CANCELED,
+        }
+
+        // Cast as any to simulate a future select adding extra internal fields to the charge row.
+        const chargeWithExtraField = {
+          id: 'charge-extra',
+          reason: EnumPartnerChargeReason.CANCELLATION,
+          amount: 420,
+          currencyCode: 'EUR',
+          createdAt,
+          waivedAt,
+          waivedByLabel: 'Eleni (eleni@coop.gr)',
+          waiveReason: 'Admin waiver reason',
+          bill,
+          waivedByUserId: 'admin-42',
+          unexpectedInternalField: 'do-not-leak',
+        } as any
+
+        mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({ delivery: mockDelivery, quote: null } as any)
+        mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
+        mockDeliveryDomainService.getPartnerCharge.mockResolvedValue(null)
+        mockDeliveryDomainService.getWaitCharges.mockResolvedValue([])
+        mockDeliveryDomainService.getPaymentsAndCharges.mockResolvedValue({
+          payments: [],
+          charges: [chargeWithExtraField],
+        })
+
+        const dispatcherDto = await controller.getDelivery(mockDeliveryId, viewingDispatcher)
+        expect(dispatcherDto.charges).toHaveLength(1)
+        const dispatcherCharge = dispatcherDto.charges![0]!
+        expect(Object.keys(dispatcherCharge).sort()).toEqual([
+          'amount',
+          'createdAt',
+          'currencyCode',
+          'reason',
+          'waivedAt',
+          'waivedByLabel',
+        ])
+        expect(dispatcherCharge).toEqual({
+          reason: EnumPartnerChargeReason.CANCELLATION,
+          amount: 420,
+          currencyCode: 'EUR',
+          createdAt,
+          waivedAt,
+          waivedByLabel: 'Eleni (eleni@coop.gr)',
+        })
+        expect(JSON.stringify(dispatcherDto)).not.toContain('admin-42')
+        expect(JSON.stringify(dispatcherDto)).not.toContain('do-not-leak')
+
+        // Admin still receives id, waiveReason, bill and putBackRefusal alongside the 6 shared fields.
+        const adminDto = await controller.getDelivery(mockDeliveryId, adminWithRole)
+        expect(adminDto.charges).toEqual([
+          {
+            reason: EnumPartnerChargeReason.CANCELLATION,
+            amount: 420,
+            currencyCode: 'EUR',
+            createdAt,
+            waivedAt,
+            waivedByLabel: 'Eleni (eleni@coop.gr)',
+            id: 'charge-extra',
+            waiveReason: 'Admin waiver reason',
+            bill,
+            putBackRefusal: null,
+          },
+        ])
+      } finally {
+        jest.useRealTimers()
+      }
+    })
   })
 
   describe('the two addresses on the delivery page (row 364)', () => {
