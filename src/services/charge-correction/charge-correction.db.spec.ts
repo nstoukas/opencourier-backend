@@ -12,6 +12,7 @@ import {
 } from '@prisma/types'
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { CaseTextErasureRepository } from 'src/persistence/repositories/case-text-erasure.repository'
 import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
@@ -47,6 +48,7 @@ import { TaskBusScheduler } from 'src/services/taskBus/models/TaskBusScheduler'
 import { TaskBusService } from 'src/services/taskBus/taskBus.service'
 import { WebsocketDispatcher } from 'src/services/websocket/models/WebsocketDispatcher'
 import { PartnerChargesWaivedException } from 'src/errors'
+import { DELIVERY_ONGOING_STATUSES } from 'src/shared-types/index'
 import { ChargeCorrectionService } from './charge-correction.service'
 
 // Spec 0110 (AC-1 to AC-10, AC-12, AC-13, AC-18): real Postgres tests for end-to-end persistence,
@@ -541,6 +543,219 @@ describe('Spec 0110 charge correction & waiver on real Postgres', () => {
         },
       })
     })
+
+    it('old order with cancelledBy null and cancelledAt null: preview offers all three with NONE, ADDED/wrong from/non-cancelled are refused, correcting from UNKNOWN succeeds with no charge (AC-1, AC-2, AC-3)', async () => {
+      const { prisma, chargeCorrectionService } = buildServices()
+      const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+      // Cancelled before cancelledBy/cancelledAt were stored, older than 30 days, with ongoing cancelledFromStatus and totalCost.
+      const oldOrder = await addDelivery(prisma, {
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: null,
+        cancelledAt: null,
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+        totalCost: 480,
+        currencyCode: 'EUR',
+        createdAt: daysAgo(90),
+      })
+
+      // Preview offers all three choices with chargeEffect NONE and no refusal (AC-1, AC-2, AC-3).
+      const preview = await chargeCorrectionService.previewCorrection(oldOrder.id)
+      expect(preview).toEqual({
+        cancelledBy: null,
+        blocked: null,
+        bill: null,
+        choices: [
+          { cancelledBy: EnumCancelledBy.RESTAURANT, chargeEffect: 'NONE', amount: null, currencyCode: null, refusal: null },
+          { cancelledBy: EnumCancelledBy.CUSTOMER, chargeEffect: 'NONE', amount: null, currencyCode: null, refusal: null },
+          { cancelledBy: EnumCancelledBy.COOP, chargeEffect: 'NONE', amount: null, currencyCode: null, refusal: null },
+        ],
+      })
+
+      // Asking for ADDED is refused because an order with no cancelledAt touches no charge (AC-2, AC-5).
+      await expectConflictCode(
+        chargeCorrectionService.correct(
+          oldOrder.id,
+          { from: null, to: EnumCancelledBy.RESTAURANT, chargeEffect: 'ADDED', reason: 'Should refuse ADDED' },
+          admin
+        ),
+        'CORRECTION_CHANGED'
+      )
+
+      // Naming a non-null `from` when cancelledBy is null is refused (AC-5).
+      await expectConflictCode(
+        chargeCorrectionService.correct(
+          oldOrder.id,
+          { from: EnumCancelledBy.COOP, to: EnumCancelledBy.RESTAURANT, chargeEffect: 'NONE', reason: 'Wrong from' },
+          admin
+        ),
+        'CORRECTION_CHANGED'
+      )
+      expect((await prisma.delivery.findUniqueOrThrow({ where: { id: oldOrder.id } })).cancelledBy).toBeNull()
+      expect(await prisma.partnerCharge.count({ where: { deliveryId: oldOrder.id } })).toBe(0)
+      expect(await prisma.deliveryEvent.count({ where: { deliveryId: oldOrder.id } })).toBe(0)
+
+      // Correcting from null (UNKNOWN) to RESTAURANT with NONE succeeds on real Postgres (WHERE cancelledBy IS NULL),
+      // creates no charge, has no 30-day limit, and records `from: 'UNKNOWN'` on the event.
+      const result = await runAsAdmin(admin.id, () =>
+        chargeCorrectionService.correct(
+          oldOrder.id,
+          { from: null, to: EnumCancelledBy.RESTAURANT, chargeEffect: 'NONE', reason: 'Recorded from paper log' },
+          admin
+        )
+      )
+      expect(result).toEqual({ cancelledBy: EnumCancelledBy.RESTAURANT, chargeEffect: 'NONE' })
+
+      const updated = await prisma.delivery.findUniqueOrThrow({ where: { id: oldOrder.id } })
+      expect(updated.cancelledBy).toBe(EnumCancelledBy.RESTAURANT)
+      expect(await prisma.partnerCharge.count({ where: { deliveryId: oldOrder.id } })).toBe(0)
+
+      const events = await prisma.deliveryEvent.findMany({ where: { deliveryId: oldOrder.id } })
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({
+        type: EnumDeliveryEventType.CANCELLATION_CORRECTED,
+        actor: EnumEventActor.ADMIN,
+        adminUserId: admin.id,
+        oldStatus: null,
+        newStatus: null,
+        messageCode: 'CANCELLATION_CORRECTED',
+        messageParams: { from: 'UNKNOWN', to: 'RESTAURANT', note: 'Recorded from paper log' },
+      })
+
+      // By contrast, an order with neither status CANCELED nor cancelledAt set is not cancelled (AC-1).
+      const notCancelled = await addDelivery(prisma, {
+        status: EnumDeliveryStatus.FAILED,
+        cancelledBy: null,
+        cancelledAt: null,
+      })
+      await expectConflictCode(chargeCorrectionService.previewCorrection(notCancelled.id), 'CORRECTION_NOT_CANCELLED')
+      await expectConflictCode(
+        chargeCorrectionService.correct(
+          notCancelled.id,
+          { from: null, to: EnumCancelledBy.COOP, chargeEffect: 'NONE', reason: 'Not cancelled' },
+          admin
+        ),
+        'CORRECTION_NOT_CANCELLED'
+      )
+    })
+
+    it('after a real correct(), deliveryRepository.findCancelledJobsForCourier returns the corrected cancelledBy and the same rider pay (AC-17)', async () => {
+      const { prisma, deliveryRepository, chargeCorrectionService } = buildServices()
+      const admin = await addAdminUser()
+      const rider = await addRider(prisma)
+      const delivery = await addDelivery(prisma, {
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.COOP,
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+        cancelledAt: daysAgo(1),
+        courierId: rider.id,
+        totalCost: 480,
+        currencyCode: 'EUR',
+      })
+      const comp = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        amount: 350,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.CANCELLATION,
+        cancellationOf: delivery.id,
+      })
+
+      const before = await deliveryRepository.findCancelledJobsForCourier(
+        rider.id,
+        daysAgo(7),
+        DELIVERY_ONGOING_STATUSES
+      )
+      expect(before).toHaveLength(1)
+      expect(before[0]!.cancelledBy).toBe(EnumCancelledBy.COOP)
+      expect(before[0]!.courierCompensations).toHaveLength(1)
+      expect(before[0]!.courierCompensations[0]!.amount).toBe(350)
+
+      // Correct COOP -> RESTAURANT (adds a restaurant charge), then RESTAURANT -> CUSTOMER (waives it).
+      await chargeCorrectionService.correct(
+        delivery.id,
+        { from: EnumCancelledBy.COOP, to: EnumCancelledBy.RESTAURANT, chargeEffect: 'ADDED', reason: 'Kitchen error' },
+        admin
+      )
+      const afterToRestaurant = await deliveryRepository.findCancelledJobsForCourier(
+        rider.id,
+        daysAgo(7),
+        DELIVERY_ONGOING_STATUSES
+      )
+      expect(afterToRestaurant).toHaveLength(1)
+      expect(afterToRestaurant[0]!.id).toBe(delivery.id)
+      expect(afterToRestaurant[0]!.cancelledBy).toBe(EnumCancelledBy.RESTAURANT)
+      expect(afterToRestaurant[0]!.courierCompensations).toHaveLength(1)
+      expect(afterToRestaurant[0]!.courierCompensations[0]!.id).toBe(comp.id)
+      expect(afterToRestaurant[0]!.courierCompensations[0]!.amount).toBe(350)
+      expect(afterToRestaurant[0]!.courierCompensations[0]!.currencyCode).toBe('EUR')
+
+      await chargeCorrectionService.correct(
+        delivery.id,
+        { from: EnumCancelledBy.RESTAURANT, to: EnumCancelledBy.CUSTOMER, chargeEffect: 'WAIVED', reason: 'Customer' },
+        admin
+      )
+      const afterToCustomer = await deliveryRepository.findCancelledJobsForCourier(
+        rider.id,
+        daysAgo(7),
+        DELIVERY_ONGOING_STATUSES
+      )
+      expect(afterToCustomer).toHaveLength(1)
+      expect(afterToCustomer[0]!.cancelledBy).toBe(EnumCancelledBy.CUSTOMER)
+      expect(afterToCustomer[0]!.courierCompensations).toHaveLength(1)
+      expect(afterToCustomer[0]!.courierCompensations[0]!.id).toBe(comp.id)
+      expect(afterToCustomer[0]!.courierCompensations[0]!.amount).toBe(350)
+    })
+
+    it('a waived charge whose waiveReason was erased can still be put back (AC-7, AC-11)', async () => {
+      const { prisma, chargeCorrectionService } = buildServices()
+      const admin = await addAdminUser()
+      const delivery = await addDelivery(prisma, {
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+        cancelledAt: daysAgo(2),
+      })
+      const charge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: delivery.partnerId!,
+          deliveryId: delivery.id,
+          cancellationOf: delivery.id,
+          amount: 420,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.CANCELLATION,
+        },
+      })
+
+      await chargeCorrectionService.waive(charge.id, 'Customer requested erasure later', admin)
+
+      // Erase the waiveReason (as customer erasure does inside the 30-day put-back window).
+      const erasureRepo = new CaseTextErasureRepository(prisma)
+      const erasedCount = await erasureRepo.eraseWaiveReasons(new Date(Date.now() + 60_000), delivery.id)
+      expect(erasedCount).toBe(1)
+
+      const afterErase = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(afterErase.waiveReason).toBeNull()
+      expect(afterErase.waivedAt).not.toBeNull()
+
+      const restoredLine = await chargeCorrectionService.putBack(charge.id, 'Put back after text erasure', admin)
+      expect(restoredLine.waivedAt).toBeNull()
+      expect(restoredLine.waivedCause).toBeNull()
+      expect(restoredLine.waivedByLabel).toBeNull()
+      expect(restoredLine.waiveReason).toBeNull()
+      expect(restoredLine.putBackRefusal).toBe('CHARGE_NOT_WAIVED')
+
+      const stored = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(stored.waivedAt).toBeNull()
+      expect(stored.waivedCause).toBeNull()
+      expect(stored.waivedByUserId).toBeNull()
+      expect(stored.waivedByLabel).toBeNull()
+      expect(stored.waiveReason).toBeNull()
+      expect(
+        await prisma.deliveryEvent.count({
+          where: { deliveryId: delivery.id, type: EnumDeliveryEventType.PARTNER_CHARGE_PUT_BACK },
+        })
+      ).toBe(1)
+    })
   })
 
   describe('Real overlapping concurrency tests (AC-8)', () => {
@@ -800,6 +1015,76 @@ describe('Spec 0110 charge correction & waiver on real Postgres', () => {
           where: { deliveryId: delivery.id, type: EnumDeliveryEventType.CANCELLATION_CORRECTED },
         })
       ).toBe(0)
+    })
+
+    it('correction against createBill: bill takes the charge after correct() passed its first check and before waiveIfUnbilled -> 409 CHARGE_ON_BILL, delivery, charge and events unchanged (AC-5, AC-8)', async () => {
+      const { prisma, partnerChargeRepository, partnerBillingService, chargeCorrectionService } = buildServices()
+      const admin1 = await addAdminUser('a1@coop.gr', 'Admin One')
+      const admin2 = await addAdminUser('a2@coop.gr', 'Admin Two')
+      const decDate = new Date('2026-12-10T10:00:00.000Z')
+      const delivery = await addDelivery(prisma, {
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+        cancelledAt: decDate,
+      })
+      const originalEvent = await addEvent(prisma, {
+        deliveryId: delivery.id,
+        type: EnumDeliveryEventType.CANCELED,
+        actor: EnumEventActor.ADMIN,
+        oldStatus: EnumDeliveryStatus.PICKED_UP,
+        newStatus: EnumDeliveryStatus.CANCELED,
+        message: 'Original cancel',
+      })
+      const charge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: delivery.partnerId!,
+          deliveryId: delivery.id,
+          cancellationOf: delivery.id,
+          amount: 450,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.CANCELLATION,
+          createdAt: decDate,
+        },
+      })
+
+      // Let correct() pass its pre-check and moveCharge's own read, then run real createBill right before
+      // waiveIfUnbilled executes so Postgres sees the newly billed charge and moveCharge must roll everything back.
+      const realWaive = partnerChargeRepository.waiveIfUnbilled.bind(partnerChargeRepository)
+      let billedId: string | undefined
+      jest.spyOn(partnerChargeRepository, 'waiveIfUnbilled').mockImplementationOnce(async (id, waiver, tx) => {
+        const bill = await partnerBillingService.createBill(
+          { partnerId: delivery.partnerId!, month: '2026-12', chargeIds: [charge.id] },
+          admin1
+        )
+        billedId = bill.id
+        return realWaive(id, waiver, tx)
+      })
+
+      await expectConflictCode(
+        chargeCorrectionService.correct(
+          delivery.id,
+          { from: EnumCancelledBy.RESTAURANT, to: EnumCancelledBy.CUSTOMER, chargeEffect: 'WAIVED', reason: 'Not store' },
+          admin2
+        ),
+        'CHARGE_ON_BILL'
+      )
+
+      expect(billedId).toBeDefined()
+      const storedDelivery = await prisma.delivery.findUniqueOrThrow({ where: { id: delivery.id } })
+      expect(storedDelivery.cancelledBy).toBe(EnumCancelledBy.RESTAURANT)
+
+      const storedCharge = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(storedCharge.billId).toBe(billedId)
+      expect(storedCharge.waivedAt).toBeNull()
+      expect(storedCharge.waivedCause).toBeNull()
+      expect(storedCharge.waivedByUserId).toBeNull()
+      expect(storedCharge.waivedByLabel).toBeNull()
+      expect(storedCharge.waiveReason).toBeNull()
+
+      const events = await prisma.deliveryEvent.findMany({ where: { deliveryId: delivery.id } })
+      expect(events).toHaveLength(1)
+      expect(events[0]!.id).toBe(originalEvent.id)
     })
 
     it('correction landing between the sweep read and its createOnce: createOnce blocks on delivery lock and writes nothing', async () => {

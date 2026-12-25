@@ -297,6 +297,137 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
       expect(cleaned?.message).not.toMatch(/39\.36|22\.94/)
     })
 
+    // Spec 0110 (AC-11, bug 1): the four correction codes use `from` and `to` for who cancelled, not a customer's door.
+    test.each<{
+      code: string
+      params: EventMessageParams
+      expectedKept: EventMessageParams
+      fromWord: string
+      toWord: string
+      note: string
+    }>([
+      {
+        code: 'CANCELLATION_CORRECTED',
+        params: { from: 'UNKNOWN', to: 'RESTAURANT', note: 'Customer Eleni called' },
+        expectedKept: { from: 'UNKNOWN', to: 'RESTAURANT' },
+        fromWord: 'not recorded',
+        toWord: 'the restaurant',
+        note: 'Customer Eleni called',
+      },
+      {
+        code: 'CANCELLATION_CORRECTED_CHARGE_ADDED',
+        params: {
+          from: 'COOP',
+          to: 'RESTAURANT',
+          amount: 480,
+          currency: 'EUR',
+          chargeId: 'ch-1',
+          note: 'Store closed early',
+        },
+        expectedKept: { from: 'COOP', to: 'RESTAURANT', amount: 480, currency: 'EUR', chargeId: 'ch-1' },
+        fromWord: 'the co-op',
+        toWord: 'the restaurant',
+        note: 'Store closed early',
+      },
+      {
+        code: 'CANCELLATION_CORRECTED_CHARGE_WAIVED',
+        params: {
+          from: 'RESTAURANT',
+          to: 'CUSTOMER',
+          amount: 420,
+          currency: 'EUR',
+          chargeId: 'ch-2',
+          note: 'Customer called to cancel',
+        },
+        expectedKept: { from: 'RESTAURANT', to: 'CUSTOMER', amount: 420, currency: 'EUR', chargeId: 'ch-2' },
+        fromWord: 'the restaurant',
+        toWord: 'the customer',
+        note: 'Customer called to cancel',
+      },
+      {
+        code: 'CANCELLATION_CORRECTED_CHARGE_PUT_BACK',
+        params: {
+          from: 'CUSTOMER',
+          to: 'RESTAURANT',
+          amount: 390,
+          currency: 'EUR',
+          chargeId: 'ch-3',
+          note: 'Wrong correction',
+        },
+        expectedKept: { from: 'CUSTOMER', to: 'RESTAURANT', amount: 390, currency: 'EUR', chargeId: 'ch-3' },
+        fromWord: 'the customer',
+        toWord: 'the restaurant',
+        note: 'Wrong correction',
+      },
+    ])(
+      '$code erases its note while keeping from, to and charge fields, with no pointErased and both sides in words',
+      ({ code, params, expectedKept, fromWord, toWord, note }) => {
+        const cleaned = cleanedEventText(code, params, 'old sentence')
+
+        expect(cleaned).not.toBeNull()
+        expect(cleaned?.messageParams).toEqual({ ...expectedKept, note: '', noteErased: true })
+        expect(cleaned?.messageParams).not.toHaveProperty('pointErased')
+        expect(cleaned?.message).toBe(renderEventMessage('en', code, cleaned!.messageParams!))
+        expect(cleaned?.message).toContain(fromWord)
+        expect(cleaned?.message).toContain(toWord)
+        expect(cleaned?.message).toContain('(text erased)')
+        expect(cleaned?.message).not.toContain(note)
+        expect(cleaned?.message).not.toContain('server.enum')
+        expect(cleaned?.message).not.toContain('(erased)')
+      }
+    )
+
+    test.each<[string, EventMessageParams]>([
+      ['CANCELLATION_CORRECTED', { from: 'UNKNOWN', to: 'RESTAURANT', note: '', noteErased: true }],
+      [
+        'CANCELLATION_CORRECTED_CHARGE_ADDED',
+        { from: 'COOP', to: 'RESTAURANT', amount: 480, currency: 'EUR', chargeId: 'ch-1', note: '', noteErased: true },
+      ],
+      [
+        'CANCELLATION_CORRECTED_CHARGE_WAIVED',
+        {
+          from: 'RESTAURANT',
+          to: 'CUSTOMER',
+          amount: 420,
+          currency: 'EUR',
+          chargeId: 'ch-2',
+          note: '',
+          noteErased: true,
+        },
+      ],
+      [
+        'CANCELLATION_CORRECTED_CHARGE_PUT_BACK',
+        {
+          from: 'CUSTOMER',
+          to: 'RESTAURANT',
+          amount: 390,
+          currency: 'EUR',
+          chargeId: 'ch-3',
+          note: '',
+          noteErased: true,
+        },
+      ],
+    ])('%s whose note is already erased is left alone (returns null)', (code, params) => {
+      expect(cleanedEventText(code, params, 'already clean')).toBeNull()
+    })
+
+    test.each<[string, EventMessageParams]>([
+      [
+        'DROPOFF_MOVED_BY_RIDER',
+        { metres: 120, from: '39.361234, 22.944321', to: '39.365678, 22.948765', outcome: 'UPDATED' },
+      ],
+      [
+        'DROPOFF_MOVED_BY_RESTAURANT',
+        { metres: 85, from: '39.361234, 22.944321', to: '39.365678, 22.948765' },
+      ],
+      ['REASSIGNED_WITH_NOTE', { from: '39.361234, 22.944321', to: '39.365678, 22.948765' }],
+    ])('both pin move codes and any other code (%s) still lose from and to with pointErased', (code, params) => {
+      const cleaned = cleanedEventText(code, params, 'old sentence')
+
+      expect(cleaned?.messageParams).toMatchObject({ from: '', to: '', pointErased: true })
+      expect(cleaned?.message).not.toMatch(/39\.36|22\.94/)
+    })
+
     test.each([
       ['only from', { metres: 120, from: '39.361234, 22.944321', to: '' }],
       ['only to', { metres: 120, from: '', to: '39.365678, 22.948765' }],

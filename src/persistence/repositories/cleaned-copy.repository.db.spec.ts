@@ -2145,17 +2145,31 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         expectedAfter: { note: '', noteErased: true },
       },
       {
-        field: 'from',
+        field: 'from (DROPOFF_MOVED_BY_RIDER)',
         messageCode: 'DROPOFF_MOVED_BY_RIDER',
         messageParams: { metres: 60, from: '39.361, 22.941', outcome: 'UPDATED' },
         message: 'Moved 60 m from 39.361, 22.941',
         expectedAfter: { from: '', to: '', pointErased: true },
       },
       {
-        field: 'to',
+        field: 'to (DROPOFF_MOVED_BY_RIDER)',
         messageCode: 'DROPOFF_MOVED_BY_RIDER',
         messageParams: { metres: 60, to: '39.362, 22.942', outcome: 'UPDATED' },
         message: 'Moved 60 m to 39.362, 22.942',
+        expectedAfter: { from: '', to: '', pointErased: true },
+      },
+      {
+        field: 'from (DROPOFF_MOVED_BY_RESTAURANT)',
+        messageCode: 'DROPOFF_MOVED_BY_RESTAURANT',
+        messageParams: { metres: 45, from: '39.361, 22.941' },
+        message: 'Moved 45 m from 39.361, 22.941',
+        expectedAfter: { from: '', to: '', pointErased: true },
+      },
+      {
+        field: 'to (DROPOFF_MOVED_BY_RESTAURANT)',
+        messageCode: 'DROPOFF_MOVED_BY_RESTAURANT',
+        messageParams: { metres: 45, to: '39.362, 22.942' },
+        message: 'Moved 45 m to 39.362, 22.942',
         expectedAfter: { from: '', to: '', pointErased: true },
       },
       {
@@ -2187,6 +2201,104 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         expect(cleaned.messageParams).toMatchObject(expectedAfter)
       }
     )
+
+    // Spec 0110 (AC-11, bug 1): the four cancellation correction codes are found while they hold a note, keep `from`
+    // and `to` (and charge fields) when cleaned, and then countEventTextLeft is 0.
+    test('eventTextLeft finds the four cancellation correction codes while they hold a note, keeps from and to when cleaned, and then counts 0', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const service = new CleanedCopyService(repository)
+      const delivery = await addDelivery(prisma)
+
+      const cases = [
+        {
+          id: 'ev-corr-1',
+          messageCode: 'CANCELLATION_CORRECTED',
+          messageParams: { from: 'UNKNOWN', to: 'RESTAURANT', note: 'Customer Eleni called' },
+          expectedKept: { from: 'UNKNOWN', to: 'RESTAURANT' },
+          fromWord: 'not recorded',
+          toWord: 'the restaurant',
+        },
+        {
+          id: 'ev-corr-2',
+          messageCode: 'CANCELLATION_CORRECTED_CHARGE_ADDED',
+          messageParams: {
+            from: 'COOP',
+            to: 'RESTAURANT',
+            amount: 480,
+            currency: 'EUR',
+            chargeId: 'ch-1',
+            note: 'Store closed early',
+          },
+          expectedKept: { from: 'COOP', to: 'RESTAURANT', amount: 480, currency: 'EUR', chargeId: 'ch-1' },
+          fromWord: 'the co-op',
+          toWord: 'the restaurant',
+        },
+        {
+          id: 'ev-corr-3',
+          messageCode: 'CANCELLATION_CORRECTED_CHARGE_WAIVED',
+          messageParams: {
+            from: 'RESTAURANT',
+            to: 'CUSTOMER',
+            amount: 420,
+            currency: 'EUR',
+            chargeId: 'ch-2',
+            note: 'Customer called to cancel',
+          },
+          expectedKept: { from: 'RESTAURANT', to: 'CUSTOMER', amount: 420, currency: 'EUR', chargeId: 'ch-2' },
+          fromWord: 'the restaurant',
+          toWord: 'the customer',
+        },
+        {
+          id: 'ev-corr-4',
+          messageCode: 'CANCELLATION_CORRECTED_CHARGE_PUT_BACK',
+          messageParams: {
+            from: 'CUSTOMER',
+            to: 'RESTAURANT',
+            amount: 390,
+            currency: 'EUR',
+            chargeId: 'ch-3',
+            note: 'Wrong correction',
+          },
+          expectedKept: { from: 'CUSTOMER', to: 'RESTAURANT', amount: 390, currency: 'EUR', chargeId: 'ch-3' },
+          fromWord: 'the customer',
+          toWord: 'the restaurant',
+        },
+      ]
+
+      for (const item of cases) {
+        await addEvent(prisma, {
+          id: item.id,
+          deliveryId: delivery.id,
+          type: 'CANCELLATION_CORRECTED',
+          messageCode: item.messageCode,
+          messageParams: item.messageParams,
+          message: `Old sentence: ${item.messageParams.note}`,
+        })
+      }
+
+      // All four are found while holding a note.
+      expect(await repository.countEventTextLeft()).toBe(4)
+      const foundBefore = await repository.findEventsToClean(null, 10)
+      expect(foundBefore.map((row) => row.id)).toEqual(cases.map((c) => c.id))
+
+      const report = await service.make()
+      expect(report.left).toEqual([])
+      expect(await repository.countEventTextLeft()).toBe(0)
+      expect(await repository.findEventsToClean(null, 10)).toEqual([])
+
+      for (const item of cases) {
+        const cleaned = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: item.id } })
+        expect(cleaned.messageParams).toEqual({ ...item.expectedKept, note: '', noteErased: true })
+        expect(cleaned.messageParams).not.toHaveProperty('pointErased')
+        expect(cleaned.message).toContain(item.fromWord)
+        expect(cleaned.message).toContain(item.toWord)
+        expect(cleaned.message).toContain('(text erased)')
+        expect(cleaned.message).not.toContain(item.messageParams.note)
+        expect(cleaned.message).not.toContain('server.enum')
+        expect(cleaned.message).not.toContain('(erased)')
+      }
+    })
 
     test('eventTextLeft ignores events that are already clean', async () => {
       const { prisma } = database

@@ -409,6 +409,50 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
     await expectSameAsPartnerApi(message)
   })
 
+  // Spec 0110 (AC-16): a waived cancellation charge reaches the restaurant with only its amount and currency.
+  test('with a waived cancellation charge, waivedCharge holds only amount and currencyCode and no reason or admin name is anywhere in the payload', async () => {
+    tables.delivery = [order({ status: EnumDeliveryStatus.CANCELED, cancelledBy: 'CUSTOMER', cancelledAt: new Date() })]
+    tables.partnerCharge = [
+      plantedRow('PartnerCharge', 'waived-charge', {
+        partnerId: PARTNER_ID,
+        deliveryId: 'del-1',
+        cancellationOf: 'del-1',
+        reason: 'CANCELLATION',
+        waivedAt: new Date('2026-12-20T12:00:00.000Z'),
+        waivedCause: 'ADMIN',
+        waivedByUserId: 'admin-secret-id',
+        waivedByLabel: 'Maria Secret Admin',
+        waiveReason: 'Internal goodwill reason for kitchen',
+      }),
+    ]
+
+    const message = await sentMessage()
+
+    expect(message.delivery.partnerCharge).toBeNull()
+    expect(message.delivery.waivedCharge).toEqual({
+      amount: tables.partnerCharge[0]!.amount,
+      currencyCode: tables.partnerCharge[0]!.currencyCode,
+    })
+    expect(Object.keys(message.delivery.waivedCharge).sort()).toEqual(['amount', 'currencyCode'])
+
+    const json = JSON.stringify(message)
+    for (const secret of [
+      'Maria Secret Admin',
+      'Internal goodwill reason for kitchen',
+      'admin-secret-id',
+      'waiveReason',
+      'waivedByLabel',
+      'waivedByUserId',
+      'waivedCause',
+      'waivedAt',
+      '2026-12-20T12:00:00.000Z',
+    ]) {
+      expect(json).not.toContain(secret)
+    }
+    expectNothingHidden(message, [RIDER_A])
+    await expectSameAsPartnerApi(message)
+  })
+
   test('the ids, the statuses and what happened stand beside the two', async () => {
     const { delivery, courier, ...rest } = await sentMessage()
     expect(rest).toEqual({

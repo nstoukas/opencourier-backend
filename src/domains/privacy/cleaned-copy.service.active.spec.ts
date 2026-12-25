@@ -3,7 +3,7 @@ import { foldSearchText } from 'src/rest-api/common/search-fold'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { EventMessageParams } from 'src/shared-types/event-messages'
 import * as cleanedCopyRules from './cleaned-copy'
-import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS } from './cleaned-copy'
+import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS, WHO_CANCELLED_CODES } from './cleaned-copy'
 import { CleanedCopyRefused, CleanedCopyService } from './cleaned-copy.service'
 import { GREEK_MOBILE_PATTERN } from './kept-text'
 import { PERSONAL_DATA_REGISTER } from './personal-data-register'
@@ -159,7 +159,8 @@ function isDirtyEvent(row: Row): boolean {
   const params = row.messageParams
   const filled = (key: string) => (arrowText(params, key) ?? '') !== ''
   const admin = arrowText(params, 'admin')
-  return filled('note') || filled('from') || filled('to') || (admin !== null && !ADMIN_CODE_RE.test(admin))
+  const hasDoor = !WHO_CANCELLED_CODES.includes(code) && (filled('from') || filled('to'))
+  return filled('note') || hasDoor || (admin !== null && !ADMIN_CODE_RE.test(admin))
 }
 
 // In-memory fake of CleanedCopyRepository that stores real rows per table and runs the same writes and checks.
@@ -1434,9 +1435,75 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       ['true as note', 'REASSIGNED_WITH_NOTE', { note: true }, 'Reassigned'],
       ['a text from', 'DROPOFF_MOVED_BY_RIDER', { metres: 5, from: '39.36, 22.94', to: '' }, 'Moved'],
       ['a text to', 'DROPOFF_MOVED_BY_RIDER', { metres: 5, from: '', to: '39.36, 22.94' }, 'Moved'],
+      ['restaurant pin move with from only', 'DROPOFF_MOVED_BY_RESTAURANT', { metres: 5, from: '39.36, 22.94', to: '' }, 'Moved'],
+      ['restaurant pin move with to only', 'DROPOFF_MOVED_BY_RESTAURANT', { metres: 5, from: '', to: '39.36, 22.94' }, 'Moved'],
       ['a number as from', 'DROPOFF_MOVED_BY_RIDER', { metres: 5, from: 39.36, to: '' }, 'Moved'],
       ['an object as to', 'DROPOFF_MOVED_BY_RIDER', { metres: 5, from: '', to: { lat: 39.36 } }, 'Moved'],
       ['empty from and to', 'DROPOFF_MOVED_BY_RIDER', { metres: 5, from: '', to: '' }, 'Moved'],
+      [
+        'CANCELLATION_CORRECTED with note',
+        'CANCELLATION_CORRECTED',
+        { from: 'UNKNOWN', to: 'RESTAURANT', note: 'side door' },
+        'Corrected',
+      ],
+      [
+        'CANCELLATION_CORRECTED with erased note',
+        'CANCELLATION_CORRECTED',
+        { from: 'UNKNOWN', to: 'RESTAURANT', note: '', noteErased: true },
+        'Corrected',
+      ],
+      [
+        'CANCELLATION_CORRECTED_CHARGE_ADDED with note',
+        'CANCELLATION_CORRECTED_CHARGE_ADDED',
+        { from: 'COOP', to: 'RESTAURANT', amount: 480, currency: 'EUR', chargeId: 'ch-1', note: 'side door' },
+        'Corrected',
+      ],
+      [
+        'CANCELLATION_CORRECTED_CHARGE_ADDED with erased note',
+        'CANCELLATION_CORRECTED_CHARGE_ADDED',
+        { from: 'COOP', to: 'RESTAURANT', amount: 480, currency: 'EUR', chargeId: 'ch-1', note: '', noteErased: true },
+        'Corrected',
+      ],
+      [
+        'CANCELLATION_CORRECTED_CHARGE_WAIVED with note',
+        'CANCELLATION_CORRECTED_CHARGE_WAIVED',
+        { from: 'RESTAURANT', to: 'CUSTOMER', amount: 420, currency: 'EUR', chargeId: 'ch-2', note: 'side door' },
+        'Corrected',
+      ],
+      [
+        'CANCELLATION_CORRECTED_CHARGE_WAIVED with erased note',
+        'CANCELLATION_CORRECTED_CHARGE_WAIVED',
+        {
+          from: 'RESTAURANT',
+          to: 'CUSTOMER',
+          amount: 420,
+          currency: 'EUR',
+          chargeId: 'ch-2',
+          note: '',
+          noteErased: true,
+        },
+        'Corrected',
+      ],
+      [
+        'CANCELLATION_CORRECTED_CHARGE_PUT_BACK with note',
+        'CANCELLATION_CORRECTED_CHARGE_PUT_BACK',
+        { from: 'CUSTOMER', to: 'RESTAURANT', amount: 390, currency: 'EUR', chargeId: 'ch-3', note: 'side door' },
+        'Corrected',
+      ],
+      [
+        'CANCELLATION_CORRECTED_CHARGE_PUT_BACK with erased note',
+        'CANCELLATION_CORRECTED_CHARGE_PUT_BACK',
+        {
+          from: 'CUSTOMER',
+          to: 'RESTAURANT',
+          amount: 390,
+          currency: 'EUR',
+          chargeId: 'ch-3',
+          note: '',
+          noteErased: true,
+        },
+        'Corrected',
+      ],
       ['an admin name', 'OFFER_WITHDRAWN_BY_ADMIN', { admin: 'Maria (maria@coop.gr)' }, 'Withdrawn'],
       ['an admin code', 'OFFER_WITHDRAWN_BY_ADMIN', { admin: 'Admin 0a1b2c3d' }, 'Withdrawn'],
       ['an admin that is a number', 'OFFER_WITHDRAWN_BY_ADMIN', { admin: 12 }, 'Withdrawn'],
@@ -1492,6 +1559,52 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       await new CleanedCopyService(repo as unknown as CleanedCopyRepository).make()
 
       expect(repo.get('DeliveryEvent', 'ev-empty').message).toBe('')
+    })
+
+    test('make() cleans a cancellation correction event while keeping from, to and charge fields, and passes its own check', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.add('DeliveryEvent', {
+        id: 'ev-corr',
+        messageCode: 'CANCELLATION_CORRECTED_CHARGE_WAIVED',
+        messageParams: {
+          from: 'RESTAURANT',
+          to: 'CUSTOMER',
+          amount: 420,
+          currency: 'EUR',
+          chargeId: 'ch-1',
+          note: 'Customer Eleni called',
+        },
+        message: 'Old correction sentence',
+      })
+
+      const service = new CleanedCopyService(repo as unknown as CleanedCopyRepository)
+      const first = await service.make()
+
+      expect(first.left).toEqual([])
+      const cleaned = repo.get('DeliveryEvent', 'ev-corr')
+      expect(cleaned.messageParams).toEqual({
+        from: 'RESTAURANT',
+        to: 'CUSTOMER',
+        amount: 420,
+        currency: 'EUR',
+        chargeId: 'ch-1',
+        note: '',
+        noteErased: true,
+      })
+      expect(cleaned.messageParams).not.toHaveProperty('pointErased')
+      expect(String(cleaned.message)).toContain('the restaurant')
+      expect(String(cleaned.message)).toContain('the customer')
+      expect(String(cleaned.message)).toContain('(text erased)')
+      expect(String(cleaned.message)).not.toContain('Eleni')
+      expect(String(cleaned.message)).not.toContain('server.enum')
+      expect(String(cleaned.message)).not.toContain('(erased)')
+
+      // A second run finds nothing left and makes no further update to the event.
+      const updatesAfterFirst = repo.updatedEventIds.length
+      const second = await service.make()
+      expect(second.left).toEqual([])
+      expect(repo.updatedEventIds.length).toBe(updatesAfterFirst)
     })
   })
 
