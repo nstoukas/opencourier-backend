@@ -663,7 +663,7 @@ describe('owed-pay-check on a real Postgres (spec 0109)', () => {
   type Act = (service: Deliveries, orderId: string, riderId: string, newRiderId: string) => Promise<unknown>
   const read = (id: string) => new DeliveryRepository(database.prisma).findByIdOrThrow(id)
 
-  test.each<[string, string, Act]>([
+  const ACTS: [string, string, Act][] = [
     [
       'an admin presses Picked up, with no time sent',
       'PICKED_UP',
@@ -700,24 +700,37 @@ describe('owed-pay-check on a real Postgres (spec 0109)', () => {
       (service, deliveryId, riderId) =>
         service.returnToWaitingForDispatchStop(deliveryId, riderId, 'ADMIN', { message: 'Dispatch stopped' } as any),
     ],
-  ])('row 405: %s: the wait is paid once and the mark cleared', async (_name, endType, act) => {
+  ]
+
+  // A rider who arrived 17 minutes ago, when the food was due, so 12 minutes at 10 cents are owed at 5 free.
+  async function arrivedOrder({ arrival = true, promised = true } = {}) {
     await waitSettings()
     const riderId = await rider()
     const newRiderId = await rider()
-    // Arrived 17 minutes ago, when the food was due.
     const arrivedAt = new Date(Date.now() - 17 * MINUTE)
     const order = await addDelivery(database.prisma, {
       status: 'COURIER_ARRIVED_AT_PICKUP_LOCATION',
       courierId: riderId,
-      promisedReadyAt: arrivedAt,
-      arrivedAtPickupAt: arrivedAt,
+      promisedReadyAt: promised ? arrivedAt : null,
+      arrivedAtPickupAt: arrival ? arrivedAt : null,
     })
-    await addEvent(database.prisma, {
-      deliveryId: order.id,
-      type: 'ARRIVED_AT_PICKUP_LOCATION',
-      courierId: riderId,
-      occurredAt: arrivedAt,
-    })
+    if (arrival) {
+      await addEvent(database.prisma, {
+        deliveryId: order.id,
+        type: 'ARRIVED_AT_PICKUP_LOCATION',
+        courierId: riderId,
+        occurredAt: arrivedAt,
+      })
+    }
+    return { order, riderId, newRiderId }
+  }
+
+  // A reassignment asks for the new rider's amounts.
+  const amounts = { totalCost: 500, totalCompensation: 400, fee: 50, feePercentage: 10 }
+  const buildForActs = () => build({ calculateDeliveryAmountsForMatchedCourier: async () => amounts })
+
+  test.each(ACTS)('row 405: %s: the wait is paid once and the mark cleared', async (_name, endType, act) => {
+    const { order, riderId, newRiderId } = await arrivedOrder()
     // A slow database: every write starts 20 ms late, so a time taken after the mark is surely later than it, not
     // now and then in the same millisecond.
     const slow = <T extends (...args: any[]) => Promise<any>>(real: T) =>
@@ -728,8 +741,7 @@ describe('owed-pay-check on a real Postgres (spec 0109)', () => {
     const { updateIfMatches, inTransaction } = DeliveryRepository.prototype
     jest.spyOn(DeliveryRepository.prototype, 'inTransaction').mockImplementation(slow(inTransaction))
     const writes = jest.spyOn(DeliveryRepository.prototype, 'updateIfMatches').mockImplementation(slow(updateIfMatches))
-    const amounts = { totalCost: 500, totalCompensation: 400, fee: 50, feePercentage: 10 }
-    const { deliveryEvents } = build({ calculateDeliveryAmountsForMatchedCourier: async () => amounts })
+    const { deliveryEvents } = buildForActs()
 
     await act(deliveryEvents, order.id, riderId, newRiderId)
 
@@ -745,6 +757,99 @@ describe('owed-pay-check on a real Postgres (spec 0109)', () => {
     })
     expect(await waitMark(order.id)).toBeNull()
     expect(errors).not.toHaveBeenCalledWith(expect.stringContaining('WAIT_PAY_NOT_ON_TRAIL'))
+  })
+
+  // Row 406: the wait pay settings, and only those, cannot be read. Everything else the act reads still can.
+  function waitSettingsUnreadable() {
+    const real = ConfigRepository.prototype.getByKey
+    return jest
+      .spyOn(ConfigRepository.prototype, 'getByKey')
+      .mockImplementation(function (this: ConfigRepository, key: ConfigKey) {
+        return key.startsWith('waitPay') ? Promise.reject(new Error('settings unreadable')) : real.call(this, key)
+      })
+  }
+
+  // A setting saved after the wait ended.
+  async function changedAfter(key: ConfigKey, oldValue: any, newValue: any) {
+    await setSetting(key, newValue)
+    await database.prisma.settingChange.create({ data: { key, oldValue, newValue, createdAt: new Date() } })
+  }
+
+  // The hourly check two days on, when this wait is old enough for it.
+  const inTwoDays = () => new Date(Date.now() + 2 * DAY)
+
+  // The act with the settings unreadable: it goes through, and leaves the mark for a retry.
+  async function endsUnreadable(act: Act, endType: string) {
+    const made = await arrivedOrder()
+    const unreadable = waitSettingsUnreadable()
+    const built = buildForActs()
+
+    await act(built.deliveryEvents, made.order.id, made.riderId, made.newRiderId)
+
+    expect(await eventsOf(made.order.id, endType as any)).toMatchObject([{ transitionSuccessful: true }])
+    expect(await read(made.order.id)).not.toMatchObject({ status: 'COURIER_ARRIVED_AT_PICKUP_LOCATION' })
+    expect(await awardsOf(made.order.id)).toEqual([])
+    expect(await waitMark(made.order.id)).not.toBeNull()
+    expect(errors).toHaveBeenCalledWith(expect.stringContaining('Could not read the delay pay settings'))
+    return { ...made, ...built, unreadable }
+  }
+
+  test.each(ACTS)(
+    'row 406: %s while the settings cannot be read: marked, then paid once at the rate of its own time',
+    async (_name, endType, act) => {
+      const { order, riderId, check, deliveryEvents, unreadable } = await endsUnreadable(act, endType)
+
+      // Still unreadable: the retry pays nothing and keeps the mark.
+      await check.checkOwedPay(inTwoDays())
+      expect(await awardsOf(order.id)).toEqual([])
+      expect(await waitMark(order.id)).not.toBeNull()
+
+      unreadable.mockRestore()
+      await changedAfter(ConfigKey.WAIT_PAY_CENTS_PER_MINUTE, 10, 20)
+      await check.checkOwedPay(inTwoDays())
+
+      expect(await paid(order.id)).toEqual({
+        awards: [{ courierId: riderId, amount: 120, minutes: 12 }],
+        events: [riderId],
+        charges: [120],
+      })
+      expect(await waitMark(order.id)).toBeNull()
+      const after = await everything()
+      await check.checkOwedPay(inTwoDays())
+      await deliveryEvents.settleWaitPay(order.id)
+      await expect(everything()).resolves.toEqual(after)
+    }
+  )
+
+  test.each(ACTS)(
+    'row 406: %s while the settings cannot be read, delay pay off at that time: nothing paid, mark cleared',
+    async (_name, endType, act) => {
+      const { order, check, unreadable } = await endsUnreadable(act, endType)
+
+      unreadable.mockRestore()
+      // It was off when the wait ended and switched on afterwards.
+      await changedAfter(ConfigKey.WAIT_PAY_ENABLED, false, true)
+      await check.checkOwedPay(inTwoDays())
+
+      expect(await paid(order.id)).toEqual({ awards: [], events: [], charges: [] })
+      expect(await waitMark(order.id)).toBeNull()
+    }
+  )
+
+  test.each(
+    ACTS.flatMap(([name, endType, act]) => [
+      [name, 'no arrival', { arrival: false }, endType, act] as const,
+      [name, 'no promised time', { promised: false }, endType, act] as const,
+    ])
+  )('row 406: %s with %s, settings unreadable: no mark', async (_name, _what, missing, endType, act) => {
+    const { order, riderId, newRiderId } = await arrivedOrder(missing)
+    waitSettingsUnreadable()
+
+    await act(buildForActs().deliveryEvents, order.id, riderId, newRiderId)
+
+    expect(await eventsOf(order.id, endType as any)).toMatchObject([{ transitionSuccessful: true }])
+    expect(await waitMark(order.id)).toBeNull()
+    expect(await awardsOf(order.id)).toEqual([])
   })
 
   test('spec 0107: each late payment names the admin whose act earned it, and nobody when there was none', async () => {
