@@ -40,6 +40,13 @@ const COMPLAINT_INCLUDE = {
 export type ComplaintRecord = Prisma.ComplaintGetPayload<{ include: typeof COMPLAINT_INCLUDE }>
 
 type ComplaintOrder = NonNullable<Prisma.ComplaintFindManyArgs['orderBy']>
+// The admin list's only filters. Never a rider's id (value 5).
+export type AdminComplaintFilters = {
+  status?: EnumComplaintStatus
+  about?: EnumComplaintAbout
+  finding?: EnumComplaintFinding
+  deliveryId?: string
+}
 type PageOptions = { page?: number; perPage?: number }
 
 export type CreateComplaintInput = {
@@ -220,10 +227,10 @@ export class ComplaintRepository extends EntityRepository {
     return this.findPage(deliveryId ? { filerPartnerId: partnerId, deliveryId } : { filerPartnerId: partnerId }, options)
   }
 
-  // AC-6, cross check 13: newest first, filtered by status and `about` only. This query takes no rider
-  // id: the admin list is never filtered, grouped, counted or sorted by rider.
+  // AC-6, cross check 13: newest first, filtered by status, `about`, finding and one order only. This query
+  // takes no rider id: the admin list is never filtered, grouped, counted or sorted by rider.
   async findPageForAdmin(
-    filters: { status?: EnumComplaintStatus; about?: EnumComplaintAbout; finding?: EnumComplaintFinding },
+    filters: AdminComplaintFilters,
     options: PageOptions
   ): Promise<PaginatedResult<ComplaintRecord>> {
     const where: Prisma.ComplaintWhereInput = {}
@@ -231,6 +238,9 @@ export class ComplaintRepository extends EntityRepository {
     if (filters.about) where.about = filters.about
     // Spec 0075, AC-6: by finding too. Never by rider: no rider filter, group, count or sort here.
     if (filters.finding) where.finding = filters.finding
+    // Row 413: one order's complaints. Not a plain `if (filters.deliveryId)`: an empty id must find nothing, not
+    // every order's complaints.
+    if (filters.deliveryId !== undefined) where.deliveryId = filters.deliveryId
     return this.findPage(where, options)
   }
 
