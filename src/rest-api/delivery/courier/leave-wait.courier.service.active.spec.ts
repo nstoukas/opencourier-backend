@@ -1,5 +1,9 @@
-import { ConflictException } from '@nestjs/common'
+import { ConflictException, Logger } from '@nestjs/common'
 import { EnumDeliveryStatus } from '@prisma/types'
+import { PrismaClientKnownRequestError } from '@prisma/client/runtime/library'
+import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { InstanceConfigDomainService } from 'src/domains/config/instance-config.domain.service'
+import { ConfigKey } from 'src/shared-types'
 import { DeliveryNotFoundException } from 'src/errors'
 import {
   LeaveWaitCourierService,
@@ -412,6 +416,199 @@ describe('LeaveWaitCourierService (Spec 0033 AC-6)', () => {
       } finally {
         jest.useRealTimers()
       }
+    })
+  })
+
+  // Row 409: promised and arrived at 10:00, so a limit of N minutes lets the rider leave at 10:00 + N.
+  describe('a Leave that arrives late counts by the limit at the tap too (row 409)', () => {
+    const RECEIVED_AT = new Date('2026-11-09T10:40:00.000Z')
+    const clock = (time: string) => new Date(`2026-11-09T${time}Z`)
+    const ageOf = (tappedAt: Date) => RECEIVED_AT.getTime() - tappedAt.getTime()
+    let delivery: ReturnType<typeof deliveryAt>
+    let errorLog: jest.SpyInstance
+
+    beforeEach(() => {
+      jest.useFakeTimers()
+      jest.setSystemTime(RECEIVED_AT)
+      errorLog = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+      delivery = deliveryAt(EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION)
+      mockDeliveryRepository.findById.mockResolvedValue(delivery)
+      mockDeliveryEventService.occurredAtForCourierTap.mockImplementation(
+        async (_delivery: unknown, tap: { receivedAt: Date; tapAgeMs: number }) =>
+          new Date(tap.receivedAt.getTime() - tap.tapAgeMs)
+      )
+    })
+
+    afterEach(() => {
+      jest.restoreAllMocks()
+      jest.useRealTimers()
+    })
+
+    // Today's limit is what the getter answers with no moment, the limit at the tap what it answers with one.
+    function limits(today: number, atTap: number | Error) {
+      mockConfigDomainService.instanceConfig.getWaitLimitMinutes.mockImplementation(async (at?: Date) => {
+        if (!at) return today
+        if (atTap instanceof Error) throw atTap
+        return atTap
+      })
+    }
+
+    async function expectAccepted(tappedAt: Date, leaveService = service) {
+      await expect(leaveService.leave(DELIVERY_ID, COURIER_ID, ageOf(tappedAt))).resolves.toEqual({
+        status: EnumDeliveryStatus.ASSIGNING_COURIER,
+      })
+      expect(mockDeliveryEventService.leaveWait).toHaveBeenCalledWith(delivery, COURIER_ID, tappedAt)
+    }
+
+    async function expectTooSoon(tappedAt: Date, minutes: number, leaveService = service) {
+      const error = await leaveService.leave(DELIVERY_ID, COURIER_ID, ageOf(tappedAt)).catch((e) => e)
+      expect(error).toBeInstanceOf(ConflictException)
+      expect(error.getStatus()).toBe(409)
+      expect(error.getResponse()).toEqual({
+        statusCode: 409,
+        code: 'LEAVE_WAIT_TOO_SOON',
+        params: { minutes },
+        message: tooSoonMessage(minutes),
+      })
+      expect(mockDeliveryEventService.leaveWait).not.toHaveBeenCalled()
+    }
+
+    it('accepts a leave at exactly the limit of the tap when the limit was raised since, and asks for that moment', async () => {
+      limits(20, 10)
+      await expectAccepted(clock('10:10:00.000'))
+      expect(mockConfigDomainService.instanceConfig.getWaitLimitMinutes).toHaveBeenCalledWith(clock('10:10:00.000'))
+    })
+
+    it('accepts a leave at exactly the limit of today when the limit was lowered since', async () => {
+      limits(10, 20)
+      await expectAccepted(clock('10:10:00.000'))
+    })
+
+    it.each([
+      ['raised', 20, 10],
+      ['lowered', 10, 20],
+    ])(
+      'refuses a leave a millisecond too early by both when the limit was %s, naming the limit of today',
+      async (_name, today, atTap) => {
+        limits(today, atTap)
+        await expectTooSoon(clock('10:09:59.999'), today)
+      }
+    )
+
+    it('lets the limit of today decide when the record cannot be read: accepted at the limit', async () => {
+      limits(10, new Error('database down'))
+      await expectAccepted(clock('10:10:00.000'))
+      expect(errorLog).toHaveBeenCalledTimes(1)
+    })
+
+    it('lets the limit of today decide when the record cannot be read: refused before it, not a 500', async () => {
+      limits(10, new Error('database down'))
+      await expectTooSoon(clock('10:09:59.999'), 10)
+      expect(errorLog).toHaveBeenCalledTimes(1)
+    })
+
+    it('logs an unreadable record by delivery and error code, with no personal data', async () => {
+      limits(
+        10,
+        new PrismaClientKnownRequestError('Invalid call: Maria Papadopoulou, 6900000000', {
+          code: 'P2024',
+          clientVersion: 'test',
+        })
+      )
+      await expectAccepted(clock('10:10:00.000'))
+
+      expect(errorLog).toHaveBeenCalledTimes(1)
+      const logged = JSON.stringify(errorLog.mock.calls)
+      expect(logged).toContain(DELIVERY_ID)
+      expect(logged).toContain('P2024')
+      expect(logged).not.toMatch(/Maria|Papadopoulou|6900000000/)
+      expect(logged).not.toContain(COURIER_ID)
+    })
+
+    it.each([
+      ['refused before', '10:19:59.999', false],
+      ['accepted at', '10:20:00.000', true],
+    ])('a leave tapped with signal is %s the limit of today and never reads the past one', async (_name, now, allowed) => {
+      limits(20, 10)
+      jest.setSystemTime(clock(now))
+
+      const leaving = service.leave(DELIVERY_ID, COURIER_ID)
+      if (allowed) {
+        await expect(leaving).resolves.toEqual({ status: EnumDeliveryStatus.ASSIGNING_COURIER })
+      } else {
+        await expect(leaving).rejects.toThrow(tooSoonMessage(20))
+      }
+
+      expect(mockConfigDomainService.instanceConfig.getWaitLimitMinutes.mock.calls).toEqual([[]])
+    })
+
+    it('reads the past limit for a tap age of 0 too: the phone held that request, however briefly', async () => {
+      limits(60, 40)
+      await expectAccepted(RECEIVED_AT)
+    })
+
+    describe('with the real config service over a fake settings record', () => {
+      let findChangesSince: jest.Mock
+
+      // The limit went from `before` to `today` at 10:30, after the tap and before its arrival at 10:40. The free
+      // minutes changed too, so reading the wrong setting gives a wrong answer.
+      function realService(before: number, today: number) {
+        const current: Record<string, number> = {
+          [ConfigKey.WAIT_LIMIT_MINUTES]: today,
+          [ConfigKey.WAIT_PAY_FREE_MINUTES]: 30,
+        }
+        const rows = [
+          { key: ConfigKey.WAIT_PAY_FREE_MINUTES, oldValue: 1, createdAt: clock('10:25:00.000') },
+          { key: ConfigKey.WAIT_LIMIT_MINUTES, oldValue: before, createdAt: clock('10:30:00.000') },
+        ]
+        findChangesSince = jest.fn(async (key: string, since: Date) =>
+          rows.filter((row) => row.key === key && row.createdAt.getTime() > since.getTime())
+        )
+        const configRepository: any = {
+          getByKey: jest.fn(async (key: string) => ({ value: String(current[key]), normalizedValue: current[key] })),
+        }
+        const instanceConfig = new InstanceConfigDomainService(
+          configRepository,
+          { get: jest.fn() } as any,
+          { findChangesSince } as any
+        )
+        return new LeaveWaitCourierService(
+          mockDeliveryRepository,
+          new ConfigDomainService(configRepository, instanceConfig),
+          mockDeliveryEventService
+        )
+      }
+
+      it('limit raised from 10 to 20 since the tap: accepted at 10 minutes', async () => {
+        await expectAccepted(clock('10:10:00.000'), realService(10, 20))
+        expect(errorLog).not.toHaveBeenCalled()
+      })
+
+      it('limit raised from 10 to 20 since the tap: refused just before 10 minutes, naming 20', async () => {
+        await expectTooSoon(clock('10:09:59.999'), 20, realService(10, 20))
+      })
+
+      it('limit lowered from 20 to 10 since the tap: accepted at 10 minutes', async () => {
+        await expectAccepted(clock('10:10:00.000'), realService(20, 10))
+      })
+
+      it('limit raised before the tap: the raised limit counts, so 10 minutes after a 10:25 arrival is too soon', async () => {
+        delivery.arrivedAtPickupAt = clock('10:25:00.000')
+        await expectTooSoon(clock('10:35:00.000'), 20, realService(10, 20))
+      })
+
+      it('the settings record cannot be read: the limit of today decides and it is logged', async () => {
+        const leaveService = realService(10, 20)
+        findChangesSince.mockRejectedValue(new Error('database down'))
+        await expectTooSoon(clock('10:10:00.000'), 20, leaveService)
+        expect(errorLog).toHaveBeenCalledTimes(1)
+      })
+
+      it('tapped with signal: the settings record is never read', async () => {
+        await realService(10, 20).leave(DELIVERY_ID, COURIER_ID)
+        expect(mockDeliveryEventService.leaveWait).toHaveBeenCalledWith(delivery, COURIER_ID, RECEIVED_AT)
+        expect(findChangesSince).not.toHaveBeenCalled()
+      })
     })
   })
 })

@@ -28,6 +28,11 @@ describe('settingValueAt (spec 0109, AC-4)', () => {
     expect(settingValueAt(30, changes, at('10:00'))).toBe(10)
   })
 
+  test('row 409: a change at the very moment asked about is already in force', () => {
+    expect(settingValueAt(30, changes, at('11:00'))).toBe(20)
+    expect(settingValueAt(30, changes, at('12:00'))).toBe(30)
+  })
+
   test('AC-4: an old value of 0 or false is a value, not a missing one', () => {
     expect(settingValueAt(30, [{ oldValue: 0, createdAt: at('11:00') }], at('10:00'))).toBe(0)
     expect(settingValueAt(true, [{ oldValue: false, createdAt: at('11:00') }], at('10:00'))).toBe(false)
@@ -87,6 +92,7 @@ describe('the "value at a moment" readers (spec 0109, AC-4, AC-6)', () => {
     ['wait pay on or off', (s) => s.getWaitPayEnabled(at('10:00'))],
     ['the free minutes', (s) => s.getWaitPayFreeMinutes(at('10:00'))],
     ['the cents per minute', (s) => s.getWaitPayCentsPerMinute(at('10:00'))],
+    ['the wait limit', (s) => s.getWaitLimitMinutes(at('10:00'))],
     ['the return trip percent', (s) => s.getReturnTripPayPercent(at('10:00'))],
     ['the return trip percents since a moment', (s) => s.getReturnTripPayPercentSince(at('10:00'))],
     ['the payout percentages', (s) => s.getReassignmentPayoutPolicies(at('10:00'))],
@@ -97,4 +103,56 @@ describe('the "value at a moment" readers (spec 0109, AC-4, AC-6)', () => {
     findChangesSince.mockRejectedValue(new Error('database down'))
     await expect(read(service)).rejects.toThrow('database down')
   })
+})
+
+// Row 409: a late Leave asks for the wait limit as it was at the tap. The fake record holds rows of two settings and
+// answers as the real query does (one key, strictly after the moment, oldest first), so a wrong key reads a wrong number.
+describe('getWaitLimitMinutes at a moment (row 409)', () => {
+  let rows: Array<{ key: string; oldValue: unknown; createdAt: Date }>
+  let findChangesSince: jest.Mock
+  let service: InstanceConfigDomainService
+
+  beforeEach(() => {
+    // The wait limit went 10, then 20 (11:00), then 25 (12:00). The free minutes went 5, then 7 (10:30).
+    rows = [
+      { key: ConfigKey.WAIT_PAY_FREE_MINUTES, oldValue: 5, createdAt: at('10:30') },
+      { key: ConfigKey.WAIT_LIMIT_MINUTES, oldValue: 10, createdAt: at('11:00') },
+      { key: ConfigKey.WAIT_LIMIT_MINUTES, oldValue: 20, createdAt: at('12:00') },
+    ]
+    findChangesSince = jest.fn(async (key: string, since: Date) =>
+      rows.filter((row) => row.key === key && row.createdAt.getTime() > since.getTime())
+    )
+    const current: Record<string, number> = { [ConfigKey.WAIT_LIMIT_MINUTES]: 25, [ConfigKey.WAIT_PAY_FREE_MINUTES]: 7 }
+    service = new InstanceConfigDomainService(
+      {
+        getByKey: jest.fn(async (key: string) => ({ value: String(current[key]), normalizedValue: current[key] })),
+      } as unknown as ConfigRepository,
+      { get: jest.fn() } as unknown as ConfigService,
+      { findChangesSince } as unknown as SettingChangeRepository
+    )
+  })
+
+  test.each([
+    ['before both changes', '10:00', 10],
+    ['between the two changes', '11:30', 20],
+    ['after both changes', '12:30', 25],
+    ['at the very moment of a change, which is then already in force', '11:00', 20],
+  ])('row 409: %s it answers the limit in force then', async (_name, time, expected) => {
+    await expect(service.getWaitLimitMinutes(at(time))).resolves.toBe(expected)
+    expect(findChangesSince).toHaveBeenCalledTimes(1)
+    expect(findChangesSince).toHaveBeenCalledWith(ConfigKey.WAIT_LIMIT_MINUTES, at(time))
+  })
+
+  test('row 409: with no moment it answers the limit now and does not read the record', async () => {
+    await expect(service.getWaitLimitMinutes()).resolves.toBe(25)
+    expect(findChangesSince).not.toHaveBeenCalled()
+  })
+
+  test.each([0, 61, 'ten', null])(
+    'row 409: an old limit that is not a whole number from 1 to 60 (%p) takes the default of 10',
+    async (oldValue) => {
+      rows = [{ key: ConfigKey.WAIT_LIMIT_MINUTES, oldValue, createdAt: at('11:00') }]
+      await expect(service.getWaitLimitMinutes(at('10:00'))).resolves.toBe(10)
+    }
+  )
 })
