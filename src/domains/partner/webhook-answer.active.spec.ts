@@ -15,6 +15,8 @@ describe('webhookAnswerSentence', () => {
     ['connection refused', 'WEBHOOK_CONNECTION_REFUSED', {}],
     ['address not found', 'WEBHOOK_ADDRESS_NOT_FOUND', {}],
     ['connection error', 'WEBHOOK_CONNECTION_ERROR', {}],
+    // Row 412.
+    ['address not public', 'WEBHOOK_NOT_PUBLIC', {}],
     ['no answer in 5 s', 'WEBHOOK_NO_ANSWER', { seconds: 5 }],
     // A row stored under another timeout still reads right.
     ['no answer in 8 s', 'WEBHOOK_NO_ANSWER', { seconds: 8 }],
@@ -44,6 +46,7 @@ describe('webhookAnswerSentence', () => {
       reasons.CONNECTION_REFUSED,
       reasons.ADDRESS_NOT_FOUND,
       reasons.CONNECTION_ERROR,
+      reasons.NOT_PUBLIC,
     ]
     expect(stored.filter((text) => webhookAnswerSentence(text) === null)).toEqual([])
   })

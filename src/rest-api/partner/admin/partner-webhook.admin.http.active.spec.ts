@@ -228,6 +228,77 @@ describe('admin webhook routes over HTTP (spec 0079)', () => {
     })
   })
 
+  // Row 412: in production an address inside the server's own network is refused when it is saved. DNS is stubbed.
+  describe('PATCH partner/:id with an address inside the network (row 412)', () => {
+    // The real `dns` module object, whose lookup can be replaced for one test.
+    const dns = require('dns') as typeof import('dns')
+    const resolvesTo = (...addresses: string[]) =>
+      jest.spyOn(dns.promises, 'lookup').mockImplementation((async () => {
+        if (addresses.length === 0) throw Object.assign(new Error('getaddrinfo ENOTFOUND'), { code: 'ENOTFOUND' })
+        return addresses.map((address) => ({ address, family: address.includes(':') ? 6 : 4 }))
+      }) as never)
+    const save = (webhookUrl: string) => request(app.getHttpServer()).patch(url).send({ webhookUrl, name: 'Nosh Grill' })
+    // The whole edit is refused: not the address, not the name beside it, no secret made, no line logged as saved.
+    const expectRefused = async (webhookUrl: string) => {
+      const res = await save(webhookUrl)
+      expect([res.status, res.body.code, res.body.message]).toEqual([
+        422,
+        'WEBHOOK_ADDRESS_NOT_PUBLIC',
+        WEBHOOK_SENTENCES.addressNotPublic,
+      ])
+      expect(res.body).not.toHaveProperty('newWebhookSecret')
+      expect(updates).toEqual([])
+      expect(logged.join('\n')).not.toContain(new URL(webhookUrl).hostname)
+    }
+
+    test.each([
+      'https://127.0.0.1/hook',
+      'https://[::1]/hook',
+      'https://2130706433/hook',
+      'https://0x7f.1/hook',
+      'https://10.1.2.3/hook',
+      'https://169.254.169.254/latest',
+      'https://localhost/hook',
+    ])('production, %s: 422 WEBHOOK_ADDRESS_NOT_PUBLIC, nothing written', async (webhookUrl) => {
+      process.env.NODE_ENV = 'production'
+      await expectRefused(webhookUrl)
+    })
+
+    test('production, a name with a public and an inner address: refused', async () => {
+      process.env.NODE_ENV = 'production'
+      resolvesTo('93.184.216.34', '192.168.0.5')
+      await expectRefused('https://hooks.example.test/hook')
+    })
+
+    test.each([
+      ['a name with only public addresses', 'https://hooks.example.test/hook', ['93.184.216.34', '2606:4700:4700::1111']],
+      ['a name that does not resolve yet', 'https://not-up-yet.example.test/hook', []],
+      ['a public IP', 'https://93.184.216.34/hook', []],
+    ])('production, %s: saved', async (_how, webhookUrl, addresses) => {
+      process.env.NODE_ENV = 'production'
+      resolvesTo(...addresses)
+      const res = await save(webhookUrl)
+      expect(res.status).toBe(200)
+      expect(res.body.webhookUrl).toBe(webhookUrl)
+      expect(updates).not.toEqual([])
+    })
+
+    test('production: removing the address asks nothing and works', async () => {
+      process.env.NODE_ENV = 'production'
+      stored = entity({ webhookUrl: 'https://127.0.0.1/hook' })
+      const res = await save('')
+      expect(res.status).toBe(200)
+      expect(res.body.webhookUrl).toBeNull()
+    })
+
+    test.each(['https://localhost/hook', 'http://127.0.0.1:4000/hook'])('outside production %s is saved', async (webhookUrl) => {
+      process.env.NODE_ENV = 'development'
+      const res = await save(webhookUrl)
+      expect(res.status).toBe(200)
+      expect(res.body.webhookUrl).toBe(webhookUrl)
+    })
+  })
+
   describe('POST partner/:id/webhook-secret (AC-8, AC-9)', () => {
     test('201 with the secret, once', async () => {
       const res = await request(app.getHttpServer()).post(`${url}/webhook-secret`)
