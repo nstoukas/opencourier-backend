@@ -2118,7 +2118,7 @@ describe('SplitRequestService (spec 0047)', () => {
     })
 
     it('starts a stranded leg (CREATED into matching) and writes the charge event it never got', async () => {
-      const { service, deliveryEventService } = sweepSetup([strandedLeg], { amount: 356, splitLegOf: 'leg-stranded' }, null)
+      const { service, deliveryEventService } = sweepSetup([strandedLeg], { amount: 356, splitLegOf: 'leg-stranded', waivedAt: null }, null)
 
       await expect(service.startUnstartedLegs(now)).resolves.toBe(1)
 
@@ -2132,7 +2132,7 @@ describe('SplitRequestService (spec 0047)', () => {
     })
 
     it('does not write the charge event a second time when it is already on the record', async () => {
-      const { service, deliveryEventService } = sweepSetup([strandedLeg], { amount: 356, splitLegOf: 'leg-stranded' }, { id: 'evt-already' })
+      const { service, deliveryEventService } = sweepSetup([strandedLeg], { amount: 356, splitLegOf: 'leg-stranded', waivedAt: null }, { id: 'evt-already' })
 
       await service.startUnstartedLegs(now)
 

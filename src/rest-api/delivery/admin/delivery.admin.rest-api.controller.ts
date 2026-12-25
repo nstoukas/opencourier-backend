@@ -370,14 +370,17 @@ export class DeliveryAdminRestApiController {
 type WholeCharge = Required<Omit<DeliveryChargeAdminDto, 'putBackRefusal' | 'reason'>> & { reason: EnumPartnerChargeReason }
 
 // Spec 0110 (AC-15): a dispatcher sees a charge, and that it was waived, by whom and when. Its id, the written reason, its
-// bill and whether it can be put back are left out for them here, not only hidden on the page.
+// bill and whether it can be put back are left out for them here, not only hidden on the page. What both get is named
+// field by field, so a field added to the charge later reaches a dispatcher only if someone adds it here.
 function chargeFor(
   user: UserEntity,
   charge: WholeCharge,
   cancelledBy: EnumCancelledBy | null,
   now: Date
 ): DeliveryChargeAdminDto {
-  const { id, waiveReason, bill, ...forBoth } = charge
+  const { reason, amount, currencyCode, createdAt, waivedAt, waivedByLabel } = charge
+  const forBoth = { reason, amount, currencyCode, createdAt, waivedAt, waivedByLabel }
   if (!isAdmin(user)) return forBoth
+  const { id, waiveReason, bill } = charge
   return { ...forBoth, id, waiveReason, bill, putBackRefusal: putBackRefusal(charge, cancelledBy, now) }
 }

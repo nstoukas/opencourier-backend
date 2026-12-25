@@ -594,7 +594,8 @@ export class SplitRequestService {
         boxSize: row.boxSize,
         chargeCents: charge?.amount ?? 0,
         currencyCode: row.currencyCode,
-        charged: Boolean(charge) && !chargeEvent,
+        // Spec 0110: a charge waived before this late start is not recorded as charged after "waived" on the trail.
+        charged: charge !== null && charge.waivedAt === null && !chargeEvent,
       }
       // Spec 0107 (AC-5): in the name of the admin who confirmed the split that made this leg.
       const adminUserId = await this.adminWhoMadeLeg(row)
