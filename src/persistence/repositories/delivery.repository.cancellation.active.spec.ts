@@ -13,16 +13,8 @@ import { CourierCompensationRepository } from './courier-compensation.repository
 import { PartnerChargeRepository } from './partner-charge.repository'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { DELIVERY_ONGOING_STATUSES } from 'src/shared-types'
-import { PRISMA_UNIQUE_CONSTRAINT_ERROR } from 'src/prisma.util'
 
 describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
-  const makeUniqueConstraintError = () => {
-    const error = new Error('Unique constraint failed on the constraint: cancellationOf')
-    error.name = 'PrismaClientKnownRequestError'
-    ;(error as any).code = PRISMA_UNIQUE_CONSTRAINT_ERROR
-    return error
-  }
-
   describe('DeliveryRepository.findCancellationsToSettle (AC-10)', () => {
     let repository: DeliveryRepository
     let mockPrisma: any
@@ -240,7 +232,7 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
       const result = await repository.findPartnerCharge('del-1')
 
       expect(mockPrisma.partnerCharge.findUnique).toHaveBeenCalledWith({
-        where: { cancellationOf: 'del-1' },
+        where: { cancellationOf: 'del-1', waivedAt: null },
         select: { amount: true, currencyCode: true, createdAt: true },
       })
       expect(result).toEqual({ amount: 900, currencyCode: 'EUR' })
@@ -369,7 +361,17 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
       })
       expect(mockPrisma.partnerCharge.findMany).toHaveBeenCalledWith({
         where: { deliveryId: 'del-target' },
-        select: { reason: true, amount: true, currencyCode: true, createdAt: true },
+        select: {
+          id: true,
+          reason: true,
+          amount: true,
+          currencyCode: true,
+          createdAt: true,
+          waivedAt: true,
+          waivedByLabel: true,
+          waiveReason: true,
+          bill: { select: { id: true, reference: true, createdAt: true, month: true } },
+        },
         orderBy: { createdAt: 'asc' },
       })
 
@@ -472,71 +474,51 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
     })
   })
 
+  // Spec 0110 (AC-8): one transaction that locks the delivery, looks, and only then writes.
   describe('PartnerChargeRepository.createOnce (AC-6)', () => {
     let repository: PartnerChargeRepository
-    let mockPrisma: any
+    let mockTx: any
+
+    const input = {
+      partnerId: 'part-1',
+      deliveryId: 'del-1',
+      amount: 1200,
+      currencyCode: 'EUR',
+      reason: EnumPartnerChargeReason.CANCELLATION,
+    }
 
     beforeEach(() => {
-      mockPrisma = {
-        partnerCharge: {
-          create: jest.fn(),
-          findUnique: jest.fn(),
-        },
+      mockTx = {
+        delivery: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        partnerCharge: { create: jest.fn(), findUnique: jest.fn().mockResolvedValue(null) },
       }
+      const mockPrisma = { $transaction: (work: (tx: unknown) => unknown) => work(mockTx) }
       repository = new PartnerChargeRepository(mockPrisma as unknown as PrismaService)
     })
 
     it('creates and returns partner charge on success', async () => {
-      const input = {
-        partnerId: 'part-1',
-        deliveryId: 'del-1',
-        amount: 1200,
-        currencyCode: 'EUR',
-        reason: EnumPartnerChargeReason.CANCELLATION,
-      }
-      mockPrisma.partnerCharge.create.mockResolvedValueOnce({ id: 'charge-1', ...input })
+      mockTx.partnerCharge.create.mockResolvedValueOnce({ id: 'charge-1', ...input })
 
       const result = await repository.createOnce(input)
 
       expect(result).toEqual({ id: 'charge-1', ...input })
-      expect(mockPrisma.partnerCharge.create).toHaveBeenCalledWith({ data: { ...input, cancellationOf: 'del-1' } })
+      expect(mockTx.partnerCharge.create).toHaveBeenCalledWith({ data: { ...input, cancellationOf: 'del-1' } })
     })
 
-    it('on unique constraint violation (P2002), fetches and returns the existing charge', async () => {
-      const input = {
-        partnerId: 'part-1',
-        deliveryId: 'del-1',
-        amount: 1200,
-        currencyCode: 'EUR',
-        reason: EnumPartnerChargeReason.CANCELLATION,
-      }
-
-      mockPrisma.partnerCharge.create.mockRejectedValueOnce(makeUniqueConstraintError())
-      mockPrisma.partnerCharge.findUnique.mockResolvedValueOnce({
-        id: 'charge-existing',
-        ...input,
-      })
+    it('returns the existing charge and writes no second one', async () => {
+      mockTx.partnerCharge.findUnique.mockResolvedValueOnce({ id: 'charge-existing', ...input })
 
       const result = await repository.createOnce(input)
 
-      expect(mockPrisma.partnerCharge.findUnique).toHaveBeenCalledWith({
-        where: { cancellationOf: 'del-1' },
-      })
+      expect(mockTx.partnerCharge.findUnique).toHaveBeenCalledWith({ where: { cancellationOf: 'del-1' } })
+      expect(mockTx.partnerCharge.create).not.toHaveBeenCalled()
       expect(result).toEqual({ id: 'charge-existing', ...input })
     })
 
-    it('rethrows any non-unique-constraint error', async () => {
-      mockPrisma.partnerCharge.create.mockRejectedValueOnce(new Error('Database unavailable'))
+    it('passes a database error on', async () => {
+      mockTx.partnerCharge.create.mockRejectedValueOnce(new Error('Database unavailable'))
 
-      await expect(
-        repository.createOnce({
-          partnerId: 'part-1',
-          deliveryId: 'del-1',
-          amount: 1200,
-          currencyCode: 'EUR',
-          reason: EnumPartnerChargeReason.CANCELLATION,
-        })
-      ).rejects.toThrow('Database unavailable')
+      await expect(repository.createOnce(input)).rejects.toThrow('Database unavailable')
     })
   })
 })

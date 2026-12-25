@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common'
-import { EnumPartnerChargeReason, PartnerCharge } from '@prisma/types'
+import { EnumCancelledBy, EnumChargeWaivedCause, EnumPartnerChargeReason, PartnerCharge, Prisma } from '@prisma/types'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 import { isUniqueConstraintError } from 'src/prisma.util'
@@ -14,48 +14,113 @@ export interface IPartnerChargeCreateInput {
   waitMinutes?: number | null
 }
 
+// Spec 0110: who waived a charge, why, and whether it was their own act or a correction of who cancelled.
+export interface IPartnerChargeWaiver {
+  cause: EnumChargeWaivedCause
+  waivedByUserId: string
+  waivedByLabel: string
+  reason: string
+}
+
 // What restaurants owe the co-op (spec 0015). Written here, invoiced later by the payments rows.
+// Spec 0110: a waived charge (`waivedAt` set) no longer counts. Every reader must tell the two apart.
 @Injectable()
 export class PartnerChargeRepository extends EntityRepository {
   constructor(prisma: PrismaService) {
     super(prisma)
   }
 
-  // The charge for this delivery's cancellation, or null.
-  async findByDeliveryId(deliveryId: string): Promise<PartnerCharge | null> {
-    return this.prisma.partnerCharge.findUnique({ where: { cancellationOf: deliveryId } })
+  // The charge for this delivery's cancellation, waived or not, or null.
+  // `tx`: the transaction to read in; left out, the read stands alone.
+  async findByDeliveryId(
+    deliveryId: string,
+    tx: Prisma.TransactionClient = this.prisma
+  ): Promise<PartnerCharge | null> {
+    return tx.partnerCharge.findUnique({ where: { cancellationOf: deliveryId } })
+  }
+
+  // Spec 0110: any charge by its own id, with who cancelled its order now. An unknown id throws Prisma's "not found",
+  // which HttpExceptionFilter answers as 404.
+  async findWithCancelOrThrow(id: string) {
+    return this.prisma.partnerCharge.findUniqueOrThrow({
+      where: { id },
+      include: { delivery: { select: { cancelledBy: true } } },
+    })
+  }
+
+  // Spec 0110: this delivery's cancellation charge with the bill it is on, if any, so the page can name that bill.
+  async findCancellationChargeWithBill(deliveryId: string) {
+    return this.prisma.partnerCharge.findUnique({
+      where: { cancellationOf: deliveryId },
+      include: { bill: { select: { id: true, reference: true, createdAt: true, month: true, partnerId: true } } },
+    })
+  }
+
+  // Spec 0110 (AC-6, AC-8): takes a charge back, only while it counts and no bill covers it. Answers whether it did.
+  // One statement checks and writes, so of two acts at the same moment only one can match.
+  async waiveIfUnbilled(id: string, waiver: IPartnerChargeWaiver, tx: Prisma.TransactionClient): Promise<boolean> {
+    const waived = await tx.partnerCharge.updateMany({
+      where: { id, billId: null, invoicedAt: null, waivedAt: null },
+      data: {
+        waivedAt: new Date(),
+        waivedCause: waiver.cause,
+        waivedByUserId: waiver.waivedByUserId,
+        waivedByLabel: waiver.waivedByLabel,
+        waiveReason: waiver.reason,
+      },
+    })
+    return waived.count === 1
+  }
+
+  // Spec 0110 (AC-2, AC-7): the charge counts again, only while it is still the waiver that was read (`waivedAt`).
+  async putBackIfWaived(id: string, waivedAt: Date, tx: Prisma.TransactionClient): Promise<boolean> {
+    const putBack = await tx.partnerCharge.updateMany({
+      where: { id, waivedAt },
+      data: { waivedAt: null, waivedCause: null, waivedByUserId: null, waivedByLabel: null, waiveReason: null },
+    })
+    return putBack.count === 1
   }
 
   // Row 243: this restaurant's cancellation charges for these deliveries, by delivery id, in one read
-  // (so a list of orders costs one query). The partnerId condition means a restaurant never reads another
+  // (so a list of orders costs one query). A waived one comes with its `waivedAt` (spec 0110). The partnerId condition means a restaurant never reads another
   // restaurant's charge, even if it named that restaurant's delivery id.
   async findCancellationChargesForPartner(
     partnerId: string,
     deliveryIds: string[]
-  ): Promise<Map<string, { amount: number; currencyCode: string; reason: EnumPartnerChargeReason }>> {
-    const charges = new Map<string, { amount: number; currencyCode: string; reason: EnumPartnerChargeReason }>()
+  ): Promise<Map<string, PartnerCancellationCharge>> {
+    const charges = new Map<string, PartnerCancellationCharge>()
     if (deliveryIds.length === 0) return charges
     const rows = await this.prisma.partnerCharge.findMany({
       where: { partnerId, cancellationOf: { in: deliveryIds }, reason: EnumPartnerChargeReason.CANCELLATION },
-      select: { deliveryId: true, amount: true, currencyCode: true, reason: true },
+      select: { deliveryId: true, amount: true, currencyCode: true, reason: true, waivedAt: true },
     })
     for (const row of rows) {
-      charges.set(row.deliveryId, { amount: row.amount, currencyCode: row.currencyCode, reason: row.reason })
+      const { amount, currencyCode, reason, waivedAt } = row
+      charges.set(row.deliveryId, { amount, currencyCode, reason, waivedAt })
     }
     return charges
   }
 
-  // One cancellation charge per delivery: a second writer hits the unique key and gets the existing row.
-  async createOnce(input: IPartnerChargeCreateInput): Promise<PartnerCharge> {
-    try {
-      return await this.prisma.partnerCharge.create({ data: { ...input, cancellationOf: input.deliveryId } })
-    } catch (error) {
-      if (error instanceof Error && isUniqueConstraintError(error)) {
-        const existing = await this.findByDeliveryId(input.deliveryId)
-        if (existing) return existing
-      }
-      throw error
-    }
+  // The sweep's and the cancel's own charge: written once per delivery, and only while the restaurant is still the one
+  // who cancelled (spec 0110, AC-8). Answers the delivery's charge, waived or not, or null when who cancelled has been
+  // corrected since the caller read it.
+  // The first write changes nothing: it takes the delivery's row lock, so a correction and this charge run one after the
+  // other. A plain insert would not wait for the correction. With the lock held, look first and then write, so the
+  // unique key is never hit (Postgres refuses every query after an error inside a transaction).
+  async createOnce(input: IPartnerChargeCreateInput): Promise<PartnerCharge | null> {
+    return this.prisma.$transaction(async (tx) => {
+      const locked = await lockIfCancelledByRestaurant(input.deliveryId, tx)
+      if (!locked) return null
+      return (await this.findByDeliveryId(input.deliveryId, tx)) ?? (await this.createCancellationCharge(input, tx))
+    })
+  }
+
+  // Inside a transaction that already holds the delivery's row lock. `id` when the caller has chosen it (its event names it).
+  async createCancellationCharge(
+    input: IPartnerChargeCreateInput & { id?: string },
+    tx: Prisma.TransactionClient
+  ): Promise<PartnerCharge> {
+    return tx.partnerCharge.create({ data: { ...input, cancellationOf: input.deliveryId } })
   }
 
   // Spec 0033: one wait's charge, once.
@@ -90,12 +155,19 @@ export class PartnerChargeRepository extends EntityRepository {
   async deleteUnbilledSplitLegCharge(
     legDeliveryId: string
   ): Promise<{ removed: PartnerCharge | null; kept: PartnerCharge | null }> {
-    const charge = await this.prisma.partnerCharge.findUnique({ where: { splitLegOf: legDeliveryId } })
-    if (!charge) return { removed: null, kept: null }
-    if (charge.billId) return { removed: null, kept: charge }
-    const removed = await this.prisma.partnerCharge.deleteMany({ where: { id: charge.id, billId: null } })
-    // Billed between the read and the delete: it stays.
-    return removed.count === 1 ? { removed: charge, kept: null } : { removed: null, kept: charge }
+    // Two tries: an admin can waive the charge or put it back between the read and the delete (spec 0110), and the
+    // caller records an event only for one that counted, so the row must go exactly as it was read.
+    for (let attempt = 1; ; attempt++) {
+      const charge = await this.prisma.partnerCharge.findUnique({ where: { splitLegOf: legDeliveryId } })
+      if (!charge) return { removed: null, kept: null }
+      if (charge.billId) return { removed: null, kept: charge }
+      const removed = await this.prisma.partnerCharge.deleteMany({
+        where: { id: charge.id, billId: null, waivedAt: charge.waivedAt },
+      })
+      if (removed.count === 1) return { removed: charge, kept: null }
+      // Billed, or changed twice, between the read and the delete: it stays.
+      if (attempt === 2) return { removed: null, kept: charge }
+    }
   }
 
   // Spec 0035: one approved removal's charge, once.
@@ -110,4 +182,22 @@ export class PartnerChargeRepository extends EntityRepository {
       throw error
     }
   }
+}
+
+// A restaurant's own cancellation charge as its order pages need it; `waivedAt` set when the co-op took it back.
+export interface PartnerCancellationCharge {
+  amount: number // cents
+  currencyCode: string
+  reason: EnumPartnerChargeReason
+  waivedAt: Date | null
+}
+
+// Spec 0110: takes the delivery's row lock while the restaurant is the one who cancelled, by writing the same value
+// again. False when it is not: nothing is locked, and no cancellation charge may count.
+export async function lockIfCancelledByRestaurant(deliveryId: string, tx: Prisma.TransactionClient): Promise<boolean> {
+  const locked = await tx.delivery.updateMany({
+    where: { id: deliveryId, cancelledBy: EnumCancelledBy.RESTAURANT },
+    data: { cancelledBy: EnumCancelledBy.RESTAURANT },
+  })
+  return locked.count === 1
 }

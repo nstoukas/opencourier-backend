@@ -1744,6 +1744,13 @@ export class DeliveryDomainService {
         throw new BadRequestException(
           'Use POST /api/admin/v1/deliveries/:id/food-outcome to record what happened to the food'
         )
+      // Spec 0110: each has its own route, with a reason. Without these cases they would answer 200 and do nothing.
+      case EnumDeliveryEventType.CANCELLATION_CORRECTED:
+      case EnumDeliveryEventType.PARTNER_CHARGE_WAIVED:
+      case EnumDeliveryEventType.PARTNER_CHARGE_PUT_BACK:
+        throw new BadRequestException(
+          'Use deliveries/:id/cancellation-correction, or partner-charges/:id/waive and put-back, under /api/admin/v1'
+        )
       // Row 411: Failed pays the rider nothing, so an admin ends an order with a cancel, which does (settleCancellation).
       // Refused before anything is recorded. Keep this case: without it FAILED falls to the default branch, which answers
       // 200 and does nothing. Orders already Failed are untouched.

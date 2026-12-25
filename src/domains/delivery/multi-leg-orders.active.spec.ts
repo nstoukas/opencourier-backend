@@ -1246,7 +1246,7 @@ describe('Multi leg orders (spec 0046)', () => {
           missingLegNumbers: [2, 3],
         })
 
-        const dto = await controller.getDelivery('del-1')
+        const dto = await controller.getDelivery('del-1', { id: 'admin-1', role: 'ADMIN' } as any)
 
         expect(domain.getOrderLegs).toHaveBeenCalledWith(delivery)
         expect(dto.legNumber).toBe(1)
@@ -1269,7 +1269,7 @@ describe('Multi leg orders (spec 0046)', () => {
           new DeliveryEntity(row({ legNumber: null, legCount: null }))
         )
 
-        const dto = await controller.getDelivery('del-1')
+        const dto = await controller.getDelivery('del-1', { id: 'admin-1', role: 'ADMIN' } as any)
 
         expect(dto.orderLegs).toEqual([])
         expect(dto.missingLegNumbers).toEqual([])

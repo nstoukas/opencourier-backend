@@ -477,6 +477,14 @@ export class PartnerChargesAlreadyBilledException extends common.ConflictExcepti
   }
 }
 
+// Spec 0110, AC-13: a bill that names a waived charge. The page reloads its lines, so the 409 carries their ids.
+const CHARGES_WAIVED_MESSAGE = 'Some of these charges are waived.'
+export class PartnerChargesWaivedException extends common.ConflictException {
+  constructor(waived: string[]) {
+    super({ code: 'CHARGES_WAIVED', message: CHARGES_WAIVED_MESSAGE, statusCode: 409, waived })
+  }
+}
+
 // Spec 0036, AC-7: undoing a bill that is already undone changes nothing.
 export class PartnerBillAlreadyUndoneException extends common.ConflictException {
   constructor() {

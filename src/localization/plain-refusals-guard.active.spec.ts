@@ -44,7 +44,7 @@ interface PlainRefusals {
 }
 
 // Every `plain` below, added up. It may only go down.
-const PLAIN_IN_ALL = 259
+const PLAIN_IN_ALL = 263
 
 const PLAIN: Record<string, PlainRefusals> = {
   'decorators/refuseIfNotSentAsBoolean.decorator.ts': { plain: 1, why: 'shape check for a hand made request' },
@@ -76,8 +76,8 @@ const PLAIN: Record<string, PlainRefusals> = {
     why: '"not found" answers: NOT_FOUND has no words (not in row 387)',
   },
   'domains/delivery/delivery.domain.service.ts': {
-    plain: 13,
-    why: `guidance on the admin's event route (row 411's Failed refusal too: no page offers Failed, so only a direct call reads it), the reassign refusal, and one refusal passed in a variable`,
+    plain: 14,
+    why: `guidance on the admin's event route (row 411's Failed and spec 0110's three events too: no page offers them, so only a direct call reads it), the reassign refusal, and one refusal passed in a variable`,
   },
   'domains/delivery/utils/reassignment-payout.util.ts': {
     plain: 1,
@@ -222,6 +222,10 @@ const PLAIN: Record<string, PlainRefusals> = {
     plain: 1,
     why: 'shape check for a hand made request',
   },
+  'rest-api/partner-charge/admin/queries/charge-correction.admin.input.ts': {
+    plain: 1,
+    why: 'shape check for a hand made request',
+  },
   'rest-api/privacy-notice/public/privacy-notice.public.rest-api.controller.ts': {
     plain: 1,
     why: '"not found" answers: NOT_FOUND has no words (not in row 387)',
@@ -261,8 +265,12 @@ const PLAIN: Record<string, PlainRefusals> = {
     why: '"not found" answers: NOT_FOUND has no words (not in row 387)',
   },
   'services/partner-billing/partner-billing.service.ts': {
-    plain: 13,
-    why: 'billing refusals the page checks first, and "not found": not in row 387',
+    plain: 14,
+    why: 'billing refusals the page checks first, and "not found": not in row 387 (the already billed and waived ones carry their codes inside their classes)',
+  },
+  'services/charge-correction/charge-correction.service.ts': {
+    plain: 1,
+    why: 'the same value sent as from and to: the page only offers the other two',
   },
   'services/removal-request/removal-request.service.ts': {
     plain: 9,

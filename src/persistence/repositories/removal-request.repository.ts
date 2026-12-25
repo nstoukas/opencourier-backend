@@ -205,6 +205,14 @@ export class RemovalRequestRepository extends EntityRepository {
     })
   }
 
+  // Spec 0110 (AC-4): whether this order was cancelled by an approved removal after pickup, whichever rider asked.
+  async wasCancelledByRemoval(deliveryId: string): Promise<boolean> {
+    const count = await this.prisma.deliveryRemovalRequest.count({
+      where: { deliveryId, status: EnumRemovalRequestStatus.APPROVED, afterPickup: true },
+    })
+    return count > 0
+  }
+
   // Each status change below is one write, conditional on the status it starts from. Each returns
   // whether THIS call made the change.
   async updateIfOpen(id: string, data: Prisma.DeliveryRemovalRequestUncheckedUpdateManyInput): Promise<boolean> {

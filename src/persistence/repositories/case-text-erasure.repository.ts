@@ -159,7 +159,7 @@ export class CaseTextErasureRepository extends EntityRepository {
   }
 
   // ---- Short reasons ----
-  // They sit on records that stay, and no app promises a text there, so there is no mark that they were erased.
+  // They sit on records that stay, and there is no mark that they were erased.
 
   async eraseCompensationMessages(cutoff: Date): Promise<number> {
     const where = { createdAt: { lt: cutoff }, message: { not: null } }
@@ -170,6 +170,13 @@ export class CaseTextErasureRepository extends EntityRepository {
   async eraseBillUndoReasons(cutoff: Date): Promise<number> {
     const where = { undoneAt: { lt: cutoff }, undoReason: { not: null } }
     return (await this.prisma.partnerBill.updateMany({ where, data: { undoReason: null } })).count
+  }
+
+  // Spec 0110 (AC-11): why a restaurant's charge was waived, counted from the day it was waived. The app says "(text
+  // erased)" for a waived charge with no reason, since a reason is always written. A `deliveryId` keeps to that delivery.
+  async eraseWaiveReasons(cutoff: Date, deliveryId?: string): Promise<number> {
+    const where = { waivedAt: { lt: cutoff }, waiveReason: { not: null }, ...ofDelivery(deliveryId) }
+    return (await this.prisma.partnerCharge.updateMany({ where, data: { waiveReason: null } })).count
   }
 
   async eraseAvailabilityReasons(cutoff: Date): Promise<number> {
@@ -206,6 +213,9 @@ export class CaseTextErasureRepository extends EntityRepository {
       'pay messages': await this.prisma.courierCompensation.count({ where: { ...before, message: { not: null } } }),
       'bill undo reasons': await this.prisma.partnerBill.count({
         where: { undoneAt: { lt: cutoff }, undoReason: { not: null } },
+      }),
+      'waived charge reasons': await this.prisma.partnerCharge.count({
+        where: { waivedAt: { lt: cutoff }, waiveReason: { not: null } },
       }),
       'restaurant availability reasons': await this.prisma.partnerAvailabilityChange.count({
         where: { ...before, reason: { not: null } },

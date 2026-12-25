@@ -174,6 +174,18 @@ export const el: Translations = {
       ADD_ON_LEFT: 'Η παραγγελία {{addOnId}} βγήκε από αυτή τη δουλειά· ο διανομέας {{courierId}} δεν την έχει πια',
       TIP_CHANGED_BY_RESTAURANT: 'Το κατάστημα άλλαξε το φιλοδώρημα από {{oldTip, money}} σε {{newTip, money}}',
 
+      CANCELLATION_CORRECTED: 'Διόρθωση ακύρωσης, από: $t(server.enum.cancelledBy.{{from}}), σε: $t(server.enum.cancelledBy.{{to}}). {{note}}',
+      CANCELLATION_CORRECTED_CHARGE_ADDED:
+        'Διόρθωση ακύρωσης, από: $t(server.enum.cancelledBy.{{from}}), σε: $t(server.enum.cancelledBy.{{to}}). Χρέωση καταστήματος {{amount, money}} (χρέωση {{chargeId}}): {{note}}',
+      CANCELLATION_CORRECTED_CHARGE_WAIVED:
+        'Διόρθωση ακύρωσης, από: $t(server.enum.cancelledBy.{{from}}), σε: $t(server.enum.cancelledBy.{{to}}). Η χρέωση του καταστήματος, {{amount, money}}, αναιρέθηκε (χρέωση {{chargeId}}): {{note}}',
+      CANCELLATION_CORRECTED_CHARGE_PUT_BACK:
+        'Διόρθωση ακύρωσης, από: $t(server.enum.cancelledBy.{{from}}), σε: $t(server.enum.cancelledBy.{{to}}). Η χρέωση του καταστήματος, {{amount, money}}, ισχύει ξανά (χρέωση {{chargeId}}): {{note}}',
+      PARTNER_CHARGE_WAIVED:
+        'Η χρέωση του καταστήματος για $t(server.enum.partnerChargeReason.{{chargeReason}}), {{amount, money}}, αναιρέθηκε (χρέωση {{chargeId}}): {{note}}',
+      PARTNER_CHARGE_PUT_BACK:
+        'Η χρέωση του καταστήματος για $t(server.enum.partnerChargeReason.{{chargeReason}}), {{amount, money}}, ισχύει ξανά (χρέωση {{chargeId}}): {{note}}',
+
       SEEDED_COMPLETED: 'Ολοκληρωμένη παραγγελία δοκιμής',
       SEEDED_REASSIGNMENT: 'Δοκιμαστική μεταφορά παραγγελίας',
     },
@@ -205,7 +217,20 @@ export const el: Translations = {
     enum: {
       boxSize: { SMALL: 'Μικρό', MEDIUM: 'Μεσαίο', LARGE: 'Μεγάλο' },
       dayWord: { ONE: 'ημέρα', MANY: 'ημέρες' },
-      cancelledBy: { RESTAURANT: 'το κατάστημα', CUSTOMER: 'τον πελάτη', COOP: 'τον συνεταιρισμό' },
+      cancelledBy: {
+        RESTAURANT: 'το κατάστημα',
+        CUSTOMER: 'τον πελάτη',
+        COOP: 'τον συνεταιρισμό',
+        // Spec 0110: an old order that never recorded who cancelled.
+        UNKNOWN: 'άγνωστο',
+      },
+      // Spec 0110: what a restaurant's charge was for.
+      partnerChargeReason: {
+        CANCELLATION: 'ακύρωση',
+        WAITING: 'αναμονή διανομέα',
+        REMOVAL: 'αποδέσμευση διανομέα',
+        SPLIT_LEG: 'επιπλέον σκέλος',
+      },
       dispatchStopReason: { HEAT: 'καύσωνας', STORM: 'καταιγίδα', OTHER: 'άλλοι λόγοι' },
       // Row 387: why a rider went Offline during a shift.
       riderOfflineCause: {
@@ -412,6 +437,19 @@ export const el: Translations = {
       FOOD_NO_RIDER: 'Η παραγγελία δεν έχει διανομέα.',
       FOOD_ALREADY_RECORDED: 'Έχει ήδη καταγραφεί τι έγινε το φαγητό.',
       FOOD_NOTHING_TO_CORRECT: 'Δεν υπάρχει ακόμη καταγραφή για διόρθωση.',
+      // Spec 0110: correcting who cancelled, and waiving a restaurant's charge or putting it back.
+      CORRECTION_NOT_CANCELLED: 'Η παραγγελία δεν είναι ακυρωμένη, άρα δεν υπάρχει κάτι να διορθωθεί.',
+      CORRECTION_OF_REMOVAL:
+        'Η παραγγελία ακυρώθηκε επειδή ο διανομέας αποδεσμεύτηκε μετά την παραλαβή, οπότε δεν διορθώνεται ποιος την ακύρωσε. Η χρέωσή της μπορεί να αναιρεθεί.',
+      CORRECTION_CHANGED: 'Η παραγγελία ή η χρέωσή της μόλις άλλαξε, οπότε δεν αποθηκεύτηκε τίποτα. Δείτε την ξανά.',
+      CORRECTION_TOO_LATE: 'Πέρασαν οι 30 ημέρες για να χρεωθεί το κατάστημα για αυτή την ακύρωση.',
+      CHARGE_ON_BILL: 'Η χρέωση είναι σε λογαριασμό. Ακυρώστε πρώτα τον λογαριασμό.',
+      CHARGE_ALREADY_WAIVED: 'Η χρέωση έχει ήδη αναιρεθεί.',
+      CHARGE_NOT_WAIVED: 'Η χρέωση δεν έχει αναιρεθεί.',
+      CHARGE_PUT_BACK_TOO_LATE: 'Μια χρέωση που αναιρέθηκε επανέρχεται μέσα σε 30 ημέρες. Έχουν περάσει.',
+      CHARGE_FOLLOWS_CANCELLATION:
+        'Η χρέωση ισχύει μόνο όσο ακύρωσε το κατάστημα. Διορθώστε καλύτερα ποιος ακύρωσε.',
+      CHARGES_WAIVED: 'Κάποιες από αυτές τις χρεώσεις έχουν αναιρεθεί.',
       ADMIN_REJECTED_REFUSED:
         'Η απόρριψη είναι απάντηση του διανομέα. Για να μετακινήσετε την πρόταση, δώστε τη σε άλλον διανομέα.',
       ADMIN_REASON_ONLY_ON_CANCEL: 'Γραπτός λόγος στέλνεται μόνο με ακύρωση.',

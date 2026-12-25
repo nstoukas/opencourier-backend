@@ -500,7 +500,7 @@ describe('Spec 0069 AC-4: Withdraw offer with setRiderOffline', () => {
         {} as any
       )
 
-      const dto = await controller.getDelivery(deliveryId)
+      const dto = await controller.getDelivery(deliveryId, { id: 'admin-1', role: 'ADMIN' } as any)
 
       expect(offeredRiderHasJob).toHaveBeenCalledWith(delivery)
       expect(dto.offeredRiderHasJob).toBe(true)

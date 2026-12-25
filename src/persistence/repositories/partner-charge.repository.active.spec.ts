@@ -24,6 +24,7 @@ describe('PartnerChargeRepository.findCancellationChargesForPartner (row 243)', 
         amount: 348,
         currencyCode: 'EUR',
         reason: EnumPartnerChargeReason.CANCELLATION,
+        waivedAt: null,
       },
     ])
 
@@ -36,7 +37,7 @@ describe('PartnerChargeRepository.findCancellationChargesForPartner (row 243)', 
         cancellationOf: { in: ['del-1'] },
         reason: EnumPartnerChargeReason.CANCELLATION,
       },
-      select: { deliveryId: true, amount: true, currencyCode: true, reason: true },
+      select: { deliveryId: true, amount: true, currencyCode: true, reason: true, waivedAt: true },
     })
     expect(charges).toBeInstanceOf(Map)
     expect(charges.size).toBe(1)
@@ -44,6 +45,7 @@ describe('PartnerChargeRepository.findCancellationChargesForPartner (row 243)', 
       amount: 348,
       currencyCode: 'EUR',
       reason: EnumPartnerChargeReason.CANCELLATION,
+      waivedAt: null,
     })
   })
 
@@ -69,6 +71,7 @@ describe('PartnerChargeRepository.findCancellationChargesForPartner (row 243)', 
         amount: 479,
         currencyCode: 'EUR',
         reason: EnumPartnerChargeReason.CANCELLATION,
+        waivedAt: null,
       },
     ])
 
@@ -82,13 +85,14 @@ describe('PartnerChargeRepository.findCancellationChargesForPartner (row 243)', 
       amount: 479,
       currencyCode: 'EUR',
       reason: EnumPartnerChargeReason.CANCELLATION,
+      waivedAt: null,
     })
     expect(charges.has('del-free-cancel')).toBe(false)
     expect(charges.get('del-free-cancel')).toBeUndefined()
   })
 
   it('maps multiple charged orders each under its own deliveryId without leaking extra fields', async () => {
-    // Even if a mock or future select included extra fields, only amount, currencyCode and reason belong in the Map value.
+    // Even if a mock or future select included extra fields, only amount, currencyCode, reason and waivedAt belong in the Map value.
     prisma.partnerCharge.findMany.mockResolvedValue([
       {
         id: 'charge-1',
@@ -98,6 +102,7 @@ describe('PartnerChargeRepository.findCancellationChargesForPartner (row 243)', 
         amount: 300,
         currencyCode: 'EUR',
         reason: EnumPartnerChargeReason.CANCELLATION,
+        waivedAt: null,
       },
       {
         id: 'charge-2',
@@ -107,6 +112,7 @@ describe('PartnerChargeRepository.findCancellationChargesForPartner (row 243)', 
         amount: 550,
         currencyCode: 'EUR',
         reason: EnumPartnerChargeReason.CANCELLATION,
+        waivedAt: null,
       },
     ])
 
@@ -117,11 +123,13 @@ describe('PartnerChargeRepository.findCancellationChargesForPartner (row 243)', 
       amount: 300,
       currencyCode: 'EUR',
       reason: EnumPartnerChargeReason.CANCELLATION,
+      waivedAt: null,
     })
     expect(charges.get('del-b')).toEqual({
       amount: 550,
       currencyCode: 'EUR',
       reason: EnumPartnerChargeReason.CANCELLATION,
+      waivedAt: null,
     })
   })
 

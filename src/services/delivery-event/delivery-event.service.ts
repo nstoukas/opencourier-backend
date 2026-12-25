@@ -235,6 +235,13 @@ const REVIEW_EVENT_TYPES: EnumDeliveryEventType[] = [
   EnumDeliveryEventType.COURIER_PAID_FOR_REVIEW,
 ]
 
+// Spec 0110: written only by a correction of who cancelled, a waiver or a put back, each in its own transaction.
+export const CHARGE_CORRECTION_EVENT_TYPES: EnumDeliveryEventType[] = [
+  EnumDeliveryEventType.CANCELLATION_CORRECTED,
+  EnumDeliveryEventType.PARTNER_CHARGE_WAIVED,
+  EnumDeliveryEventType.PARTNER_CHARGE_PUT_BACK,
+]
+
 // Spec 0047: the split events are written by SplitRequestService and the close below, never processed as
 // ordinary events. An admin cannot post one through the event route.
 export const SPLIT_EVENT_TYPES: EnumDeliveryEventType[] = [
@@ -423,6 +430,9 @@ export class DeliveryEventService {
       }
       if (SPLIT_EVENT_TYPES.includes(deliveryEvent.type)) {
         throw new CantUpdateDeliveryStatusError(`${deliveryEvent.type} is recorded by a split request only`)
+      }
+      if (CHARGE_CORRECTION_EVENT_TYPES.includes(deliveryEvent.type)) {
+        throw new CantUpdateDeliveryStatusError(`${deliveryEvent.type} is recorded with its own act only`)
       }
       if (TAKEN_AWAY_PAY_EVENT_TYPES.includes(deliveryEvent.type)) {
         throw new CantUpdateDeliveryStatusError(`${deliveryEvent.type} is recorded with the act that paid it only`)
@@ -3601,7 +3611,7 @@ export class DeliveryEventService {
   }
 
   // A restaurant's own cancellation after a rider accepted is charged to it, the delivery's price
-  // (AC-6). Written once; never throws.
+  // (AC-6). Written once; never throws. Spec 0110: nothing is written when who cancelled was corrected meanwhile.
   private async chargePartnerForCancellation(delivery: DeliveryEntity): Promise<void> {
     if (!delivery.partnerId) {
       this.logger.warn(`Delivery ${delivery.id} was cancelled by the restaurant but has no partner: no charge recorded`)
@@ -3823,7 +3833,8 @@ export class DeliveryEventService {
       // it back (row 11 review).
       this.logger.warn(`Split leg ${deliveryId} ended never accepted, but its charge ${kept.id} is already billed and stays`)
     }
-    if (!voided) return
+    // Spec 0110 (AC-18): a waived one was taken back already, and the trail says so.
+    if (!voided || voided.waivedAt) return
     const event: DeliveryPartnerSplitChargeVoidedEvent = {
       deliveryId,
       type: EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED,
@@ -4783,6 +4794,13 @@ export class DeliveryEventService {
   ): Promise<void> {
     const row = { ...this.eventRow(event, { transitionSuccessful: true, oldStatus: status, newStatus: status }), id: cuid() }
     await this.deliveryEventRepository.create(row, tx)
+  }
+
+  // Spec 0110: saves a record that says nothing about the delivery's status (a waived charge) inside a caller's
+  // transaction, with null old and new status, as the review events are saved. The delivery may still be moving, so any
+  // status written here could already be wrong.
+  async saveStatuslessRecordInTransaction(event: DeliveryEvent, tx: Prisma.TransactionClient): Promise<void> {
+    await this.deliveryEventRepository.create({ ...this.eventRow(event, { transitionSuccessful: true }), id: cuid() }, tx)
   }
 
   // Spec 0062: the DeliveryEvent row as saveDeliveryEvent has always written it, built without saving it.

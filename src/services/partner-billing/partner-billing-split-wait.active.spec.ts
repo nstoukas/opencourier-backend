@@ -23,8 +23,12 @@ describe('PartnerBillingService - split charges on the statement (spec 0047)', (
     splitWaitOf: null,
     waitMinutes: 10,
     partner: { name: 'Volos Test Kitchen' },
-    delivery: { orderReference: 'ORDER-77', cancelledAt: null },
+    delivery: { orderReference: 'ORDER-77', cancelledAt: null, cancelledBy: null },
     bill: null,
+    waivedAt: null,
+    waivedCause: null,
+    waivedByLabel: null,
+    waiveReason: null,
     ...overrides,
   })
 
@@ -77,6 +81,6 @@ describe('PartnerBillingService - split charges on the statement (spec 0047)', (
 
     const month = await service.getPartnerMonth(MONTH, PARTNER_ID)
 
-    expect(month.totals).toEqual([{ currencyCode: 'EUR', charged: 426, billed: 0, unbilled: 426 }])
+    expect(month.totals).toEqual([{ currencyCode: 'EUR', charged: 426, billed: 0, unbilled: 426, waived: 0 }])
   })
 })

@@ -1,7 +1,7 @@
 import * as common from '@nestjs/common'
 import * as swagger from '@nestjs/swagger'
 import * as errors from 'src/errors'
-import { EnumUserRole } from '@prisma/types'
+import { EnumCancelledBy, EnumPartnerChargeReason, EnumUserRole } from '@prisma/types'
 import { Roles } from 'src/decorators/roles.decorator'
 import { addressLine } from 'src/domains/location/address-line'
 import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
@@ -10,7 +10,12 @@ import { ADMIN_API_V1_PREFIX } from 'src/constants'
 import { DeliveryAdminPaginatedDto } from './dtos/delivery.admin.paginated.dto'
 import { adminDeliveryListWhere } from './queries/delivery-list-filter'
 import { DeliveryFindManyAdminArgs } from './queries/delivery-find-many.admin.args'
-import { DeliveryAdminDto, DeliveryWithdrawOfferAdminDto, OrderLegAdminDto } from './dtos/delivery.admin.dto'
+import {
+  DeliveryAdminDto,
+  DeliveryChargeAdminDto,
+  DeliveryWithdrawOfferAdminDto,
+  OrderLegAdminDto,
+} from './dtos/delivery.admin.dto'
 import { OfferReasonAdminDto } from './dtos/offer-reason.admin.dto'
 import { DeliveryEventAdminDto } from './dtos/delivery-event.admin.dto'
 import { DeliveryIssueAdminDto } from './dtos/delivery-issue.admin.dto'
@@ -20,6 +25,8 @@ import { ProductReportCreateAdminInput } from './queries/product-report-create.a
 import { EnumProductReportSource } from '@prisma/types'
 import { CurrentUser } from 'src/decorators/currentUser.decorator'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
+import { isAdmin } from 'src/domains/user/dashboard-login'
+import { putBackRefusal } from 'src/domains/partner-billing/charge-correction'
 import { DeliveryIssueDomainService } from 'src/domains/delivery-issue/delivery-issue.domain.service'
 import { DeliverySubmitEventAdminInput } from './queries/delivery-submit-event.admin.input'
 import { DeliveryWithdrawOfferAdminInput } from './queries/delivery-withdraw-offer.admin.input'
@@ -76,7 +83,10 @@ export class DeliveryAdminRestApiController {
   @swagger.ApiNotFoundResponse({ type: errors.NotFoundException })
   @swagger.ApiOperation({ summary: 'Get delivery by id' })
   @Roles(EnumUserRole.ADMIN, EnumUserRole.DISPATCHER)
-  async getDelivery(@common.Param('deliveryId') deliveryId: string): Promise<DeliveryAdminDto> {
+  async getDelivery(
+    @common.Param('deliveryId') deliveryId: string,
+    @CurrentUser() user: UserEntity
+  ): Promise<DeliveryAdminDto> {
     // Loads the quote too, so the page can show how the price and the rider's pay were built.
     const { delivery, quote, pickupLocation, dropoffLocation } =
       await this.deliveryDomainService.getByIdOrThrowWithQuote(deliveryId)
@@ -110,7 +120,8 @@ export class DeliveryAdminRestApiController {
     if (delivery.cancelledAt) {
       const { payments, charges } = await this.deliveryDomainService.getPaymentsAndCharges(delivery.id)
       dto.payments = payments
-      dto.charges = charges
+      const now = new Date()
+      dto.charges = charges.map((charge) => chargeFor(user, charge, delivery.cancelledBy, now))
     }
     // Spec 0069 (AC-4): the Withdraw dialog's Offline tick.
     dto.offeredRiderHasJob = await this.deliveryDomainService.offeredRiderHasJob(delivery)
@@ -353,4 +364,20 @@ export class DeliveryAdminRestApiController {
     )
     return new DeliveryAdminDto(result)
   }
+}
+
+// A charge with every field the answer may need: `Required<...>` makes the ones only an admin gets not optional here.
+type WholeCharge = Required<Omit<DeliveryChargeAdminDto, 'putBackRefusal' | 'reason'>> & { reason: EnumPartnerChargeReason }
+
+// Spec 0110 (AC-15): a dispatcher sees a charge, and that it was waived, by whom and when. Its id, the written reason, its
+// bill and whether it can be put back are left out for them here, not only hidden on the page.
+function chargeFor(
+  user: UserEntity,
+  charge: WholeCharge,
+  cancelledBy: EnumCancelledBy | null,
+  now: Date
+): DeliveryChargeAdminDto {
+  const { id, waiveReason, bill, ...forBoth } = charge
+  if (!isAdmin(user)) return forBoth
+  return { ...forBoth, id, waiveReason, bill, putBackRefusal: putBackRefusal(charge, cancelledBy, now) }
 }

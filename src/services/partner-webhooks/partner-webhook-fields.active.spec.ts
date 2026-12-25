@@ -100,6 +100,8 @@ const DELIVERY_FIELDS = [
   // Row 387: whether a rider ever took the order (the complaint button's rule).
   'hadRider',
   ...SHOWN_CHARGE.map((name) => `partnerCharge.${name}`),
+  // Spec 0110: a charge the co-op took back (its amount and currency). Null here: this order's charge counts.
+  'waivedCharge',
   ...COURIER_FIELDS.map((name) => `courier.${name}`),
   ...ADDRESS_FIELDS.map((name) => `pickup.${name}`),
   ...['pickupName', 'pickupPhoneNumber', 'pickupBusinessName', 'pickupNotes', 'pickupTypes'].map((n) => `pickup.${n}`),
@@ -396,7 +398,7 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
   test('a field the list does not name fails here, at any depth', async () => {
     tables.delivery = [order({ status: EnumDeliveryStatus.CANCELED, cancelledBy: 'RESTAURANT', cancelledAt: new Date() })]
     tables.partnerCharge = [
-      plantedRow('PartnerCharge', 'charge', { partnerId: PARTNER_ID, deliveryId: 'del-1', cancellationOf: 'del-1', reason: 'CANCELLATION' }),
+      plantedRow('PartnerCharge', 'charge', { partnerId: PARTNER_ID, deliveryId: 'del-1', cancellationOf: 'del-1', reason: 'CANCELLATION', waivedAt: null }),
     ]
 
     const message = await sentMessage()

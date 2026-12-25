@@ -543,6 +543,9 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
     ],
   },
   PartnerCharge: {
+    ADMIN: ['waivedByLabel'],
+    FREE_TEXT: ['waiveReason'],
+    PERSON_ID: ['waivedByUserId'],
     RECORD: [
       'id',
       'partnerId',
@@ -559,6 +562,8 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
       'invoicedAt',
       'billId',
       'waitMinutes',
+      'waivedAt',
+      'waivedCause',
     ],
   },
   PartnerBill: {

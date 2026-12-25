@@ -247,7 +247,7 @@ describe('Repositories for Wait Pay (Spec 0033 AC-3, AC-4, AC-8)', () => {
 
       expect(mockPrisma.partnerCharge.findMany).toHaveBeenCalledWith({
         where: { deliveryId: 'del-1', reason: EnumPartnerChargeReason.WAITING },
-        select: { amount: true, currencyCode: true, createdAt: true },
+        select: { amount: true, currencyCode: true, createdAt: true, waivedAt: true, waivedByLabel: true },
         orderBy: { createdAt: 'asc' },
       })
       expect(result).toEqual(mockCharges)

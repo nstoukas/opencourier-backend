@@ -40,6 +40,15 @@ export class DeliveryPartnerChargeDto {
   reason!: EnumPartnerChargeReason
 }
 
+// Spec 0110: a cancellation charge the co-op took back. Only what it was worth.
+class DeliveryWaivedChargePartnerDto {
+  @ApiProperty({ type: Number, description: 'Amount in cents' })
+  amount!: number
+
+  @ApiProperty({ type: String })
+  currencyCode!: string
+}
+
 export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
   @ApiProperty({ type: String })
   id!: string
@@ -102,6 +111,11 @@ export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
   // `type: () => ...` (a function) lets Swagger read the class above lazily, after it is defined.
   @ApiProperty({ type: () => DeliveryPartnerChargeDto, nullable: true })
   partnerCharge: DeliveryPartnerChargeDto | null = null
+
+  // Spec 0110 (AC-16): that charge once the co-op took it back; `partnerCharge` is then null. Never the reason or who
+  // did it: those stay with the co-op.
+  @ApiProperty({ type: () => DeliveryWaivedChargePartnerDto, nullable: true })
+  waivedCharge: DeliveryWaivedChargePartnerDto | null = null
 
   @ApiProperty({ type: Date })
   pickupDeadlineAt?: Date | null

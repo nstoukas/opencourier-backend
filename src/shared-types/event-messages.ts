@@ -171,6 +171,15 @@ export const EVENT_MESSAGE_CODES = {
   // Row 160: a restaurant's edit changed the tip; both amounts in cents, with the delivery's currency.
   TIP_CHANGED_BY_RESTAURANT: ['oldTip', 'newTip', 'currency'],
 
+  // Correcting who cancelled, and a restaurant's charge taken back or put back (spec 0110). `from` is UNKNOWN when nobody
+  // was recorded. `note` is the admin's reason, never translated; the erasing finds a reason only under that name.
+  CANCELLATION_CORRECTED: ['from', 'to', 'note'],
+  CANCELLATION_CORRECTED_CHARGE_ADDED: ['from', 'to', 'amount', 'currency', 'chargeId', 'note'],
+  CANCELLATION_CORRECTED_CHARGE_WAIVED: ['from', 'to', 'amount', 'currency', 'chargeId', 'note'],
+  CANCELLATION_CORRECTED_CHARGE_PUT_BACK: ['from', 'to', 'amount', 'currency', 'chargeId', 'note'],
+  PARTNER_CHARGE_WAIVED: ['chargeReason', 'amount', 'currency', 'chargeId', 'note'],
+  PARTNER_CHARGE_PUT_BACK: ['chargeReason', 'amount', 'currency', 'chargeId', 'note'],
+
   // Dev seed scripts
   SEEDED_COMPLETED: [],
   SEEDED_REASSIGNMENT: [],

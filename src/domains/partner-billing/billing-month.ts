@@ -45,12 +45,15 @@ export interface ChargeTotals {
   charged: number // cents
   billed: number // cents
   unbilled: number // cents
+  // Spec 0110 (AC-12): charges taken back. In none of the three above.
+  waived: number // cents
 }
 
 // The totals of a set of charges, in cents, one entry per currency, sorted by currency code.
-// Billed means the charge sits in an open bill (`billId` set); unbilled is the rest.
+// Billed means the charge sits in an open bill (`billId` set); unbilled is the rest. A waived charge counts in neither,
+// but keeps its currency on the list, so a restaurant whose only charges are waived still shows a line.
 export function totalsByCurrency(
-  charges: ReadonlyArray<{ amount: number; currencyCode: string; billId: string | null }>
+  charges: ReadonlyArray<{ amount: number; currencyCode: string; billId: string | null; waivedAt: Date | null }>
 ): ChargeTotals[] {
   const byCurrency = new Map<string, ChargeTotals>()
   for (const charge of charges) {
@@ -59,10 +62,15 @@ export function totalsByCurrency(
       charged: 0,
       billed: 0,
       unbilled: 0,
+      waived: 0,
     }
-    totals.charged += charge.amount
-    if (charge.billId === null) totals.unbilled += charge.amount
-    else totals.billed += charge.amount
+    if (charge.waivedAt !== null) {
+      totals.waived += charge.amount
+    } else {
+      totals.charged += charge.amount
+      if (charge.billId === null) totals.unbilled += charge.amount
+      else totals.billed += charge.amount
+    }
     byCurrency.set(charge.currencyCode, totals)
   }
   return [...byCurrency.values()].sort((a, b) => a.currencyCode.localeCompare(b.currencyCode))

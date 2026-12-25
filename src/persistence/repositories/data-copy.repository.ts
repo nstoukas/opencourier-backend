@@ -553,7 +553,7 @@ export class DataCopyRepository extends EntityRepository {
       this.prisma.partnerCharge.findMany({
         where,
         orderBy: { createdAt: 'asc' },
-        select: { createdAt: true, amount: true, currencyCode: true, reason: true, invoicedAt: true },
+        select: { createdAt: true, amount: true, currencyCode: true, reason: true, invoicedAt: true, waivedAt: true },
       }),
       this.prisma.partnerBill.findMany({
         where,
@@ -617,6 +617,8 @@ export class DataCopyRepository extends EntityRepository {
             currency: c.currencyCode,
             reason: c.reason,
             billed: c.invoicedAt,
+            // Spec 0110: when the co-op took it back. The written reason is left out.
+            waived: c.waivedAt,
           }))
         ),
         section(

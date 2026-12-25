@@ -51,8 +51,12 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
     splitWaitOf: null,
     waitMinutes: null,
     partner: { name: 'Nosh' },
-    delivery: { orderReference: 'ORD-101', cancelledAt: new Date('2026-11-10T11:55:00Z') },
+    delivery: { orderReference: 'ORD-101', cancelledAt: new Date('2026-11-10T11:55:00Z'), cancelledBy: 'RESTAURANT' },
     bill: null,
+    waivedAt: null,
+    waivedCause: null,
+    waivedByLabel: null,
+    waiveReason: null,
     ...overrides,
   })
 
@@ -112,10 +116,10 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
     })
 
     it('AC-1: overview lists restaurants with counts and totals, sorted by unbilled highest first then name', async () => {
-      const chargeNosh1 = makeChargeRow({ id: 'c-n1', partnerId: 'p-nosh', partner: { name: 'Nosh' }, amount: 500, billId: null })
-      const chargeNosh2 = makeChargeRow({ id: 'c-n2', partnerId: 'p-nosh', partner: { name: 'Nosh' }, amount: 300, billId: 'bill-n' })
-      const chargeAlpha1 = makeChargeRow({ id: 'c-a1', partnerId: 'p-alpha', partner: { name: 'Alpha Cafe' }, amount: 1000, billId: null })
-      const chargeBeta1 = makeChargeRow({ id: 'c-b1', partnerId: 'p-beta', partner: { name: 'Beta Burger' }, amount: 1000, billId: null })
+      const chargeNosh1 = makeChargeRow({ id: 'c-n1', partnerId: 'p-nosh', partner: { name: 'Nosh' }, amount: 500, billId: null, waivedAt: null })
+      const chargeNosh2 = makeChargeRow({ id: 'c-n2', partnerId: 'p-nosh', partner: { name: 'Nosh' }, amount: 300, billId: 'bill-n', waivedAt: null })
+      const chargeAlpha1 = makeChargeRow({ id: 'c-a1', partnerId: 'p-alpha', partner: { name: 'Alpha Cafe' }, amount: 1000, billId: null, waivedAt: null })
+      const chargeBeta1 = makeChargeRow({ id: 'c-b1', partnerId: 'p-beta', partner: { name: 'Beta Burger' }, amount: 1000, billId: null, waivedAt: null })
 
       mockRepo.findChargesWrittenBetween.mockResolvedValue([chargeNosh1, chargeNosh2, chargeAlpha1, chargeBeta1])
       mockRepo.findUnbilledWrittenBefore.mockResolvedValue([
@@ -130,10 +134,10 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
       // then Nosh with 500 unbilled
       expect(overview.restaurants.map((r) => r.partnerName)).toEqual(['Alpha Cafe', 'Beta Burger', 'Nosh'])
       expect(overview.restaurants[0]?.totals).toEqual([
-        { currencyCode: 'EUR', charged: 1000, billed: 0, unbilled: 1000 },
+        { currencyCode: 'EUR', charged: 1000, billed: 0, unbilled: 1000, waived: 0 },
       ])
       expect(overview.restaurants[2]?.totals).toEqual([
-        { currencyCode: 'EUR', charged: 800, billed: 300, unbilled: 500 },
+        { currencyCode: 'EUR', charged: 800, billed: 300, unbilled: 500, waived: 0 },
       ])
 
       // earlierUnbilled groups by Athens month, oldest first
@@ -295,7 +299,7 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
       expect(result.bills).toHaveLength(1)
       expect(result.bills[0]?.id).toBe('bill-1')
       expect(result.totals).toEqual([
-        { currencyCode: 'EUR', charged: 400, billed: 400, unbilled: 0 },
+        { currencyCode: 'EUR', charged: 400, billed: 400, unbilled: 0, waived: 0 },
       ])
     })
   })
@@ -334,7 +338,7 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
     it('trims reference: whitespace only means null, over 60 chars after trim throws 400', async () => {
       mockRepo.findPartner.mockResolvedValue(mockPartner)
       mockRepo.findChargesByIds.mockResolvedValue([
-        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
+        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
       ])
       mockRepo.createBillIfAllUnbilled.mockResolvedValue(makeBillRow({ reference: null }))
 
@@ -361,7 +365,7 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
 
       // Unknown charge (repo returned 1 row for 2 ids)
       mockRepo.findChargesByIds.mockResolvedValueOnce([
-        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
+        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
       ])
       await expect(service.createBill(validArgs, ADMIN)).rejects.toThrow(
         new errors.BadRequestException("Some of these charges are not this restaurant's charges for this month.")
@@ -369,15 +373,15 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
 
       // Charge of another restaurant
       mockRepo.findChargesByIds.mockResolvedValueOnce([
-        { id: 'c-1', partnerId: 'other-partner', createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
-        { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
+        { id: 'c-1', partnerId: 'other-partner', createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
+        { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
       ])
       await expect(service.createBill(validArgs, ADMIN)).rejects.toThrow(errors.BadRequestException)
 
       // Charge of another Athens month (e.g. October)
       mockRepo.findChargesByIds.mockResolvedValueOnce([
-        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-10-31T20:00:00Z'), billId: null },
-        { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
+        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-10-31T20:00:00Z'), billId: null, waivedAt: null },
+        { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
       ])
       await expect(service.createBill(validArgs, ADMIN)).rejects.toThrow(errors.BadRequestException)
     })
@@ -385,8 +389,8 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
     it('throws PartnerChargesAlreadyBilledException listing only already billed ids', async () => {
       mockRepo.findPartner.mockResolvedValue(mockPartner)
       mockRepo.findChargesByIds.mockResolvedValue([
-        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: 'existing-bill' },
-        { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
+        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: 'existing-bill', waivedAt: null },
+        { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
       ])
 
       try {
@@ -403,8 +407,8 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
       mockRepo.findPartner.mockResolvedValue(mockPartner)
       // c-wrong is another partner's (400), c-billed is already billed (409)
       mockRepo.findChargesByIds.mockResolvedValue([
-        { id: 'c-wrong', partnerId: 'other-partner', createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
-        { id: 'c-billed', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: 'existing-bill' },
+        { id: 'c-wrong', partnerId: 'other-partner', createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
+        { id: 'c-billed', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: 'existing-bill', waivedAt: null },
       ])
 
       await expect(
@@ -417,13 +421,13 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
       // Initial check passed (both unbilled)
       mockRepo.findChargesByIds
         .mockResolvedValueOnce([
-          { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
-          { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
+          { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
+          { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
         ])
         // Re-read after lost race shows c-2 was taken by another bill
         .mockResolvedValueOnce([
-          { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
-          { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: 'racing-bill' },
+          { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
+          { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: 'racing-bill', waivedAt: null },
         ])
       mockRepo.createBillIfAllUnbilled.mockResolvedValue(null)
 
@@ -440,12 +444,12 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
       mockRepo.findPartner.mockResolvedValue(mockPartner)
       mockRepo.findChargesByIds
         .mockResolvedValueOnce([
-          { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
-          { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
+          { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
+          { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
         ])
         .mockResolvedValueOnce([
-          { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: 'other-bill' },
-          { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
+          { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: 'other-bill', waivedAt: null },
+          { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
         ])
       mockRepo.createBillIfAllUnbilled.mockResolvedValue(null)
 
@@ -461,8 +465,8 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
     it('AC-5, AC-14: happy path writes bill with billedByLabel = email ?? username ?? id and logs info line', async () => {
       mockRepo.findPartner.mockResolvedValue(mockPartner)
       mockRepo.findChargesByIds.mockResolvedValue([
-        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
-        { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
+        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
+        { id: 'c-2', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
       ])
       const createdBill = makeBillRow({
         id: 'bill-100',
@@ -509,7 +513,7 @@ describe('PartnerBillingService (Spec 0036, AC-1 to AC-14)', () => {
     it('createBill stores billedByLabel "Name (login)"', async () => {
       mockRepo.findPartner.mockResolvedValue(mockPartner as any)
       mockRepo.findChargesByIds.mockResolvedValue([
-        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null },
+        { id: 'c-1', partnerId: PARTNER_ID, createdAt: new Date('2026-11-10T10:00:00Z'), billId: null, waivedAt: null },
       ] as any)
       mockRepo.createBillIfAllUnbilled.mockResolvedValue(
         makeBillRow({ id: 'bill-100', lines: [{ charge: { id: 'c-1', amount: 300, currencyCode: 'EUR' } }] as any })

@@ -16,6 +16,7 @@ import {
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { OrderLeg } from 'src/domains/delivery/legs'
 import { DeliveryQuoteEntity } from 'src/domains/delivery-quote/entities/delivery-quote.entity'
+import { PutBackRefusal } from 'src/domains/partner-billing/charge-correction'
 import { DeliveryOfferView } from 'src/domains/delivery/types/delivery-offer-view.type'
 
 // Spec 0046 (AC-6): one leg of the order, as the delivery page lists it.
@@ -53,7 +54,23 @@ export class DeliveryPaymentAdminDto {
   createdAt: Date
 }
 
-// Row 253: one charge to the restaurant on this delivery, whatever its reason.
+// The open bill a charge is on, enough to name it and to open the restaurant's month.
+class DeliveryChargeBillAdminDto {
+  @ApiProperty({ type: String })
+  id: string
+
+  @ApiProperty({ type: String, nullable: true })
+  reference: string | null
+
+  @ApiProperty({ type: Date })
+  createdAt: Date
+
+  @ApiProperty({ type: String, example: '2026-12' })
+  month: string
+}
+
+// Row 253: one charge to the restaurant on this delivery, whatever its reason. Spec 0110: a waived one (taken back) stays
+// on the list with who waived it and when.
 export class DeliveryChargeAdminDto {
   @ApiProperty({ enum: EnumPartnerChargeReason })
   reason: EnumPartnerChargeReason
@@ -66,6 +83,36 @@ export class DeliveryChargeAdminDto {
 
   @ApiProperty({ type: Date })
   createdAt: Date
+
+  @ApiProperty({ type: Date, nullable: true })
+  waivedAt: Date | null
+
+  @ApiProperty({ type: String, nullable: true })
+  waivedByLabel: string | null
+
+  // The rest is what waiving and putting back need, so only an admin is sent it (spec 0110, AC-15).
+  @ApiProperty({ type: String, required: false })
+  id?: string
+
+  // Null on a waived charge: the text was erased.
+  @ApiProperty({ type: String, nullable: true, required: false })
+  waiveReason?: string | null
+
+  @ApiProperty({ type: () => DeliveryChargeBillAdminDto, nullable: true, required: false })
+  bill?: DeliveryChargeBillAdminDto | null
+
+  // Null when a put back would be accepted now, else the code it would answer.
+  @ApiProperty({ type: String, nullable: true, required: false })
+  putBackRefusal?: PutBackRefusal | null
+}
+
+// Spec 0033: one charge for keeping a rider waiting. Spec 0110: with who waived it and when, if anyone did.
+export interface WaitChargeAdminView {
+  amount: number // cents
+  currencyCode: string
+  createdAt: Date
+  waivedAt: Date | null
+  waivedByLabel: string | null
 }
 
 export class OrderLegAdminDto {
@@ -366,13 +413,13 @@ export class DeliveryAdminDto implements Partial<DeliveryEntity> {
   @ApiProperty({ type: Date, nullable: true })
   foodOutcomeAt: Date | null
 
-  // Only the get by id endpoint loads it; null elsewhere and when there is no charge.
+  // Only the get by id endpoint loads it; null elsewhere, when there is no charge, and when it was waived (spec 0110).
   @ApiProperty({ type: Object, nullable: true })
   partnerCharge: { amount: number; currencyCode: string; createdAt: Date } | null
 
   // Spec 0033. Only the get by id endpoint loads it; empty elsewhere and when nothing was charged.
   @ApiProperty({ type: Object, isArray: true })
-  waitCharges: { amount: number; currencyCode: string; createdAt: Date }[]
+  waitCharges: WaitChargeAdminView[]
 
   // Spec 0044 (AC-8): why each offer went to its rider, oldest first. Only the delivery page sends them.
   @ApiProperty({ type: [OfferReasonAdminDto] })
@@ -390,7 +437,7 @@ export class DeliveryAdminDto implements Partial<DeliveryEntity> {
     quote?: DeliveryQuoteEntity,
     offerView?: DeliveryOfferView,
     partnerCharge?: { amount: number; currencyCode: string; createdAt: Date } | null,
-    waitCharges: { amount: number; currencyCode: string; createdAt: Date }[] = [],
+    waitCharges: WaitChargeAdminView[] = [],
     offerReasons: OfferReasonAdminDto[] = []
   ) {
     this.id = data.id

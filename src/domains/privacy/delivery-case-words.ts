@@ -36,6 +36,8 @@ export async function eraseCaseWordsOfDelivery(
     await texts.eraseProductReports(cutoff, now, deliveryId)
     await texts.eraseSosIncidents(cutoff, now, deliveryId)
   }
+  // Spec 0110: why a charge on this delivery was waived. Not a case either: it goes whatever its age.
+  await texts.eraseWaiveReasons(cutoff, deliveryId)
   // Events are not cases: their notes go whatever their age.
   for (const eventId of await texts.findEventNotesDue(cutoff, null, RETENTION_BATCH_SIZE, deliveryId)) {
     await texts.eraseEventNote(eventId)

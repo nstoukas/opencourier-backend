@@ -205,6 +205,7 @@ describe('requestedErasureDryRun (spec 0078, AC-17)', () => {
         eraseDeliveryIssues: jest.fn().mockResolvedValue(0),
         eraseProductReports: jest.fn().mockResolvedValue(0),
         eraseSosIncidents: jest.fn().mockResolvedValue(0),
+        eraseWaiveReasons: jest.fn().mockResolvedValue(0),
         findEventNotesDue: jest.fn().mockResolvedValue([]),
       } as unknown as CaseTextErasureRepository,
       { instanceConfig: { getTownName: jest.fn().mockResolvedValue('Volos') } } as unknown as ConfigDomainService,

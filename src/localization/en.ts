@@ -162,6 +162,18 @@ export const en = {
       ADD_ON_LEFT: 'Delivery {{addOnId}} was taken off this job; courier {{courierId}} no longer has it',
       TIP_CHANGED_BY_RESTAURANT: 'Tip changed by the restaurant from {{oldTip}} to {{newTip}} {{currency}} (cents)',
 
+      CANCELLATION_CORRECTED: 'Who cancelled corrected from $t(server.enum.cancelledBy.{{from}}) to $t(server.enum.cancelledBy.{{to}}): {{note}}',
+      CANCELLATION_CORRECTED_CHARGE_ADDED:
+        'Who cancelled corrected from $t(server.enum.cancelledBy.{{from}}) to $t(server.enum.cancelledBy.{{to}}); restaurant charged {{amount}} {{currency}} (cents), charge {{chargeId}}: {{note}}',
+      CANCELLATION_CORRECTED_CHARGE_WAIVED:
+        "Who cancelled corrected from $t(server.enum.cancelledBy.{{from}}) to $t(server.enum.cancelledBy.{{to}}); restaurant's charge of {{amount}} {{currency}} (cents) taken back, charge {{chargeId}}: {{note}}",
+      CANCELLATION_CORRECTED_CHARGE_PUT_BACK:
+        "Who cancelled corrected from $t(server.enum.cancelledBy.{{from}}) to $t(server.enum.cancelledBy.{{to}}); restaurant's charge of {{amount}} {{currency}} (cents) counts again, charge {{chargeId}}: {{note}}",
+      PARTNER_CHARGE_WAIVED:
+        "Restaurant's charge for $t(server.enum.partnerChargeReason.{{chargeReason}}) of {{amount}} {{currency}} (cents) taken back, charge {{chargeId}}: {{note}}",
+      PARTNER_CHARGE_PUT_BACK:
+        "Restaurant's charge for $t(server.enum.partnerChargeReason.{{chargeReason}}) of {{amount}} {{currency}} (cents) counts again, charge {{chargeId}}: {{note}}",
+
       SEEDED_COMPLETED: 'Seeded completed delivery',
       SEEDED_REASSIGNMENT: 'Seeded reassignment fixture',
     },
@@ -192,7 +204,20 @@ export const en = {
     enum: {
       boxSize: { SMALL: 'Small', MEDIUM: 'Medium', LARGE: 'Large' },
       dayWord: { ONE: 'day', MANY: 'days' },
-      cancelledBy: { RESTAURANT: 'the restaurant', CUSTOMER: 'the customer', COOP: 'the co-op' },
+      cancelledBy: {
+        RESTAURANT: 'the restaurant',
+        CUSTOMER: 'the customer',
+        COOP: 'the co-op',
+        // Spec 0110: an old order that never recorded who cancelled.
+        UNKNOWN: 'not recorded',
+      },
+      // Spec 0110: what a restaurant's charge was for.
+      partnerChargeReason: {
+        CANCELLATION: 'a cancellation',
+        WAITING: 'a rider kept waiting',
+        REMOVAL: 'a rider taken off the order',
+        SPLIT_LEG: 'an extra leg of a split order',
+      },
       dispatchStopReason: { HEAT: 'heat', STORM: 'storm', OTHER: 'other reasons' },
       // Row 387: why a rider went Offline during a shift.
       riderOfflineCause: {
@@ -390,6 +415,19 @@ export const en = {
       FOOD_NO_RIDER: 'This delivery has no rider.',
       FOOD_ALREADY_RECORDED: 'What happened to the food is already recorded.',
       FOOD_NOTHING_TO_CORRECT: 'Nothing is recorded yet to correct.',
+      // Spec 0110: correcting who cancelled, and waiving a restaurant's charge or putting it back.
+      CORRECTION_NOT_CANCELLED: 'This order is not cancelled, so there is nothing to correct.',
+      CORRECTION_OF_REMOVAL:
+        "This order was cancelled because the rider was taken off it after pickup, so who cancelled can't be corrected. A charge for it can still be waived.",
+      CORRECTION_CHANGED: 'This order or its charge just changed, so nothing was saved. Look again.',
+      CORRECTION_TOO_LATE: 'The 30 days to charge the restaurant for this cancellation have passed.',
+      CHARGE_ON_BILL: 'This charge is on a bill. Undo that bill first.',
+      CHARGE_ALREADY_WAIVED: 'This charge is already waived.',
+      CHARGE_NOT_WAIVED: 'This charge is not waived.',
+      CHARGE_PUT_BACK_TOO_LATE: 'A waived charge can be put back for 30 days. They have passed.',
+      CHARGE_FOLLOWS_CANCELLATION:
+        'This charge counts only while the restaurant is the one who cancelled. Correct who cancelled instead.',
+      CHARGES_WAIVED: 'Some of these charges are waived.',
       ADMIN_REJECTED_REFUSED: "Declining is the rider's answer to an offer. To move it, hand it to another rider.",
       ADMIN_REASON_ONLY_ON_CANCEL: 'A written reason can only be sent with a cancel.',
       ADMIN_STEP_NEEDS_RIDER: 'This step needs a rider on the delivery. Give it to a rider first.',

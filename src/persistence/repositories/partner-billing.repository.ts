@@ -22,7 +22,12 @@ export const BILLING_CHARGE_SELECT = {
   splitWaitOf: true,
   waitMinutes: true,
   partner: { select: { name: true } },
-  delivery: { select: { orderReference: true, cancelledAt: true } },
+  waivedAt: true,
+  waivedCause: true,
+  waivedByLabel: true,
+  waiveReason: true,
+  // `cancelledBy` decides whether a waived cancellation charge can be put back (spec 0110).
+  delivery: { select: { orderReference: true, cancelledAt: true, cancelledBy: true } },
   bill: { select: { id: true, reference: true, createdAt: true } },
 } satisfies Prisma.PartnerChargeSelect
 
@@ -53,10 +58,15 @@ export class PartnerBillingRepository extends EntityRepository {
     })
   }
 
-  // When each unbilled charge written before this instant was written (for "earlier months").
+  // One charge. `OrThrow`: an unknown id throws Prisma's "not found", which HttpExceptionFilter answers as 404.
+  async findChargeOrThrow(id: string): Promise<BillingChargeRow> {
+    return this.prisma.partnerCharge.findUniqueOrThrow({ where: { id }, select: BILLING_CHARGE_SELECT })
+  }
+
+  // When each unbilled charge written before this instant was written (for "earlier months"). A waived one is settled.
   async findUnbilledWrittenBefore(before: Date, partnerId?: string): Promise<Date[]> {
     const rows = await this.prisma.partnerCharge.findMany({
-      where: { billId: null, createdAt: { lt: before }, ...(partnerId ? { partnerId } : {}) },
+      where: { billId: null, waivedAt: null, createdAt: { lt: before }, ...(partnerId ? { partnerId } : {}) },
       select: { createdAt: true },
     })
     return rows.map((row) => row.createdAt)
@@ -65,10 +75,10 @@ export class PartnerBillingRepository extends EntityRepository {
   // These charges, by id, with what a bill must check about them.
   async findChargesByIds(
     ids: string[]
-  ): Promise<{ id: string; partnerId: string; createdAt: Date; billId: string | null }[]> {
+  ): Promise<{ id: string; partnerId: string; createdAt: Date; billId: string | null; waivedAt: Date | null }[]> {
     return this.prisma.partnerCharge.findMany({
       where: { id: { in: ids } },
-      select: { id: true, partnerId: true, createdAt: true, billId: true },
+      select: { id: true, partnerId: true, createdAt: true, billId: true, waivedAt: true },
     })
   }
 
@@ -128,8 +138,8 @@ export class PartnerBillingRepository extends EntityRepository {
   }
 
   // AC-5, AC-6. Writes the bill, one line per charge, and points each charge at it, all in one
-  // transaction. The charges are claimed with one conditional update (only those still unbilled):
-  // if another bill took any of them first, the update counts short, everything rolls back and
+  // transaction. The charges are claimed with one conditional update (only those still unbilled
+  // and not waived, spec 0110): if another bill or a waiver took any of them first, the update counts short, everything rolls back and
   // this answers null. Postgres makes the second of two racing updates wait for the first and
   // check `billId is null` again, so a charge can only ever land in one open bill. Two bills claiming
   // overlapping charges in a different order can deadlock instead: Postgres aborts one transaction
@@ -155,7 +165,7 @@ export class PartnerBillingRepository extends EntityRepository {
           },
         })
         const claimed = await tx.partnerCharge.updateMany({
-          where: { id: { in: input.chargeIds }, billId: null },
+          where: { id: { in: input.chargeIds }, billId: null, waivedAt: null },
           data: { billId: bill.id },
         })
         if (claimed.count !== input.chargeIds.length) throw new ChargesAlreadyBilledError()
@@ -195,5 +205,5 @@ export class PartnerBillingRepository extends EntityRepository {
   }
 }
 
-// Thrown inside the bill transaction only, to roll it back when a charge was already billed.
+// Thrown inside the bill transaction only, to roll it back when a charge was already billed or waived.
 class ChargesAlreadyBilledError extends Error {}

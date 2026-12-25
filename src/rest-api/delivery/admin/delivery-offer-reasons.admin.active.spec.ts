@@ -67,7 +67,7 @@ describe('Delivery Offer Reasons & Privacy (Spec 0044: AC-8, Security model)', (
   })
 
   test('admin getDelivery queries deliveryDomainService.getOfferReasons and maps rows into offerReasons DTO', async () => {
-    const result = await controller.getDelivery(deliveryId)
+    const result = await controller.getDelivery(deliveryId, { id: 'admin-1', role: 'ADMIN' } as any)
 
     expect(mockDeliveryDomainService.getOfferReasons).toHaveBeenCalledWith(deliveryId)
     expect(result.offerReasons).toHaveLength(1)

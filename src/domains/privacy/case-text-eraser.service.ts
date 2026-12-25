@@ -39,6 +39,7 @@ export class CaseTextEraserService {
         { name: 'event notes', erase: () => this.eraseEventNotes(cutoff) },
         { name: 'pay messages', erase: () => texts.eraseCompensationMessages(cutoff) },
         { name: 'bill undo reasons', erase: () => texts.eraseBillUndoReasons(cutoff) },
+        { name: 'waived charge reasons', erase: () => texts.eraseWaiveReasons(cutoff) },
         { name: 'restaurant availability reasons', erase: () => texts.eraseAvailabilityReasons(cutoff) },
         { name: 'dispatch stop reasons', erase: () => texts.eraseDispatchStopReasons(cutoff) },
         { name: 'account change reasons', erase: () => texts.eraseAccountChangeReasons(cutoff) },

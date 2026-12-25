@@ -178,7 +178,14 @@ describe('the whole night (spec 0078, AC-12)', () => {
         createdAt: yearsAgo(years),
         settledAt: null,
       })
-      db.add('partnerCharge', { id: `charge${i}`, partnerId: 'partner-1', amount: 120 + i, createdAt: yearsAgo(years) })
+      db.add('partnerCharge', {
+        id: `charge${i}`,
+        partnerId: 'partner-1',
+        amount: 120 + i,
+        createdAt: yearsAgo(years),
+        waivedAt: null,
+        waiveReason: null,
+      })
       db.add('partnerBill', {
         id: `bill${i}`,
         partnerId: 'partner-1',

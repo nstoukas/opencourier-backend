@@ -76,6 +76,7 @@ const EXPECTED_CLEARED_COLUMNS: Partial<Record<Prisma.ModelName, string[]>> = {
   SosIncident: ['note'],
   CourierCompensation: ['message'],
   PartnerBill: ['undoReason'],
+  PartnerCharge: ['waiveReason'],
   Transfer: ['destination', 'destinationPayment'],
   StripePaymentData: ['paymentMethodId'],
   DispatchStop: ['reasonText'],
@@ -160,9 +161,10 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
       expect(tablesUnder('FORMER_RIDER_NAME')).toEqual(['Courier'])
       expect(columnsUnder('Courier', 'FORMER_RIDER_NAME').sort()).toEqual(['firstName', 'lastName'])
 
-      expect(tablesUnder('ADMIN_CODE').sort()).toEqual(['PartnerBill', 'User'])
+      expect(tablesUnder('ADMIN_CODE').sort()).toEqual(['PartnerBill', 'PartnerCharge', 'User'])
       expect(columnsUnder('User', 'ADMIN_CODE')).toEqual(['displayName'])
       expect(columnsUnder('PartnerBill', 'ADMIN_CODE').sort()).toEqual(['billedByLabel', 'undoneByLabel'])
+      expect(columnsUnder('PartnerCharge', 'ADMIN_CODE')).toEqual(['waivedByLabel'])
 
       expect(tablesUnder('EVENT_TEXT')).toEqual(['DeliveryEvent'])
       expect(columnsUnder('DeliveryEvent', 'EVENT_TEXT').sort()).toEqual(['message', 'messageParams'])

@@ -717,11 +717,11 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     }))
   }
 
-  // Spec 0033: what the restaurant was charged for keeping riders waiting, oldest first.
+  // Spec 0033: what the restaurant was charged for keeping riders waiting, oldest first, waived ones included.
   async findWaitCharges(deliveryId: string) {
     return this.prisma.partnerCharge.findMany({
       where: { deliveryId, reason: EnumPartnerChargeReason.WAITING },
-      select: { amount: true, currencyCode: true, createdAt: true },
+      select: { amount: true, currencyCode: true, createdAt: true, waivedAt: true, waivedByLabel: true },
       orderBy: { createdAt: 'asc' },
     })
   }
@@ -745,7 +745,17 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
       }),
       this.prisma.partnerCharge.findMany({
         where: { deliveryId },
-        select: { reason: true, amount: true, currencyCode: true, createdAt: true },
+        select: {
+          id: true,
+          reason: true,
+          amount: true,
+          currencyCode: true,
+          createdAt: true,
+          waivedAt: true,
+          waivedByLabel: true,
+          waiveReason: true,
+          bill: { select: { id: true, reference: true, createdAt: true, month: true } },
+        },
         orderBy: { createdAt: 'asc' },
       }),
     ])
@@ -759,10 +769,11 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     }
   }
 
-  // Spec 0015: the restaurant's charge for this delivery's cancellation, or null.
+  // Spec 0015: the restaurant's charge for this delivery's cancellation, or null when there is none or it was waived
+  // (spec 0110).
   async findPartnerCharge(deliveryId: string) {
     return this.prisma.partnerCharge.findUnique({
-      where: { cancellationOf: deliveryId },
+      where: { cancellationOf: deliveryId, waivedAt: null },
       select: { amount: true, currencyCode: true, createdAt: true },
     })
   }

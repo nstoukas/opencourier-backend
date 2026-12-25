@@ -42,6 +42,14 @@ const WHO_BY_ACTOR: Record<EnumEventActor, EnumTimelineWho> = {
   [EnumEventActor.SYSTEM]: EnumTimelineWho.SYSTEM,
 }
 
+// Spec 0110 (AC-10): between the co-op and the restaurant. A charge can be waived while the rider still holds the job, and
+// it changes nothing about their pay, so it is not on their timeline.
+const NOT_THE_RIDERS: EnumDeliveryEventType[] = [
+  EnumDeliveryEventType.CANCELLATION_CORRECTED,
+  EnumDeliveryEventType.PARTNER_CHARGE_WAIVED,
+  EnumDeliveryEventType.PARTNER_CHARGE_PUT_BACK,
+]
+
 function insideHold(event: TimelineEvent, holds: TimelineHold[]): boolean {
   const at = event.createdAt.getTime()
   return holds.some((h) => at >= h.acceptCreatedAt && (h.endCreatedAt === null || at <= h.endCreatedAt))
@@ -50,6 +58,7 @@ function insideHold(event: TimelineEvent, holds: TimelineHold[]): boolean {
 export function buildTimeline(courierId: string, events: TimelineEvent[], holds: TimelineHold[]): TimelineLine[] {
   const lines: TimelineLine[] = []
   for (const event of events) {
+    if (NOT_THE_RIDERS.includes(event.type)) continue
     const line = { type: event.type, at: event.occurredAt }
     if (event.courierId === courierId) {
       // An event that names this rider: their offer, accept, pay, removal, review, product report.

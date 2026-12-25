@@ -23,6 +23,9 @@ import {
 import { adminDeliveryListWhere } from './queries/delivery-list-filter'
 import { DeliveryFindManyAdminArgs } from './queries/delivery-find-many.admin.args'
 
+// Spec 0110: the delivery page's answer depends on who reads it; these tests read it as an admin.
+const viewingAdmin = new UserEntity({ id: 'viewing-admin', role: EnumUserRole.ADMIN } as any)
+
 describe('DeliveryAdminRestApiController', () => {
   let controller: DeliveryAdminRestApiController
   let mockDeliveryDomainService: jest.Mocked<DeliveryDomainService>
@@ -564,7 +567,7 @@ describe('DeliveryAdminRestApiController', () => {
       mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
       mockDeliveryDomainService.getPartnerCharge.mockResolvedValue(mockCharge as any)
 
-      const dto = await controller.getDelivery(mockDeliveryId)
+      const dto = await controller.getDelivery(mockDeliveryId, viewingAdmin)
 
       expect(mockDeliveryDomainService.getPartnerCharge).toHaveBeenCalledWith(mockDeliveryId)
       expect(dto.partnerCharge).toEqual(mockCharge)
@@ -585,7 +588,7 @@ describe('DeliveryAdminRestApiController', () => {
       })
       mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
 
-      const dto = await controller.getDelivery(mockDeliveryId)
+      const dto = await controller.getDelivery(mockDeliveryId, viewingAdmin)
 
       expect(mockDeliveryDomainService.getPartnerCharge).not.toHaveBeenCalled()
       expect(dto.partnerCharge).toBeNull()
@@ -598,7 +601,13 @@ describe('DeliveryAdminRestApiController', () => {
         status: EnumDeliveryStatus.ACCEPTED,
       }
       const mockWaitCharges = [
-        { amount: 120, currencyCode: 'EUR', createdAt: new Date('2026-11-09T10:20:00Z') },
+        {
+          amount: 120,
+          currencyCode: 'EUR',
+          createdAt: new Date('2026-11-09T10:20:00Z'),
+          waivedAt: null,
+          waivedByLabel: null,
+        },
       ]
 
       mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({
@@ -610,7 +619,7 @@ describe('DeliveryAdminRestApiController', () => {
       mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
       mockDeliveryDomainService.getWaitCharges.mockResolvedValue(mockWaitCharges)
 
-      const dto = await controller.getDelivery(mockDeliveryId)
+      const dto = await controller.getDelivery(mockDeliveryId, viewingAdmin)
 
       expect(mockDeliveryDomainService.getWaitCharges).toHaveBeenCalledWith(mockDeliveryId)
       expect(dto.waitCharges).toEqual(mockWaitCharges)
@@ -647,16 +656,26 @@ describe('DeliveryAdminRestApiController', () => {
       ]
       const charges = [
         {
+          id: 'charge-1',
           reason: EnumPartnerChargeReason.SPLIT_LEG,
           amount: 250,
           currencyCode: 'EUR',
           createdAt: new Date('2026-12-13T10:20:00Z'),
+          waivedAt: null,
+          waivedByLabel: null,
+          waiveReason: null,
+          bill: null,
         },
         {
+          id: 'charge-2',
           reason: EnumPartnerChargeReason.CANCELLATION,
           amount: 700,
           currencyCode: 'EUR',
           createdAt: new Date('2026-12-13T11:00:03Z'),
+          waivedAt: null,
+          waivedByLabel: null,
+          waiveReason: null,
+          bill: null,
         },
       ]
 
@@ -670,12 +689,12 @@ describe('DeliveryAdminRestApiController', () => {
       mockDeliveryDomainService.getPartnerCharge.mockResolvedValue(null)
       mockDeliveryDomainService.getPaymentsAndCharges.mockResolvedValue({ payments, charges })
 
-      const dto = await controller.getDelivery(mockDeliveryId)
+      const dto = await controller.getDelivery(mockDeliveryId, viewingAdmin)
 
       expect(mockDeliveryDomainService.getPaymentsAndCharges).toHaveBeenCalledTimes(1)
       expect(mockDeliveryDomainService.getPaymentsAndCharges).toHaveBeenCalledWith(mockDeliveryId)
       expect(dto.payments).toEqual(payments)
-      expect(dto.charges).toEqual(charges)
+      expect(dto.charges).toEqual(charges.map((charge) => ({ ...charge, putBackRefusal: 'CHARGE_NOT_WAIVED' })))
     })
 
     it('returns empty payments and charges arrays (distinct from undefined) for a cancelled delivery where no money moved (Row 253)', async () => {
@@ -693,7 +712,7 @@ describe('DeliveryAdminRestApiController', () => {
       mockDeliveryDomainService.getPartnerCharge.mockResolvedValue(null)
       mockDeliveryDomainService.getPaymentsAndCharges.mockResolvedValue({ payments: [], charges: [] })
 
-      const dto = await controller.getDelivery(mockDeliveryId)
+      const dto = await controller.getDelivery(mockDeliveryId, viewingAdmin)
 
       expect(mockDeliveryDomainService.getPaymentsAndCharges).toHaveBeenCalledWith(mockDeliveryId)
       expect(dto.payments).toEqual([])
@@ -713,7 +732,7 @@ describe('DeliveryAdminRestApiController', () => {
       })
       mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
 
-      const dto = await controller.getDelivery(mockDeliveryId)
+      const dto = await controller.getDelivery(mockDeliveryId, viewingAdmin)
 
       expect(mockDeliveryDomainService.getPaymentsAndCharges).not.toHaveBeenCalled()
       expect(dto.payments).toBeUndefined()
@@ -758,7 +777,7 @@ describe('DeliveryAdminRestApiController', () => {
         quote: null,
       } as any)
       mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
-      return controller.getDelivery(mockDeliveryId)
+      return controller.getDelivery(mockDeliveryId, viewingAdmin)
     }
 
     it('answers each place on one line, each in its own field', async () => {

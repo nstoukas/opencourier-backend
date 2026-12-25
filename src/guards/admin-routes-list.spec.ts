@@ -133,6 +133,11 @@ export const ADMIN_ONLY = [
   'GET locations/:locationId',
   'GET partner-charges/months/:month',
   'GET partner-charges/months/:month/partners/:partnerId',
+  // Spec 0110: correcting who cancelled, and waiving a restaurant's charge.
+  'GET deliveries/:id/cancellation-correction',
+  'POST deliveries/:id/cancellation-correction',
+  'POST partner-charges/:id/waive',
+  'POST partner-charges/:id/put-back',
   'POST partner-bills',
   'POST partner-bills/:id/undo',
   'GET partner-bills/:id/statement',

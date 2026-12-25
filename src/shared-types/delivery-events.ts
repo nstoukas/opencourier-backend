@@ -291,6 +291,23 @@ export interface DeliveryAddOnLeftEvent extends BaseDeliveryEvent {
 export interface DeliveryTipChangedEvent extends BaseDeliveryEvent {
   type: typeof EnumDeliveryEventType.TIP_CHANGED
 }
+// Spec 0110: an admin corrected who cancelled an order, or waived (took back) a restaurant's charge, or put it back.
+// Saved inside the act's own transaction with null statuses, never through processDeliveryEvent: a waiver can land while
+// the order is still moving, and a status here could set off what follows a status change. No rider is named.
+export interface DeliveryCancellationCorrectedEvent extends BaseDeliveryEvent {
+  type: typeof EnumDeliveryEventType.CANCELLATION_CORRECTED
+}
+export interface DeliveryPartnerChargeWaivedEvent extends BaseDeliveryEvent {
+  type: typeof EnumDeliveryEventType.PARTNER_CHARGE_WAIVED
+}
+export interface DeliveryPartnerChargePutBackEvent extends BaseDeliveryEvent {
+  type: typeof EnumDeliveryEventType.PARTNER_CHARGE_PUT_BACK
+}
+export type DeliveryChargeCorrectionEvent =
+  | DeliveryCancellationCorrectedEvent
+  | DeliveryPartnerChargeWaivedEvent
+  | DeliveryPartnerChargePutBackEvent
+
 export type DeliverySplitEvent =
   | DeliverySplitRequestedEvent
   | DeliverySplitConfirmedEvent
@@ -373,6 +390,7 @@ export type DeliveryEvent =
   | DeliveryAddOnJoinedEvent
   | DeliveryAddOnLeftEvent
   | DeliveryTipChangedEvent
+  | DeliveryChargeCorrectionEvent
 
 export interface ResolvedPendingKeyRotation {
   accountKeys: []

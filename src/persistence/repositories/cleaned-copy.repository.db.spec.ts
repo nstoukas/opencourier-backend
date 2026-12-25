@@ -998,6 +998,21 @@ async function seedDatabase(prisma: PrismaService) {
       waitMinutes: 12,
     },
   })
+  // Spec 0110: a second charge, waived. It can't be the one above: the database refuses a waived charge in an open bill.
+  await prisma.partnerCharge.create({
+    data: {
+      partnerId: partner.id,
+      deliveryId: cleanDelivery.id,
+      amount: 120,
+      currencyCode: 'EUR',
+      reason: 'WAITING',
+      waivedAt: daysAgo(1),
+      waivedCause: 'ADMIN',
+      waivedByUserId: adminUser.id,
+      waivedByLabel: plant('plant-charge-waivedby'),
+      waiveReason: plant('plant-charge-waivereason'),
+    },
+  })
   await prisma.partnerBillLine.create({
     data: {
       billId: cleanBill.id,

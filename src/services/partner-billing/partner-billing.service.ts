@@ -1,5 +1,5 @@
 import { Injectable, Logger } from '@nestjs/common'
-import { EnumPartnerChargeReason } from '@prisma/types'
+import { EnumChargeWaivedCause, EnumPartnerChargeReason } from '@prisma/types'
 import * as errors from 'src/errors'
 import {
   AmountTotal,
@@ -15,6 +15,7 @@ import {
   totalsByCurrency,
   waitEndEventId,
 } from 'src/domains/partner-billing/billing-month'
+import { PutBackRefusal, putBackRefusal } from 'src/domains/partner-billing/charge-correction'
 import {
   BillRow,
   BillingChargeRow,
@@ -46,10 +47,18 @@ export interface ChargeLine {
   orderReference: string | null
 }
 
-// A line on the admin pages also says which open bill covers it, if any.
+// A line on the admin pages also says which open bill covers it, if any, and who waived it, when and why (spec 0110).
+// A bill's statement carries none of this: it is a copy of what was sent.
 export interface BilledChargeLine extends ChargeLine {
   billId: string | null
   bill: { id: string; reference: string | null; createdAt: Date } | null
+  waivedAt: Date | null
+  waivedCause: EnumChargeWaivedCause | null
+  waivedByLabel: string | null
+  // Null on a waived charge: the text was erased.
+  waiveReason: string | null
+  // Null when a put back would be accepted now, else the code it would answer.
+  putBackRefusal: PutBackRefusal | null
 }
 
 export interface OverviewChargeLine extends BilledChargeLine {
@@ -73,7 +82,14 @@ export interface BillView {
 
 export interface MonthOverview {
   month: string
-  restaurants: { partnerId: string; partnerName: string; count: number; totals: ChargeTotals[] }[]
+  // `count` and the totals leave waived charges out; those are counted in `waivedCount`.
+  restaurants: {
+    partnerId: string
+    partnerName: string
+    count: number
+    waivedCount: number
+    totals: ChargeTotals[]
+  }[]
   charges: OverviewChargeLine[]
   earlierUnbilled: { month: string; count: number }[]
 }
@@ -126,12 +142,16 @@ export class PartnerBillingService {
       group.charges.push(row)
       byPartner.set(row.partnerId, group)
     }
-    const restaurants = [...byPartner.entries()].map(([id, group]) => ({
-      partnerId: id,
-      partnerName: group.partnerName,
-      count: group.charges.length,
-      totals: totalsByCurrency(group.charges),
-    }))
+    const restaurants = [...byPartner.entries()].map(([id, group]) => {
+      const waivedCount = group.charges.filter((charge) => charge.waivedAt !== null).length
+      return {
+        partnerId: id,
+        partnerName: group.partnerName,
+        count: group.charges.length - waivedCount,
+        waivedCount,
+        totals: totalsByCurrency(group.charges),
+      }
+    })
     // Most unbilled first, then by name. The sum across currencies is only an order, never shown.
     const unbilledOf = (totals: ChargeTotals[]) => totals.reduce((sum, total) => sum + total.unbilled, 0)
     restaurants.sort(
@@ -169,9 +189,17 @@ export class PartnerBillingService {
     }
   }
 
+  // One charge as the month's page lists it, for the answer of a waive or a put back (spec 0110).
+  async getChargeLine(chargeId: string): Promise<BilledChargeLine> {
+    const row = await this.partnerBillingRepository.findChargeOrThrow(chargeId)
+    const toLine = await this.lineBuilder([row])
+    return withBill(toLine(row), row)
+  }
+
   // AC-5, AC-6, AC-14. All or nothing: a charge that is unknown, of another restaurant or of
   // another month answers 400; one already in an open bill answers 409 with the ids already billed.
-  // 400 wins when both happen. Nothing is written in either case.
+  // 400 wins when both happen. A waived one answers 409 with the waived ids (spec 0110), after the billed ones. Nothing
+  // is written in any of these cases.
   async createBill(
     input: { partnerId: string; month: string; chargeIds: string[]; reference?: string | null },
     admin: BillingAdmin
@@ -201,8 +229,7 @@ export class PartnerBillingService {
     if (outOfScope) {
       throw new errors.BadRequestException("Some of these charges are not this restaurant's charges for this month.")
     }
-    const billedBefore = charges.filter((charge) => charge.billId !== null).map((charge) => charge.id)
-    if (billedBefore.length > 0) throw new errors.PartnerChargesAlreadyBilledException(billedBefore)
+    refuseBilledOrWaived(charges)
 
     const bill = await this.partnerBillingRepository.createBillIfAllUnbilled({
       partnerId: input.partnerId,
@@ -213,11 +240,10 @@ export class PartnerBillingService {
       billedByLabel: adminLabel(admin),
     })
     if (!bill) {
-      // Another bill took some of them between the check and the write; nothing was written.
-      const now = await this.partnerBillingRepository.findChargesByIds(chargeIds)
-      throw new errors.PartnerChargesAlreadyBilledException(
-        now.filter((charge) => charge.billId !== null).map((charge) => charge.id)
-      )
+      // Another bill or a waiver took some of them between the check and the write; nothing was written.
+      refuseBilledOrWaived(await this.partnerBillingRepository.findChargesByIds(chargeIds))
+      // Free again by now (that bill was just undone): the page reloads its lines and the admin tries again.
+      throw new errors.PartnerChargesAlreadyBilledException([])
     }
 
     this.logger.log(
@@ -322,7 +348,23 @@ export class PartnerBillingService {
 }
 
 function withBill(line: ChargeLine, row: BillingChargeRow): BilledChargeLine {
-  return { ...line, billId: row.billId, bill: row.bill }
+  return {
+    ...line,
+    billId: row.billId,
+    bill: row.bill,
+    waivedAt: row.waivedAt,
+    waivedCause: row.waivedCause,
+    waivedByLabel: row.waivedByLabel,
+    waiveReason: row.waiveReason,
+    putBackRefusal: putBackRefusal(row, row.delivery.cancelledBy, new Date()),
+  }
+}
+
+function refuseBilledOrWaived(charges: { id: string; billId: string | null; waivedAt: Date | null }[]): void {
+  const billed = charges.filter((charge) => charge.billId !== null).map((charge) => charge.id)
+  if (billed.length > 0) throw new errors.PartnerChargesAlreadyBilledException(billed)
+  const waived = charges.filter((charge) => charge.waivedAt !== null).map((charge) => charge.id)
+  if (waived.length > 0) throw new errors.PartnerChargesWaivedException(waived)
 }
 
 function toBillView(bill: BillRow): BillView {

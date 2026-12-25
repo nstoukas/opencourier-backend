@@ -72,6 +72,7 @@ model User {
 
   // Bills of restaurant charges this admin made or undid (spec 0036).
   partnerBillsMade   PartnerBill[] @relation(name: "partnerBillBilledBy")
+  partnerChargesWaived PartnerCharge[] @relation(name: "partnerChargeWaivedBy")
   partnerBillsUndone PartnerBill[] @relation(name: "partnerBillUndoneBy")
 
   // Review requests this admin answered (spec 0038).
@@ -1034,6 +1035,11 @@ enum EnumDeliveryEventType {
   COURIER_PAID_FOR_DISPATCH_STOP
   COURIER_PAID_FOR_REASSIGNMENT
   COURIER_PAY_SETTLED
+  // Spec 0110: an admin corrected who cancelled, or took back (waived) a restaurant's charge, or put it back. Saved with
+  // null statuses inside the act's own transaction, never in STATE_MACHINE.
+  CANCELLATION_CORRECTED
+  PARTNER_CHARGE_WAIVED
+  PARTNER_CHARGE_PUT_BACK
 }
 
 // Spec 0043: the size of an order's bag, picked by the restaurant. Co-op settings map each size to
@@ -1145,6 +1151,13 @@ enum EnumPartnerChargeReason {
   REMOVAL
   // Spec 0047: a new leg's full rider pay, made when an admin split an order that did not fit one box.
   SPLIT_LEG
+}
+
+// Spec 0110: why a charge stopped counting. ADMIN: an admin waived it. CORRECTION: who cancelled was corrected away from
+// the restaurant; only such a charge counts again when it is corrected back.
+enum EnumChargeWaivedCause {
+  ADMIN
+  CORRECTION
 }
 
 // Spec 0047: a split request's life. OPEN until an admin confirms or refuses it, the rider leaves after
@@ -1301,6 +1314,16 @@ model PartnerCharge {
   waitMinutes  Int?
   // Every bill that ever covered this charge, undone ones included.
   billLines    PartnerBillLine[]
+  // Spec 0110: set while the charge is waived (taken back); null means it counts. Every read that adds charges up must
+  // leave waived ones out. The migration's hand written CHECK refuses a waived charge in an open bill.
+  waivedAt       DateTime?
+  waivedCause    EnumChargeWaivedCause?
+  waivedByUserId String?
+  waivedBy       User?                  @relation(name: "partnerChargeWaivedBy", fields: [waivedByUserId], references: [id], onDelete: SetNull)
+  // A copy of the admin's name, as on PartnerBill.
+  waivedByLabel  String?                @postgres.VarChar(255)
+  // The admin's own words. Null on a waived charge means the text was erased (spec 0078).
+  waiveReason    String?                @postgres.VarChar(500)
 
   @@index([partnerId, createdAt])
   @@index([billId])

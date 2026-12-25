@@ -175,6 +175,7 @@ const CLEANED_COPY_RULES: Partial<Record<Prisma.ModelName, Record<string, Cleane
   ChatMessage: { body: 'ROWS_DELETED' },
   Comment: { text: 'ROWS_DELETED' },
   CourierCompensation: { message: 'CLEAR' },
+  PartnerCharge: { waivedByLabel: 'ADMIN_CODE', waiveReason: 'CLEAR' },
   PartnerBill: { billedByLabel: 'ADMIN_CODE', undoneByLabel: 'ADMIN_CODE', undoReason: 'CLEAR' },
   // The rider's account at the payment provider, like Courier.stripeAccountId. The amounts stay.
   Transfer: { destination: 'CLEAR', destinationPayment: 'CLEAR' },

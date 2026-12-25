@@ -82,7 +82,7 @@ describe('PartnerBillingRepository (Spec 0036, AC-5, AC-6, AC-7, AC-8, AC-9)', (
 
       expect(result).toEqual([d1, d2])
       expect(mockPrisma.partnerCharge.findMany).toHaveBeenCalledWith({
-        where: { billId: null, createdAt: { lt: before } },
+        where: { billId: null, waivedAt: null, createdAt: { lt: before } },
         select: { createdAt: true },
       })
     })
@@ -94,7 +94,7 @@ describe('PartnerBillingRepository (Spec 0036, AC-5, AC-6, AC-7, AC-8, AC-9)', (
       await repository.findUnbilledWrittenBefore(before, 'partner-1')
 
       expect(mockPrisma.partnerCharge.findMany).toHaveBeenCalledWith({
-        where: { billId: null, createdAt: { lt: before }, partnerId: 'partner-1' },
+        where: { billId: null, waivedAt: null, createdAt: { lt: before }, partnerId: 'partner-1' },
         select: { createdAt: true },
       })
     })
@@ -109,7 +109,7 @@ describe('PartnerBillingRepository (Spec 0036, AC-5, AC-6, AC-7, AC-8, AC-9)', (
 
       expect(mockPrisma.partnerCharge.findMany).toHaveBeenCalledWith({
         where: { id: { in: ids } },
-        select: { id: true, partnerId: true, createdAt: true, billId: true },
+        select: { id: true, partnerId: true, createdAt: true, billId: true, waivedAt: true },
       })
     })
   })
@@ -249,7 +249,7 @@ describe('PartnerBillingRepository (Spec 0036, AC-5, AC-6, AC-7, AC-8, AC-9)', (
         },
       })
       expect(mockTx.partnerCharge.updateMany).toHaveBeenCalledWith({
-        where: { id: { in: ['ch-1', 'ch-2'] }, billId: null },
+        where: { id: { in: ['ch-1', 'ch-2'] }, billId: null, waivedAt: null },
         data: { billId: 'bill-1' },
       })
       expect(mockTx.partnerBill.findUniqueOrThrow).toHaveBeenCalledWith({

@@ -126,8 +126,20 @@ describe('DeliveryAdminDto (AC-7, AC-13)', () => {
 
     it('carries waitCharges when provided', () => {
       const waitCharges = [
-        { amount: 150, currencyCode: 'EUR', createdAt: new Date('2026-11-09T10:00:00Z') },
-        { amount: 300, currencyCode: 'EUR', createdAt: new Date('2026-11-09T10:30:00Z') },
+        {
+          amount: 150,
+          currencyCode: 'EUR',
+          createdAt: new Date('2026-11-09T10:00:00Z'),
+          waivedAt: null,
+          waivedByLabel: null,
+        },
+        {
+          amount: 300,
+          currencyCode: 'EUR',
+          createdAt: new Date('2026-11-09T10:30:00Z'),
+          waivedAt: null,
+          waivedByLabel: null,
+        },
       ]
       const dto = new DeliveryAdminDto(sampleDelivery, sampleQuote, undefined, null, waitCharges)
       expect(dto.waitCharges).toEqual(waitCharges)

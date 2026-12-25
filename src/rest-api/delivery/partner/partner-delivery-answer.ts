@@ -87,5 +87,12 @@ export async function fillCancellationCharges(
   if (!partnerChargeRepository) return
   const cancelledIds = answers.filter((answer) => answer.cancelledAt !== null).map((answer) => answer.id)
   const charges = await partnerChargeRepository.findCancellationChargesForPartner(partnerId, cancelledIds)
-  for (const answer of answers) answer.partnerCharge = charges.get(answer.id) ?? null
+  for (const answer of answers) {
+    const charge = charges.get(answer.id)
+    if (!charge) continue
+    const { amount, currencyCode, reason, waivedAt } = charge
+    // Spec 0110: a waived charge is not a charge any more, but the restaurant is told that it was taken back.
+    if (waivedAt) answer.waivedCharge = { amount, currencyCode }
+    else answer.partnerCharge = { amount, currencyCode, reason }
+  }
 }

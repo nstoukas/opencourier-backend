@@ -72,25 +72,25 @@ describe('billing-month (Spec 0036, AC-1, AC-2, AC-4, AC-9)', () => {
   describe('totalsByCurrency & amountsByCurrency (AC-4)', () => {
     it('AC-4: totals are integer cent sums per currency, never added across currencies, with 0 charges counted', () => {
       const charges = [
-        { amount: 500, currencyCode: 'EUR', billId: null },
-        { amount: 300, currencyCode: 'EUR', billId: 'bill-1' },
-        { amount: 0, currencyCode: 'EUR', billId: null }, // 0 charge counts as unbilled
-        { amount: 200, currencyCode: 'USD', billId: 'bill-2' },
-        { amount: 150, currencyCode: 'USD', billId: null },
+        { amount: 500, currencyCode: 'EUR', billId: null, waivedAt: null },
+        { amount: 300, currencyCode: 'EUR', billId: 'bill-1', waivedAt: null },
+        { amount: 0, currencyCode: 'EUR', billId: null, waivedAt: null }, // 0 charge counts as unbilled
+        { amount: 200, currencyCode: 'USD', billId: 'bill-2', waivedAt: null },
+        { amount: 150, currencyCode: 'USD', billId: null, waivedAt: null },
       ]
 
       const totals = totalsByCurrency(charges)
 
       expect(totals).toEqual([
-        { currencyCode: 'EUR', charged: 800, billed: 300, unbilled: 500 },
-        { currencyCode: 'USD', charged: 350, billed: 200, unbilled: 150 },
+        { currencyCode: 'EUR', charged: 800, billed: 300, unbilled: 500, waived: 0 },
+        { currencyCode: 'USD', charged: 350, billed: 200, unbilled: 150, waived: 0 },
       ])
     })
 
     it('per currency: totalsByCurrency groups by currency code without combining across currencies', () => {
       const charges = [
-        { amount: 100, currencyCode: 'EUR', billId: null },
-        { amount: 200, currencyCode: 'USD', billId: null },
+        { amount: 100, currencyCode: 'EUR', billId: null, waivedAt: null },
+        { amount: 200, currencyCode: 'USD', billId: null, waivedAt: null },
       ]
 
       const totals = totalsByCurrency(charges)
