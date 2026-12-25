@@ -119,9 +119,9 @@ describe('RIDER_FACING_SETTINGS_EL (row 137 review)', () => {
       expect(enText).not.toContain('Dispatch chooses')
     })
 
-    // Row 403: one rider is "1 διανομέας" / "1 rider", never "1 διανομείς" / "1 riders".
+    // Row 403 / row 415 review: one rider is "έως 1 διανομέα" / "1 rider", never "1 διανομείς" / "1 riders".
     it.each([
-      [1, 'έως 1 διανομέας', 'up to 1 rider'],
+      [1, 'έως 1 διανομέα', 'up to 1 rider'],
       [2, 'έως 2 διανομείς', 'up to 2 riders'],
       [0, 'έως 0 διανομείς', 'up to 0 riders'],
     ])('words a shift with room for %i', (riderCap, greek, english) => {
@@ -179,7 +179,7 @@ describe('RIDER_FACING_SETTINGS_EL (row 137 review)', () => {
       expect(RIDER_FACING_SETTINGS[SHIFT_DATE_KEY]!.format(capOne, context)).toBe(
         'Friday 25 December 2026, 18:00 to 23:00: up to 1 rider'
       )
-      expect(format(SHIFT_DATE_KEY, capOne)).toBe('Παρασκευή 25 Δεκεμβρίου 2026, 18:00 ως 23:00: έως 1 διανομέας')
+      expect(format(SHIFT_DATE_KEY, capOne)).toBe('Παρασκευή 25 Δεκεμβρίου 2026, 18:00 ως 23:00: έως 1 διανομέα')
 
       const capTwo = { ...capOne, riderCap: 2 }
       expect(RIDER_FACING_SETTINGS[SHIFT_DATE_KEY]!.format(capTwo, context)).toBe(

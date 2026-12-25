@@ -1,10 +1,12 @@
 import { BadRequestException, ConflictException } from '@nestjs/common'
-import { ShiftDateChange, ShiftSlot } from '@prisma/types'
+import { EnumShiftSlotChangeAction, ShiftDateChange, ShiftSlot } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import * as errors from 'src/errors'
 import { ShiftBookingRepository } from 'src/persistence/repositories/shift-booking.repository'
 import { BookedPlace, ShiftDateChangeRepository } from 'src/persistence/repositories/shift-date-change.repository'
 import { ShiftSlotRepository } from 'src/persistence/repositories/shift-slot.repository'
+import { PrismaService } from 'src/services/prisma/prisma.service'
+import { SHIFT_DATE_KEY } from 'src/shared-types/rider-facing-settings'
 import { ShiftDateService } from './shift-date.service'
 
 // Spec 0111 (row 415): coming shifts list and single-date changes, tested with mocked repositories and fixed clocks.
@@ -743,6 +745,287 @@ describe('ShiftDateService (spec 0111)', () => {
       await service.change('slot-fri', '2026-12-25', { closed: true, riderCap: null, note: null }, null, ADMIN, now)
       expect(dateChanges.save).toHaveBeenCalledTimes(1)
       expect(instanceConfig.getShiftsEnabled).not.toHaveBeenCalled()
+    })
+
+    describe('keeping an own riderCap vs following the weekly slot (AC-10, AC-11, AC-17)', () => {
+      it('keeps the date own limit 2 when the weekly slot was lowered to 2 and a new note is saved, and writes it to both history records', async () => {
+        // Real repository over a tiny fake transaction so we assert the saved row and both history records.
+        const slot = slotRow({ riderCap: 2, minRiders: 2 })
+        const existing = changeRow({ closed: false, riderCap: 2, note: 'Old note' })
+        const fakeTx = {
+          shiftSlot: { findUnique: jest.fn().mockResolvedValue(slot) },
+          shiftDateChange: {
+            findUnique: jest.fn().mockResolvedValue(existing),
+            upsert: jest.fn(({ update }: { update: Partial<ShiftDateChange> }) =>
+              Promise.resolve({ ...existing, ...update })
+            ),
+          },
+          shiftBooking: { findFirst: jest.fn().mockResolvedValue(null) },
+          shiftSlotChange: {
+            findMany: jest.fn().mockResolvedValue([]),
+            create: jest.fn().mockResolvedValue(undefined),
+          },
+          settingChange: { create: jest.fn().mockResolvedValue(undefined) },
+        }
+        const realRepo = new ShiftDateChangeRepository({} as PrismaService)
+        const realBookings = {
+          transaction: jest.fn((work: (t: unknown) => unknown) => work(fakeTx)),
+          lockOccurrence: jest.fn().mockResolvedValue(undefined),
+        }
+        const serviceWithRealRepo = new ShiftDateService(
+          realRepo,
+          slots as unknown as ShiftSlotRepository,
+          realBookings as unknown as ShiftBookingRepository,
+          { instanceConfig } as unknown as ConfigDomainService
+        )
+
+        const result = await serviceWithRealRepo.change(
+          'slot-fri',
+          '2026-12-25',
+          { closed: false, riderCap: 2, note: 'New note' },
+          existing.updatedAt,
+          ADMIN,
+          now
+        )
+
+        expect(result.riderCap).toBe(2)
+        expect(fakeTx.shiftDateChange.upsert).toHaveBeenCalledWith({
+          where: { shiftSlotId_date: { shiftSlotId: 'slot-fri', date: '2026-12-25' } },
+          create: expect.objectContaining({ closed: false, riderCap: 2, note: 'New note', changedByUserId: ADMIN }),
+          update: { closed: false, riderCap: 2, note: 'New note', changedByUserId: ADMIN },
+        })
+        const expectedBefore = {
+          date: '2026-12-25',
+          startMinute: slot.startMinute,
+          endMinute: slot.endMinute,
+          closed: false,
+          riderCap: 2,
+          note: 'Old note',
+        }
+        const expectedAfter = {
+          date: '2026-12-25',
+          startMinute: slot.startMinute,
+          endMinute: slot.endMinute,
+          closed: false,
+          riderCap: 2,
+          note: 'New note',
+        }
+        expect(fakeTx.shiftSlotChange.create).toHaveBeenCalledWith({
+          data: {
+            shiftSlotId: 'slot-fri',
+            action: EnumShiftSlotChangeAction.DATE_CHANGED,
+            changedByUserId: ADMIN,
+            before: expectedBefore,
+            after: expectedAfter,
+          },
+        })
+        expect(fakeTx.settingChange.create).toHaveBeenCalledWith({
+          data: {
+            key: SHIFT_DATE_KEY,
+            subject: 'slot-fri',
+            oldValue: expectedBefore,
+            newValue: expectedAfter,
+            changedByUserId: ADMIN,
+            reason: null,
+          },
+        })
+      })
+
+      it('keeps the date own limit 2 even when clearing the note after the weekly slot was lowered to 2', async () => {
+        dateChanges.findSlot.mockResolvedValue(slotRow({ riderCap: 2, minRiders: 2 }))
+        const existing = changeRow({ closed: false, riderCap: 2, note: 'Old note' })
+        dateChanges.find.mockResolvedValue(existing)
+
+        await service.change(
+          'slot-fri',
+          '2026-12-25',
+          { closed: false, riderCap: 2, note: null },
+          existing.updatedAt,
+          ADMIN,
+          now
+        )
+
+        expect(dateChanges.save).toHaveBeenCalledWith(
+          tx,
+          expect.objectContaining({ id: 'slot-fri', riderCap: 2 }),
+          '2026-12-25',
+          existing,
+          { closed: false, riderCap: 2, note: null },
+          ADMIN
+        )
+      })
+
+      it('writes nothing and makes no record when the date holds limit 2, the slot was lowered to 2, and nothing changed', async () => {
+        dateChanges.findSlot.mockResolvedValue(slotRow({ riderCap: 2, minRiders: 2 }))
+
+        // Same limit 2 and same note (with surrounding spaces trimmed).
+        const withNote = changeRow({ closed: false, riderCap: 2, note: 'Same note' })
+        dateChanges.find.mockResolvedValue(withNote)
+        const r1 = await service.change(
+          'slot-fri',
+          '2026-12-25',
+          { closed: false, riderCap: 2, note: '  Same note  ' },
+          withNote.updatedAt,
+          ADMIN,
+          now
+        )
+        expect(r1).toBe(withNote)
+
+        // Same limit 2 and no note at all: still a no-op, never refused as nothing changed.
+        const noNote = changeRow({ closed: false, riderCap: 2, note: null })
+        dateChanges.find.mockResolvedValue(noNote)
+        const r2 = await service.change(
+          'slot-fri',
+          '2026-12-25',
+          { closed: false, riderCap: 2, note: null },
+          noNote.updatedAt,
+          ADMIN,
+          now
+        )
+        expect(r2).toBe(noNote)
+        expect(dateChanges.save).not.toHaveBeenCalled()
+      })
+
+      it('stores riderCap as null (follow the slot) when a date with limit 2 is saved with the slot limit 6 and a note', async () => {
+        dateChanges.findSlot.mockResolvedValue(slotRow({ riderCap: 6, minRiders: 3 }))
+        const existing = changeRow({ closed: false, riderCap: 2, note: 'Old note' })
+        dateChanges.find.mockResolvedValue(existing)
+
+        await service.change(
+          'slot-fri',
+          '2026-12-25',
+          { closed: false, riderCap: 6, note: 'Back to usual' },
+          existing.updatedAt,
+          ADMIN,
+          now
+        )
+
+        expect(dateChanges.save).toHaveBeenCalledWith(
+          tx,
+          expect.objectContaining({ id: 'slot-fri', riderCap: 6 }),
+          '2026-12-25',
+          existing,
+          { closed: false, riderCap: null, note: 'Back to usual' },
+          ADMIN
+        )
+      })
+
+      it('refuses saving a date with limit 2 to the slot limit 6 with no note, since nothing differs from the slot', async () => {
+        dateChanges.findSlot.mockResolvedValue(slotRow({ riderCap: 6, minRiders: 3 }))
+        const existing = changeRow({ closed: false, riderCap: 2, note: 'Old note' })
+        dateChanges.find.mockResolvedValue(existing)
+
+        expect(
+          await refusal(
+            service.change(
+              'slot-fri',
+              '2026-12-25',
+              { closed: false, riderCap: 6, note: null },
+              existing.updatedAt,
+              ADMIN,
+              now
+            )
+          )
+        ).toEqual({
+          type: BadRequestException,
+          message: 'Close the shift, change its riders or add a note.',
+        })
+        expect(dateChanges.save).not.toHaveBeenCalled()
+      })
+
+      it('stores riderCap as null when the date has no change yet or a note only and the admin sends the slot limit with a note', async () => {
+        dateChanges.findSlot.mockResolvedValue(slotRow({ riderCap: 6, minRiders: 3 }))
+
+        // No change yet: slot limit 6 with a note -> riderCap stored as null.
+        dateChanges.find.mockResolvedValue(null)
+        await service.change(
+          'slot-fri',
+          '2026-12-25',
+          { closed: false, riderCap: 6, note: 'Heavy rain' },
+          null,
+          ADMIN,
+          now
+        )
+        expect(dateChanges.save).toHaveBeenNthCalledWith(
+          1,
+          tx,
+          expect.objectContaining({ id: 'slot-fri', riderCap: 6 }),
+          '2026-12-25',
+          null,
+          { closed: false, riderCap: null, note: 'Heavy rain' },
+          ADMIN
+        )
+
+        // Note only (stored riderCap is null): slot limit 6 with a new note -> riderCap stays null.
+        const noteOnly = changeRow({ closed: false, riderCap: null, note: 'Heavy rain' })
+        dateChanges.find.mockResolvedValue(noteOnly)
+        await service.change(
+          'slot-fri',
+          '2026-12-25',
+          { closed: false, riderCap: 6, note: 'Light rain' },
+          noteOnly.updatedAt,
+          ADMIN,
+          now
+        )
+        expect(dateChanges.save).toHaveBeenNthCalledWith(
+          2,
+          tx,
+          expect.objectContaining({ id: 'slot-fri', riderCap: 6 }),
+          '2026-12-25',
+          noteOnly,
+          { closed: false, riderCap: null, note: 'Light rain' },
+          ADMIN
+        )
+      })
+
+      it('stores riderCap as null when reopening a closed date with the slot own limit and a note', async () => {
+        dateChanges.findSlot.mockResolvedValue(slotRow({ riderCap: 6, minRiders: 3 }))
+        const closed = changeRow({ closed: true, riderCap: null, note: 'Christmas' })
+        dateChanges.find.mockResolvedValue(closed)
+        dateChanges.earliestBookedStart.mockResolvedValue(null)
+
+        await service.change(
+          'slot-fri',
+          '2026-12-25',
+          { closed: false, riderCap: 6, note: 'Open after all' },
+          closed.updatedAt,
+          ADMIN,
+          now
+        )
+
+        expect(dateChanges.save).toHaveBeenCalledWith(
+          tx,
+          expect.objectContaining({ id: 'slot-fri', riderCap: 6 }),
+          '2026-12-25',
+          closed,
+          { closed: false, riderCap: null, note: 'Open after all' },
+          ADMIN
+        )
+      })
+
+      it('refuses reopening a closed date with the slot own limit and no note', async () => {
+        dateChanges.findSlot.mockResolvedValue(slotRow({ riderCap: 6, minRiders: 3 }))
+        const closed = changeRow({ closed: true, riderCap: null, note: 'Christmas' })
+        dateChanges.find.mockResolvedValue(closed)
+        dateChanges.earliestBookedStart.mockResolvedValue(null)
+
+        expect(
+          await refusal(
+            service.change(
+              'slot-fri',
+              '2026-12-25',
+              { closed: false, riderCap: 6, note: null },
+              closed.updatedAt,
+              ADMIN,
+              now
+            )
+          )
+        ).toEqual({
+          type: BadRequestException,
+          message: 'Close the shift, change its riders or add a note.',
+        })
+        expect(dateChanges.save).not.toHaveBeenCalled()
+      })
     })
   })
 
