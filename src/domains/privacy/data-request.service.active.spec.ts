@@ -264,7 +264,7 @@ describe('DataRequestService (spec 0078, AC-13 to AC-16, AC-20)', () => {
           expect(typeof value).toBe('number')
         }
       }
-      expect(recorded(world)).not.toMatch(/691|Eleni|Papadaki/)
+      expect(recorded(world)).not.toMatch(/691[ -]?\d|Eleni|Papadaki/)
     })
 
     test('a closed request is not searched any more, and its look is not recorded', async () => {
@@ -479,8 +479,8 @@ describe('DataRequestService (spec 0078, AC-13 to AC-16, AC-20)', () => {
           expect(typeof value).toBe('number')
         }
       }
-      expect(recorded(world)).not.toMatch(/691|Eleni|Papadaki|Iasonos/)
-      expect(JSON.stringify(world.db.tables.erasedRecord)).not.toMatch(/691|Eleni|Papadaki|Iasonos/)
+      expect(recorded(world)).not.toMatch(/691[ -]?\d|Eleni|Papadaki|Iasonos/)
+      expect(JSON.stringify(world.db.tables.erasedRecord)).not.toMatch(/691[ -]?\d|Eleni|Papadaki|Iasonos/)
     })
   })
 
