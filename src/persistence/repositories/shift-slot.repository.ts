@@ -4,16 +4,24 @@ import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 import { SHIFT_SLOT_SETTING_KEY, writeSettingChange } from './setting-change.repository'
 
-// The four fields an admin sets on a slot (spec 0026), and all a change row's before and after hold.
+// The fields an admin sets on a slot (spec 0026; the minimum, spec 0111), and all a change row's before and after hold.
 export interface ShiftSlotFields {
   weekday: number
   startMinute: number
   endMinute: number
   riderCap: number
+  // Null: no minimum.
+  minRiders: number | null
 }
 
 export function slotFields(slot: ShiftSlotFields): ShiftSlotFields {
-  return { weekday: slot.weekday, startMinute: slot.startMinute, endMinute: slot.endMinute, riderCap: slot.riderCap }
+  return {
+    weekday: slot.weekday,
+    startMinute: slot.startMinute,
+    endMinute: slot.endMinute,
+    riderCap: slot.riderCap,
+    minRiders: slot.minRiders,
+  }
 }
 
 // Spec 0026 (row 77): weekly shift slots and their record. Every write and its ShiftSlotChange row

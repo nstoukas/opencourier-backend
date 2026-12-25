@@ -19,6 +19,7 @@ import { ProductReportRepository } from './repositories/product-report.repositor
 import { ComplaintRepository } from './repositories/complaint.repository'
 import { ShiftSlotRepository } from './repositories/shift-slot.repository'
 import { ShiftBookingRepository } from './repositories/shift-booking.repository'
+import { ShiftDateChangeRepository } from './repositories/shift-date-change.repository'
 import { CourierAccountRepository } from './repositories/courier-account.repository'
 import { SosIncidentRepository } from './repositories/sos-incident.repository'
 import { PartnerChargeRepository } from './repositories/partner-charge.repository'
@@ -68,6 +69,7 @@ import { DashboardLoginRepository } from './repositories/dashboard-login.reposit
     ProductReportRepository,
     ShiftSlotRepository,
     ShiftBookingRepository,
+    ShiftDateChangeRepository,
     CourierAccountRepository,
     PartnerChargeRepository,
     DeliveryIssueRepository,
@@ -116,6 +118,7 @@ import { DashboardLoginRepository } from './repositories/dashboard-login.reposit
     ProductReportRepository,
     ShiftSlotRepository,
     ShiftBookingRepository,
+    ShiftDateChangeRepository,
     CourierAccountRepository,
     PartnerChargeRepository,
     DeliveryIssueRepository,

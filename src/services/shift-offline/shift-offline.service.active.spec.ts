@@ -2,6 +2,7 @@ import { ConflictException, NotFoundException as NestNotFoundException } from '@
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import * as errors from 'src/errors'
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
+import { ShiftDateChangeRepository } from 'src/persistence/repositories/shift-date-change.repository'
 import { ShiftBookingRepository } from 'src/persistence/repositories/shift-booking.repository'
 import { CacheService } from 'src/services/cache/cache.service'
 import { TaskBusService } from 'src/services/taskBus/taskBus.service'
@@ -80,7 +81,9 @@ describe('ShiftOfflineService (spec 0049)', () => {
       { instanceConfig } as unknown as ConfigDomainService,
       bullMQ as unknown as BullMQService,
       taskBus as unknown as TaskBusService,
-      cacheService as unknown as CacheService
+      cacheService as unknown as CacheService,
+      // Spec 0111: no date is closed unless a test says so.
+      { find: jest.fn().mockResolvedValue(null) } as unknown as ShiftDateChangeRepository
     )
   })
 

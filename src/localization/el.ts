@@ -522,6 +522,15 @@ export const el: Translations = {
       SHIFT_SLOT_REMOVED: 'Αυτή η θέση αφαιρέθηκε. Μπορείτε ακόμα να την αφήσετε.',
       SHIFT_NOT_ON_SCHEDULE: 'Αυτή η βάρδια δεν είναι στο πρόγραμμα.',
       SHIFT_NO_OPEN_SWAP: 'Δεν υπάρχει ανοιχτή ανταλλαγή εδώ.',
+      SHIFT_CLOSED: 'Η βάρδια είναι κλειστή εκείνη την ημέρα.',
+      SHIFT_DATE_CHANGED: 'Η ημερομηνία μόλις άλλαξε. Δείτε ξανά.',
+      SHIFT_DATE_REOPEN_TOO_LATE:
+        'Ένας διανομέας έχει ακόμη κράτηση και ξέρει ότι μπορεί να την αφήσει ως την έναρξη, οπότε η ημέρα μένει κλειστή.',
+      SHIFT_DATE_OUT_OF_RANGE: 'Διαλέξτε ημερομηνία από σήμερα έως έναν χρόνο μετά.',
+      SHIFT_DATE_CLOSED_WITH_LIMIT: 'Μια κλειστή βάρδια δεν παίρνει όριο διανομέων.',
+      SHIFT_DATE_NOTHING_CHANGED: 'Κλείστε τη βάρδια, αλλάξτε τους διανομείς ή γράψτε σημείωση.',
+      SHIFT_DATE_NOTE_TOO_LONG: 'Η σημείωση έχει έως 100 χαρακτήρες.',
+      SHIFT_MINIMUM_ABOVE_LIMIT: 'Το ελάχιστο δεν μπορεί να ξεπερνά το όριο διανομέων.',
       OFFLINE_ITEM_MISSING: 'Αυτό το στοιχείο δεν είναι στη λίστα.',
       OFFLINE_ITEM_ALREADY_FOLLOWED_UP: 'Αυτό το στοιχείο έχει ήδη διεκπεραιωθεί.',
       BOX_OVER_CAPACITY:

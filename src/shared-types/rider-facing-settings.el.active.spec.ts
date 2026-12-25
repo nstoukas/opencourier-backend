@@ -1,4 +1,4 @@
-import { RIDER_FACING_SETTINGS, REMOVAL_REASON_KEY, SHIFT_SLOT_KEY, SettingFormatContext } from './rider-facing-settings'
+import { RIDER_FACING_SETTINGS, REMOVAL_REASON_KEY, SHIFT_DATE_KEY, SHIFT_SLOT_KEY, SettingFormatContext } from './rider-facing-settings'
 import { POLICY_NAMES_EL, RIDER_FACING_SETTINGS_EL, formatCentsEl } from './rider-facing-settings.el'
 
 // Row 137 review fixes, requirement 2: the Greek "What changed" wording has one entry per rider facing
@@ -8,8 +8,8 @@ describe('RIDER_FACING_SETTINGS_EL (row 137 review)', () => {
   const LATIN_WORD = /[A-Za-z]{2,}/
   const NOT_SET = 'δεν έχει οριστεί'
   const context: SettingFormatContext = { distanceUnit: 'KILOMETERS', currency: 'EUR' }
-  // The two record keys describe a whole record, so a missing one is "none", not "not set".
-  const RECORD_KEYS = [REMOVAL_REASON_KEY, SHIFT_SLOT_KEY]
+  // The record keys describe a whole record, so a missing one is "none" or "as usual", not "not set".
+  const RECORD_KEYS = [REMOVAL_REASON_KEY, SHIFT_SLOT_KEY, SHIFT_DATE_KEY]
 
   describe('keys', () => {
     it('has exactly the same keys as RIDER_FACING_SETTINGS', () => {

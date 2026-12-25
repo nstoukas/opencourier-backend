@@ -150,8 +150,9 @@ describe('WorkRulesService with FAIRNESS Matcher (Spec 0044: AC-5, decision 12.4
     // 4. Spec 0049: this fixture has shifts on, so the shift sentence comes before the offer records one.
     expect(result.offers[3]).toContain('While shifts are on, being on a booked shift counts too (weight 0).')
 
-    // 5. Offer records
-    expect(result.offers[4]).toBe(
+    // 5. Spec 0111 (AC-22): what a closed date does. 6. Offer records
+    expect(result.offers[4]).toContain('If the co-op closes a shift you have booked')
+    expect(result.offers[5]).toBe(
       'Each offer records the figures that chose its rider. See why a job came to you on its page in Earnings.'
     )
   })
@@ -192,7 +193,7 @@ describe('WorkRulesService with FAIRNESS Matcher (Spec 0044: AC-5, decision 12.4
       expect(sentence).toContain('It is a fixed yes or no, so it moves your place by the same amount every time')
       expect(sentence).toContain('while the other three depend on how different the riders are')
       expect(sentence).toContain('it changes nothing about your offers or pay')
-      expect(result.offers[4]).toBe(LINK_BACK)
+      expect(result.offers[5]).toBe(LINK_BACK)
     })
 
     test('fairnessSentences with no shift settings at all (an older caller) words no shift', () => {
@@ -223,8 +224,8 @@ describe('WorkRulesService with FAIRNESS Matcher (Spec 0044: AC-5, decision 12.4
 
     // The matching part is the fairness sentences, which open the offers list; its last one links back.
     const matchingPart = result.offers.slice(0, fairnessSentences(fairnessSettings, '20 km').length)
-    // Five since spec 0049: this fixture has shifts on, which adds the shift sentence.
-    expect(matchingPart).toHaveLength(5)
+    // Six since spec 0111: this fixture has shifts on, which adds the shift sentence and the closed date one.
+    expect(matchingPart).toHaveLength(6)
     const lastMatchingSentence = matchingPart[matchingPart.length - 1]!
     expect(lastMatchingSentence.endsWith('See why a job came to you on its page in Earnings.')).toBe(true)
     // The old sentence sent riders to a representative for this; the app now shows it to them.

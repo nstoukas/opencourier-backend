@@ -498,6 +498,15 @@ export const en = {
       SHIFT_SLOT_REMOVED: 'This slot was removed. You can still drop it.',
       SHIFT_NOT_ON_SCHEDULE: 'This shift is not on the schedule.',
       SHIFT_NO_OPEN_SWAP: 'No open swap here.',
+      SHIFT_CLOSED: 'This shift is closed on that date.',
+      SHIFT_DATE_CHANGED: 'This date just changed. Look again.',
+      SHIFT_DATE_REOPEN_TOO_LATE:
+        'A rider is still booked and was told they can drop until the start, so this date stays closed.',
+      SHIFT_DATE_OUT_OF_RANGE: 'Pick a date from today to a year ahead.',
+      SHIFT_DATE_CLOSED_WITH_LIMIT: 'A closed shift takes no rider limit.',
+      SHIFT_DATE_NOTHING_CHANGED: 'Close the shift, change its riders or add a note.',
+      SHIFT_DATE_NOTE_TOO_LONG: 'The note can have up to 100 characters.',
+      SHIFT_MINIMUM_ABOVE_LIMIT: "The minimum can't be above the rider limit.",
       OFFLINE_ITEM_MISSING: 'This item is not on the list.',
       OFFLINE_ITEM_ALREADY_FOLLOWED_UP: 'This item was already followed up.',
       // Thrown with params (spec 0054, AC-6): the numbers travel in the answer's `params`.

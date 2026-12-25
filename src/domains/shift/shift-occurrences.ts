@@ -48,6 +48,13 @@ export function clockText(minute: number): string {
   return `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
 }
 
+// HH:mm in Athens of an instant on the shift's date; a midnight on the day after that date reads 24:00.
+export function athensClock(instant: Date, date: string): string {
+  const local = dayjs(instant).tz(INSTANCE_TIMEZONE)
+  const time = local.format('HH:mm')
+  return time === '00:00' && local.format('YYYY-MM-DD') !== date ? '24:00' : time
+}
+
 export function occurrenceTimes(date: string, slot: SlotTimes): { startsAt: Date; endsAt: Date } {
   return { startsAt: athensInstant(date, slot.startMinute), endsAt: athensInstant(date, slot.endMinute) }
 }

@@ -33,10 +33,19 @@ export class ShiftSlotCreateAdminInput {
   @Min(1, { message: 'The rider cap must be a whole number from 1 to 50.' })
   @Max(50, { message: 'The rider cap must be a whole number from 1 to 50.' })
   riderCap: number
+
+  // Spec 0111 (AC-7): the fewest riders wanted. Null or left out: no minimum.
+  @ApiProperty({ type: Number, required: false, nullable: true, minimum: 1, maximum: 50 })
+  @RefuseIfNotSentAsNumber()
+  @ValidateIf((_input, value) => value !== undefined && value !== null)
+  @IsInt({ message: 'The minimum must be a whole number from 1 to 50.' })
+  @Min(1, { message: 'The minimum must be a whole number from 1 to 50.' })
+  @Max(50, { message: 'The minimum must be a whole number from 1 to 50.' })
+  minRiders?: number | null
 }
 
-// An edit sends any of the four; one left out keeps its stored value. Sent as null is refused, like
-// the other number inputs here (@IsOptional would let null through).
+// An edit sends any of them; one left out keeps its stored value. Sent as null is refused, like the other
+// number inputs here (@IsOptional would let null through), except the minimum, where null means none.
 export class ShiftSlotUpdateAdminInput {
   @ApiProperty({ type: Number, required: false, minimum: 1, maximum: 7 })
   @RefuseIfNotSentAsNumber()
@@ -69,4 +78,13 @@ export class ShiftSlotUpdateAdminInput {
   @Min(1, { message: 'The rider cap must be a whole number from 1 to 50.' })
   @Max(50, { message: 'The rider cap must be a whole number from 1 to 50.' })
   riderCap?: number
+
+  // Spec 0111 (AC-7): the fewest riders wanted. Null clears it; left out keeps it.
+  @ApiProperty({ type: Number, required: false, nullable: true, minimum: 1, maximum: 50 })
+  @RefuseIfNotSentAsNumber()
+  @ValidateIf((_input, value) => value !== undefined && value !== null)
+  @IsInt({ message: 'The minimum must be a whole number from 1 to 50.' })
+  @Min(1, { message: 'The minimum must be a whole number from 1 to 50.' })
+  @Max(50, { message: 'The minimum must be a whole number from 1 to 50.' })
+  minRiders?: number | null
 }

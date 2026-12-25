@@ -3,6 +3,7 @@ import { ConflictException, NotFoundException } from '@nestjs/common'
 import { EnumShiftBookingEventType, EnumShiftBookingStatus } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { ShiftBookingRepository } from 'src/persistence/repositories/shift-booking.repository'
+import { ShiftDateChangeRepository } from 'src/persistence/repositories/shift-date-change.repository'
 import { ShiftSlotRepository } from 'src/persistence/repositories/shift-slot.repository'
 import { SHIFT_SENTENCES, ShiftBookingService } from './shift-booking.service'
 
@@ -19,6 +20,7 @@ describe('ShiftBookingService (spec 0027)', () => {
   let bookings: { [K in keyof ShiftBookingRepository]: jest.Mock }
   let slots: { list: jest.Mock; findById: jest.Mock }
   let instanceConfig: { getShiftsEnabled: jest.Mock; getShiftDropNoticeHours: jest.Mock }
+  let dateChanges: { find: jest.Mock; onDates: jest.Mock }
   let service: ShiftBookingService
 
   // Friday 19:00 to 23:00 Athens, cap 2.
@@ -28,6 +30,7 @@ describe('ShiftBookingService (spec 0027)', () => {
     startMinute: 1140,
     endMinute: 1380,
     riderCap: 2,
+    minRiders: null as number | null,
     createdAt: new Date('2026-10-01T00:00:00.000Z'),
     updatedAt: new Date('2026-10-01T00:00:00.000Z'),
     removedAt: null as Date | null,
@@ -87,10 +90,13 @@ describe('ShiftBookingService (spec 0027)', () => {
       getShiftsEnabled: jest.fn().mockResolvedValue(true),
       getShiftDropNoticeHours: jest.fn().mockResolvedValue(12),
     }
+    // Spec 0111: no date differs from the weekly slot unless a test says so.
+    dateChanges = { find: jest.fn().mockResolvedValue(null), onDates: jest.fn().mockResolvedValue(new Map()) }
     service = new ShiftBookingService(
       bookings as unknown as ShiftBookingRepository,
       slots as unknown as ShiftSlotRepository,
-      { instanceConfig } as unknown as ConfigDomainService
+      { instanceConfig } as unknown as ConfigDomainService,
+      dateChanges as unknown as ShiftDateChangeRepository
     )
   })
 
@@ -307,6 +313,8 @@ describe('ShiftBookingService (spec 0027)', () => {
         placesTaken: 0,
         myBookingId: null,
         openSwap: null,
+        closed: false,
+        note: null,
       })
     })
 
@@ -379,6 +387,8 @@ describe('ShiftBookingService (spec 0027)', () => {
           dropUntil: new Date('2026-11-03T05:00:00.000Z'),
           dropUntilText: '07:00 today',
           slotRemoved: false,
+          dateClosed: false,
+          dateNote: null,
         },
         {
           id: 'removed',
@@ -392,6 +402,8 @@ describe('ShiftBookingService (spec 0027)', () => {
           dropUntil: new Date('2026-11-06T07:00:00.000Z'),
           dropUntilText: 'Fri 6 Nov, 09:00',
           slotRemoved: true,
+          dateClosed: false,
+          dateNote: null,
         },
       ])
     })

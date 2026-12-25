@@ -11,7 +11,7 @@ describe('ShiftSlotRepository (spec 0026, AC-2, AC-3)', () => {
   let mockTx: any
 
   const ADMIN = 'admin-user-1'
-  const fields = { weekday: 5, startMinute: 1140, endMinute: 1380, riderCap: 6 }
+  const fields = { weekday: 5, startMinute: 1140, endMinute: 1380, riderCap: 6, minRiders: null }
   const slotRow = {
     id: 'slot-1',
     ...fields,
@@ -52,7 +52,7 @@ describe('ShiftSlotRepository (spec 0026, AC-2, AC-3)', () => {
   }
 
   describe('slotFields', () => {
-    it('keeps the four slot fields and nothing else', () => {
+    it('keeps the slot fields and nothing else', () => {
       expect(slotFields(slotRow)).toEqual(fields)
     })
   })
@@ -154,11 +154,11 @@ describe('ShiftSlotRepository (spec 0026, AC-2, AC-3)', () => {
       )
     })
 
-    it('after holds exactly the four fields, even if more are passed in', async () => {
+    it('after holds exactly the slot fields, even if more are passed in', async () => {
       mockTx.shiftSlot.create.mockResolvedValue(slotRow)
       await repository.create(fields, ADMIN)
       const after = mockTx.shiftSlotChange.create.mock.calls[0][0].data.after
-      expect(Object.keys(after).sort()).toEqual(['endMinute', 'riderCap', 'startMinute', 'weekday'])
+      expect(Object.keys(after).sort()).toEqual(['endMinute', 'minRiders', 'riderCap', 'startMinute', 'weekday'])
     })
   })
 

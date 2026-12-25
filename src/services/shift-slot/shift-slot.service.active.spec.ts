@@ -21,11 +21,12 @@ describe('ShiftSlotService (spec 0026, AC-2 to AC-4)', () => {
     startMinute: 1140,
     endMinute: 1380,
     riderCap: 6,
+    minRiders: null,
     createdAt: new Date('2026-11-01T10:00:00.000Z'),
     updatedAt: new Date('2026-11-01T10:00:00.000Z'),
     removedAt: null,
   }
-  const storedFields = { weekday: 5, startMinute: 1140, endMinute: 1380, riderCap: 6 }
+  const storedFields = { weekday: 5, startMinute: 1140, endMinute: 1380, riderCap: 6, minRiders: null }
 
   beforeEach(() => {
     repository = {
@@ -60,7 +61,10 @@ describe('ShiftSlotService (spec 0026, AC-2 to AC-4)', () => {
     it('accepts an end of 1440 (24:00) after a late start', async () => {
       repository.create.mockResolvedValue(stored)
       await service.create({ weekday: 5, startMinute: 1320, endMinute: 1440, riderCap: 2 }, ADMIN)
-      expect(repository.create).toHaveBeenCalledWith({ weekday: 5, startMinute: 1320, endMinute: 1440, riderCap: 2 }, ADMIN)
+      expect(repository.create).toHaveBeenCalledWith(
+        { weekday: 5, startMinute: 1320, endMinute: 1440, riderCap: 2, minRiders: null },
+        ADMIN
+      )
     })
 
     it('refuses an end equal to the start with 400 and writes nothing', async () => {

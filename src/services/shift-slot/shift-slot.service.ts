@@ -1,5 +1,6 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common'
 import { ShiftSlot, ShiftSlotChange } from '@prisma/types'
+import { SHIFT_DATE_SENTENCES } from 'src/domains/shift/date-rules'
 import { ShiftSlotFields, ShiftSlotRepository, slotFields } from 'src/persistence/repositories/shift-slot.repository'
 
 const NOT_FOUND = 'This shift slot does not exist or was removed.'
@@ -15,9 +16,15 @@ export class ShiftSlotService {
     return this.shiftSlotRepository.list(includeRemoved)
   }
 
-  async create(fields: ShiftSlotFields, adminId: string): Promise<ShiftSlot> {
-    const slot = slotFields(fields)
+  // `Omit<..., 'minRiders'> & { minRiders?: ... }` is the slot's fields with the minimum optional: an older dashboard
+  // sends none, which means no minimum.
+  async create(
+    fields: Omit<ShiftSlotFields, 'minRiders'> & { minRiders?: number | null },
+    adminId: string
+  ): Promise<ShiftSlot> {
+    const slot = slotFields({ ...fields, minRiders: fields.minRiders ?? null })
     refuseIfEndNotAfterStart(slot)
+    refuseIfMinimumAboveLimit(slot)
     return this.shiftSlotRepository.create(slot, adminId)
   }
 
@@ -31,8 +38,11 @@ export class ShiftSlotService {
       startMinute: fields.startMinute ?? read.startMinute,
       endMinute: fields.endMinute ?? read.endMinute,
       riderCap: fields.riderCap ?? read.riderCap,
+      // Not `??`: null clears the minimum, and only a minimum left out keeps the stored one (spec 0111).
+      minRiders: fields.minRiders === undefined ? read.minRiders : fields.minRiders,
     }
     refuseIfEndNotAfterStart(next)
+    refuseIfMinimumAboveLimit(next)
     if (sameFields(read, next)) return stored
     const updated = await this.shiftSlotRepository.updateIfUnchanged(id, read, next, adminId)
     if (!updated) throw new ConflictException(CHANGED)
@@ -66,6 +76,19 @@ function refuseIfEndNotAfterStart(slot: ShiftSlotFields) {
   }
 }
 
+// Spec 0111 (AC-7): checked on the merged slot, so lowering the limit under a stored minimum is refused too.
+function refuseIfMinimumAboveLimit(slot: ShiftSlotFields) {
+  if (slot.minRiders !== null && slot.minRiders > slot.riderCap) {
+    throw new BadRequestException(SHIFT_DATE_SENTENCES.minimumAboveLimit)
+  }
+}
+
 function sameFields(a: ShiftSlotFields, b: ShiftSlotFields): boolean {
-  return a.weekday === b.weekday && a.startMinute === b.startMinute && a.endMinute === b.endMinute && a.riderCap === b.riderCap
+  return (
+    a.weekday === b.weekday &&
+    a.startMinute === b.startMinute &&
+    a.endMinute === b.endMinute &&
+    a.riderCap === b.riderCap &&
+    a.minRiders === b.minRiders
+  )
 }

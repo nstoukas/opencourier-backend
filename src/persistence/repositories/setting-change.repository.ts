@@ -15,7 +15,7 @@ export {
 
 export type SettingChangeInput = {
   key: string
-  // The removal reason's or shift slot's id; left out for a Config key.
+  // The removal reason's or shift slot's id (a shift date's is its slot's); left out for a Config key.
   subject?: string | null
   // The value in effect before the save; null on a create.
   oldValue: unknown

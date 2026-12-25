@@ -20,6 +20,9 @@ export class ShiftOccurrenceCourierDto {
   @ApiProperty() placesTaken: number
   @ApiProperty({ type: String, nullable: true }) myBookingId: string | null
   @ApiProperty({ type: Object, nullable: true }) openSwap: { bookingId: string } | null
+  // Spec 0111: the co-op closed this date, or left a note about it, shown as typed. Never a minimum (AC-9).
+  @ApiProperty() closed: boolean
+  @ApiProperty({ type: String, nullable: true }) note: string | null
 
   constructor(occurrence: ShiftOccurrence) {
     this.shiftSlotId = occurrence.shiftSlotId
@@ -32,6 +35,8 @@ export class ShiftOccurrenceCourierDto {
     this.placesTaken = occurrence.placesTaken
     this.myBookingId = occurrence.myBookingId
     this.openSwap = occurrence.openSwap ? { bookingId: occurrence.openSwap.bookingId } : null
+    this.closed = occurrence.closed
+    this.note = occurrence.note
   }
 }
 
@@ -47,6 +52,8 @@ export class MyShiftBookingCourierDto {
   @ApiProperty({ type: Date }) dropUntil: Date
   @ApiProperty({ example: '18:00 today' }) dropUntilText: string
   @ApiProperty() slotRemoved: boolean
+  @ApiProperty() dateClosed: boolean
+  @ApiProperty({ type: String, nullable: true }) dateNote: string | null
 
   constructor(booking: MyShiftBooking) {
     this.id = booking.id
@@ -60,6 +67,8 @@ export class MyShiftBookingCourierDto {
     this.dropUntil = booking.dropUntil
     this.dropUntilText = booking.dropUntilText
     this.slotRemoved = booking.slotRemoved
+    this.dateClosed = booking.dateClosed
+    this.dateNote = booking.dateNote
   }
 }
 

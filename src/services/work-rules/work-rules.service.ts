@@ -90,6 +90,8 @@ export function fairnessSentences(
         `While shifts are on, being on a booked shift counts too (weight ${
           settings.fairnessWeightShift ?? 0
         }). It is a fixed yes or no, so it moves your place by the same amount every time, while the other three depend on how different the riders are. Going Offline during a booked shift is written on that shift, for you and a representative to see; it changes nothing about your offers or pay.`,
+        // Spec 0111 (AC-22).
+        'If the co-op closes a shift you have booked, your booking still counts for offers until you drop it, and going Offline during it is not written.',
       ]
     : []
   return [

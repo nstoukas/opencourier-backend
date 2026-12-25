@@ -136,6 +136,7 @@ import {
   REVIEW_NOT_FOUND_MESSAGE,
   REVIEW_NOT_OPEN_MESSAGE,
 } from 'src/services/review-request/review-request.service'
+import { SHIFT_DATE_SENTENCES } from 'src/domains/shift/date-rules'
 import { SHIFT_SENTENCES } from 'src/services/shift-booking/shift-booking.service'
 import { OFFLINE_EVENT_SENTENCES } from 'src/services/shift-offline/shift-offline.service'
 
@@ -301,6 +302,14 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [SHIFT_SENTENCES.removed, 'SHIFT_SLOT_REMOVED'],
   [SHIFT_SENTENCES.notOnSchedule, 'SHIFT_NOT_ON_SCHEDULE'],
   [SHIFT_SENTENCES.noOpenSwap, 'SHIFT_NO_OPEN_SWAP'],
+  [SHIFT_DATE_SENTENCES.closed, 'SHIFT_CLOSED'],
+  [SHIFT_DATE_SENTENCES.changed, 'SHIFT_DATE_CHANGED'],
+  [SHIFT_DATE_SENTENCES.reopenTooLate, 'SHIFT_DATE_REOPEN_TOO_LATE'],
+  [SHIFT_DATE_SENTENCES.outOfRange, 'SHIFT_DATE_OUT_OF_RANGE'],
+  [SHIFT_DATE_SENTENCES.closedWithLimit, 'SHIFT_DATE_CLOSED_WITH_LIMIT'],
+  [SHIFT_DATE_SENTENCES.nothingChanged, 'SHIFT_DATE_NOTHING_CHANGED'],
+  [SHIFT_DATE_SENTENCES.noteTooLong, 'SHIFT_DATE_NOTE_TOO_LONG'],
+  [SHIFT_DATE_SENTENCES.minimumAboveLimit, 'SHIFT_MINIMUM_ABOVE_LIMIT'],
   [OFFLINE_EVENT_SENTENCES.missing, 'OFFLINE_ITEM_MISSING'],
   [OFFLINE_EVENT_SENTENCES.already, 'OFFLINE_ITEM_ALREADY_FOLLOWED_UP'],
   [DISPATCH_STOP_REASON_TEXT_LENGTH_MESSAGE, 'DISPATCH_STOP_REASON_TEXT_LENGTH'],

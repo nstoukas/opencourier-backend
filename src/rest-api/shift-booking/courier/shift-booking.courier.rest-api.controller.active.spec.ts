@@ -49,6 +49,8 @@ describe('ShiftBookingCourierRestApiController (spec 0027)', () => {
     dropUntil: new Date('2026-11-06T05:00:00.000Z'),
     dropUntilText: 'Fri 6 Nov, 07:00',
     slotRemoved: false,
+    dateClosed: false,
+    dateNote: null,
   }
   const occurrence: ShiftOccurrence = {
     shiftSlotId: 'slot-fri',
@@ -61,6 +63,8 @@ describe('ShiftBookingCourierRestApiController (spec 0027)', () => {
     placesTaken: 1,
     myBookingId: null,
     openSwap: { bookingId: 'swap-1' },
+    closed: false,
+    note: null,
   }
 
   beforeEach(() => {
@@ -215,10 +219,12 @@ describe('ShiftBookingCourierRestApiController (spec 0027)', () => {
       const dto = new ShiftOccurrenceCourierDto(occurrence)
       expect(Object.keys(dto).sort()).toEqual(
         [
+          'closed',
           'date',
           'endTime',
           'endsAt',
           'myBookingId',
+          'note',
           'openSwap',
           'placesTaken',
           'riderCap',
@@ -250,6 +256,8 @@ describe('ShiftBookingCourierRestApiController (spec 0027)', () => {
       expect(Object.keys(dto).sort()).toEqual(
         [
           'date',
+          'dateClosed',
+          'dateNote',
           'dropUntil',
           'dropUntilText',
           'endTime',

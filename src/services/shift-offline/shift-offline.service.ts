@@ -1,5 +1,5 @@
 import { ConflictException, Injectable, Logger, OnModuleInit } from '@nestjs/common'
-import { EnumCourierStatusChangeCause } from '@prisma/types'
+import { EnumCourierStatusChangeCause, ShiftBooking } from '@prisma/types'
 import * as errors from 'src/errors'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import {
@@ -10,6 +10,7 @@ import {
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
 import { CacheService } from 'src/services/cache/cache.service'
 import { OfflineEventForAdmin, ShiftBookingRepository } from 'src/persistence/repositories/shift-booking.repository'
+import { ShiftDateChangeRepository } from 'src/persistence/repositories/shift-date-change.repository'
 import { TaskBusService } from 'src/services/taskBus/taskBus.service'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
 
@@ -43,7 +44,8 @@ export class ShiftOfflineService implements OnModuleInit {
     private readonly configDomainService: ConfigDomainService,
     private readonly bullMQService: BullMQService,
     private readonly taskBusService: TaskBusService,
-    private readonly cacheService: CacheService
+    private readonly cacheService: CacheService,
+    private readonly dateChanges: ShiftDateChangeRepository
   ) {
     // When the tick comes due, BullMQProcessor hands it to the task bus by name, which calls this.
     this.taskBusService.registerTaskHandler(SHIFT_OFFLINE_SWEEP_JOB, async () => {
@@ -93,7 +95,7 @@ export class ShiftOfflineService implements OnModuleInit {
         const breakEnds = new Date(change.createdAt.getTime() + breakMs)
         const [cameBackWithinBreak, booking] = await Promise.all([
           this.bookings.leftOfflineBetween(change.courierId, change.createdAt, breakEnds),
-          this.bookings.bookedCovering(change.courierId, change.createdAt),
+          this.expectedBookingAt(change.courierId, change.createdAt),
         ])
         if (!offlineCountsMidShift({ offlineAt: change.createdAt, booking, cameBackWithinBreak })) continue
         // Cross check 2: an admin's own change is already followed up by that admin; every other cause,
@@ -120,6 +122,15 @@ export class ShiftOfflineService implements OnModuleInit {
     const judged = firstFailedAt ? new Date(firstFailedAt.getTime() - 1) : upTo
     await this.cacheService.save(SHIFT_OFFLINE_WATERMARK_KEY, judged.toISOString(), WATERMARK_TTL_SECONDS)
     return written
+  }
+
+  // The rider's booked shift at that moment. Null on a date the co-op closed: nobody is expected then, so going Offline
+  // leaves no record (spec 0111, AC-22).
+  private async expectedBookingAt(courierId: string, at: Date): Promise<ShiftBooking | null> {
+    const booking = await this.bookings.bookedCovering(courierId, at)
+    if (!booking) return null
+    const change = await this.dateChanges.find(booking.shiftSlotId, booking.date)
+    return change?.closed ? null : booking
   }
 
   // AC-6, cross check 3: the open items, and the followed up ones for 7 days after their follow up.

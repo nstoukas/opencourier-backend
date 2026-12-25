@@ -484,7 +484,22 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
 
   // ---- Shifts ----
   ShiftSlot: {
-    RECORD: ['id', 'weekday', 'startMinute', 'endMinute', 'riderCap', 'createdAt', 'updatedAt', 'removedAt'],
+    RECORD: [
+      'id',
+      'weekday',
+      'startMinute',
+      'endMinute',
+      'riderCap',
+      'minRiders',
+      'createdAt',
+      'updatedAt',
+      'removedAt',
+    ],
+  },
+  // The note is published to every rider as a co-op record, and its dialog asks to name no one (spec 0111).
+  ShiftDateChange: {
+    PERSON_ID: ['changedByUserId'],
+    RECORD: ['id', 'shiftSlotId', 'date', 'closed', 'riderCap', 'note', 'createdAt', 'updatedAt'],
   },
   ShiftSlotChange: {
     PERSON_ID: ['changedByUserId'],

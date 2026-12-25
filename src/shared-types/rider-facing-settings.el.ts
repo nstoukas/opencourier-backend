@@ -3,7 +3,10 @@ import {
   REMOVAL_REASON_KEY,
   RIDER_FACING_SETTINGS,
   RiderFacingSetting,
+  SHIFT_DATE_KEY,
   SHIFT_SLOT_KEY,
+  ShiftDateRecord,
+  dateParts,
   SettingFormatContext,
   asNumber,
   inSentence,
@@ -17,6 +20,21 @@ import {
 
 const NO_VALUE = 'δεν έχει οριστεί'
 const WEEKDAYS = ['Δευτέρα', 'Τρίτη', 'Τετάρτη', 'Πέμπτη', 'Παρασκευή', 'Σάββατο', 'Κυριακή']
+// In the genitive, as a date reads: «25 Δεκεμβρίου».
+const MONTHS = [
+  'Ιανουαρίου',
+  'Φεβρουαρίου',
+  'Μαρτίου',
+  'Απριλίου',
+  'Μαΐου',
+  'Ιουνίου',
+  'Ιουλίου',
+  'Αυγούστου',
+  'Σεπτεμβρίου',
+  'Οκτωβρίου',
+  'Νοεμβρίου',
+  'Δεκεμβρίου',
+]
 
 const MATCHER_NAMES: Record<string, string> = {
   NEAREST_COURIER: 'ο πιο κοντινός ελεύθερος διανομέας',
@@ -97,11 +115,36 @@ function formatRemovalReason(value: unknown): string {
 
 function formatShiftSlot(value: unknown): string {
   if (isMissing(value) || typeof value !== 'object') return 'καμία'
-  const slot = value as { weekday?: number; startMinute?: number; endMinute?: number; riderCap?: number }
+  const slot = value as {
+    weekday?: number
+    startMinute?: number
+    endMinute?: number
+    riderCap?: number
+    minRiders?: number | null
+  }
   const day = WEEKDAYS[(slot.weekday ?? 1) - 1] ?? 'Μια μέρα'
   const cap = slot.riderCap ?? 0
   const riders = cap === 1 ? 'έως 1 διανομέας' : `έως ${cap} διανομείς`
-  return `${day} ${clock(slot.startMinute ?? 0)} ως ${clock(slot.endMinute ?? 0)}, ${riders}`
+  const minimum = slot.minRiders ? `, τουλάχιστον ${slot.minRiders}` : ''
+  return `${day} ${clock(slot.startMinute ?? 0)} ως ${clock(slot.endMinute ?? 0)}, ${riders}${minimum}`
+}
+
+// «Παρασκευή 25 Δεκεμβρίου 2026, 18:00 ως 23:00: κλειστή (Χριστούγεννα)». The note stays as typed.
+function formatShiftDate(value: unknown): string {
+  if (isMissing(value) || typeof value !== 'object') return 'όπως συνήθως'
+  const record = value as ShiftDateRecord
+  const { weekday, day, month, year } = dateParts(record.date)
+  const state = record.closed
+    ? 'κλειστή'
+    : record.riderCap === null
+      ? 'όπως συνήθως'
+      : record.riderCap === 1
+        ? 'έως 1 διανομέας'
+        : `έως ${record.riderCap} διανομείς`
+  const note = record.note ? ` (${record.note})` : ''
+  return `${WEEKDAYS[weekday]} ${day} ${MONTHS[month]} ${year}, ${clock(record.startMinute)} ως ${clock(
+    record.endMinute
+  )}: ${state}${note}`
 }
 
 // `typeof RIDER_FACING_SETTINGS` keys: the compiler cannot list them (the English object is a plain
@@ -273,6 +316,7 @@ export const RIDER_FACING_SETTINGS_EL: Record<string, RiderFacingSetting> = {
   },
   [REMOVAL_REASON_KEY]: { label: 'Λόγος αποδέσμευσης από παραγγελία', format: formatRemovalReason },
   [SHIFT_SLOT_KEY]: { label: 'Βάρδια', format: formatShiftSlot },
+  [SHIFT_DATE_KEY]: { label: 'Βάρδια σε μία ημερομηνία', format: formatShiftDate },
 }
 
 // The same keys as the English list, in its order; a key with no Greek entry falls back to the English one.

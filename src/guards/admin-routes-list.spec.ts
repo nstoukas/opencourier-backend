@@ -80,6 +80,7 @@ export const BOTH = [
   // Shifts: list slots, a slot's changes, offline riders, mark followed up
   'GET shift-slots',
   'GET shift-slots/:id/changes',
+  'GET shifts/coming',
   'GET shifts/offline-events',
   'POST shifts/offline-events/:id/followed-up',
   // Names: admin labels by id
@@ -169,6 +170,9 @@ export const ADMIN_ONLY = [
   'POST shift-slots',
   'PATCH shift-slots/:id',
   'DELETE shift-slots/:id',
+  'GET shift-slots/:id/dates/:date',
+  'PUT shift-slots/:id/dates/:date',
+  'DELETE shift-slots/:id/dates/:date',
   'POST testing/match-delivery-to-courier/:deliveryId',
   'POST testing/create-test-delivery',
   'GET users/count',

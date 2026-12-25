@@ -20,12 +20,28 @@ export type RiderFacingSetting = {
   format: (value: unknown, context: SettingFormatContext) => string
 }
 
-// The two record keys that are not Config keys (setting-change.repository.ts names them too).
+// The record keys that are not Config keys (setting-change.repository.ts names them too).
 export const REMOVAL_REASON_KEY = 'removalReason'
 export const SHIFT_SLOT_KEY = 'shiftSlot'
+// Spec 0111: one date of a weekly slot, closed or changed.
+export const SHIFT_DATE_KEY = 'shiftDate'
 
 const NO_VALUE = 'not set'
 const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+const MONTHS = [
+  'January',
+  'February',
+  'March',
+  'April',
+  'May',
+  'June',
+  'July',
+  'August',
+  'September',
+  'October',
+  'November',
+  'December',
+]
 
 const MATCHER_NAMES: Record<string, string> = {
   NEAREST_COURIER: 'the nearest free rider',
@@ -110,11 +126,59 @@ function formatRemovalReason(value: unknown): string {
 
 function formatShiftSlot(value: unknown): string {
   if (isMissing(value) || typeof value !== 'object') return 'none'
-  const slot = value as { weekday?: number; startMinute?: number; endMinute?: number; riderCap?: number }
+  const slot = value as {
+    weekday?: number
+    startMinute?: number
+    endMinute?: number
+    riderCap?: number
+    // Missing in records from before spec 0111.
+    minRiders?: number | null
+  }
   const day = WEEKDAYS[(slot.weekday ?? 1) - 1] ?? 'A day'
   const cap = slot.riderCap ?? 0
   const riders = cap === 1 ? 'up to 1 rider' : `up to ${cap} riders`
-  return `${day} ${clock(slot.startMinute ?? 0)} to ${clock(slot.endMinute ?? 0)}, ${riders}`
+  const minimum = slot.minRiders ? `, at least ${slot.minRiders}` : ''
+  return `${day} ${clock(slot.startMinute ?? 0)} to ${clock(slot.endMinute ?? 0)}, ${riders}${minimum}`
+}
+
+// Spec 0111: what a `shiftDate` record holds; null in its place means the date is as usual.
+export type ShiftDateRecord = {
+  date: string
+  startMinute: number
+  endMinute: number
+  closed: boolean
+  riderCap: number | null
+  note: string | null
+}
+
+// "2026-12-25" as its weekday (0 is Monday), day, month (0 is January) and year. Read as UTC and written as UTC, so
+// no time zone can move the day.
+export function dateParts(date: string): { weekday: number; day: number; month: number; year: number } {
+  const instant = new Date(`${date}T00:00:00.000Z`)
+  return {
+    weekday: (instant.getUTCDay() + 6) % 7,
+    day: instant.getUTCDate(),
+    month: instant.getUTCMonth(),
+    year: instant.getUTCFullYear(),
+  }
+}
+
+// "Friday 25 December 2026, 18:00 to 23:00: closed (Christmas)".
+function formatShiftDate(value: unknown): string {
+  if (isMissing(value) || typeof value !== 'object') return 'as usual'
+  const record = value as ShiftDateRecord
+  const { weekday, day, month, year } = dateParts(record.date)
+  const state = record.closed
+    ? 'closed'
+    : record.riderCap === null
+      ? 'as usual'
+      : record.riderCap === 1
+        ? 'up to 1 rider'
+        : `up to ${record.riderCap} riders`
+  const note = record.note ? ` (${record.note})` : ''
+  return `${WEEKDAYS[weekday]} ${day} ${MONTHS[month]} ${year}, ${clock(record.startMinute)} to ${clock(
+    record.endMinute
+  )}: ${state}${note}`
 }
 
 export const RIDER_FACING_SETTINGS: Record<string, RiderFacingSetting> = {
@@ -250,6 +314,7 @@ export const RIDER_FACING_SETTINGS: Record<string, RiderFacingSetting> = {
   addressNoteRetentionDays: { label: 'Days an address note is kept when no rider upvotes it', format: withUnit('days') },
   [REMOVAL_REASON_KEY]: { label: 'Reason to be taken off an order', format: formatRemovalReason },
   [SHIFT_SLOT_KEY]: { label: 'Shift', format: formatShiftSlot },
+  [SHIFT_DATE_KEY]: { label: 'Shift on one date', format: formatShiftDate },
 }
 
 export const RIDER_FACING_SETTING_KEYS = Object.keys(RIDER_FACING_SETTINGS)
