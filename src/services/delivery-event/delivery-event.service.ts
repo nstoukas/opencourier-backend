@@ -2461,7 +2461,7 @@ export class DeliveryEventService {
           // One rider's wait that cannot be written must not hold back the other's. The mark stays for it.
           anyFailed = true
           this.logger.error(
-            `WAIT_PAY_SETTLE_FAILED ${JSON.stringify({ deliveryId })}: ${errorSummaryForLog(error)}`,
+            `WAIT_PAY_SETTLE_FAILED ${JSON.stringify({ deliveryId, endEventId: wait.endEventId })}: ${errorSummaryForLog(error)}`,
             describeErrorForLog(error).stack
           )
         }
