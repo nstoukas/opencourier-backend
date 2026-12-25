@@ -703,6 +703,9 @@ export class DeliveryEventService {
           }
           // The tap time when the step waited on the phone for signal (spec 0009, AC-12).
           const pickedUpAt = deliveryEvent.occurredAt ?? new Date()
+          // Row 405: the event is saved after the mark below, so without this its time would be later than the mark's and
+          // the wait would look as if it never ended.
+          deliveryEvent.occurredAt = pickedUpAt
           const waitPayOwed = await this.isWaitPayOwed(dbDelivery, pickedUpAt)
           // Row 242: from pickup on, the estimated delivery time is the pickup moment plus the route minutes. It rides
           // in the status write, so a pickup that lost its race moves nothing, and the PICKED_UP record says why it moved.
@@ -2391,6 +2394,49 @@ export class DeliveryEventService {
     return { minutes, centsPerMinute: await config.getWaitPayCentsPerMinute(wait.endedAt) }
   }
 
+  // Row 405: pays one ended wait, if it earned something and has no award yet. Answers the order's awards, with the new
+  // one in them.
+  private async payWait(
+    delivery: DeliveryEntity,
+    wait: EndedWait,
+    awards: CourierCompensation[]
+  ): Promise<CourierCompensation[]> {
+    const deliveryId = delivery.id
+    const waitOf = waitOfKey(deliveryId, wait.endEventId)
+    if (awards.some((award) => award.waitOf === waitOf)) return awards
+    const { minutes, centsPerMinute } = await this.waitEarnings(delivery, wait)
+    if (minutes <= 0 || centsPerMinute <= 0) return awards
+    const courierId = wait.courierId
+    if (!courierId) {
+      // Only a PICKED_UP saved before spec 0033 can have no rider.
+      this.logger.warn(`Delivery ${deliveryId}: a wait ended with no rider on record, so it was not paid`)
+      return awards
+    }
+    // Row 265: the rider's row and its COURIER_PAID_FOR_WAIT event in one transaction.
+    const written = await this.savePayoutWithRecord(
+      delivery.status,
+      (tx) =>
+        this.courierCompensationRepository.create(
+          {
+            amount: minutes * centsPerMinute,
+            currencyCode: delivery.currencyCode,
+            reason: EnumCourierCompensationReason.WAITING,
+            policy: 'WAIT_PAY',
+            message: `Waited ${minutes} min at ${centsPerMinute} cents a minute`,
+            // Spec 0036: the same minutes as a number, so a restaurant's charge can say them.
+            waitMinutes: minutes,
+            courierId,
+            deliveryId,
+            waitOf,
+          },
+          tx
+        ),
+      (row) => waitPaidEvent(deliveryId, row, waitOf)
+    )
+    // Saved: add it. Refused as a duplicate (another writer got there first): read every award again.
+    return written ? [...awards, written] : this.courierCompensationRepository.findWaitAwards(deliveryId)
+  }
+
   // Spec 0033, AC-3, AC-4, AC-8. Pays the riders and charges the restaurant for the waits on an order, whichever
   // piece is still missing. Row 405: every ended wait, not only the newest, because a second rider's wait replaces the
   // mark of a first one that could not be paid. Safe to call any number of times (right after the wait and from the
@@ -2406,47 +2452,25 @@ export class DeliveryEventService {
         events.find((event) => waitOfKey(deliveryId, event.id) === waitOf)?.adminUserId
       let awards = await this.courierCompensationRepository.findWaitAwards(deliveryId)
 
+      let anyFailed = false
       for (const wait of endedWaits(events)) {
-        const waitOf = waitOfKey(deliveryId, wait.endEventId)
-        if (awards.some((award) => award.waitOf === waitOf)) continue
-        const { minutes, centsPerMinute } = await this.waitEarnings(delivery, wait)
-        if (minutes <= 0 || centsPerMinute <= 0) continue
-        const courierId = wait.courierId
-        if (!courierId) {
-          // Only a PICKED_UP saved before spec 0033 can have no rider.
-          this.logger.warn(`Delivery ${deliveryId}: a wait ended with no rider on record, so it was not paid`)
-          continue
-        }
-        // Row 265: the rider's row and its COURIER_PAID_FOR_WAIT event in one transaction.
-        const written = await runAsAdmin(adminWhoEnded(waitOf), () =>
-          this.savePayoutWithRecord(
-            delivery.status,
-            (tx) =>
-              this.courierCompensationRepository.create(
-                {
-                  amount: minutes * centsPerMinute,
-                  currencyCode: delivery.currencyCode,
-                  reason: EnumCourierCompensationReason.WAITING,
-                  policy: 'WAIT_PAY',
-                  message: `Waited ${minutes} min at ${centsPerMinute} cents a minute`,
-                  // Spec 0036: the same minutes as a number, so a restaurant's charge can say them.
-                  waitMinutes: minutes,
-                  courierId,
-                  deliveryId,
-                  waitOf,
-                },
-                tx
-              ),
-            (row) => waitPaidEvent(deliveryId, row, waitOf)
+        try {
+          const adminUserId = adminWhoEnded(waitOfKey(deliveryId, wait.endEventId))
+          awards = await runAsAdmin(adminUserId, () => this.payWait(delivery, wait, awards))
+        } catch (error) {
+          // One rider's wait that cannot be written must not hold back the other's. The mark stays for it.
+          anyFailed = true
+          this.logger.error(
+            `WAIT_PAY_SETTLE_FAILED ${JSON.stringify({ deliveryId })}: ${errorSummaryForLog(error)}`,
+            describeErrorForLog(error).stack
           )
-        )
-        // Saved: add it. Refused as a duplicate (another writer got there first): read every award again.
-        if (written) awards.push(written)
-        else awards = await this.courierCompensationRepository.findWaitAwards(deliveryId)
+        }
       }
       for (const award of awards) {
         await runAsAdmin(adminWhoEnded(award.waitOf), () => this.finishWaitPayment(delivery, award))
       }
+
+      if (anyFailed) return
 
       // The status write said pay is owed, but the trail does not show that wait whole: an event was never saved. The
       // mark stays, so the sweeps keep trying (for 30 days, spec 0109) and the gap shows in the log and on the dispatch
