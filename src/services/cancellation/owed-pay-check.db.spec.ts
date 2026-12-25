@@ -21,6 +21,7 @@ import {
   addRemovalRequest,
   addRider,
   addSplitRequest,
+  addUser,
 } from 'src/persistence/test-rows.spec'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { OwedMoneyService } from 'src/services/owed-money/owed-money.service'
@@ -390,5 +391,112 @@ describe('owed-pay-check on a real Postgres (spec 0109)', () => {
     await build().check.checkOwedPay(now)
     expect(await awardsOf(tooNew.id)).toEqual([])
     expect(await awardsOf(tooOld.id)).toEqual([])
+  })
+
+  test('AC-5: an earlier wait that was never paid keeps its mark, though the newest wait earned 0 minutes', async () => {
+    await setSetting(ConfigKey.WAIT_PAY_FREE_MINUTES, 5)
+    await setSetting(ConfigKey.WAIT_PAY_CENTS_PER_MINUTE, 10)
+    const riderA = await rider()
+    const riderB = await rider()
+    const movedAt = new Date(earned.getTime() + 25 * MINUTE)
+    const order = await addDelivery(database.prisma, {
+      status: 'DROPPED_OFF',
+      courierId: riderB,
+      promisedReadyAt: earned,
+      waitPayOwedAt: movedAt,
+    })
+    const step = (type: 'ARRIVED_AT_PICKUP_LOCATION' | 'REASSIGNED' | 'PICKED_UP', courierId: string, at: Date) =>
+      addEvent(database.prisma, { deliveryId: order.id, type, courierId, occurredAt: at, createdAt: at })
+    await step('ARRIVED_AT_PICKUP_LOCATION', riderA, earned)
+    const reassigned = await step('REASSIGNED', riderA, movedAt)
+    const arrivedB = new Date(movedAt.getTime() + 5 * MINUTE)
+    await step('ARRIVED_AT_PICKUP_LOCATION', riderB, arrivedB)
+    await step('PICKED_UP', riderB, new Date(arrivedB.getTime() + 40 * 1000))
+    const { check, deliveryEvents } = build()
+
+    await check.checkOwedPay(now)
+    await check.checkOwedPay(now)
+    await deliveryEvents.settleWaitPay(order.id)
+    expect(await waitMark(order.id)).toEqual(movedAt)
+    expect(await awardsOf(order.id)).toEqual([])
+
+    // Rider A's wait is paid (by hand, say): now the newest wait really is all that is left, and it earned nothing.
+    await addCompensation(database.prisma, {
+      deliveryId: order.id,
+      courierId: riderA,
+      reason: 'WAITING',
+      amount: 200,
+      waitMinutes: 20,
+      waitOf: `${order.id}:${reassigned.id}`,
+    })
+    await deliveryEvents.settleWaitPay(order.id)
+    expect(await waitMark(order.id)).toBeNull()
+    expect(await awardsOf(order.id)).toMatchObject([{ courierId: riderA, amount: 200 }])
+  })
+
+  test('spec 0107: each late payment names the admin whose act earned it, and nobody when there was none', async () => {
+    await ratesChangedSince()
+    const { prisma } = database
+    const maria = await addUser(prisma)
+
+    // One of each kind, with the admin's act on record; `by` null is the same thing done with no admin.
+    async function sixKinds(by: string | null) {
+      const cancelled = await cancellation()
+      await addEvent(prisma, { deliveryId: cancelled.id, type: 'CANCELED', adminUserId: by })
+      const waited = await wait()
+      await prisma.deliveryEvent.updateMany({
+        where: { deliveryId: waited.id, type: 'PICKED_UP' },
+        data: { adminUserId: by },
+      })
+      const split = await splitWait()
+      await prisma.splitRequest.update({ where: { id: split.id }, data: { answeredByUserId: by } })
+      const removed = await removal()
+      await prisma.deliveryRemovalRequest.update({ where: { id: removed.id }, data: { decidedByUserId: by } })
+      const returned = await returnTrip()
+      await addEvent(prisma, { deliveryId: returned.id, type: 'FOOD_RETURNED', adminUserId: by })
+      const taken = await takenAway()
+      await prisma.deliveryEvent.updateMany({
+        where: { deliveryId: taken.deliveryId, type: 'DROPPED_OFF' },
+        data: { adminUserId: by },
+      })
+      return [cancelled.id, waited.id, split.deliveryId, removed.deliveryId, returned.id, taken.deliveryId]
+    }
+
+    const byMaria = await sixKinds(maria.id)
+    const byNobody = await sixKinds(null)
+    await build().check.checkOwedPay(now)
+
+    const written = async (deliveryIds: string[]) =>
+      (
+        await prisma.deliveryEvent.findMany({
+          where: {
+            deliveryId: { in: deliveryIds },
+            type: {
+              in: [
+                'COURIER_PAID_FOR_CANCELLATION',
+                'COURIER_PAID_FOR_WAIT',
+                'COURIER_PAID_FOR_REMOVAL',
+                'PARTNER_CHARGED_FOR_REMOVAL',
+                'COURIER_PAID_FOR_RETURN_TRIP',
+                'COURIER_PAY_SETTLED',
+              ],
+            },
+          },
+        })
+      )
+        .map((event) => `${event.type} ${event.adminUserId ?? 'nobody'}`)
+        .sort()
+    const types = [
+      'COURIER_PAID_FOR_CANCELLATION',
+      'COURIER_PAID_FOR_REMOVAL',
+      'COURIER_PAID_FOR_RETURN_TRIP',
+      'COURIER_PAID_FOR_WAIT',
+      'COURIER_PAID_FOR_WAIT',
+      'COURIER_PAY_SETTLED',
+      'PARTNER_CHARGED_FOR_REMOVAL',
+    ]
+    await expect(written(byMaria)).resolves.toEqual(types.map((type) => `${type} ${maria.id}`))
+    await expect(written(byNobody)).resolves.toEqual(types.map((type) => `${type} nobody`))
+    expect(errors).not.toHaveBeenCalled()
   })
 })

@@ -143,4 +143,20 @@ describe('the hourly owed pay check (spec 0109)', () => {
     await service.checkOwedPay(NOW)
     expect(removalService.sweepApprovedUnsettled).not.toHaveBeenCalled()
   })
+
+  test('logs one line with how many of each kind it found and how long the run took', async () => {
+    found = { CANCELLATION: [item('CANCELLATION', 'd-1'), item('CANCELLATION', 'd-2')], WAIT: [item('WAIT', 'd-3')] }
+    // The clock at the start of the run, then at its end.
+    jest.spyOn(Date, 'now').mockReturnValueOnce(1_000).mockReturnValueOnce(1_250)
+    await service.checkOwedPay(NOW)
+    expect(Logger.prototype.warn).toHaveBeenCalledTimes(1)
+    expect(Logger.prototype.warn).toHaveBeenCalledWith(
+      'OWED_PAY_CHECK {"found":{"CANCELLATION":2,"WAIT":1},"tookMs":250}'
+    )
+  })
+
+  test('logs no line when nothing was found', async () => {
+    await service.checkOwedPay(NOW)
+    expect(Logger.prototype.warn).not.toHaveBeenCalled()
+  })
 })
