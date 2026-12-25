@@ -454,6 +454,93 @@ describe('Spec 0110 charge correction & waiver on real Postgres', () => {
       expect(unbilled).toHaveLength(1)
       expect(unbilled[0]).toEqual(novDate)
     })
+
+    it('waive refuses a charge with billId null and invoicedAt set with 409 CHARGE_ON_BILL, leaving the row unchanged and saving no event (AC-6)', async () => {
+      const { prisma, chargeCorrectionService } = buildServices()
+      const admin = await addAdminUser()
+      const delivery = await addDelivery(prisma)
+      const charge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: delivery.partnerId!,
+          deliveryId: delivery.id,
+          amount: 320,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.WAITING,
+          billId: null,
+          invoicedAt: daysAgo(1),
+        },
+      })
+      const before = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+
+      await expectConflictCode(
+        chargeCorrectionService.waive(charge.id, 'Already on an invoice', admin),
+        'CHARGE_ON_BILL'
+      )
+
+      const after = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(after).toEqual(before)
+      expect(await prisma.deliveryEvent.count({ where: { deliveryId: delivery.id } })).toBe(0)
+    })
+
+    it('real waive and real put back save DeliveryEvent rows with null oldStatus and null newStatus (AC-9)', async () => {
+      const { prisma, chargeCorrectionService } = buildServices()
+      const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+      const delivery = await addDelivery(prisma, {
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        cancelledAt: daysAgo(2),
+      })
+      const charge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: delivery.partnerId!,
+          deliveryId: delivery.id,
+          amount: 350,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.WAITING,
+        },
+      })
+
+      await runAsAdmin(admin.id, () => chargeCorrectionService.waive(charge.id, 'Goodwill waiver', admin))
+      await runAsAdmin(admin.id, () => chargeCorrectionService.putBack(charge.id, 'Waived by mistake', admin))
+
+      const events = await prisma.deliveryEvent.findMany({
+        where: { deliveryId: delivery.id },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      })
+      expect(events).toHaveLength(2)
+      expect(events[0]).toMatchObject({
+        type: EnumDeliveryEventType.PARTNER_CHARGE_WAIVED,
+        actor: EnumEventActor.ADMIN,
+        adminUserId: admin.id,
+        courierId: null,
+        oldStatus: null,
+        newStatus: null,
+        messageCode: 'PARTNER_CHARGE_WAIVED',
+        messageParams: {
+          chargeReason: EnumPartnerChargeReason.WAITING,
+          amount: 350,
+          currency: 'EUR',
+          chargeId: charge.id,
+          note: 'Goodwill waiver',
+        },
+      })
+      expect(events[1]).toMatchObject({
+        type: EnumDeliveryEventType.PARTNER_CHARGE_PUT_BACK,
+        actor: EnumEventActor.ADMIN,
+        adminUserId: admin.id,
+        courierId: null,
+        oldStatus: null,
+        newStatus: null,
+        messageCode: 'PARTNER_CHARGE_PUT_BACK',
+        messageParams: {
+          chargeReason: EnumPartnerChargeReason.WAITING,
+          amount: 350,
+          currency: 'EUR',
+          chargeId: charge.id,
+          note: 'Waived by mistake',
+        },
+      })
+    })
   })
 
   describe('Real overlapping concurrency tests (AC-8)', () => {
@@ -957,6 +1044,144 @@ describe('Spec 0110 charge correction & waiver on real Postgres', () => {
         })
       ).toBe(0)
     })
+
+    it('two put backs of the same non-CANCELLATION charge at once: second blocks on charge lock, loses with 409 CHARGE_NOT_WAIVED, and exactly one event is saved', async () => {
+      const { prisma, partnerChargeRepository, chargeCorrectionService, deliveryEventService } = buildServices()
+      const admin1 = await addAdminUser('a1@coop.gr', 'Admin One')
+      const admin2 = await addAdminUser('a2@coop.gr', 'Admin Two')
+      const delivery = await addDelivery(prisma)
+      const waivedAt = daysAgo(1)
+      // Use WAITING (not CANCELLATION) so putBack takes no delivery lock and only putBackIfWaived guards the race.
+      const charge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: delivery.partnerId!,
+          deliveryId: delivery.id,
+          amount: 260,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.WAITING,
+          waivedAt,
+          waivedCause: EnumChargeWaivedCause.ADMIN,
+          waivedByUserId: admin1.id,
+          waivedByLabel: 'Admin One',
+          waiveReason: 'Waived earlier',
+        },
+      })
+
+      const locked = deferred()
+      const release = deferred()
+      const firstPutBack = prisma.$transaction(
+        async (tx) => {
+          expect(await partnerChargeRepository.putBackIfWaived(charge.id, waivedAt, tx)).toBe(true)
+          await deliveryEventService.saveStatuslessRecordInTransaction(
+            {
+              deliveryId: delivery.id,
+              type: EnumDeliveryEventType.PARTNER_CHARGE_PUT_BACK,
+              actor: EnumEventActor.ADMIN,
+              source: 'OPENCOURIER',
+              message: 'First put back',
+            },
+            tx
+          )
+          locked.resolve()
+          await release.promise
+        },
+        { timeout: 20000 }
+      )
+      await locked.promise
+
+      let secondFinished = false
+      const secondPutBack = chargeCorrectionService
+        .putBack(charge.id, 'Second put back', admin2)
+        .finally(() => (secondFinished = true))
+
+      try {
+        await waitForLockWaiter(prisma, () => secondFinished)
+      } finally {
+        release.resolve()
+        await firstPutBack
+      }
+
+      await expectConflictCode(secondPutBack, 'CHARGE_NOT_WAIVED')
+
+      const stored = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(stored.waivedAt).toBeNull()
+      expect(
+        await prisma.deliveryEvent.count({
+          where: { deliveryId: delivery.id, type: EnumDeliveryEventType.PARTNER_CHARGE_PUT_BACK },
+        })
+      ).toBe(1)
+    })
+
+    it('put back of a waived CANCELLATION charge crossing a correction to CUSTOMER: put back waits on delivery lock, loses with 409 CHARGE_FOLLOWS_CANCELLATION, charge stays waived and no put back event is saved', async () => {
+      const { prisma, chargeCorrectionService } = buildServices()
+      const admin1 = await addAdminUser('a1@coop.gr', 'Admin One')
+      const admin2 = await addAdminUser('a2@coop.gr', 'Admin Two')
+      const delivery = await addDelivery(prisma, {
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+        cancelledAt: daysAgo(2),
+      })
+      const waivedAt = daysAgo(1)
+      const charge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: delivery.partnerId!,
+          deliveryId: delivery.id,
+          cancellationOf: delivery.id,
+          amount: 420,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.CANCELLATION,
+          waivedAt,
+          waivedCause: EnumChargeWaivedCause.ADMIN,
+          waivedByUserId: admin1.id,
+          waivedByLabel: 'Admin One',
+          waiveReason: 'Waived earlier',
+        },
+      })
+
+      const locked = deferred()
+      const release = deferred()
+      // Tx 1 (correction away from RESTAURANT) holds the delivery row lock without locking the already-waived charge.
+      const correctionTx = prisma.$transaction(
+        async (tx) => {
+          const updated = await tx.delivery.updateMany({
+            where: { id: delivery.id, cancelledBy: EnumCancelledBy.RESTAURANT },
+            data: { cancelledBy: EnumCancelledBy.CUSTOMER },
+          })
+          expect(updated.count).toBe(1)
+          locked.resolve()
+          await release.promise
+        },
+        { timeout: 20000 }
+      )
+      await locked.promise
+
+      // Put back reads RESTAURANT from the MVCC snapshot, then must wait on the delivery row lock held by correctionTx.
+      let putBackFinished = false
+      const putBackCall = chargeCorrectionService
+        .putBack(charge.id, 'Competing put back', admin2)
+        .finally(() => (putBackFinished = true))
+
+      try {
+        await waitForLockWaiter(prisma, () => putBackFinished)
+      } finally {
+        release.resolve()
+        await correctionTx
+      }
+
+      await expectConflictCode(putBackCall, 'CHARGE_FOLLOWS_CANCELLATION')
+
+      const storedDelivery = await prisma.delivery.findUniqueOrThrow({ where: { id: delivery.id } })
+      expect(storedDelivery.cancelledBy).toBe(EnumCancelledBy.CUSTOMER)
+      const storedCharge = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(storedCharge.waivedAt).toEqual(waivedAt)
+      expect(storedCharge.waiveReason).toBe('Waived earlier')
+      expect(
+        await prisma.deliveryEvent.count({
+          where: { deliveryId: delivery.id, type: EnumDeliveryEventType.PARTNER_CHARGE_PUT_BACK },
+        })
+      ).toBe(0)
+    })
   })
 
   describe('Atomicity & database CHECK constraint (AC-2, AC-8, AC-9)', () => {
@@ -989,6 +1214,77 @@ describe('Spec 0110 charge correction & waiver on real Postgres', () => {
       expect(stored.cancelledBy).toBe(EnumCancelledBy.COOP)
       expect(await prisma.deliveryEvent.count({ where: { deliveryId: delivery.id } })).toBe(0)
       expect(await prisma.partnerCharge.count({ where: { deliveryId: delivery.id } })).toBe(0)
+    })
+
+    it('waive rolls back both the charge update and its PARTNER_CHARGE_WAIVED event when the transaction fails after saving the event (AC-9)', async () => {
+      const { prisma, chargeCorrectionService, deliveryEventService } = buildServices()
+      const admin = await addAdminUser()
+      const delivery = await addDelivery(prisma)
+      const charge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: delivery.partnerId!,
+          deliveryId: delivery.id,
+          amount: 290,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.WAITING,
+        },
+      })
+      const before = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+
+      // Call the real helper with the real tx so the event is actually written, then abort the transaction.
+      const realSave = deliveryEventService.saveStatuslessRecordInTransaction.bind(deliveryEventService)
+      jest
+        .spyOn(deliveryEventService, 'saveStatuslessRecordInTransaction')
+        .mockImplementationOnce(async (event, tx) => {
+          await realSave(event, tx)
+          throw new Error('waive tx failed after event')
+        })
+
+      await expect(chargeCorrectionService.waive(charge.id, 'Should roll back', admin)).rejects.toThrow(
+        'waive tx failed after event'
+      )
+
+      const after = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(after).toEqual(before)
+      expect(await prisma.deliveryEvent.count({ where: { deliveryId: delivery.id } })).toBe(0)
+    })
+
+    it('put back rolls back both the charge update and its PARTNER_CHARGE_PUT_BACK event when the transaction fails after saving the event (AC-9)', async () => {
+      const { prisma, chargeCorrectionService, deliveryEventService } = buildServices()
+      const admin = await addAdminUser()
+      const delivery = await addDelivery(prisma)
+      const charge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: delivery.partnerId!,
+          deliveryId: delivery.id,
+          amount: 290,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.WAITING,
+          waivedAt: daysAgo(1),
+          waivedCause: EnumChargeWaivedCause.ADMIN,
+          waivedByUserId: admin.id,
+          waivedByLabel: 'Eleni',
+          waiveReason: 'Waived earlier',
+        },
+      })
+      const before = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+
+      // Call the real helper with the real tx so the event is actually written, then abort the transaction.
+      const realSave = deliveryEventService.saveStatuslessRecordInTransaction.bind(deliveryEventService)
+      jest
+        .spyOn(deliveryEventService, 'saveStatuslessRecordInTransaction')
+        .mockImplementationOnce(async (event, tx) => {
+          await realSave(event, tx)
+          throw new Error('put back tx failed after event')
+        })
+
+      await expect(chargeCorrectionService.putBack(charge.id, 'Should roll back', admin)).rejects.toThrow(
+        'put back tx failed after event'
+      )
+
+      const after = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(after).toEqual(before)
+      expect(await prisma.deliveryEvent.count({ where: { deliveryId: delivery.id } })).toBe(0)
     })
 
     it('database CHECK PartnerCharge_waived_is_not_billed refuses any charge with both waivedAt and billId', async () => {
