@@ -15,10 +15,13 @@ export type WaitEvent = {
   courierId: string | null
 }
 
-export type CompletedWait = {
+// A wait that is over, as the trail shows it: from which arrival to which end, and the split minutes to leave out.
+export type EndedWait = {
   endEventId: string
   courierId: string | null
-  minutes: number
+  arrivedAt: Date
+  endedAt: Date
+  excluded: TimeWindow[]
 }
 
 // A move that takes a rider off the delivery (spec 0035, AC-20). It can land after the wait already
@@ -96,16 +99,10 @@ export type CourierWaitRules = {
   splitAnswerMinutes?: number
 }
 
-// Every wait in this delivery's history that earned pay, in time order. A delivery can change hands,
-// so each end is matched with the last arrival since the previous end or hand over.
-export function completedWaits(
-  events: WaitEvent[],
-  promisedReadyAt: Date | null,
-  foodReadyAt: Date | null,
-  freeMinutes: number
-): CompletedWait[] {
-  if (!promisedReadyAt) return []
-  const waits: CompletedWait[] = []
+// Every wait in this delivery's history that has an arrival and an end, in time order, whether it earned pay or not. A
+// delivery can change hands, so each end is matched with the last arrival since the previous end or hand over.
+export function endedWaits(events: WaitEvent[]): EndedWait[] {
+  const waits: EndedWait[] = []
   let arrivedAt: Date | null = null
   // Spec 0047 (cross check 2): the split windows seen so far, and one still open.
   const splitWindows: TimeWindow[] = []
@@ -120,16 +117,10 @@ export function completedWaits(
       arrivedAt = event.occurredAt
     } else if (WAIT_END_EVENTS.includes(event.type)) {
       if (arrivedAt) {
-        const excluded = splitFrom ? [...splitWindows, { from: splitFrom, to: event.occurredAt }] : splitWindows
-        const minutes = paidWaitMinutes({
-          arrivedAt,
-          promisedReadyAt,
-          foodReadyAt,
-          freeMinutes,
-          endedAt: event.occurredAt,
-          excluded,
-        })
-        if (minutes > 0) waits.push({ endEventId: event.id, courierId: event.courierId, minutes })
+        const endedAt = event.occurredAt
+        // `[...splitWindows]` copies the list, so a window added later never changes this wait.
+        const excluded = splitFrom ? [...splitWindows, { from: splitFrom, to: endedAt }] : [...splitWindows]
+        waits.push({ endEventId: event.id, courierId: event.courierId, arrivedAt, endedAt, excluded })
       }
       arrivedAt = null
     } else if (HAND_OVER_EVENTS.includes(event.type)) {
@@ -141,7 +132,7 @@ export function completedWaits(
 
 // Spec 0047 (cross check 2), row 11 review: the split windows on a trail up to `endedAt`, a window still
 // open counted up to it. What `isWaitPayOwed` leaves out before a wait ends, the same windows
-// `completedWaits` leaves out after, so the stamp never promises a wait the trail cannot show.
+// `endedWaits` leaves out after, so the stamp never promises a wait the trail cannot show.
 export function splitWindowsUntil(events: WaitEvent[], endedAt: Date): TimeWindow[] {
   const windows: TimeWindow[] = []
   let splitFrom: Date | null = null
@@ -157,46 +148,25 @@ export function splitWindowsUntil(events: WaitEvent[], endedAt: Date): TimeWindo
   return windows
 }
 
-// The newest event on the trail that ended a wait, or null when there is none, and whether its arrival is on the trail
-// too. `hasArrival` is false as well when a later arrival is still open: that wait's own end was never saved.
+// Row 405: whether the trail shows the wait behind a mark made at `markedAt` whole, from its arrival to its end. Later
+// events belong to a later wait. False means an event was never saved, so what was earned cannot be worked out.
 // Spec 0035 (AC-20): a move with no arrival open is skipped. An admin reassign after a pickup ended
 // nothing, and must not make the pickup's wait, which the sweep may still be retrying, look lost.
-function newestWaitEnd(events: WaitEvent[]): { eventId: string; hasArrival: boolean } | null {
+export function isMarkedWaitWhole(events: WaitEvent[], markedAt: Date): boolean {
   let arrivalOpen = false
-  let newest: { eventId: string; hasArrival: boolean } | null = null
+  let newestEndHasArrival = false
   for (const event of events) {
+    if (event.occurredAt > markedAt) break
     if (event.type === EnumDeliveryEventType.ARRIVED_AT_PICKUP_LOCATION) {
       arrivalOpen = true
     } else if (WAIT_END_EVENTS.includes(event.type)) {
-      if (arrivalOpen || !MOVE_EVENTS.includes(event.type)) newest = { eventId: event.id, hasArrival: arrivalOpen }
+      if (arrivalOpen || !MOVE_EVENTS.includes(event.type)) newestEndHasArrival = arrivalOpen
       arrivalOpen = false
     } else if (HAND_OVER_EVENTS.includes(event.type)) {
       arrivalOpen = false
     }
   }
-  if (!newest) return null
-  return { eventId: newest.eventId, hasArrival: newest.hasArrival && !arrivalOpen }
-}
-
-// Spec 0109 (AC-5): whether the trail shows the newest wait whole, from its arrival to its end. When it does and
-// `latestCompletedWait` still answers null, that wait really earned 0 minutes.
-export function isNewestWaitWhole(events: WaitEvent[]): boolean {
-  return newestWaitEnd(events)?.hasArrival === true
-}
-
-// The wait closed by the newest end event on the trail, or null when the trail cannot show one: the
-// end or its arrival was never saved, or it earned no minutes. A wait from earlier in the delivery's
-// history is never returned, so it cannot be paid in place of the one that is owed.
-export function latestCompletedWait(
-  events: WaitEvent[],
-  promisedReadyAt: Date | null,
-  foodReadyAt: Date | null,
-  freeMinutes: number
-): CompletedWait | null {
-  const newestEnd = newestWaitEnd(events)
-  const waits = completedWaits(events, promisedReadyAt, foodReadyAt, freeMinutes)
-  const last = waits[waits.length - 1]
-  return last && last.endEventId === newestEnd?.eventId ? last : null
+  return newestEndHasArrival && !arrivalOpen
 }
 
 export function waitOfKey(deliveryId: string, endEventId: string): string {

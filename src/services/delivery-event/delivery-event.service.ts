@@ -153,9 +153,9 @@ import { PartnerChargeRepository } from 'src/persistence/repositories/partner-ch
 import { resolveCancellationPayout } from 'src/domains/delivery/utils/cancellation-payout.util'
 import { eventLogLine } from 'src/domains/delivery-event/utils/event-log-line'
 import {
-  completedWaits,
-  isNewestWaitWhole,
-  latestCompletedWait,
+  EndedWait,
+  endedWaits,
+  isMarkedWaitWhole,
   paidWaitMinutes,
   splitWindowsUntil,
   waitOfKey,
@@ -2374,87 +2374,89 @@ export class DeliveryEventService {
     return this.isWaitPayOwed(delivery, endedAt)
   }
 
-  // Spec 0033, AC-3, AC-4, AC-8. Pays the rider and charges the restaurant for a wait, whichever piece
-  // is still missing. Only the newest wait can start a payment: an earlier one ended either paid or
-  // while delay pay was off. Safe to call any number of times (right after the wait and from the
-  // minute sweep). Never throws: waitPayOwedAt stays set on a failure, so the sweep tries again.
-  // Spec 0109 (AC-4): at the free minutes and rate in force when the wait ended, whenever this runs.
+  // Row 405, spec 0109 (AC-4): what one ended wait earned, from the settings in force when it ended. 0 minutes or 0
+  // cents when it earned nothing, or while delay pay was off.
+  private async waitEarnings(delivery: DeliveryEntity, wait: EndedWait) {
+    const nothing = { minutes: 0, centsPerMinute: 0 }
+    const config = this.configDomainService.instanceConfig
+    if (!delivery.promisedReadyAt || !(await config.getWaitPayEnabled(wait.endedAt))) return nothing
+    const minutes = paidWaitMinutes({
+      arrivedAt: wait.arrivedAt,
+      promisedReadyAt: delivery.promisedReadyAt,
+      foodReadyAt: delivery.foodReadyAt,
+      freeMinutes: await config.getWaitPayFreeMinutes(wait.endedAt),
+      endedAt: wait.endedAt,
+      excluded: wait.excluded,
+    })
+    return { minutes, centsPerMinute: await config.getWaitPayCentsPerMinute(wait.endedAt) }
+  }
+
+  // Spec 0033, AC-3, AC-4, AC-8. Pays the riders and charges the restaurant for the waits on an order, whichever
+  // piece is still missing. Row 405: every ended wait, not only the newest, because a second rider's wait replaces the
+  // mark of a first one that could not be paid. Safe to call any number of times (right after the wait and from the
+  // sweeps). Never throws: waitPayOwedAt stays set on a failure, so the sweep tries again.
   async settleWaitPay(deliveryId: string): Promise<void> {
     try {
       const delivery = await this.deliveryRepository.findById(deliveryId)
       if (!delivery?.waitPayOwedAt) return
 
-      const config = this.configDomainService.instanceConfig
-      const freeMinutes = await config.getWaitPayFreeMinutes(delivery.waitPayOwedAt)
-      const centsPerMinute = await config.getWaitPayCentsPerMinute(delivery.waitPayOwedAt)
       const events = await this.deliveryEventRepository.findWaitEvents(deliveryId)
-      const newest = latestCompletedWait(events, delivery.promisedReadyAt, delivery.foodReadyAt, freeMinutes)
-
       // Spec 0107 (AC-5): the admin whose act ended a wait, read from the event that ended it (null when a rider did).
       const adminWhoEnded = (waitOf: string | null) =>
         events.find((event) => waitOfKey(deliveryId, event.id) === waitOf)?.adminUserId
       let awards = await this.courierCompensationRepository.findWaitAwards(deliveryId)
-      // Spec 0109 (AC-5): a rate that was already 0 when the wait ended writes nothing; one set to 0 since does not
-      // take the pay away (this replaces that part of decision 23.10).
-      if (
-        newest &&
-        centsPerMinute > 0 &&
-        !awards.some((award) => award.waitOf === waitOfKey(deliveryId, newest.endEventId))
-      ) {
-        if (newest.courierId) {
-          const courierId = newest.courierId
-          const waitOf = waitOfKey(deliveryId, newest.endEventId)
-          // Row 265: the rider's row and its COURIER_PAID_FOR_WAIT event in one transaction.
-          const written = await runAsAdmin(adminWhoEnded(waitOf), () =>
-            this.savePayoutWithRecord(
-              delivery.status,
-              (tx) =>
-                this.courierCompensationRepository.create(
-                  {
-                    amount: newest.minutes * centsPerMinute,
-                    currencyCode: delivery.currencyCode,
-                    reason: EnumCourierCompensationReason.WAITING,
-                    policy: 'WAIT_PAY',
-                    message: `Waited ${newest.minutes} min at ${centsPerMinute} cents a minute`,
-                    // Spec 0036: the same minutes as a number, so a restaurant's charge can say them.
-                    waitMinutes: newest.minutes,
-                    courierId,
-                    deliveryId,
-                    waitOf,
-                  },
-                  tx
-                ),
-              (row) => waitPaidEvent(deliveryId, row, waitOf)
-            )
-          )
-          // Saved: add it. Refused as a duplicate (another writer got there first): read every award again.
-          if (written) awards.push(written)
-          else awards = await this.courierCompensationRepository.findWaitAwards(deliveryId)
-        } else {
+
+      for (const wait of endedWaits(events)) {
+        const waitOf = waitOfKey(deliveryId, wait.endEventId)
+        if (awards.some((award) => award.waitOf === waitOf)) continue
+        const { minutes, centsPerMinute } = await this.waitEarnings(delivery, wait)
+        if (minutes <= 0 || centsPerMinute <= 0) continue
+        const courierId = wait.courierId
+        if (!courierId) {
           // Only a PICKED_UP saved before spec 0033 can have no rider.
           this.logger.warn(`Delivery ${deliveryId}: a wait ended with no rider on record, so it was not paid`)
+          continue
         }
+        // Row 265: the rider's row and its COURIER_PAID_FOR_WAIT event in one transaction.
+        const written = await runAsAdmin(adminWhoEnded(waitOf), () =>
+          this.savePayoutWithRecord(
+            delivery.status,
+            (tx) =>
+              this.courierCompensationRepository.create(
+                {
+                  amount: minutes * centsPerMinute,
+                  currencyCode: delivery.currencyCode,
+                  reason: EnumCourierCompensationReason.WAITING,
+                  policy: 'WAIT_PAY',
+                  message: `Waited ${minutes} min at ${centsPerMinute} cents a minute`,
+                  // Spec 0036: the same minutes as a number, so a restaurant's charge can say them.
+                  waitMinutes: minutes,
+                  courierId,
+                  deliveryId,
+                  waitOf,
+                },
+                tx
+              ),
+            (row) => waitPaidEvent(deliveryId, row, waitOf)
+          )
+        )
+        // Saved: add it. Refused as a duplicate (another writer got there first): read every award again.
+        if (written) awards.push(written)
+        else awards = await this.courierCompensationRepository.findWaitAwards(deliveryId)
       }
       for (const award of awards) {
         await runAsAdmin(adminWhoEnded(award.waitOf), () => this.finishWaitPayment(delivery, award))
       }
 
-      // Nothing on the trail to pay from, though the status write said pay is owed: an event was never
-      // saved. The stamp stays, so the sweeps keep trying (for 30 days, spec 0109) and the gap shows in the log and on
-      // the dispatch board. A wait the trail shows whole and that earned 0 minutes is not owed: its stamp goes.
-      // Without a promised time the minutes cannot be worked out, so that stamp stays too. So does one on an order whose
-      // trail has an earlier wait with no award: the stamp may be that wait's, not the newest one's.
-      const everyWaitPaid = completedWaits(events, delivery.promisedReadyAt, delivery.foodReadyAt, freeMinutes).every(
-        (wait) => awards.some((award) => award.waitOf === waitOfKey(deliveryId, wait.endEventId))
-      )
-      if (!newest && delivery.promisedReadyAt && isNewestWaitWhole(events) && everyWaitPaid) {
-        this.logger.warn(
-          `WAIT_PAY_NOTHING_OWED ${JSON.stringify({ deliveryId })}: 0 paid minutes at the rates of its time`
-        )
-      } else if (!newest) {
+      // The status write said pay is owed, but the trail does not show that wait whole: an event was never saved. The
+      // mark stays, so the sweeps keep trying (for 30 days, spec 0109) and the gap shows in the log and on the dispatch
+      // board. The same without a promised time: the minutes cannot be worked out.
+      if (!delivery.promisedReadyAt || !isMarkedWaitWhole(events, delivery.waitPayOwedAt)) {
         this.logger.error(`WAIT_PAY_NOT_ON_TRAIL ${JSON.stringify({ deliveryId })}`)
         return
       }
+      // Every wait on the trail is paid, or earned nothing at the rates of its time (spec 0109, AC-5).
+      if (awards.length === 0) this.logger.warn(`WAIT_PAY_NOTHING_OWED ${JSON.stringify({ deliveryId })}`)
 
       // Only the time that was read: a wait that became owed meanwhile keeps its own.
       await this.deliveryRepository.updateIfMatches(
