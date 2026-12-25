@@ -124,7 +124,7 @@ function formatShiftSlot(value: unknown): string {
   }
   const day = WEEKDAYS[(slot.weekday ?? 1) - 1] ?? 'Μια μέρα'
   const cap = slot.riderCap ?? 0
-  const riders = cap === 1 ? 'έως 1 διανομέας' : `έως ${cap} διανομείς`
+  const riders = cap === 1 ? 'έως 1 διανομέα' : `έως ${cap} διανομείς`
   const minimum = slot.minRiders ? `, τουλάχιστον ${slot.minRiders}` : ''
   return `${day} ${clock(slot.startMinute ?? 0)} ως ${clock(slot.endMinute ?? 0)}, ${riders}${minimum}`
 }
@@ -139,7 +139,7 @@ function formatShiftDate(value: unknown): string {
     : record.riderCap === null
       ? 'όπως συνήθως'
       : record.riderCap === 1
-        ? 'έως 1 διανομέας'
+        ? 'έως 1 διανομέα'
         : `έως ${record.riderCap} διανομείς`
   const note = record.note ? ` (${record.note})` : ''
   return `${WEEKDAYS[weekday]} ${day} ${MONTHS[month]} ${year}, ${clock(record.startMinute)} ως ${clock(

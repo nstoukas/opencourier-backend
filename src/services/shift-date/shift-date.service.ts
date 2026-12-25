@@ -191,8 +191,10 @@ export class ShiftDateService {
     if (note && note.length > SHIFT_DATE_NOTE_MAX) throw new BadRequestException(SHIFT_DATE_SENTENCES.noteTooLong)
     const noticeHours = await this.configDomainService.instanceConfig.getShiftDropNoticeHours()
     return this.underLock(shiftSlotId, date, async (tx, slot, stored) => {
-      // The slot's own limit is kept as "no limit of its own", so a later edit of the slot still reaches this date.
-      const riderCap = values.riderCap === slot.riderCap ? null : values.riderCap
+      // The slot's own limit is kept as "no limit of its own", so a later edit of the slot still reaches this date. A
+      // limit the date already holds stays, also when the slot was edited to the same number since.
+      const followsSlot = values.riderCap === slot.riderCap && values.riderCap !== (stored?.riderCap ?? null)
+      const riderCap = followsSlot ? null : values.riderCap
       const next: DateChangeValues = { closed: values.closed, riderCap, note }
       if (!next.closed && next.riderCap === null && next.note === null) {
         throw new BadRequestException(SHIFT_DATE_SENTENCES.nothingChanged)

@@ -251,6 +251,8 @@ export class ShiftBookingService {
     const booking = await this.ownBooked(courierId, bookingId)
     if (booking.startsAt <= now) throw new ConflictException(SHIFT_SENTENCES.started)
     if (booking.shiftSlot.removedAt) throw new ConflictException(SHIFT_SENTENCES.removed)
+    // Read without the lock: an offer made in the same instant as a close may still be stored. Nobody can take it
+    // (take reads the date under the lock) and no rider sees it, like an offer older than the close (spec 0111).
     if (await this.isDateClosed(booking)) throw new ConflictException(SHIFT_DATE_SENTENCES.closed)
     // Already offered: a double tap changes nothing.
     if (booking.swapOfferedAt) return this.answer(bookingId, now)
