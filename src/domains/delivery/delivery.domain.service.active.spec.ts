@@ -1725,14 +1725,16 @@ describe('DeliveryDomainService', () => {
         )
       })
 
-      test('FAILED on a delivery with no rider is still processed (no rider check)', async () => {
+      // Row 411 changed this on purpose: Failed is refused now, rider or none, and nothing is recorded.
+      test('FAILED on a delivery with no rider is refused (row 411), and nothing is read or recorded', async () => {
         mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(offeredNoRider(null))
 
-        await service.submitDeliveryEvent({ deliveryId: 'del-254', eventType: EnumDeliveryEventType.FAILED })
+        const call = service.submitDeliveryEvent({ deliveryId: 'del-254', eventType: EnumDeliveryEventType.FAILED })
 
-        expect(mockDeliveryEventService.processDeliveryEvent).toHaveBeenCalledWith(
-          expect.objectContaining({ deliveryId: 'del-254', type: EnumDeliveryEventType.FAILED, actor: EnumEventActor.ADMIN })
-        )
+        await expect(call).rejects.toBeInstanceOf(BadRequestException)
+        await expect(call).rejects.toThrow('Cancel it instead (eventType CANCELED)')
+        expect(mockDeliveryRepository.findByIdOrThrow).not.toHaveBeenCalled()
+        expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
       })
     })
   })

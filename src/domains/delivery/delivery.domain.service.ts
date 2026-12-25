@@ -94,7 +94,6 @@ import {
   DeliveryConfirmedEvent,
   DeliveryDispatchedEvent,
   DeliveryDroppedOffEvent,
-  DeliveryFailedEvent,
   DeliveryPickedUpEvent,
   DeliveryReassignedEvent,
   DELIVERY_ONGOING_STATUSES,
@@ -1745,16 +1744,13 @@ export class DeliveryDomainService {
         throw new BadRequestException(
           'Use POST /api/admin/v1/deliveries/:id/food-outcome to record what happened to the food'
         )
+      // Row 411: Failed pays the rider nothing, so an admin ends an order with a cancel, which does (settleCancellation).
+      // Refused before anything is recorded. Keep this case: without it FAILED falls to the default branch, which answers
+      // 200 and does nothing. Orders already Failed are untouched.
       case EnumDeliveryEventType.FAILED:
-        const failedEvent: DeliveryFailedEvent = {
-          deliveryId: event.deliveryId,
-          type: EnumDeliveryEventType.FAILED,
-          actor,
-          source: EnumDeliveryEventSource.OPENCOURIER,
-          ...adminNote,
-        }
-        await this.deliveryEventService.processDeliveryEvent(failedEvent)
-        break
+        throw new BadRequestException(
+          'A delivery cannot be set to Failed. Cancel it instead (eventType CANCELED), so the rider who holds it is paid'
+        )
       default:
         this.logger.log('Unknown status')
         break
