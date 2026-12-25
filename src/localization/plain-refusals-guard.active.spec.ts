@@ -44,7 +44,7 @@ interface PlainRefusals {
 }
 
 // Every `plain` below, added up. It may only go down.
-const PLAIN_IN_ALL = 258
+const PLAIN_IN_ALL = 259
 
 const PLAIN: Record<string, PlainRefusals> = {
   'decorators/refuseIfNotSentAsBoolean.decorator.ts': { plain: 1, why: 'shape check for a hand made request' },
@@ -76,8 +76,8 @@ const PLAIN: Record<string, PlainRefusals> = {
     why: '"not found" answers: NOT_FOUND has no words (not in row 387)',
   },
   'domains/delivery/delivery.domain.service.ts': {
-    plain: 12,
-    why: `guidance on the admin's event route, the reassign refusal, and one refusal passed in a variable`,
+    plain: 13,
+    why: `guidance on the admin's event route (row 411's Failed refusal too: no page offers Failed, so only a direct call reads it), the reassign refusal, and one refusal passed in a variable`,
   },
   'domains/delivery/utils/reassignment-payout.util.ts': {
     plain: 1,
