@@ -2334,7 +2334,8 @@ export class DeliveryEventService {
   }
 
   // Spec 0033, AC-1 and AC-2: whether this wait earns delay pay under the settings in force now. Read
-  // before the status write, so the same write can record that money is owed. True also when that cannot be told.
+  // before the status write, so the same write can set the mark. True means "set the mark": also when the settings
+  // cannot be read, because settleWaitPay works out later whether money is really owed.
   private async isWaitPayOwed(delivery: DeliveryEntity, endedAt: Date): Promise<boolean> {
     if (!delivery.arrivedAtPickupAt || !delivery.promisedReadyAt) return false
     try {
