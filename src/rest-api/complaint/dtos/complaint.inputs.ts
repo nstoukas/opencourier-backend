@@ -116,7 +116,8 @@ export class ComplaintListPartnerArgs extends ComplaintPageArgs {
   deliveryId?: string
 }
 
-// AC-6, cross check 13: the admin list's only filters. No rider filter, search or sort.
+// AC-6, cross check 13: the admin list's only filters: status, about, finding and one order (row 413).
+// No rider filter, search or sort.
 export class ComplaintListAdminArgs extends ComplaintPageArgs {
   @ApiProperty({ required: false, enum: EnumComplaintStatus })
   @IsOptional()
@@ -134,4 +135,10 @@ export class ComplaintListAdminArgs extends ComplaintPageArgs {
   @IsOptional()
   @IsEnum(EnumComplaintFinding)
   finding?: EnumComplaintFinding
+
+  // Row 413: the complaints about one order, for its page in adminweb. An order, never a rider (value 5).
+  @ApiProperty({ required: false, type: String })
+  @IsOptional()
+  @IsString()
+  deliveryId?: string
 }

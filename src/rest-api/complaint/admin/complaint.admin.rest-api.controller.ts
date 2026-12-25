@@ -30,11 +30,11 @@ export class ComplaintAdminRestApiController {
   @common.Get()
   @swagger.ApiOkResponse({ type: ComplaintAdminPageDto })
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
-  @swagger.ApiOperation({ summary: 'Complaints, newest first, filtered by status and about' })
+  @swagger.ApiOperation({ summary: 'Complaints, newest first, filtered by status, about, finding and delivery' })
   @Roles(EnumUserRole.ADMIN)
   async list(@common.Query() args: ComplaintListAdminArgs): Promise<ComplaintAdminPageDto> {
     const page = await this.complaintService.listForAdmin(
-      { status: args.status, about: args.about, finding: args.finding },
+      { status: args.status, about: args.about, finding: args.finding, deliveryId: args.deliveryId },
       args
     )
     return { data: page.data.map((complaint) => new ComplaintAdminDto(complaint)), pagination: page.pagination }

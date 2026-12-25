@@ -427,6 +427,35 @@ describe('ComplaintRepository (Spec 0052, AC-1, AC-3, AC-5, AC-6, AC-7)', () => 
 
       expect(mockPrisma.complaint.findMany.mock.calls[0][0].where).toEqual({ status: EnumComplaintStatus.DECIDED })
     })
+
+    // Row 413: one order's complaints, for its page. Newest first, and the pages are counted over that order alone.
+    it('findPageForAdmin with a deliveryId reads and counts that order alone, newest first (row 413)', async () => {
+      await repository.findPageForAdmin({ deliveryId }, { page: 2, perPage: 5 })
+
+      const call = mockPrisma.complaint.findMany.mock.calls[0][0]
+      expect(call.where).toEqual({ deliveryId })
+      expect(call).toMatchObject({ take: 5, skip: 5 })
+      expect(call.orderBy).toEqual([{ createdAt: 'desc' }, { id: 'desc' }])
+      expect(mockPrisma.complaint.count).toHaveBeenCalledWith({ where: { deliveryId } })
+    })
+
+    it('findPageForAdmin keeps the deliveryId beside status, about and finding (row 413)', async () => {
+      const filters = {
+        status: EnumComplaintStatus.DECIDED,
+        about: EnumComplaintAbout.RIDER,
+        finding: 'UPHELD' as const,
+        deliveryId,
+      }
+      await repository.findPageForAdmin(filters, { page: 1, perPage: 10 })
+
+      expect(mockPrisma.complaint.findMany.mock.calls[0][0].where).toEqual(filters)
+    })
+
+    it('findPageForAdmin with an empty deliveryId asks for no order, never for every order (row 413)', async () => {
+      await repository.findPageForAdmin({ deliveryId: '' }, { page: 1, perPage: 10 })
+
+      expect(mockPrisma.complaint.findMany.mock.calls[0][0].where).toEqual({ deliveryId: '' })
+    })
   })
 
   // Row 268: every admin a complaint names is read with their display name, so the label can put it first.

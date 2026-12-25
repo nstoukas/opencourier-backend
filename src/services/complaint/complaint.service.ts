@@ -47,6 +47,7 @@ import {
 } from 'src/domains/complaint/complaint-rules'
 import { NotFoundException } from 'src/errors'
 import {
+  AdminComplaintFilters,
   ComplaintDeliveryFacts,
   ComplaintRecord,
   ComplaintRepository,
@@ -223,10 +224,7 @@ export class ComplaintService {
     return this.complaintRepository.findPageForPartner(partnerId, options.deliveryId, options)
   }
 
-  async listForAdmin(
-    filters: { status?: EnumComplaintStatus; about?: EnumComplaintAbout; finding?: EnumComplaintFinding },
-    options: PageOptions
-  ): Promise<PaginatedResult<ComplaintRecord>> {
+  async listForAdmin(filters: AdminComplaintFilters, options: PageOptions): Promise<PaginatedResult<ComplaintRecord>> {
     return this.complaintRepository.findPageForAdmin(filters, options)
   }
 

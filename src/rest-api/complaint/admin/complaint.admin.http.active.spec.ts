@@ -225,7 +225,7 @@ describe('Admin complaints over HTTP: the coded finding (spec 0075, AC-2, AC-6)'
 
       expect(res.status).toBe(200)
       expect(repository.findPageForAdmin).toHaveBeenCalledWith(
-        { status: 'DECIDED', about: undefined, finding },
+        { status: 'DECIDED', about: undefined, finding, deliveryId: undefined },
         expect.anything()
       )
     })
@@ -242,16 +242,55 @@ describe('Admin complaints over HTTP: the coded finding (spec 0075, AC-2, AC-6)'
 
       expect(res.status).toBe(200)
       const [filters] = repository.findPageForAdmin.mock.calls[0]
-      expect(Object.keys(filters).sort()).toEqual(['about', 'finding', 'status'])
+      expect(Object.keys(filters).sort()).toEqual(['about', 'deliveryId', 'finding', 'status'])
     })
 
-    it('the list takes exactly page, perPage, status, about and finding, and no rider argument (AC-6)', () => {
+    it('the list takes exactly page, perPage, status, about, finding and deliveryId, and no rider argument (AC-6, row 413)', () => {
       const names = new Set(
         getMetadataStorage()
           .getTargetValidationMetadatas(ComplaintListAdminArgs, '', false, false)
           .map((rule) => rule.propertyName)
       )
-      expect([...names].sort()).toEqual(['about', 'finding', 'page', 'perPage', 'status'])
+      expect([...names].sort()).toEqual(['about', 'deliveryId', 'finding', 'page', 'perPage', 'status'])
+    })
+  })
+
+  // Row 413: a delivery's page asks for the complaints about one order.
+  describe('GET list with ?deliveryId= (row 413)', () => {
+    const list = (query: string) => request(app.getHttpServer()).get(`/api/admin/v1/complaints${query}`)
+    const askedFilters = () => repository.findPageForAdmin.mock.calls[0][0]
+
+    it('reaches the query on its own, with the page asked for', async () => {
+      const res = await list('?deliveryId=del-1&page=2&perPage=5')
+
+      expect(res.status).toBe(200)
+      expect(askedFilters()).toEqual({ deliveryId: 'del-1' })
+      expect(repository.findPageForAdmin.mock.calls[0][1]).toMatchObject({ page: 2, perPage: 5 })
+    })
+
+    it('reaches the query beside status, about and finding', async () => {
+      await list('?deliveryId=del-1&status=DECIDED&about=RIDER&finding=UPHELD')
+
+      expect(askedFilters()).toEqual({ deliveryId: 'del-1', status: 'DECIDED', about: 'RIDER', finding: 'UPHELD' })
+    })
+
+    it('an empty one is passed on as empty, not dropped', async () => {
+      await list('?deliveryId=')
+
+      expect(askedFilters().deliveryId).toBe('')
+    })
+
+    it('sent twice is a 400 and runs no query', async () => {
+      const res = await list('?deliveryId=del-1&deliveryId=del-2')
+
+      expect(res.status).toBe(400)
+      expect(repository.findPageForAdmin).not.toHaveBeenCalled()
+    })
+
+    it('a rider id sent beside it never reaches the query (value 5)', async () => {
+      await list('?deliveryId=del-1&aboutCourierId=courier-1&courierId=courier-1&filerCourierId=courier-1')
+
+      expect(askedFilters()).toEqual({ deliveryId: 'del-1' })
     })
   })
 })
