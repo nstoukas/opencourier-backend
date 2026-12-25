@@ -7,6 +7,7 @@ import { DispatchBoardRepository } from 'src/persistence/repositories/dispatch-b
 import { DispatchStopService } from 'src/services/dispatch-stop/dispatch-stop.service'
 import { RemovalRequestRepository } from 'src/persistence/repositories/removal-request.repository'
 import { SosService } from 'src/services/sos/sos.service'
+import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { OwedMoneyRepository } from 'src/persistence/repositories/owed-money.repository'
 import { OWED_MONEY_SHOWN_FROM, oneDayBefore } from 'src/services/owed-money/owed-money'
 import { OwedMoneyService } from 'src/services/owed-money/owed-money.service'
@@ -61,14 +62,15 @@ export class DispatchBoardService {
     private readonly chatDomainService: ChatDomainService,
     // Spec 0109: optional for the tests that build this service by hand; Nest always injects them.
     private readonly owedMoneyService?: OwedMoneyService,
-    private readonly owedMoneyRepository?: OwedMoneyRepository
+    private readonly owedMoneyRepository?: OwedMoneyRepository,
+    private readonly courierRepository?: CourierRepository
   ) {}
 
   // Spec 0109 (AC-9, AC-12): unfinished money, kept for a minute. A failed read gives no money rows and is not kept: the
   // SOS and the waiting orders must show whatever happens here.
   private async owedMoney(now: Date): Promise<OwedMoneyForBoard> {
     const nothing: OwedMoneyForBoard = { items: [], orders: [], riderNames: new Map() }
-    if (!this.owedMoneyService || !this.owedMoneyRepository) return nothing
+    if (!this.owedMoneyService || !this.owedMoneyRepository || !this.courierRepository) return nothing
     const kept = this.owedMoneyKept
     if (kept && now.getTime() - kept.readAt < OWED_MONEY_KEPT_MS) return kept.value
     try {
@@ -78,7 +80,7 @@ export class DispatchBoardService {
         ...new Set(items.map((item) => item.deliveryId)),
       ])
       const riderIds = new Set(items.flatMap((item) => item.courierId ?? []))
-      const riderNames = await this.owedMoneyRepository.findRiderNames([...riderIds])
+      const riderNames = await this.courierRepository.findNamesByIds([...riderIds])
       const value = { items, orders, riderNames }
       this.owedMoneyKept = { readAt: now.getTime(), value }
       return value
@@ -92,24 +94,30 @@ export class DispatchBoardService {
     const { start, end } = todayBounds(now)
     // Row 221: read the way matching reads it, so the board's free count follows the same rule.
     const positionMaxAgeMinutes = await positionMaxAgeOrOff(this.configDomainService.instanceConfig)
-    const [live, couriers, delivered, issues, incidents, stop, offerTimingEnabled, removalRequests, unreadThreads] = await Promise.all([
-      this.dispatchBoardRepository.findLiveDeliveries(),
-      this.dispatchBoardRepository.findWorkingCouriers(positionMaxAgeMinutes),
-      this.dispatchBoardRepository.findDroppedOffBetween(start, end),
-      this.deliveryIssueRepository.findOpen(),
-      this.sosService.listCurrent(),
-      this.dispatchStopService.adminOverview(now),
-      this.configDomainService.instanceConfig.getOfferTimingEnabled(),
-      this.removalRequestRepository.findOpenForBoard(),
-      this.chatDomainService.unreadThreadsForBoard(),
-    ])
+    const [live, couriers, delivered, issues, incidents, stop, offerTimingEnabled, removalRequests, unreadThreads] =
+      await Promise.all([
+        this.dispatchBoardRepository.findLiveDeliveries(),
+        this.dispatchBoardRepository.findWorkingCouriers(positionMaxAgeMinutes),
+        this.dispatchBoardRepository.findDroppedOffBetween(start, end),
+        this.deliveryIssueRepository.findOpen(),
+        this.sosService.listCurrent(),
+        this.dispatchStopService.adminOverview(now),
+        this.configDomainService.instanceConfig.getOfferTimingEnabled(),
+        this.removalRequestRepository.findOpenForBoard(),
+        this.chatDomainService.unreadThreadsForBoard(),
+      ])
     const offerViews = await this.deliveryDomainService.getOfferViews(live)
 
     const { attention, attentionMore } = orderAttentionRows([
       ...sosRows(incidents),
       ...waitingForRiderRows(live, offerViews, offerTimingEnabled, now, stop.current !== null),
       // Spec 0069 (AC-2): the co-op's offerStuckMinutes marks a stuck offer.
-      ...offerUnansweredRows(live, offerViews, now, await this.configDomainService.instanceConfig.getOfferStuckMinutes()),
+      ...offerUnansweredRows(
+        live,
+        offerViews,
+        now,
+        await this.configDomainService.instanceConfig.getOfferStuckMinutes()
+      ),
       ...restaurantLateRows(live, now),
       ...riderReportRows(issues),
       ...removalRequestRows(removalRequests),

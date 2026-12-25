@@ -22,7 +22,7 @@ const HOUR_MS = 60 * 60 * 1000
 const DAY_MS = 24 * HOUR_MS
 
 // The minute sweep retries for the first day; the hourly check goes on from there, up to 30 days.
-export const OWED_MONEY_RETRY_DAYS = 30
+const OWED_MONEY_RETRY_DAYS = 30
 
 // The dispatch board shows nothing earned before this moment: the test orders of the first months were never paid under
 // these rules (spec 0109, AC-11). Midnight UTC, so 02:00 in Volos.

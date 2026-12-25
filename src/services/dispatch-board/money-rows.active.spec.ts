@@ -139,7 +139,8 @@ describe('the place of the money rows (spec 0109, AC-9)', () => {
 
 describe('DispatchBoardService and the unfinished money (spec 0109)', () => {
   let owedMoney: { findUnfinished: jest.Mock }
-  let owedRepo: { findOrdersForBoard: jest.Mock; findRiderNames: jest.Mock }
+  let owedRepo: { findOrdersForBoard: jest.Mock }
+  let courierRepo: { findNamesByIds: jest.Mock }
   let service: DispatchBoardService
 
   const later = (ms: number) => new Date(NOW.getTime() + ms)
@@ -151,8 +152,8 @@ describe('DispatchBoardService and the unfinished money (spec 0109)', () => {
     owedMoney = { findUnfinished: jest.fn().mockResolvedValue([item()]) }
     owedRepo = {
       findOrdersForBoard: jest.fn(async (ids: string[]) => ids.map(order)),
-      findRiderNames: jest.fn().mockResolvedValue(new Map()),
     }
+    courierRepo = { findNamesByIds: jest.fn().mockResolvedValue(new Map()) }
     service = new DispatchBoardService(
       {
         findLiveDeliveries: jest.fn().mockResolvedValue([]),
@@ -183,7 +184,8 @@ describe('DispatchBoardService and the unfinished money (spec 0109)', () => {
       { findOpenForBoard: jest.fn().mockResolvedValue([]) } as any,
       { unreadThreadsForBoard: jest.fn().mockResolvedValue([]) } as any,
       owedMoney as any,
-      owedRepo as any
+      owedRepo as any,
+      courierRepo as any
     )
   })
 

@@ -182,15 +182,6 @@ export class OwedMoneyRepository extends EntityRepository {
     if (deliveryIds.length === 0) return []
     return this.prisma.delivery.findMany({ where: { id: { in: deliveryIds } }, select: BOARD_ORDER_SELECT })
   }
-
-  async findRiderNames(courierIds: string[]): Promise<Map<string, string>> {
-    if (courierIds.length === 0) return new Map()
-    const rows = await this.prisma.courier.findMany({
-      where: { id: { in: courierIds } },
-      select: { id: true, firstName: true, lastName: true },
-    })
-    return new Map(rows.map((row) => [row.id, `${row.firstName} ${row.lastName}`.trim()]))
-  }
 }
 
 const BOARD_ORDER_SELECT = {
