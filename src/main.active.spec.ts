@@ -5,9 +5,9 @@
 export {}
 
 const mockCreate = jest.fn()
+const mockSentryInit = jest.fn()
 
 // Stand in for every heavy startup dependency so loading src/main.ts never opens a database, Redis, Sentry or socket.
-jest.mock('./telemetry', () => ({}))
 jest.mock('./app.module', () => ({ AppModule: class FakeAppModule {} }))
 jest.mock('@nestjs/core', () => ({
   HttpAdapterHost: class FakeHttpAdapterHost {},
@@ -17,7 +17,7 @@ jest.mock('@nestjs/core', () => ({
 jest.mock('nest-winston', () => ({
   WinstonModule: { createLogger: jest.fn().mockReturnValue({}) },
 }))
-jest.mock('@sentry/node', () => ({ init: jest.fn() }))
+jest.mock('@sentry/node', () => ({ init: (...args: unknown[]) => mockSentryInit(...args) }))
 jest.mock('./swagger', () => ({
   setupLegacyDocs: jest.fn(),
   setupCourierDocs: jest.fn(),
@@ -135,5 +135,21 @@ describe('src/main.ts startup failure handling without a database (row 303)', ()
     expect(listen).toHaveBeenCalledTimes(1)
     expect(exits).toEqual([])
     expect(errors).toEqual([])
+  })
+
+  // Row 410: Sentry is the one tool left that could time requests, and only if it is asked to.
+  test('row 410: in production with Sentry on, it is asked for errors only, never for request traces', async () => {
+    mockSentryInit.mockReset()
+    mockCreate.mockResolvedValue(makeFakeApp())
+    process.env.NODE_ENV = 'production'
+    process.env.SENTRY_DSN = 'https://key@example.invalid/1'
+
+    await runMain()
+
+    expect(mockSentryInit).toHaveBeenCalledTimes(1)
+    const options = mockSentryInit.mock.calls[0]?.[0] as Record<string, unknown>
+    for (const tracingOption of ['tracesSampleRate', 'tracesSampler', 'enableTracing', 'integrations']) {
+      expect(options).not.toHaveProperty(tracingOption)
+    }
   })
 })
