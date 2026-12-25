@@ -9,6 +9,14 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 411 (setting an order to Failed never skips the rider's pay, GA) was built on the branch `fix/no-failed-without-pay` on 25 December. No migration. `POST admin/v1/deliveries/:id/submit-event` refuses `FAILED` with a 400 that points to a cancel, which pays the rider who holds the order. The admin app never offered Failed. Orders that already failed read as before.
+
+Scope row 410 (no request traces to Google) was built on the branch `chore/no-traces-to-google` on 25 December. No migration. In production the backend sent a trace of every request, its address included, to Google Cloud. `src/telemetry.ts` and the eight packages only it used are gone. Run `yarn install` after pulling.
+
+Scope row 412 (a restaurant's webhook cannot reach inside the server's network) was built on the branch `fix/webhook-inner-addresses` on 25 December. No migration. In production an address that leads to the server itself or a private network is refused at save, and checked again as each message connects. Production webhooks ignore `HTTP_PROXY` and `HTTPS_PROXY`. Outside production nothing changes.
+
+Scope row 413 (a delivery's page lists its complaints, backend half) was built on the branch `feat/complaints-on-delivery-page` on 25 December. No migration. `GET admin/v1/complaints` takes an optional `deliveryId`. Still admins only, and still no filter by rider.
+
 Scope row 408 (small privacy fixes) was built on the branch `fix/small-privacy-fixes` on 25 December. No migration. A phone link in a public notice can be tapped, and a data request says the language of its person, so the copy of their data starts from it.
 
 Scope row 409 (a late Leave is judged by the wait limit at the tap, GA) was built on the branch `fix/late-leave-limit` on 25 December. No migration. A Leave that arrives with the age of its tap counts by the shorter of the limit at the tap and today's. Today's courier app sends a Leave at once, so no rider was refused by this.
