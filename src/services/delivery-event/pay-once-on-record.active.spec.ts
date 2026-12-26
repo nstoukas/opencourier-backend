@@ -472,7 +472,7 @@ describe('Spec 0068: Pay once on record (AC-1, AC-2, AC-3, AC-7, AC-8)', () => {
       dispatchStopRepo,
       { getRoute: jest.fn() } as any,
       compensationRepo,
-      { deleteUnbilledSplitLegCharge: jest.fn().mockResolvedValue(0) } as any,
+      { deleteUnbilledSplitLegCharge: jest.fn().mockResolvedValue({ removed: null, kept: null }) } as any,
       removalRequestRepo
     )
 

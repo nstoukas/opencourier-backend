@@ -1730,12 +1730,16 @@ describe('Spec 0110 charge correction & waiver on real Postgres', () => {
         },
       })
 
-      const resWaived = await partnerChargeRepository.deleteUnbilledSplitLegCharge(legWaived.id)
+      const resWaived = await prisma.$transaction((tx) =>
+        partnerChargeRepository.deleteUnbilledSplitLegCharge(legWaived.id, tx)
+      )
       expect(resWaived.kept).toBeNull()
       expect(resWaived.removed?.waivedAt).toEqual(NOW)
       expect(await prisma.partnerCharge.count({ where: { splitLegOf: legWaived.id } })).toBe(0)
 
-      const resCounting = await partnerChargeRepository.deleteUnbilledSplitLegCharge(legCounting.id)
+      const resCounting = await prisma.$transaction((tx) =>
+        partnerChargeRepository.deleteUnbilledSplitLegCharge(legCounting.id, tx)
+      )
       expect(resCounting.kept).toBeNull()
       expect(resCounting.removed?.waivedAt).toBeNull()
       expect(await prisma.partnerCharge.count({ where: { splitLegOf: legCounting.id } })).toBe(0)

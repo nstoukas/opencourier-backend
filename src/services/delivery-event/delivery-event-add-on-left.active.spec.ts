@@ -93,6 +93,7 @@ describe('The job records when its add on leaves (scope row 149, ADD_ON_LEFT)', 
       findByIdOrThrow: jest.fn(),
       updateIfMatches: jest.fn().mockResolvedValue(true),
       joinAcceptedAddOn: jest.fn().mockResolvedValue(EnumDeliveryStatus.ACCEPTED),
+      inTransaction: jest.fn(async (work: any) => work({})),
     }
 
     mockDeliveryEventRepo = {
@@ -138,7 +139,7 @@ describe('The job records when its add on leaves (scope row 149, ADD_ON_LEFT)', 
       {} as any, // dispatchStopRepository
       {} as any, // osrmRoutingService
       {} as any, // courierCompensationRepository
-      { deleteUnbilledSplitLegCharge: jest.fn().mockResolvedValue({ removed: false }) } as any, // partnerChargeRepository
+      { deleteUnbilledSplitLegCharge: jest.fn().mockResolvedValue({ removed: null, kept: null }) } as any, // partnerChargeRepository
       mockRemovalRequestRepo
     )
   })

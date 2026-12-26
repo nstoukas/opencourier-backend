@@ -741,33 +741,87 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
     })
   })
 
-  // Intercepts the first `partnerCharge.findUnique({ where: { splitLegOf } })` call in deleteUnbilledSplitLegCharge,
-  // running `interleave` either right BEFORE or right AFTER that single read (charge + _count.billLines).
-  // Other findUnique calls (such as by id inside ChargeCorrectionService) pass straight through.
+  // Intercepts the first `tx.partnerCharge.findUnique({ where: { splitLegOf } })` inside the database transaction
+  // opened by voidSplitLegChargeIfNotNeeded (row 421), running `interleave` right BEFORE or right AFTER that read.
+  // Returns handle helpers so each test proves the interleave really ran (and whether partnerBillLine.count ran in tx).
   function aroundNextSplitChargeRead(when: 'before' | 'after', interleave: () => Promise<void>) {
     const { prisma } = database
-    const realFindUnique = prisma.partnerCharge.findUnique.bind(prisma.partnerCharge)
+    const realTransaction = prisma.$transaction.bind(prisma)
     let fired = false
-    // Prisma's `findUnique` returns a PrismaPromise; casting keeps the real query and matches Jest's spy signature.
-    const spy = jest.spyOn(prisma.partnerCharge, 'findUnique').mockImplementation(((
-      args: Parameters<typeof realFindUnique>[0]
-    ) => {
-      const where = args?.where as Record<string, unknown> | undefined
-      if (fired || !where || !('splitLegOf' in where)) {
-        return realFindUnique(args)
+    let interleaveCompleted = false
+    let txBillLineCountCalls = 0
+
+    // Wraps a transaction client in a Proxy so only the split-charge findUnique read is intercepted inside tx.
+    const wrapTx = (tx: any) =>
+      new Proxy(tx, {
+        get(target, prop, receiver) {
+          const val = Reflect.get(target, prop, receiver)
+          if (prop === 'partnerCharge') {
+            return new Proxy(val, {
+              get(pcTarget, pcProp, pcReceiver) {
+                const pcVal = Reflect.get(pcTarget, pcProp, pcReceiver)
+                if (pcProp !== 'findUnique') {
+                  return typeof pcVal === 'function' ? pcVal.bind(pcTarget) : pcVal
+                }
+                const realFindUnique = pcVal.bind(pcTarget)
+                return (args: Parameters<typeof prisma.partnerCharge.findUnique>[0]) => {
+                  const where = args?.where as Record<string, unknown> | undefined
+                  if (fired || !where || !('splitLegOf' in where)) {
+                    return realFindUnique(args)
+                  }
+                  fired = true
+                  return (async () => {
+                    if (when === 'before') {
+                      await interleave()
+                      interleaveCompleted = true
+                      return realFindUnique(args)
+                    }
+                    const row = await realFindUnique(args)
+                    await interleave()
+                    interleaveCompleted = true
+                    return row
+                  })()
+                }
+              },
+            })
+          }
+          if (prop === 'partnerBillLine') {
+            return new Proxy(val, {
+              get(blTarget, blProp, blReceiver) {
+                const blVal = Reflect.get(blTarget, blProp, blReceiver)
+                if (blProp === 'count' && typeof blVal === 'function') {
+                  return (...args: unknown[]) => {
+                    txBillLineCountCalls += 1
+                    return blVal.apply(blTarget, args)
+                  }
+                }
+                return typeof blVal === 'function' ? blVal.bind(blTarget) : blVal
+              },
+            })
+          }
+          return typeof val === 'function' ? val.bind(target) : val
+        },
+      })
+
+    const spy = jest.spyOn(prisma, '$transaction').mockImplementation(((fnOrOps: unknown, options?: unknown) => {
+      // Nested transactions (e.g. from interleave) or batch array transactions pass straight through.
+      if (fired || typeof fnOrOps !== 'function') {
+        return realTransaction(fnOrOps as any, options as any)
       }
-      fired = true
-      spy.mockRestore()
-      return (async () => {
-        if (when === 'before') {
-          await interleave()
-          return realFindUnique(args)
+      const work = fnOrOps as (tx: unknown) => Promise<unknown>
+      return realTransaction(async (tx) => {
+        try {
+          return await work(wrapTx(tx))
+        } finally {
+          if (fired) spy.mockRestore()
         }
-        const row = await realFindUnique(args)
-        await interleave()
-        return row
-      })()
-    }) as unknown as typeof prisma.partnerCharge.findUnique)
+      }, options as any)
+    }) as unknown as typeof prisma.$transaction)
+
+    return {
+      didRun: () => interleaveCompleted,
+      txBillLineCountCalls: () => txBillLineCountCalls,
+    }
   }
 
   describe('Clause 8: a change between the read and the write is never overwritten', () => {
@@ -782,7 +836,7 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       })
 
       let adminWaivedAt: Date | null = null
-      aroundNextSplitChargeRead('after', async () => {
+      const interleave = aroundNextSplitChargeRead('after', async () => {
         const waivedLine = await runAsAdmin(admin.id, () =>
           chargeCorrectionService.waive(charge.id, 'Maria waived mid-flight', admin)
         )
@@ -791,6 +845,7 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
 
       await deliveryEventService.processDeliveryEvent(cancelEvent(leg.id))
 
+      expect(interleave.didRun()).toBe(true)
       const stored = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
       expect(stored.waivedCause).toBe(EnumChargeWaivedCause.ADMIN)
       expect(stored.waivedByUserId).toBe(admin.id)
@@ -815,7 +870,7 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       })
 
       let newBillId = ''
-      aroundNextSplitChargeRead('after', async () => {
+      const interleave = aroundNextSplitChargeRead('after', async () => {
         const newBill = await partnerBillingRepository.createBillIfAllUnbilled({
           partnerId: partner.id,
           month: '2026-12',
@@ -830,6 +885,7 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
 
       await deliveryEventService.processDeliveryEvent(cancelEvent(leg.id))
 
+      expect(interleave.didRun()).toBe(true)
       const stored = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
       expect(stored.billId).toBe(newBillId)
       expect(stored.waivedAt).toBeNull()
@@ -851,12 +907,13 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       const { leg, charge } = await seedUnacceptedSplitLeg({ amount: 430, currencyCode: 'EUR' })
       await runAsAdmin(admin.id, () => chargeCorrectionService.waive(charge.id, 'Waived first', admin))
 
-      aroundNextSplitChargeRead('after', async () => {
+      const interleave = aroundNextSplitChargeRead('after', async () => {
         await runAsAdmin(admin.id, () => chargeCorrectionService.putBack(charge.id, 'Put back mid-flight', admin))
       })
 
       await deliveryEventService.processDeliveryEvent(cancelEvent(leg.id))
 
+      expect(interleave.didRun()).toBe(true)
       // Deleted on retry, and because it was counting again when deleted, PARTNER_SPLIT_CHARGE_VOIDED was emitted.
       expect(await prisma.partnerCharge.findUnique({ where: { id: charge.id } })).toBeNull()
       const voidEvents = await prisma.deliveryEvent.findMany({
@@ -873,7 +930,7 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       await runAsAdmin(admin.id, () => chargeCorrectionService.waive(charge.id, 'Waived first', admin))
 
       let newBillId = ''
-      aroundNextSplitChargeRead('after', async () => {
+      const interleave = aroundNextSplitChargeRead('after', async () => {
         await runAsAdmin(admin.id, () => chargeCorrectionService.putBack(charge.id, 'Put back mid-flight', admin))
         const newBill = await partnerBillingRepository.createBillIfAllUnbilled({
           partnerId: partner.id,
@@ -889,6 +946,7 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
 
       await deliveryEventService.processDeliveryEvent(cancelEvent(leg.id))
 
+      expect(interleave.didRun()).toBe(true)
       const stored = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
       expect(stored.billId).toBe(newBillId)
       expect(stored.waivedAt).toBeNull()
@@ -917,14 +975,16 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       await runAsAdmin(admin.id, () => chargeCorrectionService.waive(charge.id, 'Waived first', admin))
 
       const billLineCountSpy = jest.spyOn(prisma.partnerBillLine, 'count')
-      aroundNextSplitChargeRead('before', async () => {
+      const interleave = aroundNextSplitChargeRead('before', async () => {
         await runAsAdmin(admin.id, () => chargeCorrectionService.putBack(charge.id, 'Put back before read', admin))
       })
 
       await deliveryEventService.processDeliveryEvent(cancelEvent(leg.id))
 
+      expect(interleave.didRun()).toBe(true)
       // The charge and its bill-line count were read together in one findUnique query (no separate count).
       expect(billLineCountSpy).not.toHaveBeenCalled()
+      expect(interleave.txBillLineCountCalls()).toBe(0)
 
       // Because the put-back landed before the read, the charge was counting when read and is waived as LEG_ENDED.
       const stored = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
@@ -957,14 +1017,16 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       await runAsAdmin(admin.id, () => chargeCorrectionService.waive(charge.id, 'Waived first', admin))
 
       const billLineCountSpy = jest.spyOn(prisma.partnerBillLine, 'count')
-      aroundNextSplitChargeRead('after', async () => {
+      const interleave = aroundNextSplitChargeRead('after', async () => {
         await runAsAdmin(admin.id, () => chargeCorrectionService.putBack(charge.id, 'Put back after read', admin))
       })
 
       await deliveryEventService.processDeliveryEvent(cancelEvent(leg.id))
 
+      expect(interleave.didRun()).toBe(true)
       // Still one query (no partnerBillLine.count), and the put-back after the read is preserved.
       expect(billLineCountSpy).not.toHaveBeenCalled()
+      expect(interleave.txBillLineCountCalls()).toBe(0)
 
       const stored = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
       expect(stored.waivedAt).toBeNull()
@@ -987,7 +1049,7 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       const { partner, leg, charge } = await seedUnacceptedSplitLeg({ amount: 475, currencyCode: 'EUR' })
 
       let undoneBillId = ''
-      aroundNextSplitChargeRead('after', async () => {
+      const interleave = aroundNextSplitChargeRead('after', async () => {
         const bill = await billAndUndo(partnerBillingRepository, {
           partnerId: partner.id,
           chargeId: charge.id,
@@ -998,6 +1060,7 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       })
 
       await runAsAdmin(admin.id, () => deliveryEventService.processDeliveryEvent(cancelEvent(leg.id)))
+      expect(interleave.didRun()).toBe(true)
       const stored = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
       expect(stored.billId).toBeNull()
       expect(stored.waivedAt).not.toBeNull()
