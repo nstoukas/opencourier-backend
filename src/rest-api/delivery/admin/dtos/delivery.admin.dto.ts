@@ -9,6 +9,7 @@ import {
   EnumDeliverableAction,
   EnumDeliveryStatus,
   EnumFoodOutcome,
+  EnumChargeWaivedCause,
   EnumPartnerChargeReason,
   EnumUndeliverableAction,
   Prisma,
@@ -91,6 +92,10 @@ export class DeliveryChargeAdminDto {
   @ApiProperty({ type: Date, nullable: true })
   waivedAt: Date | null
 
+  // LEG_ENDED: the app waived it, so there is no name and no reason (row 420).
+  @ApiProperty({ enum: EnumChargeWaivedCause, nullable: true })
+  waivedCause: EnumChargeWaivedCause | null
+
   @ApiProperty({ type: String, nullable: true })
   waivedByLabel: string | null
 
@@ -98,7 +103,7 @@ export class DeliveryChargeAdminDto {
   @ApiProperty({ type: String, required: false })
   id?: string
 
-  // Null on a waived charge: the text was erased.
+  // Null on a waived charge: the text was erased, or the app waived it (LEG_ENDED).
   @ApiProperty({ type: String, nullable: true, required: false })
   waiveReason?: string | null
 

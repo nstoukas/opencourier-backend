@@ -761,6 +761,7 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
           currencyCode: true,
           createdAt: true,
           waivedAt: true,
+          waivedCause: true,
           waivedByLabel: true,
           waiveReason: true,
           bill: { select: { id: true, reference: true, createdAt: true, month: true } },

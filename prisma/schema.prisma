@@ -1335,7 +1335,7 @@ model PartnerCharge {
   waivedBy       User?                  @relation(name: "partnerChargeWaivedBy", fields: [waivedByUserId], references: [id], onDelete: SetNull)
   // A copy of the admin's name, as on PartnerBill.
   waivedByLabel  String?                @postgres.VarChar(255)
-  // The admin's own words. Null on a waived charge means the text was erased (spec 0078).
+  // The admin's own words. Null on a waived charge: the text was erased (spec 0078), or the app waived it (LEG_ENDED).
   waiveReason    String?                @postgres.VarChar(500)
 
   @@index([partnerId, createdAt])

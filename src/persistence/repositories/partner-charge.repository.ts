@@ -170,21 +170,26 @@ export class PartnerChargeRepository extends EntityRepository {
     // Two tries: an admin can waive the charge or put it back between the read and the delete (spec 0110), and the
     // caller records an event only for one that counted, so the row must go exactly as it was read.
     for (let attempt = 1; ; attempt++) {
-      const charge = await this.prisma.partnerCharge.findUnique({ where: { splitLegOf: legDeliveryId } })
+      // `_count` brings the number of its bill lines in the same read, so nothing can change between the two.
+      const charge = await this.prisma.partnerCharge.findUnique({
+        where: { splitLegOf: legDeliveryId },
+        include: { _count: { select: { billLines: true } } },
+      })
       if (!charge) return { removed: null, kept: null }
       if (charge.billId) return { removed: null, kept: charge }
       const asRead = { id: charge.id, billId: null, waivedAt: charge.waivedAt }
-      const onUndoneBill = (await this.prisma.partnerBillLine.count({ where: { chargeId: charge.id } })) > 0
-      // Waived already, by an admin: it stays as they left it.
+      const onUndoneBill = charge._count.billLines > 0
+      // Waived already, by an admin or by this method on an earlier ending: it stays as it is.
       if (onUndoneBill && charge.waivedAt) return { removed: charge, kept: null }
       const takenBack = onUndoneBill
         ? await this.prisma.partnerCharge.updateMany({
             where: asRead,
             data: { waivedAt: new Date(), waivedCause: EnumChargeWaivedCause.LEG_ENDED },
           })
-        : await this.prisma.partnerCharge.deleteMany({ where: asRead })
+        : // Only while no bill line names it: a bill made and undone since the read is found on the second try.
+          await this.prisma.partnerCharge.deleteMany({ where: { ...asRead, billLines: { none: {} } } })
       if (takenBack.count === 1) return { removed: charge, kept: null }
-      // Billed, or changed twice, between the read and the delete: it stays.
+      // Billed, or changed twice, between the read and the write: it stays.
       if (attempt === 2) return { removed: null, kept: charge }
     }
   }

@@ -378,8 +378,9 @@ function chargeFor(
   cancelledBy: EnumCancelledBy | null,
   now: Date
 ): DeliveryChargeAdminDto {
-  const { reason, amount, currencyCode, createdAt, waivedAt, waivedByLabel } = charge
-  const forBoth = { reason, amount, currencyCode, createdAt, waivedAt, waivedByLabel }
+  const { reason, amount, currencyCode, createdAt, waivedAt, waivedCause, waivedByLabel } = charge
+  // waivedCause names nobody, and tells a dispatcher when the app itself did it (row 420).
+  const forBoth = { reason, amount, currencyCode, createdAt, waivedAt, waivedCause, waivedByLabel }
   if (!isAdmin(user)) return forBoth
   const { id, waiveReason, bill } = charge
   return { ...forBoth, id, waiveReason, bill, putBackRefusal: putBackRefusal(charge, cancelledBy, now) }

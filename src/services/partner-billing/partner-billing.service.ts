@@ -55,7 +55,7 @@ export interface BilledChargeLine extends ChargeLine {
   waivedAt: Date | null
   waivedCause: EnumChargeWaivedCause | null
   waivedByLabel: string | null
-  // Null on a waived charge: the text was erased.
+  // Null on a waived charge: the text was erased, or the app waived it (LEG_ENDED).
   waiveReason: string | null
   // Null when a put back would be accepted now, else the code it would answer.
   putBackRefusal: PutBackRefusal | null
