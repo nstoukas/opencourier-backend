@@ -28,11 +28,18 @@ import { CleanedCopyRepository } from 'src/persistence/repositories/cleaned-copy
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { errorForConsole } from 'src/utils/errorForLog'
 
+// Two codes can clash by chance, which undoes the whole run. The next run has another secret, so it has other codes.
+const STOPPED_BY_A_FAULT = 'The cleaning stopped on a fault. Nothing was saved. You can run the command again.'
+
 async function main() {
   const db = new PrismaService()
   try {
     await db.refuseUnlessOnUtc()
-    const report = await new CleanedCopyService(new CleanedCopyRepository(db)).make()
+    // Only around the cleaning itself: once `make` has answered, the copy is saved and the sentence would be wrong.
+    const report = await new CleanedCopyService(new CleanedCopyRepository(db)).make().catch((error) => {
+      if (!(error instanceof CleanedCopyRefused)) console.error(STOPPED_BY_A_FAULT)
+      throw error
+    })
     for (const { step, rows } of report.changed) console.log(`${step}: ${rows}`)
     if (report.left.length === 0) {
       console.log(

@@ -200,7 +200,7 @@ export class CleanedCopyService {
     const { repository, secret } = run
     const places = POLICY_CODE_COLUMNS.filter(({ table, column }) => hasColumns(columns, table, column))
     const before = await repository.findSettings()
-    const codesBefore = await policyCodesIn(repository, places)
+    const codesBefore = await policyCodesByPlace(repository, places)
     const codes = policyCodesToReplace(before, [...codesBefore.values()].flat(), known, secret)
 
     const rowsByPlace = new Map<string, number>()
@@ -215,7 +215,7 @@ export class CleanedCopyService {
     // The second search. The first list of codes is asked for as well: once its name is replaced, nothing else could tell
     // that a code was built from an email.
     const after = await repository.findSettings()
-    const codesAfter = await policyCodesIn(repository, places)
+    const codesAfter = await policyCodesByPlace(repository, places)
     const badCodes = new Map([...codes, ...policyCodesToReplace(after, [...codesAfter.values()].flat(), known, secret)])
     const stillThere = after.map((setting) => cleanSetting(setting, known, badCodes, secret)).filter(isChanged)
     return settingsReport(cleaned, rowsByPlace, stillThere, (place) =>
@@ -327,7 +327,7 @@ export class CleanedCopyService {
 }
 
 // The different policy codes in each of these places, by the place's name.
-async function policyCodesIn(
+async function policyCodesByPlace(
   repository: CleanedCopyRepository,
   places: readonly KeptText[]
 ): Promise<Map<string, string[]>> {

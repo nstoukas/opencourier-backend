@@ -67,6 +67,7 @@ function pickupAddressIds(): Prisma.Sql {
 }
 
 // How long one whole run may take (spec 0116). Prisma's own limit is 5 seconds, far too short for a real copy.
+// Change it, and the words "one hour" must change too: in CleanedCopyService.make and at the head of the script.
 export const CLEANING_TIME_LIMIT_MS = 60 * 60 * 1000
 
 // Spec 0078 (AC-27): the writes and the checks of the cleaned copy. It is only ever run on a restored throwaway
@@ -92,6 +93,7 @@ export class CleanedCopyRepository extends EntityRepository {
 
   // An advisory lock is a named lock Postgres keeps for us, here until the transaction ends. "try" answers at once: false
   // when another run holds it. Two runs at once would have two secrets, so one text could end with two codes.
+  // Ask it only on the repository allOrNothing gives: outside a transaction the lock ends at once and holds nothing.
   async takeRunLock(): Promise<boolean> {
     const [row] = await this.prisma.$queryRaw<{ taken: boolean }[]>`
       SELECT pg_try_advisory_xact_lock(hashtext('cleaned-copy')) AS "taken"
