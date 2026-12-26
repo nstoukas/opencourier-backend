@@ -21,6 +21,7 @@ import {
 import { PERSONAL_DATA_REGISTER } from 'src/domains/privacy/personal-data-register'
 import { renderEventMessage } from 'src/localization/translate'
 import { PrismaService } from 'src/services/prisma/prisma.service'
+import { ConfigKey } from 'src/shared-types/config'
 import { EventMessageParams } from 'src/shared-types/event-messages'
 import { SHIFT_DATE_KEY } from 'src/shared-types/rider-facing-settings'
 import { freshDatabase } from '../test-database.spec'
@@ -3666,7 +3667,8 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const second = await service.make()
       expect(second.left).toEqual([])
       const secondKept = second.changed.filter((step) => step.step.endsWith(': texts replaced by a code'))
-      expect(secondKept).toHaveLength(26)
+      // 26 kept-text columns from spec 0078/0113 plus 8 settings text lines from spec 0114.
+      expect(secondKept).toHaveLength(34)
       expect(secondKept.filter((step) => step.rows !== 0)).toEqual([])
     })
 
@@ -3697,6 +3699,735 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       expect((await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })).labelEl).toBe(
         textCode(dirtyLabel)
       )
+    })
+  })
+
+  describe('spec 0114: payout policy names, chat replies and policy codes on real Postgres', () => {
+    const putConfig = (prisma: PrismaService, key: string, value: string, type = 'JSON') =>
+      prisma.config.upsert({ where: { key }, create: { key, type, value }, update: { type, value } })
+
+    test('a policy with a mobile and one with an email: all twelve places hold the same new code, percentages and amounts stay, event sentences hold the new code, and nothing is left anywhere (AC-1 to AC-5)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const admin = await addUser(prisma, { role: ['ADMIN'] })
+      const rider = await addRider(prisma)
+      const mobileCode = 'BONUS_6941234567'
+      const emailCode = 'NIKOS_EXAMPLE_GR'
+      const mobileEl = 'Μπόνους 6941234567'
+      const mobileEn = 'Bonus 6941234567'
+      const emailEl = 'Μπόνους Νίκου'
+      const emailEn = 'nikos@example.gr'
+      const changedAt = daysAgo(5)
+
+      // 1-4: Config rows (menu, names, default policy, cancellation policy).
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+        JSON.stringify({ FULL_COMPENSATION: 100, [mobileCode]: 75, [emailCode]: 60 }),
+        'JSON'
+      )
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        JSON.stringify({
+          FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: 'Full pay' },
+          [mobileCode]: { el: mobileEl, en: mobileEn },
+          [emailCode]: { el: emailEl, en: emailEn },
+        }),
+        'JSON'
+      )
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY, mobileCode, 'STRING')
+      await putConfig(prisma, ConfigKey.CANCELLATION_PAYOUT_POLICY, emailCode, 'STRING')
+
+      // 5-8: SettingChange rows for all four policy code settings.
+      const scPolicies = await addSettingChange(prisma, {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+        changedByUserId: admin.id,
+        createdAt: changedAt,
+        oldValue: { FULL_COMPENSATION: 100, [mobileCode]: 75 },
+        newValue: { FULL_COMPENSATION: 100, [mobileCode]: 75, [emailCode]: 60 },
+      })
+      const scNames = await addSettingChange(prisma, {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        changedByUserId: admin.id,
+        createdAt: changedAt,
+        oldValue: { [mobileCode]: { el: mobileEl, en: mobileEn } },
+        newValue: { [mobileCode]: { el: mobileEl, en: mobileEn }, [emailCode]: { el: emailEl, en: emailEn } },
+      })
+      const scDefault = await addSettingChange(prisma, {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY,
+        changedByUserId: admin.id,
+        createdAt: changedAt,
+        oldValue: mobileCode,
+        newValue: emailCode,
+      })
+      const scCancel = await addSettingChange(prisma, {
+        key: ConfigKey.CANCELLATION_PAYOUT_POLICY,
+        changedByUserId: admin.id,
+        createdAt: changedAt,
+        oldValue: emailCode,
+        newValue: mobileCode,
+      })
+
+      // 9-12: Delivery, DeliveryRemovalRequest, CourierCompensation and DeliveryEvent for both policies.
+      const delMobile = await addDelivery(prisma, {
+        courierId: rider.id,
+        status: 'CANCELED',
+        cancellationPayoutPolicy: mobileCode,
+      })
+      const delEmail = await addDelivery(prisma, {
+        courierId: rider.id,
+        status: 'CANCELED',
+        cancellationPayoutPolicy: emailCode,
+      })
+      const remMobile = await addRemovalRequest(prisma, {
+        deliveryId: delMobile.id,
+        courierId: rider.id,
+        payPolicy: mobileCode,
+      })
+      const remEmail = await addRemovalRequest(prisma, {
+        deliveryId: delEmail.id,
+        courierId: rider.id,
+        payPolicy: emailCode,
+      })
+      const compMobile = await addCompensation(prisma, {
+        deliveryId: delMobile.id,
+        courierId: rider.id,
+        amount: 375,
+        policy: mobileCode,
+      })
+      const compEmail = await addCompensation(prisma, {
+        deliveryId: delEmail.id,
+        courierId: rider.id,
+        amount: 300,
+        policy: emailCode,
+      })
+      // Fixed app word in CourierCompensation.policy must stay untouched.
+      const compWait = await addCompensation(prisma, {
+        deliveryId: delMobile.id,
+        courierId: rider.id,
+        amount: 120,
+        reason: 'WAITING',
+        policy: 'WAIT_PAY',
+      })
+      const evMobile = await addEvent(prisma, {
+        deliveryId: delMobile.id,
+        courierId: rider.id,
+        type: 'CANCELED',
+        messageCode: 'CANCELLATION_PAY',
+        messageParams: {
+          courierId: rider.id,
+          amount: 375,
+          currency: 'EUR',
+          policy: mobileCode,
+          cancelledBy: 'RESTAURANT',
+        },
+        message: `Courier ${rider.id} paid 375 EUR (cents) under ${mobileCode} for cancellation by the restaurant`,
+      })
+      const evEmail = await addEvent(prisma, {
+        deliveryId: delEmail.id,
+        courierId: rider.id,
+        type: 'CANCELED',
+        messageCode: 'CANCELLATION_PAY',
+        messageParams: {
+          courierId: rider.id,
+          amount: 300,
+          currency: 'EUR',
+          policy: emailCode,
+          cancelledBy: 'RESTAURANT',
+        },
+        message: `Courier ${rider.id} paid 300 EUR (cents) under ${emailCode} for cancellation by the restaurant`,
+      })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+
+      // Read the new codes from Config.reassignmentPayoutDefaultPolicy and cancellationPayoutPolicy.
+      const newMobileCode = (
+        await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY } })
+      ).value
+      const newEmailCode = (
+        await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CANCELLATION_PAYOUT_POLICY } })
+      ).value
+      expect(newMobileCode).toMatch(/^POLICY_[0-9A-F]{8}$/)
+      expect(newEmailCode).toMatch(/^POLICY_[0-9A-F]{8}$/)
+      expect(newMobileCode).not.toBe(newEmailCode)
+
+      // Menu keeps exact key order and percentages; every payment and setting still points to a key on it.
+      const cleanedMenu = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })).value
+      ) as Record<string, number>
+      expect(Object.keys(cleanedMenu)).toEqual(['FULL_COMPENSATION', newMobileCode, newEmailCode])
+      expect(cleanedMenu).toEqual({ FULL_COMPENSATION: 100, [newMobileCode]: 75, [newEmailCode]: 60 })
+
+      // Policy names: mobile and email names become Ref codes; harmless Greek name stays.
+      const cleanedNames = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
+      ) as Record<string, { el: string; en: string }>
+      expect(cleanedNames).toEqual({
+        FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: 'Full pay' },
+        [newMobileCode]: { el: textCode(mobileEl), en: textCode(mobileEn) },
+        [newEmailCode]: { el: emailEl, en: textCode(emailEn) },
+      })
+
+      // SettingChange rows: codes, texts, percentages, who and when.
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scPolicies.id } })).toMatchObject({
+        changedByUserId: admin.id,
+        createdAt: changedAt,
+        oldValue: { FULL_COMPENSATION: 100, [newMobileCode]: 75 },
+        newValue: { FULL_COMPENSATION: 100, [newMobileCode]: 75, [newEmailCode]: 60 },
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scNames.id } })).toMatchObject({
+        changedByUserId: admin.id,
+        createdAt: changedAt,
+        oldValue: { [newMobileCode]: { el: textCode(mobileEl), en: textCode(mobileEn) } },
+        newValue: {
+          [newMobileCode]: { el: textCode(mobileEl), en: textCode(mobileEn) },
+          [newEmailCode]: { el: emailEl, en: textCode(emailEn) },
+        },
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scDefault.id } })).toMatchObject({
+        oldValue: newMobileCode,
+        newValue: newEmailCode,
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scCancel.id } })).toMatchObject({
+        oldValue: newEmailCode,
+        newValue: newMobileCode,
+      })
+
+      // Orders, removal requests, payments and events all use the same two new codes; amounts and WAIT_PAY stay.
+      expect(
+        (await prisma.delivery.findUniqueOrThrow({ where: { id: delMobile.id } })).cancellationPayoutPolicy
+      ).toBe(newMobileCode)
+      expect(
+        (await prisma.delivery.findUniqueOrThrow({ where: { id: delEmail.id } })).cancellationPayoutPolicy
+      ).toBe(newEmailCode)
+      expect(
+        (await prisma.deliveryRemovalRequest.findUniqueOrThrow({ where: { id: remMobile.id } })).payPolicy
+      ).toBe(newMobileCode)
+      expect(
+        (await prisma.deliveryRemovalRequest.findUniqueOrThrow({ where: { id: remEmail.id } })).payPolicy
+      ).toBe(newEmailCode)
+
+      const cleanedCompMobile = await prisma.courierCompensation.findUniqueOrThrow({ where: { id: compMobile.id } })
+      expect(cleanedCompMobile).toMatchObject({ policy: newMobileCode, amount: 375 })
+      expect(cleanedMenu[cleanedCompMobile.policy!]).toBe(75)
+
+      const cleanedCompEmail = await prisma.courierCompensation.findUniqueOrThrow({ where: { id: compEmail.id } })
+      expect(cleanedCompEmail).toMatchObject({ policy: newEmailCode, amount: 300 })
+      expect(cleanedMenu[cleanedCompEmail.policy!]).toBe(60)
+
+      expect(await prisma.courierCompensation.findUniqueOrThrow({ where: { id: compWait.id } })).toMatchObject({
+        policy: 'WAIT_PAY',
+        amount: 120,
+      })
+
+      const cleanedEvMobile = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: evMobile.id } })
+      expect(cleanedEvMobile.messageParams).toMatchObject({ policy: newMobileCode, amount: 375 })
+      expect(cleanedEvMobile.message).toBe(
+        renderEventMessage('en', 'CANCELLATION_PAY', cleanedEvMobile.messageParams as EventMessageParams)
+      )
+      expect(cleanedEvMobile.message).toContain(newMobileCode)
+
+      const cleanedEvEmail = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: evEmail.id } })
+      expect(cleanedEvEmail.messageParams).toMatchObject({ policy: newEmailCode, amount: 300 })
+      expect(cleanedEvEmail.message).toBe(
+        renderEventMessage('en', 'CANCELLATION_PAY', cleanedEvEmail.messageParams as EventMessageParams)
+      )
+      expect(cleanedEvEmail.message).toContain(newEmailCode)
+
+      // Confirm none of the planted numbers, emails or old codes remain anywhere in any of these tables.
+      const dump = JSON.stringify([
+        await prisma.config.findMany(),
+        await prisma.settingChange.findMany(),
+        await prisma.delivery.findMany(),
+        await prisma.deliveryRemovalRequest.findMany(),
+        await prisma.courierCompensation.findMany(),
+        await prisma.deliveryEvent.findMany(),
+      ])
+      for (const secret of ['6941234567', mobileCode, 'nikos@example.gr', emailCode]) {
+        expect(dump).not.toContain(secret)
+      }
+    })
+
+    test('spaced mobile, known customer full name, _2 suffix, slash/parens/dot/glued mobiles, harmless dates/prices, and FULL_COMPENSATION renamed (AC-1 to AC-4)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const rider = await addRider(prisma)
+      // Known customer full name for JOHN_SMITH.
+      const delivery = await addDelivery(prisma, { courierId: rider.id, dropoffName: 'John Smith' })
+
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+        JSON.stringify({
+          FULL_COMPENSATION: 100,
+          BONUS_694_123_4567: 80,
+          JOHN_SMITH: 70,
+          NIKOS_EXAMPLE_GR_2: 65,
+          BONUS_694_1234567: 60,
+          WINTER_BONUS: 55,
+          HOLIDAY_POLICY: 50,
+        })
+      )
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        JSON.stringify({
+          // Built-in code renamed to include a mobile: only the English name is replaced, code stays FULL_COMPENSATION.
+          FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: 'Full, call 6941234567' },
+          BONUS_694_123_4567: { el: 'Μπόνους 694/1234567', en: 'Bonus 694 123 4567' },
+          JOHN_SMITH: { el: 'Για John Smith', en: 'John Smith' },
+          NIKOS_EXAMPLE_GR_2: { el: 'Νίκος6941234567', en: 'nikos@example.gr' },
+          BONUS_694_1234567: { el: 'Μπόνους (694) 1234567', en: 'Bonus 694.1234567' },
+          // Bad Greek name with harmless English name -> only Greek name replaced; code and English name stay.
+          WINTER_BONUS: { el: 'Χειμερινό 6949876543', en: 'Winter bonus' },
+          // Harmless date and price stay untouched.
+          HOLIDAY_POLICY: { el: 'Κλειστά 25-12-2026', en: 'Έκπτωση 69,50 ευρώ' },
+        })
+      )
+
+      const compFull = await addCompensation(prisma, { deliveryId: delivery.id, courierId: rider.id, policy: 'FULL_COMPENSATION' })
+      const compSpaced = await addCompensation(prisma, { deliveryId: delivery.id, courierId: rider.id, policy: 'BONUS_694_123_4567' })
+      const compCustomer = await addCompensation(prisma, { deliveryId: delivery.id, courierId: rider.id, policy: 'JOHN_SMITH' })
+      const compSuffix = await addCompensation(prisma, { deliveryId: delivery.id, courierId: rider.id, policy: 'NIKOS_EXAMPLE_GR_2' })
+      const compDot = await addCompensation(prisma, { deliveryId: delivery.id, courierId: rider.id, policy: 'BONUS_694_1234567' })
+      const compWinter = await addCompensation(prisma, { deliveryId: delivery.id, courierId: rider.id, policy: 'WINTER_BONUS' })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+      const menu = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })).value
+      ) as Record<string, number>
+      const names = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
+      ) as Record<string, { el: string; en: string }>
+
+      // Codes that must stay.
+      expect((await prisma.courierCompensation.findUniqueOrThrow({ where: { id: compFull.id } })).policy).toBe('FULL_COMPENSATION')
+      expect((await prisma.courierCompensation.findUniqueOrThrow({ where: { id: compWinter.id } })).policy).toBe('WINTER_BONUS')
+      expect(menu.FULL_COMPENSATION).toBe(100)
+      expect(menu.WINTER_BONUS).toBe(55)
+      expect(menu.HOLIDAY_POLICY).toBe(50)
+      expect(names.FULL_COMPENSATION).toEqual({ el: 'Πλήρης αμοιβή', en: textCode('Full, call 6941234567') })
+      expect(names.WINTER_BONUS).toEqual({ el: textCode('Χειμερινό 6949876543'), en: 'Winter bonus' })
+      expect(names.HOLIDAY_POLICY).toEqual({ el: 'Κλειστά 25-12-2026', en: 'Έκπτωση 69,50 ευρώ' })
+
+      // Codes that must be replaced and stay linked to their menu percentages.
+      for (const [comp, expectedPercent, oldCode] of [
+        [compSpaced, 80, 'BONUS_694_123_4567'],
+        [compCustomer, 70, 'JOHN_SMITH'],
+        [compSuffix, 65, 'NIKOS_EXAMPLE_GR_2'],
+        [compDot, 60, 'BONUS_694_1234567'],
+      ] as const) {
+        const cleanedPolicy = (await prisma.courierCompensation.findUniqueOrThrow({ where: { id: comp.id } })).policy!
+        expect(cleanedPolicy).toMatch(/^POLICY_[0-9A-F]{8}$/)
+        expect(cleanedPolicy).not.toBe(oldCode)
+        expect(menu[cleanedPolicy]).toBe(expectedPercent)
+        expect(names[cleanedPolicy]?.el).toMatch(/^Ref [0-9a-f]{8}$/)
+        expect(names[cleanedPolicy]?.en).toMatch(/^Ref [0-9a-f]{8}$/)
+      }
+    })
+
+    test('an email name present only in the settings history still replaces the policy code everywhere (AC-2)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const rider = await addRider(prisma)
+      const delivery = await addDelivery(prisma, {
+        courierId: rider.id,
+        cancellationPayoutPolicy: 'NIKOS_EXAMPLE_GR',
+      })
+      const comp = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        policy: 'NIKOS_EXAMPLE_GR',
+      })
+
+      // Current Config already renamed the policy to harmless words; only SettingChange.oldValue holds the email.
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, JSON.stringify({ NIKOS_EXAMPLE_GR: 70 }))
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        JSON.stringify({ NIKOS_EXAMPLE_GR: { el: 'Παλιό μπόνους', en: 'Old bonus' } })
+      )
+      const historyRow = await addSettingChange(prisma, {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        oldValue: { NIKOS_EXAMPLE_GR: { el: 'Μπόνους', en: 'nikos@example.gr' } },
+        newValue: { NIKOS_EXAMPLE_GR: { el: 'Παλιό μπόνους', en: 'Old bonus' } },
+      })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+      const newCode = (await prisma.courierCompensation.findUniqueOrThrow({ where: { id: comp.id } })).policy!
+      expect(newCode).toMatch(/^POLICY_[0-9A-F]{8}$/)
+      expect(
+        (await prisma.delivery.findUniqueOrThrow({ where: { id: delivery.id } })).cancellationPayoutPolicy
+      ).toBe(newCode)
+      expect(
+        JSON.parse(
+          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })).value
+        )
+      ).toEqual({ [newCode]: 70 })
+      expect(
+        JSON.parse(
+          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
+        )
+      ).toEqual({ [newCode]: { el: 'Παλιό μπόνους', en: 'Old bonus' } })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: historyRow.id } })).toMatchObject({
+        oldValue: { [newCode]: { el: 'Μπόνους', en: textCode('nikos@example.gr') } },
+        newValue: { [newCode]: { el: 'Παλιό μπόνους', en: 'Old bonus' } },
+      })
+    })
+
+    test('chat replies in each of the three lists and in the old plain-text shape are cleaned in Config and SettingChange (AC-1, AC-6)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const dirtyDispatchEl = 'Πάρε 6941111111'
+      const dirtyPartnerEn = 'Email kitchen@example.gr'
+      const dirtyCourierPlain = 'Κάλεσε 6942222222'
+
+      await putConfig(
+        prisma,
+        ConfigKey.CHAT_QUICK_REPLIES_DISPATCH,
+        JSON.stringify([{ el: dirtyDispatchEl, en: 'On my way' }, { el: 'Κλειστά 25-12-2026', en: 'Closed' }])
+      )
+      await putConfig(
+        prisma,
+        ConfigKey.CHAT_QUICK_REPLIES_DISPATCH_PARTNER,
+        JSON.stringify([{ el: 'Ετοιμάζεται', en: dirtyPartnerEn }])
+      )
+      // Old plain-text list shape: string[] instead of { el, en }[].
+      await putConfig(
+        prisma,
+        ConfigKey.CHAT_QUICK_REPLIES_COURIER,
+        JSON.stringify([dirtyCourierPlain, 'Φτάνω σε 5 λεπτά'])
+      )
+
+      const scDispatch = await addSettingChange(prisma, {
+        key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH,
+        oldValue: [dirtyDispatchEl, 'Safe old'],
+        newValue: [{ el: dirtyDispatchEl, en: 'On my way' }],
+      })
+      const scPartner = await addSettingChange(prisma, {
+        key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH_PARTNER,
+        oldValue: [{ el: 'Ετοιμάζεται', en: dirtyPartnerEn }],
+        newValue: Prisma.DbNull,
+      })
+      const scCourier = await addSettingChange(prisma, {
+        key: ConfigKey.CHAT_QUICK_REPLIES_COURIER,
+        oldValue: [dirtyCourierPlain],
+        newValue: [{ el: dirtyCourierPlain, en: 'Arriving' }],
+      })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+      expect(
+        JSON.parse(
+          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH } })).value
+        )
+      ).toEqual([{ el: textCode(dirtyDispatchEl), en: 'On my way' }, { el: 'Κλειστά 25-12-2026', en: 'Closed' }])
+      expect(
+        JSON.parse(
+          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH_PARTNER } }))
+            .value
+        )
+      ).toEqual([{ el: 'Ετοιμάζεται', en: textCode(dirtyPartnerEn) }])
+      expect(
+        JSON.parse(
+          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_COURIER } })).value
+        )
+      ).toEqual([textCode(dirtyCourierPlain), 'Φτάνω σε 5 λεπτά'])
+
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scDispatch.id } })).toMatchObject({
+        oldValue: [textCode(dirtyDispatchEl), 'Safe old'],
+        newValue: [{ el: textCode(dirtyDispatchEl), en: 'On my way' }],
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scPartner.id } })).toMatchObject({
+        oldValue: [{ el: 'Ετοιμάζεται', en: textCode(dirtyPartnerEn) }],
+        newValue: null,
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scCourier.id } })).toMatchObject({
+        oldValue: [textCode(dirtyCourierPlain)],
+        newValue: [{ el: textCode(dirtyCourierPlain), en: 'Arriving' }],
+      })
+    })
+
+    test("the co-op's own mobile and email in dispatchPhoneNumber, privacyPhone, privacyEmail and details stay untouched in Config and SettingChange, and a harmless names row keeps its exact text (AC-4)", async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const detailsJson = JSON.stringify({
+        name: 'Volos Co-op',
+        rulesContent: 'Call +30 694 333 3333 or write info@coop.gr',
+      })
+      const oddSpacedNames = '{\n  "FULL_COMPENSATION" :   { "el" : "Πλήρης",  "en" : "Full" }\n}'
+
+      await putConfig(prisma, ConfigKey.DISPATCH_PHONE_NUMBER, '+306941111111', 'STRING')
+      await putConfig(prisma, ConfigKey.PRIVACY_PHONE, '+306942222222', 'STRING')
+      await putConfig(prisma, ConfigKey.PRIVACY_EMAIL, 'privacy@coop.gr', 'STRING')
+      await putConfig(prisma, ConfigKey.DETAILS, detailsJson, 'JSON')
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, oddSpacedNames, 'JSON')
+
+      const scDispatch = await addSettingChange(prisma, {
+        key: ConfigKey.DISPATCH_PHONE_NUMBER,
+        oldValue: '+306940000001',
+        newValue: '+306941111111',
+      })
+      const scPrivacyPhone = await addSettingChange(prisma, {
+        key: ConfigKey.PRIVACY_PHONE,
+        oldValue: '+306940000002',
+        newValue: '+306942222222',
+      })
+      const scPrivacyEmail = await addSettingChange(prisma, {
+        key: ConfigKey.PRIVACY_EMAIL,
+        oldValue: 'old@coop.gr',
+        newValue: 'privacy@coop.gr',
+      })
+      const scDetails = await addSettingChange(prisma, {
+        key: ConfigKey.DETAILS,
+        oldValue: { name: 'Volos Co-op', rulesContent: 'Call 6944444444' },
+        newValue: { name: 'Volos Co-op', rulesContent: 'Call +30 694 333 3333 or write info@coop.gr' },
+      })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+      expect((await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.DISPATCH_PHONE_NUMBER } })).value).toBe(
+        '+306941111111'
+      )
+      expect((await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.PRIVACY_PHONE } })).value).toBe(
+        '+306942222222'
+      )
+      expect((await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.PRIVACY_EMAIL } })).value).toBe(
+        'privacy@coop.gr'
+      )
+      expect((await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.DETAILS } })).value).toBe(detailsJson)
+      expect(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
+      ).toBe(oddSpacedNames)
+
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scDispatch.id } })).toMatchObject({
+        oldValue: '+306940000001',
+        newValue: '+306941111111',
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scPrivacyPhone.id } })).toMatchObject({
+        oldValue: '+306940000002',
+        newValue: '+306942222222',
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scPrivacyEmail.id } })).toMatchObject({
+        oldValue: 'old@coop.gr',
+        newValue: 'privacy@coop.gr',
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scDetails.id } })).toMatchObject({
+        oldValue: { name: 'Volos Co-op', rulesContent: 'Call 6944444444' },
+        newValue: { name: 'Volos Co-op', rulesContent: 'Call +30 694 333 3333 or write info@coop.gr' },
+      })
+    })
+
+    test('a second run changes 0 rows across all settings and policy code steps (AC-6)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const rider = await addRider(prisma)
+      const delivery = await addDelivery(prisma, {
+        courierId: rider.id,
+        cancellationPayoutPolicy: 'BONUS_6941234567',
+      })
+      await addCompensation(prisma, { deliveryId: delivery.id, courierId: rider.id, policy: 'BONUS_6941234567' })
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, JSON.stringify({ BONUS_6941234567: 75 }))
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        JSON.stringify({ BONUS_6941234567: { el: 'Μπόνους 6941234567', en: 'Bonus 6941234567' } })
+      )
+      await putConfig(
+        prisma,
+        ConfigKey.CHAT_QUICK_REPLIES_DISPATCH,
+        JSON.stringify([{ el: 'Κάλεσε 6941234567', en: 'Call' }])
+      )
+
+      const first = await service.make()
+      expect(first.left).toEqual([])
+      expect(first.changed.some((c) => c.step.endsWith(': policy codes replaced') && c.rows > 0)).toBe(true)
+
+      const second = await service.make()
+      expect(second.left).toEqual([])
+      const textSteps = second.changed.filter((c) => c.step.endsWith(': texts replaced by a code'))
+      const codeSteps = second.changed.filter((c) => c.step.endsWith(': policy codes replaced'))
+      expect(textSteps).toHaveLength(34)
+      expect(codeSteps).toHaveLength(12)
+      expect([...textSteps, ...codeSteps].filter((c) => c.rows !== 0)).toEqual([])
+    })
+
+    test('cleans without error when there are no settings rows at all and when a Config value is not JSON (AC-6)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      // 1) No Config or SettingChange rows at all, with a bad policy code in CourierCompensation.
+      await prisma.config.deleteMany()
+      await prisma.settingChange.deleteMany()
+      const rider = await addRider(prisma)
+      const delivery = await addDelivery(prisma, { courierId: rider.id })
+      const comp = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        policy: 'BONUS_6941234567',
+      })
+
+      const emptySettingsReport = await service.make()
+      expect(emptySettingsReport.left).toEqual([])
+      expect((await prisma.courierCompensation.findUniqueOrThrow({ where: { id: comp.id } })).policy).toMatch(
+        /^POLICY_[0-9A-F]{8}$/
+      )
+
+      // 2) Corrupt non-JSON values in Config: bad ones become Ref codes, harmless one keeps its exact text.
+      const badNamesRaw = 'not-json call 6941234567'
+      const badMenuRaw = 'not-json 6947654321'
+      const safeChatRaw = '  not-json harmless text  '
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, badNamesRaw)
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, badMenuRaw)
+      await putConfig(prisma, ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, safeChatRaw)
+
+      const nonJsonReport = await service.make()
+      expect(nonJsonReport.left).toEqual([])
+      expect(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
+      ).toBe(textCode(badNamesRaw))
+      expect(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })).value
+      ).toBe(textCode(badMenuRaw))
+      expect(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH } })).value
+      ).toBe(safeChatRaw)
+    })
+
+    test('replaceSettings saves all or nothing: when one statement fails, earlier statements are rolled back', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+
+      const originalConfig = JSON.stringify({ BONUS_6941234567: 75 })
+      const originalHistory = { BONUS_6941234567: 75 }
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, originalConfig)
+      const sc = await addSettingChange(prisma, {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+        oldValue: originalHistory,
+        newValue: originalHistory,
+      })
+
+      // Statement 1 and 2 are valid writes; statement 3 names a column that does not exist, so Postgres fails it.
+      await expect(
+        repository.replaceSettings([
+          {
+            table: 'Config',
+            id: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+            key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+            column: 'value',
+            value: JSON.stringify({ POLICY_00000001: 75 }),
+          },
+          {
+            table: 'SettingChange',
+            id: sc.id,
+            key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+            column: 'oldValue',
+            value: { POLICY_00000001: 75 },
+          },
+          {
+            table: 'SettingChange',
+            id: sc.id,
+            key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+            // Deliberately invalid column name (passes ident regex, fails in Postgres) to force transaction rollback.
+            column: 'noSuchColumn' as 'newValue',
+            value: { POLICY_00000001: 75 },
+          },
+        ])
+      ).rejects.toThrow()
+
+      // Neither the Config row nor the SettingChange row was saved.
+      expect(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })).value
+      ).toBe(originalConfig)
+      expect((await prisma.settingChange.findUniqueOrThrow({ where: { id: sc.id } })).oldValue).toEqual(originalHistory)
+    })
+
+    test('a run stopped before settings are written can be run again and still cleans an email policy code everywhere (AC-2, AC-3)', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const service = new CleanedCopyService(repository)
+
+      const rider = await addRider(prisma)
+      const emailCode = 'NIKOS_EXAMPLE_GR'
+      const delivery = await addDelivery(prisma, {
+        courierId: rider.id,
+        status: 'CANCELED',
+        cancellationPayoutPolicy: emailCode,
+      })
+      const comp = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        amount: 300,
+        policy: emailCode,
+      })
+      const event = await addEvent(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        type: 'CANCELED',
+        messageCode: 'CANCELLATION_PAY',
+        messageParams: {
+          courierId: rider.id,
+          amount: 300,
+          currency: 'EUR',
+          policy: emailCode,
+          cancelledBy: 'RESTAURANT',
+        },
+        message: `Courier ${rider.id} paid 300 EUR (cents) under ${emailCode} for cancellation by the restaurant`,
+      })
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, JSON.stringify({ [emailCode]: 60 }))
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        JSON.stringify({ [emailCode]: { el: 'Μπόνους Νίκου', en: 'nikos@example.gr' } })
+      )
+      await putConfig(prisma, ConfigKey.CANCELLATION_PAYOUT_POLICY, emailCode, 'STRING')
+
+      // Fail the first run right at replaceSettings (after payments and events were already updated).
+      const spy = jest.spyOn(repository, 'replaceSettings').mockRejectedValueOnce(new Error('stopped before settings'))
+      await expect(service.make()).rejects.toThrow('stopped before settings')
+      spy.mockRestore()
+
+      // Payments and events already hold the new code, while settings still hold the email name and old code.
+      const codeFromFirstRun = (await prisma.courierCompensation.findUniqueOrThrow({ where: { id: comp.id } })).policy!
+      expect(codeFromFirstRun).toMatch(/^POLICY_[0-9A-F]{8}$/)
+      expect(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CANCELLATION_PAYOUT_POLICY } })).value
+      ).toBe(emailCode)
+
+      // Restarting the command finishes cleaning the settings to the exact same new code.
+      const retryReport = await service.make()
+      expect(retryReport.left).toEqual([])
+      expect(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CANCELLATION_PAYOUT_POLICY } })).value
+      ).toBe(codeFromFirstRun)
+      expect(
+        JSON.parse(
+          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })).value
+        )
+      ).toEqual({ [codeFromFirstRun]: 60 })
+      expect(
+        JSON.parse(
+          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
+        )
+      ).toEqual({ [codeFromFirstRun]: { el: 'Μπόνους Νίκου', en: textCode('nikos@example.gr') } })
+      expect((await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: event.id } })).messageParams).toMatchObject({
+        policy: codeFromFirstRun,
+      })
     })
   })
 })

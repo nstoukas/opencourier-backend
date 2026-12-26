@@ -2,11 +2,13 @@ import { renderEventMessage } from 'src/localization/translate'
 import { CleanedCopyRepository, ColumnInfo, EventToClean } from 'src/persistence/repositories/cleaned-copy.repository'
 import { foldSearchText } from 'src/rest-api/common/search-fold'
 import { PrismaService } from 'src/services/prisma/prisma.service'
+import { ConfigKey } from 'src/shared-types/config'
 import { EventMessageParams } from 'src/shared-types/event-messages'
 import { SHIFT_DATE_KEY } from 'src/shared-types/rider-facing-settings'
 import * as cleanedCopyRules from './cleaned-copy'
 import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS, WHO_CANCELLED_CODES } from './cleaned-copy'
 import { CleanedCopyRefused, CleanedCopyService } from './cleaned-copy.service'
+import { SEARCHED_SETTINGS, StoredSetting } from './kept-settings'
 import { GREEK_MOBILE_PATTERN, KEPT_TYPED_TEXT, textCode } from './kept-text'
 import { PERSONAL_DATA_REGISTER } from './personal-data-register'
 
@@ -196,10 +198,12 @@ class FakeCleanedCopyRepository {
   alsoFound = new Set<string>()
   findCalls = 0
   keptTextReads = 0
-  // The name of the first write the service made.
+  // The name of the first write the service made, and the ordered log of writes.
   firstWrite: string | null = null
-  // Fault switch for clause C: a replacement that does nothing, as if the write were skipped.
+  writeLog: string[] = []
+  // Fault switches for clauses C and spec 0114: a replacement that does nothing, as if the write were skipped.
   skipKeptTextReplacement = false
+  skipSettingsReplacement = false
   maxFindCalls = Infinity
 
   rows(table: string): Row[] {
@@ -363,6 +367,7 @@ class FakeCleanedCopyRepository {
   async updateEventText(id: string, messageParams: EventMessageParams | null, message: string): Promise<void> {
     this.writes++
     this.firstWrite ??= 'updateEventText'
+    this.writeLog.push(`updateEventText:${id}`)
     if (this.skipEventUpdates) return
     this.updatedEventIds.push(id)
     const row = this.get('DeliveryEvent', id)
@@ -458,6 +463,54 @@ class FakeCleanedCopyRepository {
       }))
   }
 
+  async findDifferentTexts({ table, column, param }: { table: string; column: string; param?: string }): Promise<string[]> {
+    const texts = new Set<string>()
+    for (const row of this.rows(table)) {
+      const value = param ? arrowText(row[column], param) : (row[column] as string | null | undefined) ?? null
+      if (value !== null && value !== '') texts.add(value)
+    }
+    return [...texts]
+  }
+
+  async findSettings(): Promise<StoredSetting[]> {
+    const now = this.rows('Config')
+      .filter((row) => SEARCHED_SETTINGS.includes(String(row.key)))
+      .sort((a, b) => String(a.key).localeCompare(String(b.key)))
+      .map(
+        (row): StoredSetting => ({
+          table: 'Config',
+          id: String(row.key),
+          key: String(row.key),
+          column: 'value',
+          value: row.value,
+        })
+      )
+    const history = this.rows('SettingChange')
+      .filter((row) => SEARCHED_SETTINGS.includes(String(row.key)))
+      .sort((a, b) => String(a.id).localeCompare(String(b.id)))
+      .flatMap((row): StoredSetting[] => [
+        { table: 'SettingChange', id: String(row.id), key: String(row.key), column: 'oldValue', value: row.oldValue },
+        { table: 'SettingChange', id: String(row.id), key: String(row.key), column: 'newValue', value: row.newValue },
+      ])
+    return [...now, ...history].filter(({ value }) => value !== null && value !== undefined)
+  }
+
+  async replaceSettings(settings: readonly StoredSetting[]): Promise<void> {
+    this.writes++
+    this.firstWrite ??= 'replaceSettings'
+    this.writeLog.push('replaceSettings')
+    if (this.skipSettingsReplacement) return
+    for (const { table, id, column, value } of settings) {
+      if (table === 'Config') {
+        const row = this.rows('Config').find((r) => r.key === id)
+        if (row) row.value = value
+      } else {
+        const row = this.rows('SettingChange').find((r) => r.id === id)
+        if (row) row[column] = value
+      }
+    }
+  }
+
   // Every row holding exactly this text gets the code, and the database's trigger writes the search copy again.
   // With a `param`, only that key inside the JSON object changes, matching Postgres `jsonb_set`.
   async replaceKeptText(
@@ -467,6 +520,7 @@ class FakeCleanedCopyRepository {
   ): Promise<number> {
     this.writes++
     this.firstWrite ??= 'replaceKeptText'
+    this.writeLog.push(`replaceKeptText:${[table, column, param].filter(Boolean).join('.')}`)
     if (this.skipKeptTextReplacement) return 0
     const rows = this.rows(table).filter((row) =>
       param ? arrowText(row[column], param) === text : row[column] === text
@@ -1149,13 +1203,13 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       expect(report.left).toContainEqual({ what: `${table}.${column}: an email address`, rows: 1 })
     })
 
-    test('finds an email in a kept value of an event (messageParams.policy), so DeliveryEvent is scanned', async () => {
+    test('finds an email in a kept value of an event (messageParams.awardId), so DeliveryEvent is scanned', async () => {
       const repo = new FakeCleanedCopyRepository()
       seedCopy(repo)
       repo.add('DeliveryEvent', {
         id: 'ev-5',
-        messageCode: 'CANCELLATION_PAY',
-        messageParams: { courierId: 'courier-active-1', amount: 350, currency: 'EUR', policy: EMAIL },
+        messageCode: 'COURIER_PAID_FOR_REASSIGNMENT',
+        messageParams: { courierId: 'courier-active-1', amount: 350, currency: 'EUR', policy: 'FULL_COMPENSATION', awardId: EMAIL },
         message: 'Paid 3.50 EUR',
       })
 
@@ -1327,8 +1381,8 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       seedCopy(repo)
       repo.add('DeliveryEvent', {
         id: 'ev-6',
-        messageCode: 'CANCELLATION_PAY',
-        messageParams: { courierId: 'courier-active-1', policy: MOBILE },
+        messageCode: 'COURIER_PAID_FOR_REASSIGNMENT',
+        messageParams: { courierId: 'courier-active-1', policy: 'FULL_COMPENSATION', awardId: MOBILE },
         message: 'Paid',
       })
 
@@ -1831,7 +1885,8 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       for (const name of allNames) {
         expect(stepFor(report, name)).toEqual({ step: `${name}: texts replaced by a code`, rows: 0 })
       }
-      expect(report.changed.filter((change) => change.step.endsWith(': texts replaced by a code'))).toHaveLength(26)
+      // 26 kept-text columns from spec 0078/0113 plus 8 settings text lines from spec 0114.
+      expect(report.changed.filter((change) => change.step.endsWith(': texts replaced by a code'))).toHaveLength(34)
     })
 
     test('a second run replaces nothing more and changes nothing', async () => {
@@ -1848,7 +1903,7 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       expect(JSON.stringify(repo.tables)).toBe(afterFirst)
       expect(second.left).toEqual([])
       const keptSteps = second.changed.filter((c) => c.step.endsWith(': texts replaced by a code'))
-      expect(keptSteps).toHaveLength(26)
+      expect(keptSteps).toHaveLength(34)
       for (const change of keptSteps) expect(change.rows).toBe(0)
     })
 
@@ -2238,6 +2293,338 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       expect(report.left).toEqual([])
       expect(report.changed.some((c) => c.step.startsWith('ShiftDateChange.'))).toBe(false)
       expect(repo.get('RemovalReason', 'rr-old').labelEl).toBe(textCode(dirtyLabel))
+    })
+  })
+
+  describe('payout policy names, chat replies and policy codes (spec 0114)', () => {
+    const run = (repo: FakeCleanedCopyRepository) =>
+      new CleanedCopyService(repo as unknown as CleanedCopyRepository).make()
+
+    test('prints the 26 kept-text lines followed by exactly the twenty spec 0114 lines in order, also at 0 (AC-5)', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+
+      const report = await run(repo)
+
+      expect(report.left).toEqual([])
+      // Written out by hand from the spec's "Report lines" section so a deleted key in the source fails this test.
+      expect(report.changed.slice(26, 46)).toEqual([
+        { step: 'Config.reassignmentPayoutPolicyNames: texts replaced by a code', rows: 0 },
+        { step: 'Config.chatQuickRepliesDispatch: texts replaced by a code', rows: 0 },
+        { step: 'Config.chatQuickRepliesDispatchPartner: texts replaced by a code', rows: 0 },
+        { step: 'Config.chatQuickRepliesCourier: texts replaced by a code', rows: 0 },
+        { step: 'SettingChange.reassignmentPayoutPolicyNames: texts replaced by a code', rows: 0 },
+        { step: 'SettingChange.chatQuickRepliesDispatch: texts replaced by a code', rows: 0 },
+        { step: 'SettingChange.chatQuickRepliesDispatchPartner: texts replaced by a code', rows: 0 },
+        { step: 'SettingChange.chatQuickRepliesCourier: texts replaced by a code', rows: 0 },
+        { step: 'Config.reassignmentPayoutPolicies: policy codes replaced', rows: 0 },
+        { step: 'Config.reassignmentPayoutPolicyNames: policy codes replaced', rows: 0 },
+        { step: 'Config.reassignmentPayoutDefaultPolicy: policy codes replaced', rows: 0 },
+        { step: 'Config.cancellationPayoutPolicy: policy codes replaced', rows: 0 },
+        { step: 'SettingChange.reassignmentPayoutPolicies: policy codes replaced', rows: 0 },
+        { step: 'SettingChange.reassignmentPayoutPolicyNames: policy codes replaced', rows: 0 },
+        { step: 'SettingChange.reassignmentPayoutDefaultPolicy: policy codes replaced', rows: 0 },
+        { step: 'SettingChange.cancellationPayoutPolicy: policy codes replaced', rows: 0 },
+        { step: 'Delivery.cancellationPayoutPolicy: policy codes replaced', rows: 0 },
+        { step: 'DeliveryRemovalRequest.payPolicy: policy codes replaced', rows: 0 },
+        { step: 'CourierCompensation.policy: policy codes replaced', rows: 0 },
+        { step: 'DeliveryEvent.messageParams.policy: policy codes replaced', rows: 0 },
+      ])
+    })
+
+    test('with replacing switched off, reports each place with the number of DIFFERENT texts or codes, is not clean, and leaks no text or code (AC-5)', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.skipSettingsReplacement = true
+      repo.skipKeptTextReplacement = true
+      repo.skipEventUpdates = true
+
+      const code1 = 'BONUS_6941234567'
+      const code2 = 'NIKOS_EXAMPLE_GR'
+      const badText1 = 'Μπόνους 6941234567'
+      const badText2 = 'nikos@example.gr'
+      const chat1 = 'Κάλεσε 6942222222'
+      const chat2 = 'mail dispatch@example.gr'
+
+      // Config: put duplicates so counts prove DIFFERENT texts/codes, not total occurrences.
+      repo.add('Config', {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+        type: 'JSON',
+        value: JSON.stringify({ FULL_COMPENSATION: 100, [code1]: 75, [code2]: 50 }),
+      })
+      repo.add('Config', {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        type: 'JSON',
+        value: JSON.stringify({
+          // badText1 appears twice (el and en of another policy), badText2 once -> 2 different texts, 2 different codes.
+          [code1]: { el: badText1, en: 'Bonus 6941234567' },
+          [code2]: { el: badText1, en: badText2 },
+        }),
+      })
+      repo.add('Config', {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY,
+        type: 'STRING',
+        value: code1,
+      })
+      repo.add('Config', {
+        key: ConfigKey.CANCELLATION_PAYOUT_POLICY,
+        type: 'STRING',
+        value: code2,
+      })
+      // Repeated chat1 twice + chat2 once in each list -> 2 different texts per list.
+      for (const key of [
+        ConfigKey.CHAT_QUICK_REPLIES_DISPATCH,
+        ConfigKey.CHAT_QUICK_REPLIES_DISPATCH_PARTNER,
+        ConfigKey.CHAT_QUICK_REPLIES_COURIER,
+      ]) {
+        repo.add('Config', {
+          key,
+          type: 'JSON',
+          value: JSON.stringify([{ el: chat1, en: chat1 }, { el: chat2, en: 'Safe' }]),
+        })
+      }
+
+      // SettingChange: repeat the same texts/codes across oldValue, newValue and two rows -> counts stay DIFFERENT ones.
+      repo.add('SettingChange', {
+        id: 'sc-pol-1',
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+        oldValue: { [code1]: 80 },
+        newValue: { [code1]: 75, [code2]: 50 },
+      })
+      repo.add('SettingChange', {
+        id: 'sc-names-1',
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        oldValue: { [code1]: { el: badText1, en: badText1 } },
+        newValue: { [code1]: { el: badText1, en: badText2 }, [code2]: { el: badText1, en: badText2 } },
+      })
+      repo.add('SettingChange', {
+        id: 'sc-def-1',
+        key: ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY,
+        oldValue: code1,
+        newValue: code2,
+      })
+      repo.add('SettingChange', {
+        id: 'sc-def-2',
+        key: ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY,
+        oldValue: code1,
+        newValue: code1,
+      })
+      repo.add('SettingChange', {
+        id: 'sc-can-1',
+        key: ConfigKey.CANCELLATION_PAYOUT_POLICY,
+        oldValue: code1,
+        newValue: code1,
+      })
+      for (const [idx, key] of [
+        ConfigKey.CHAT_QUICK_REPLIES_DISPATCH,
+        ConfigKey.CHAT_QUICK_REPLIES_DISPATCH_PARTNER,
+        ConfigKey.CHAT_QUICK_REPLIES_COURIER,
+      ].entries()) {
+        repo.add('SettingChange', {
+          id: `sc-chat-${idx}-a`,
+          key,
+          oldValue: [chat1, chat1],
+          newValue: [chat1, chat2],
+        })
+        repo.add('SettingChange', {
+          id: `sc-chat-${idx}-b`,
+          key,
+          oldValue: [chat2],
+          newValue: null,
+        })
+      }
+
+      // Non-settings places: 3 rows with 2 different bad codes each.
+      repo.get('Delivery', 'del-1').cancellationPayoutPolicy = code1
+      repo.add('Delivery', { id: 'del-2', cancellationPayoutPolicy: code1, dropoffName: '' })
+      repo.add('Delivery', { id: 'del-3', cancellationPayoutPolicy: code2, dropoffName: '' })
+
+      repo.add('DeliveryRemovalRequest', { id: 'rr-1', payPolicy: code1, label: 'Safe' })
+      repo.add('DeliveryRemovalRequest', { id: 'rr-2', payPolicy: code1, label: 'Safe' })
+      repo.add('DeliveryRemovalRequest', { id: 'rr-3', payPolicy: code2, label: 'Safe' })
+
+      repo.get('CourierCompensation', 'cc-1').policy = code1
+      repo.add('CourierCompensation', { id: 'cc-2', policy: code1 })
+      repo.add('CourierCompensation', { id: 'cc-3', policy: code2 })
+
+      repo.add('DeliveryEvent', {
+        id: 'ev-pol-1',
+        messageCode: 'CANCELLATION_PAY',
+        messageParams: { courierId: 'c1', amount: 350, currency: 'EUR', policy: code1, cancelledBy: 'RESTAURANT' },
+        message: 'Paid',
+      })
+      repo.add('DeliveryEvent', {
+        id: 'ev-pol-2',
+        messageCode: 'CANCELLATION_PAY',
+        messageParams: { courierId: 'c1', amount: 350, currency: 'EUR', policy: code1, cancelledBy: 'RESTAURANT' },
+        message: 'Paid',
+      })
+      repo.add('DeliveryEvent', {
+        id: 'ev-pol-3',
+        messageCode: 'CANCELLATION_PAY',
+        messageParams: { courierId: 'c1', amount: 350, currency: 'EUR', policy: code2, cancelledBy: 'RESTAURANT' },
+        message: 'Paid',
+      })
+
+      const report = await run(repo)
+
+      expect(report.left.length).toBeGreaterThan(0)
+      const expectedLeft = [
+        // 8 text places (Config.reassignmentPayoutPolicyNames has badText1, 'Bonus 6941234567', badText2 = 3 different texts)
+        { what: "Config.reassignmentPayoutPolicyNames: a customer's name, a phone or an email", rows: 3 },
+        { what: "Config.chatQuickRepliesDispatch: a customer's name, a phone or an email", rows: 2 },
+        { what: "Config.chatQuickRepliesDispatchPartner: a customer's name, a phone or an email", rows: 2 },
+        { what: "Config.chatQuickRepliesCourier: a customer's name, a phone or an email", rows: 2 },
+        { what: "SettingChange.reassignmentPayoutPolicyNames: a customer's name, a phone or an email", rows: 2 },
+        { what: "SettingChange.chatQuickRepliesDispatch: a customer's name, a phone or an email", rows: 2 },
+        { what: "SettingChange.chatQuickRepliesDispatchPartner: a customer's name, a phone or an email", rows: 2 },
+        { what: "SettingChange.chatQuickRepliesCourier: a customer's name, a phone or an email", rows: 2 },
+        // 12 code places
+        { what: "Config.reassignmentPayoutPolicies: a policy code with a customer's name, a phone or an email", rows: 2 },
+        { what: "Config.reassignmentPayoutPolicyNames: a policy code with a customer's name, a phone or an email", rows: 2 },
+        { what: "Config.reassignmentPayoutDefaultPolicy: a policy code with a customer's name, a phone or an email", rows: 1 },
+        { what: "Config.cancellationPayoutPolicy: a policy code with a customer's name, a phone or an email", rows: 1 },
+        { what: "SettingChange.reassignmentPayoutPolicies: a policy code with a customer's name, a phone or an email", rows: 2 },
+        { what: "SettingChange.reassignmentPayoutPolicyNames: a policy code with a customer's name, a phone or an email", rows: 2 },
+        { what: "SettingChange.reassignmentPayoutDefaultPolicy: a policy code with a customer's name, a phone or an email", rows: 2 },
+        { what: "SettingChange.cancellationPayoutPolicy: a policy code with a customer's name, a phone or an email", rows: 1 },
+        { what: "Delivery.cancellationPayoutPolicy: a policy code with a customer's name, a phone or an email", rows: 2 },
+        { what: "DeliveryRemovalRequest.payPolicy: a policy code with a customer's name, a phone or an email", rows: 2 },
+        { what: "CourierCompensation.policy: a policy code with a customer's name, a phone or an email", rows: 2 },
+        { what: "DeliveryEvent.messageParams.policy: a policy code with a customer's name, a phone or an email", rows: 2 },
+      ]
+      for (const entry of expectedLeft) {
+        expect(report.left).toContainEqual(entry)
+      }
+
+      // No text, phone, email or policy code may appear anywhere in the report.
+      const serialized = JSON.stringify(report)
+      for (const secret of [
+        code1,
+        code2,
+        badText1,
+        badText2,
+        'Bonus 6941234567',
+        chat1,
+        chat2,
+        '6941234567',
+        '6942222222',
+        'nikos@example.gr',
+        'dispatch@example.gr',
+      ]) {
+        expect(serialized).not.toContain(secret)
+      }
+    })
+
+    test('two changed values (oldValue and newValue) in one SettingChange row count as one row, and a row with both text and code counts once in each line', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+
+      repo.add('SettingChange', {
+        id: 'sc-both-names',
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        oldValue: { BONUS_6941234567: { el: 'Μπόνους 6941234567', en: 'Bonus 6941234567' } },
+        newValue: { BONUS_6941234567: { el: 'Μπόνους 6949999999', en: 'Bonus 6941234567' } },
+      })
+      repo.add('SettingChange', {
+        id: 'sc-both-chat',
+        key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH,
+        oldValue: [{ el: 'Κάλεσε 6941111111', en: 'Safe' }],
+        newValue: [{ el: 'Κάλεσε 6942222222', en: 'Safe' }],
+      })
+      repo.add('SettingChange', {
+        id: 'sc-both-default',
+        key: ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY,
+        oldValue: 'BONUS_6941234567',
+        newValue: 'BONUS_6948888888',
+      })
+
+      const report = await run(repo)
+      const countOf = (step: string) => report.changed.find((c) => c.step === step)?.rows
+
+      expect(report.left).toEqual([])
+      expect(countOf('SettingChange.reassignmentPayoutPolicyNames: texts replaced by a code')).toBe(1)
+      expect(countOf('SettingChange.reassignmentPayoutPolicyNames: policy codes replaced')).toBe(1)
+      expect(countOf('SettingChange.chatQuickRepliesDispatch: texts replaced by a code')).toBe(1)
+      expect(countOf('SettingChange.reassignmentPayoutDefaultPolicy: policy codes replaced')).toBe(1)
+    })
+
+    test('writes the settings after the orders, removal requests, payments and events', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      const code = 'NIKOS_EXAMPLE_GR'
+
+      repo.add('Config', {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        type: 'JSON',
+        value: JSON.stringify({ [code]: { el: 'Νίκος', en: 'nikos@example.gr' } }),
+      })
+      repo.get('Delivery', 'del-1').cancellationPayoutPolicy = code
+      repo.add('DeliveryRemovalRequest', { id: 'rr-order', payPolicy: code, label: 'Safe' })
+      repo.get('CourierCompensation', 'cc-1').policy = code
+      repo.add('DeliveryEvent', {
+        id: 'ev-order',
+        messageCode: 'CANCELLATION_PAY',
+        messageParams: { courierId: 'courier-active-1', amount: 350, currency: 'EUR', policy: code, cancelledBy: 'RESTAURANT' },
+        message: 'Paid',
+      })
+
+      const report = await run(repo)
+      expect(report.left).toEqual([])
+
+      const settingsAt = repo.writeLog.indexOf('replaceSettings')
+      expect(settingsAt).toBeGreaterThan(-1)
+      expect(repo.writeLog.indexOf('replaceKeptText:Delivery.cancellationPayoutPolicy')).toBeLessThan(settingsAt)
+      expect(repo.writeLog.indexOf('replaceKeptText:DeliveryRemovalRequest.payPolicy')).toBeLessThan(settingsAt)
+      expect(repo.writeLog.indexOf('replaceKeptText:CourierCompensation.policy')).toBeLessThan(settingsAt)
+      expect(repo.writeLog.indexOf('updateEventText:ev-order')).toBeLessThan(settingsAt)
+    })
+
+    test('a code from the first search that is still somewhere counts as left even after its email name in settings has been replaced (AC-5)', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      // Settings ARE written (so nikos@example.gr becomes a Ref code and no longer proves NIKOS_EXAMPLE_GR),
+      // while replacing in CourierCompensation and DeliveryEvent is skipped.
+      repo.skipKeptTextReplacement = true
+      repo.skipEventUpdates = true
+
+      const emailCode = 'NIKOS_EXAMPLE_GR'
+      repo.add('Config', {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        type: 'JSON',
+        value: JSON.stringify({ [emailCode]: { el: 'Παλιό', en: 'nikos@example.gr' } }),
+      })
+      repo.get('CourierCompensation', 'cc-1').policy = emailCode
+      repo.add('DeliveryEvent', {
+        id: 'ev-email-left',
+        messageCode: 'CANCELLATION_PAY',
+        messageParams: {
+          courierId: 'courier-active-1',
+          amount: 350,
+          currency: 'EUR',
+          policy: emailCode,
+          cancelledBy: 'RESTAURANT',
+        },
+        message: 'Paid',
+      })
+
+      const report = await run(repo)
+
+      // Confirm the settings row really was replaced (the email name is gone from Config).
+      const configNames = repo.rows('Config').find((r) => r.key === ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES)
+      expect(String(configNames?.value)).not.toContain('nikos@example.gr')
+      expect(String(configNames?.value)).not.toContain(emailCode)
+
+      // Even without the email name, the second search still catches the email code left in payment and event.
+      expect(report.left).toContainEqual({
+        what: "CourierCompensation.policy: a policy code with a customer's name, a phone or an email",
+        rows: 1,
+      })
+      expect(report.left).toContainEqual({
+        what: "DeliveryEvent.messageParams.policy: a policy code with a customer's name, a phone or an email",
+        rows: 1,
+      })
+      expect(JSON.stringify(report)).not.toContain(emailCode)
     })
   })
 
