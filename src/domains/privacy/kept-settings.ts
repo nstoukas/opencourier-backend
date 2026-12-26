@@ -80,11 +80,19 @@ function codeFromName(englishName: string): string {
   )
 }
 
-// Asked twice: of the text as typed, and of its code with spaces for the underscores. The second finds a number glued to
-// a Greek word or cut in unusual ways ("694/1234567"), so whatever is found in a policy's code is found in its name too.
+// The name's code read as words, only for judging: a space for each underscore, and one between a letter and a digit that
+// touch, so BONUS6941234567 is read as "BONUS 6941234567". `(?=...)` means "right before this", and `$&` is what was found.
+function codeForm(text: string): string {
+  return codeFromName(text)
+    .replace(/_/g, ' ')
+    .replace(/[A-Z](?=[0-9])|[0-9](?=[A-Z])/g, '$& ')
+}
+
+// Asked twice: of the text as typed, and of its code form. The second finds a number glued to a word or cut in unusual ways
+// ("694/1234567"), so whatever is found in a policy's code is found in its name too.
 function breaksTheRule(text: string, known: KnownCustomers): boolean {
   if (ALREADY_A_CODE.test(text)) return false
-  return namesACustomer(text, null, known) || namesACustomer(codeFromName(text).replace(/_/g, ' '), null, known)
+  return namesACustomer(text, null, known) || namesACustomer(codeForm(text), null, known)
 }
 
 // The same old code always gets the same new one, in the form the app accepts for a policy's code.

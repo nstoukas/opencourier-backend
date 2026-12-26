@@ -69,6 +69,7 @@ const OTHER_TYPES = new Set([
 const NEEDED_COLUMNS = ['Location.isAreaOnly', 'Courier.deactivatedAt', 'DeliveryEvent.messageCode']
 
 // The settings as they are now, then their history.
+// `StoredSetting['table']` is the type of that one field, so the two names are written only once.
 const SETTING_TABLES: readonly StoredSetting['table'][] = ['Config', 'SettingChange']
 
 // What the report says of the texts and of the policy codes in the settings.
