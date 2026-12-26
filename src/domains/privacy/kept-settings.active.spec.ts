@@ -1,3 +1,4 @@
+import { createHash, createHmac } from 'crypto'
 import { ConfigKey } from 'src/shared-types/config'
 import {
   cleanSetting,
@@ -8,10 +9,10 @@ import {
   StoredSetting,
   TEXT_SETTINGS,
 } from './kept-settings'
-import { CustomerRow, knownCustomers, textCode } from './kept-text'
+import { CustomerRow, knownCustomers } from './kept-text'
 
-// Spec 0114 (row 424): pure rules for payout policy names, chat quick replies and payout policy codes in the cleaned
-// copy. Written from the spec's acceptance criteria (AC-1 to AC-6), its two example tables, and its critical scenarios.
+// Spec 0114 (row 424) & spec 0116 (row 425): pure rules for payout policy names, chat quick replies and payout policy
+// codes in the cleaned copy. Written from the specs' acceptance criteria, example tables, and critical scenarios.
 // No database is touched here.
 
 const ELENI: CustomerRow = { name: 'Ελένη Παπαδάκη', phone: '+306912345678' }
@@ -20,6 +21,17 @@ const known = knownCustomers([ELENI, JOHN])
 const nobodyKnown = knownCustomers([])
 
 const NO_CODES = new Map<string, string>()
+const SECRET = Buffer.from('01'.repeat(32), 'hex')
+const OTHER_SECRET = Buffer.from('02'.repeat(32), 'hex')
+
+// Independent reference HMACs computed directly with Node crypto (never calling textCode or secretCode).
+function expectedRef(text: string, secret: Buffer = SECRET): string {
+  return `Ref ${createHmac('sha256', secret).update(`Ref:${text}`, 'utf8').digest('hex').slice(0, 8)}`
+}
+
+function expectedPolicy(code: string, secret: Buffer = SECRET): string {
+  return `POLICY_${createHmac('sha256', secret).update(`POLICY:${code}`, 'utf8').digest('hex').slice(0, 8).toUpperCase()}`
+}
 
 // Helper for a Config row holding JSON text, as Postgres stores Config.value.
 function configJson(key: string, value: unknown): StoredSetting {
@@ -98,9 +110,9 @@ describe('How a text is judged: as typed and in its code form (AC-1, AC-4)', () 
     ['known customer landline', 'Κάλεσε 24210 12345'],
   ])('replaces %s ("%s") with its Ref code', (_kind, text) => {
     const setting = configJson(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, [{ el: text, en: 'On my way' }])
-    const result = cleanSetting(setting, known, NO_CODES)
+    const result = cleanSetting(setting, known, NO_CODES, SECRET)
 
-    expect(JSON.parse(result.setting.value as string)).toEqual([{ el: textCode(text), en: 'On my way' }])
+    expect(JSON.parse(result.setting.value as string)).toEqual([{ el: expectedRef(text), en: 'On my way' }])
     expect([...result.texts]).toEqual([text])
     expect(result.codes.size).toBe(0)
   })
@@ -114,7 +126,7 @@ describe('How a text is judged: as typed and in its code form (AC-1, AC-4)', () 
     ['first name alone', 'Ελένη'],
   ])('keeps harmless text %s ("%s") untouched', (_kind, text) => {
     const setting = configJson(ConfigKey.CHAT_QUICK_REPLIES_COURIER, [{ el: text, en: 'Safe reply' }])
-    const result = cleanSetting(setting, known, NO_CODES)
+    const result = cleanSetting(setting, known, NO_CODES, SECRET)
 
     expect(result.setting.value).toBe(setting.value)
     expect(result.texts.size).toBe(0)
@@ -129,11 +141,11 @@ describe('How a text is judged: as typed and in its code form (AC-1, AC-4)', () 
       HALF_COMPENSATION: { el: 'Μισή αμοιβή', en: dirtyEn },
     })
 
-    const result = cleanSetting(namesSetting, nobodyKnown, NO_CODES)
+    const result = cleanSetting(namesSetting, nobodyKnown, NO_CODES, SECRET)
 
     expect(JSON.parse(result.setting.value as string)).toEqual({
-      FULL_COMPENSATION: { el: textCode(dirtyEl), en: 'Full pay' },
-      HALF_COMPENSATION: { el: 'Μισή αμοιβή', en: textCode(dirtyEn) },
+      FULL_COMPENSATION: { el: expectedRef(dirtyEl), en: 'Full pay' },
+      HALF_COMPENSATION: { el: 'Μισή αμοιβή', en: expectedRef(dirtyEn) },
     })
     expect(result.texts).toEqual(new Set([dirtyEl, dirtyEn]))
   })
@@ -143,19 +155,19 @@ describe('How a text is judged: as typed and in its code form (AC-1, AC-4)', () 
       SAFE_CODE_1: { el: 'Ασφαλές μπόνους', en: 'Bonus6941234567' },
       SAFE_CODE_2: { el: 'Bonus6941234567', en: 'Safe bonus' },
     })
-    const cleanedNames = cleanSetting(names, nobodyKnown, NO_CODES)
+    const cleanedNames = cleanSetting(names, nobodyKnown, NO_CODES, SECRET)
 
     expect(JSON.parse(cleanedNames.setting.value as string)).toEqual({
-      SAFE_CODE_1: { el: 'Ασφαλές μπόνους', en: textCode('Bonus6941234567') },
-      SAFE_CODE_2: { el: textCode('Bonus6941234567'), en: 'Safe bonus' },
+      SAFE_CODE_1: { el: 'Ασφαλές μπόνους', en: expectedRef('Bonus6941234567') },
+      SAFE_CODE_2: { el: expectedRef('Bonus6941234567'), en: 'Safe bonus' },
     })
     expect([...cleanedNames.texts]).toEqual(['Bonus6941234567'])
 
     const chat = configJson(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, [{ el: 'Πάρε tel6941234567', en: 'On my way' }])
-    const cleanedChat = cleanSetting(chat, nobodyKnown, NO_CODES)
+    const cleanedChat = cleanSetting(chat, nobodyKnown, NO_CODES, SECRET)
 
     expect(JSON.parse(cleanedChat.setting.value as string)).toEqual([
-      { el: textCode('Πάρε tel6941234567'), en: 'On my way' },
+      { el: expectedRef('Πάρε tel6941234567'), en: 'On my way' },
     ])
     expect([...cleanedChat.texts]).toEqual(['Πάρε tel6941234567'])
   })
@@ -166,18 +178,20 @@ describe('How a text is judged: as typed and in its code form (AC-1, AC-4)', () 
       SAFE_CODE_1: { el: 'Ασφαλές μπόνους', en: 'Bonus 6941234567x' },
       SAFE_CODE_2: { el: 'Μπόνους 6941234567x', en: 'Safe bonus' },
     })
-    const cleanedNames = cleanSetting(names, nobodyKnown, NO_CODES)
+    const cleanedNames = cleanSetting(names, nobodyKnown, NO_CODES, SECRET)
 
     expect(JSON.parse(cleanedNames.setting.value as string)).toEqual({
-      SAFE_CODE_1: { el: 'Ασφαλές μπόνους', en: textCode('Bonus 6941234567x') },
-      SAFE_CODE_2: { el: textCode('Μπόνους 6941234567x'), en: 'Safe bonus' },
+      SAFE_CODE_1: { el: 'Ασφαλές μπόνους', en: expectedRef('Bonus 6941234567x') },
+      SAFE_CODE_2: { el: expectedRef('Μπόνους 6941234567x'), en: 'Safe bonus' },
     })
     expect(cleanedNames.texts).toEqual(new Set(['Bonus 6941234567x', 'Μπόνους 6941234567x']))
 
     const chat = configJson(ConfigKey.CHAT_QUICK_REPLIES_COURIER, [{ el: 'Πάρε 6941234567x', en: 'Safe' }])
-    const cleanedChat = cleanSetting(chat, nobodyKnown, NO_CODES)
+    const cleanedChat = cleanSetting(chat, nobodyKnown, NO_CODES, SECRET)
 
-    expect(JSON.parse(cleanedChat.setting.value as string)).toEqual([{ el: textCode('Πάρε 6941234567x'), en: 'Safe' }])
+    expect(JSON.parse(cleanedChat.setting.value as string)).toEqual([
+      { el: expectedRef('Πάρε 6941234567x'), en: 'Safe' },
+    ])
     expect([...cleanedChat.texts]).toEqual(['Πάρε 6941234567x'])
   })
 
@@ -191,12 +205,12 @@ describe('How a text is judged: as typed and in its code form (AC-1, AC-4)', () 
     const names = configJson(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, {
       SAFE_CODE: { el: text, en: text },
     })
-    const cleanedNames = cleanSetting(names, nobodyKnown, NO_CODES)
+    const cleanedNames = cleanSetting(names, nobodyKnown, NO_CODES, SECRET)
     expect(cleanedNames.setting.value).toBe(names.value)
     expect(cleanedNames.texts.size).toBe(0)
 
     const chat = configJson(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, [{ el: text, en: text }])
-    const cleanedChat = cleanSetting(chat, nobodyKnown, NO_CODES)
+    const cleanedChat = cleanSetting(chat, nobodyKnown, NO_CODES, SECRET)
     expect(cleanedChat.setting.value).toBe(chat.value)
     expect(cleanedChat.texts.size).toBe(0)
   })
@@ -206,22 +220,25 @@ describe('How a text is judged: as typed and in its code form (AC-1, AC-4)', () 
     const inConfig = cleanSetting(
       configJson(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, [{ el: text, en: 'Wait' }]),
       nobodyKnown,
-      NO_CODES
+      NO_CODES,
+      SECRET
     )
     const inPartnerOldShape = cleanSetting(
       configJson(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH_PARTNER, [text, 'Ready soon']),
       nobodyKnown,
-      NO_CODES
+      NO_CODES,
+      SECRET
     )
     const inHistory = cleanSetting(
       historySetting(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, {
         FULL_COMPENSATION: { el: text, en: 'Full' },
       }),
       nobodyKnown,
-      NO_CODES
+      NO_CODES,
+      SECRET
     )
 
-    const expected = textCode(text)
+    const expected = expectedRef(text)
     expect(expected).toMatch(/^Ref [0-9a-f]{8}$/)
     expect(JSON.parse(inConfig.setting.value as string)).toEqual([{ el: expected, en: 'Wait' }])
     expect(JSON.parse(inPartnerOldShape.setting.value as string)).toEqual([expected, 'Ready soon'])
@@ -238,7 +255,7 @@ describe('How a text is judged: as typed and in its code form (AC-1, AC-4)', () 
     const existingPolicy = 'POLICY_519375EF'
     const setting = configJson(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, [{ el: existingRef, en: existingPolicy }])
 
-    const result = cleanSetting(setting, withCodeNamedCustomers, NO_CODES)
+    const result = cleanSetting(setting, withCodeNamedCustomers, NO_CODES, SECRET)
 
     expect(result.setting.value).toBe(setting.value)
     expect(result.texts.size).toBe(0)
@@ -256,7 +273,7 @@ describe('When a policy code is replaced (AC-2)', () => {
     ]
     const otherCodes = ['EXTRA_698_7654321', 'WAIT_PAY', 'RETURN_TRIP']
 
-    const codes = policyCodesToReplace(settings, otherCodes, nobodyKnown)
+    const codes = policyCodesToReplace(settings, otherCodes, nobodyKnown, SECRET)
 
     expect(codes.has('BONUS_6941234567')).toBe(true)
     expect(codes.has('BONUS_694_123_4567')).toBe(true)
@@ -269,17 +286,17 @@ describe('When a policy code is replaced (AC-2)', () => {
   test('replaces BONUS6941234567 (letter before number) when no policy name is saved for it (AC-2)', () => {
     const menu = configJson(ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, { BONUS6941234567: 75 })
 
-    const fromSettings = policyCodesToReplace([menu], [], nobodyKnown)
-    const fromOtherPlace = policyCodesToReplace([], ['BONUS6941234567'], nobodyKnown)
+    const fromSettings = policyCodesToReplace([menu], [], nobodyKnown, SECRET)
+    const fromOtherPlace = policyCodesToReplace([], ['BONUS6941234567'], nobodyKnown, SECRET)
 
-    expect(fromSettings.get('BONUS6941234567')).toMatch(/^POLICY_[0-9A-F]{8}$/)
+    expect(fromSettings.get('BONUS6941234567')).toBe(expectedPolicy('BONUS6941234567'))
     expect(fromOtherPlace.get('BONUS6941234567')).toBe(fromSettings.get('BONUS6941234567'))
   })
 
   test('replaces BONUS_6941234567X (letter after number) when no policy name is saved for it (AC-2)', () => {
-    const codes = policyCodesToReplace([], ['BONUS_6941234567X'], nobodyKnown)
+    const codes = policyCodesToReplace([], ['BONUS_6941234567X'], nobodyKnown, SECRET)
 
-    expect(codes.get('BONUS_6941234567X')).toMatch(/^POLICY_[0-9A-F]{8}$/)
+    expect(codes.get('BONUS_6941234567X')).toBe(expectedPolicy('BONUS_6941234567X'))
   })
 
   test('keeps harmless code-shaped lookalikes (X16987654321, BONUS69412345678, T358_TEST, RAIN2026) as policy codes (AC-4)', () => {
@@ -299,7 +316,7 @@ describe('When a policy code is replaced (AC-2)', () => {
       }),
     ]
 
-    const codes = policyCodesToReplace(settings, safeCodes, nobodyKnown)
+    const codes = policyCodesToReplace(settings, safeCodes, nobodyKnown, SECRET)
 
     for (const code of safeCodes) {
       expect(codes.has(code)).toBe(false)
@@ -316,7 +333,7 @@ describe('When a policy code is replaced (AC-2)', () => {
       }),
     ]
 
-    const codes = policyCodesToReplace(settings, [], nobodyKnown)
+    const codes = policyCodesToReplace(settings, [], nobodyKnown, SECRET)
 
     expect(codes.get('NIKOS2_EXAMPLE_GR')).toMatch(/^POLICY_[0-9A-F]{8}$/)
     expect(codes.get('NIKOS2_EXAMPLE_GR_2')).toMatch(/^POLICY_[0-9A-F]{8}$/)
@@ -331,7 +348,7 @@ describe('When a policy code is replaced (AC-2)', () => {
       }),
     ]
 
-    const codes = policyCodesToReplace(settings, ['JOHN_SMITH'], known)
+    const codes = policyCodesToReplace(settings, ['JOHN_SMITH'], known, SECRET)
 
     expect(codes.has('JOHN_SMITH')).toBe(true)
     expect(codes.has('BONUS')).toBe(true)
@@ -351,7 +368,7 @@ describe('When a policy code is replaced (AC-2)', () => {
       ),
     ]
 
-    const codes = policyCodesToReplace(settings, [], nobodyKnown)
+    const codes = policyCodesToReplace(settings, [], nobodyKnown, SECRET)
 
     expect(codes.has('NIKOS_EXAMPLE_GR')).toBe(true)
     expect(codes.has('CAFE_694_1234567')).toBe(true)
@@ -368,7 +385,7 @@ describe('When a policy code is replaced (AC-2)', () => {
       }),
     ]
 
-    const codes = policyCodesToReplace(settings, [], nobodyKnown)
+    const codes = policyCodesToReplace(settings, [], nobodyKnown, SECRET)
 
     expect(codes.has('NIKOS_EXAMPLE_GR_2')).toBe(true)
     expect(codes.has('NIKOS_EXAMPLE_GR_3')).toBe(true)
@@ -381,12 +398,12 @@ describe('When a policy code is replaced (AC-2)', () => {
       FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: 'Full, call 6941234567' },
     })
 
-    const codes = policyCodesToReplace([names], ['FULL_COMPENSATION'], nobodyKnown)
+    const codes = policyCodesToReplace([names], ['FULL_COMPENSATION'], nobodyKnown, SECRET)
     expect(codes.has('FULL_COMPENSATION')).toBe(false)
 
-    const cleaned = cleanSetting(names, nobodyKnown, codes)
+    const cleaned = cleanSetting(names, nobodyKnown, codes, SECRET)
     expect(JSON.parse(cleaned.setting.value as string)).toEqual({
-      FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: textCode('Full, call 6941234567') },
+      FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: expectedRef('Full, call 6941234567') },
     })
     expect(cleaned.codes.size).toBe(0)
     expect([...cleaned.texts]).toEqual(['Full, call 6941234567'])
@@ -401,7 +418,7 @@ describe('When a policy code is replaced (AC-2)', () => {
       }),
     ]
 
-    const codes = policyCodesToReplace(settings, [], known)
+    const codes = policyCodesToReplace(settings, [], known, SECRET)
 
     expect(codes.has('POLICY')).toBe(false)
     expect(codes.has('POLICY_2')).toBe(false)
@@ -409,7 +426,7 @@ describe('When a policy code is replaced (AC-2)', () => {
 
   test('fixed app codes (WAIT_PAY, RETURN_TRIP, FULL_COMPENSATION, HALF_COMPENSATION, NO_COMPENSATION) stay', () => {
     const fixed = ['WAIT_PAY', 'RETURN_TRIP', 'FULL_COMPENSATION', 'HALF_COMPENSATION', 'NO_COMPENSATION']
-    const codes = policyCodesToReplace([], fixed, known)
+    const codes = policyCodesToReplace([], fixed, known, SECRET)
     expect(codes.size).toBe(0)
   })
 
@@ -422,23 +439,29 @@ describe('When a policy code is replaced (AC-2)', () => {
       }),
     ]
 
-    const codes = policyCodesToReplace(settings, [existing], withCodeCustomer)
+    const codes = policyCodesToReplace(settings, [existing], withCodeCustomer, SECRET)
 
     expect(codes.has(existing)).toBe(false)
   })
 
-  test('the new code is POLICY_ plus 8 uppercase hex characters matching /^[A-Z0-9_]+$/, deterministic and distinct per old code', () => {
-    const first = policyCodesToReplace([], ['BONUS_6941234567', 'BONUS_694_123_4567'], nobodyKnown)
-    const second = policyCodesToReplace([], ['BONUS_6941234567'], nobodyKnown)
+  test('the new code is POLICY_ plus 8 uppercase HMAC hex characters matching /^[A-Z0-9_]+$/, deterministic per secret, distinct per old code and per secret, and not plain SHA-256 (spec 0116)', () => {
+    const first = policyCodesToReplace([], ['BONUS_6941234567', 'BONUS_694_123_4567'], nobodyKnown, SECRET)
+    const second = policyCodesToReplace([], ['BONUS_6941234567'], nobodyKnown, SECRET)
+    const withOtherSecret = policyCodesToReplace([], ['BONUS_6941234567'], nobodyKnown, OTHER_SECRET)
 
     const codeA = first.get('BONUS_6941234567')!
     const codeB = first.get('BONUS_694_123_4567')!
     expect(codeA).toMatch(/^POLICY_[0-9A-F]{8}$/)
     expect(codeA).toMatch(/^[A-Z0-9_]+$/)
+    expect(codeA).toBe(expectedPolicy('BONUS_6941234567', SECRET))
     expect(codeB).toMatch(/^POLICY_[0-9A-F]{8}$/)
     expect(codeB).toMatch(/^[A-Z0-9_]+$/)
+    expect(codeB).toBe(expectedPolicy('BONUS_694_123_4567', SECRET))
     expect(codeA).toBe(second.get('BONUS_6941234567'))
     expect(codeA).not.toBe(codeB)
+    expect(codeA).not.toBe(withOtherSecret.get('BONUS_6941234567'))
+    const plainHash = createHash('sha256').update('BONUS_6941234567', 'utf8').digest('hex').slice(0, 8).toUpperCase()
+    expect(codeA).not.toBe(`POLICY_${plainHash}`)
   })
 })
 
@@ -448,7 +471,7 @@ describe('Cleaning settings values: preservation, shapes and non-JSON (AC-2, AC-
       '{\n  "FULL_COMPENSATION" :   { "el" : "Πλήρης",  "en" : "Full" },\n  "HALF_COMPENSATION": { "el": "Μισή", "en": "Half" }\n}'
     const setting = configPlain(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, oddSpacing)
 
-    const result = cleanSetting(setting, known, NO_CODES)
+    const result = cleanSetting(setting, known, NO_CODES, SECRET)
 
     expect(result.setting.value).toBe(oddSpacing)
     expect(result.texts.size).toBe(0)
@@ -458,10 +481,10 @@ describe('Cleaning settings values: preservation, shapes and non-JSON (AC-2, AC-
   test('the menu keeps its exact key order and percentages when a policy code is replaced (AC-3, AC-4)', () => {
     const rawMenu = '{"FULL_COMPENSATION":100,"BONUS_6941234567":75,"HALF_COMPENSATION":50,"NO_COMPENSATION":0}'
     const menuSetting = configPlain(ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, rawMenu)
-    const codes = policyCodesToReplace([menuSetting], [], nobodyKnown)
+    const codes = policyCodesToReplace([menuSetting], [], nobodyKnown, SECRET)
     const replacement = codes.get('BONUS_6941234567')!
 
-    const result = cleanSetting(menuSetting, nobodyKnown, codes)
+    const result = cleanSetting(menuSetting, nobodyKnown, codes, SECRET)
     const parsed = JSON.parse(result.setting.value as string) as Record<string, number>
 
     expect(Object.keys(parsed)).toEqual(['FULL_COMPENSATION', replacement, 'HALF_COMPENSATION', 'NO_COMPENSATION'])
@@ -477,20 +500,25 @@ describe('Cleaning settings values: preservation, shapes and non-JSON (AC-2, AC-
     const historyDefault = historySetting(ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY, oldCode, 'oldValue')
     const historyCancel = historySetting(ConfigKey.CANCELLATION_PAYOUT_POLICY, oldCode, 'newValue')
 
-    const codes = policyCodesToReplace([configDefault, configCancel, historyDefault, historyCancel], [], nobodyKnown)
+    const codes = policyCodesToReplace(
+      [configDefault, configCancel, historyDefault, historyCancel],
+      [],
+      nobodyKnown,
+      SECRET
+    )
     const replacement = codes.get(oldCode)!
 
     // In Config, the value stays plain text (never wrapped in JSON quotes).
-    const cleanedConfigDefault = cleanSetting(configDefault, nobodyKnown, codes)
-    const cleanedConfigCancel = cleanSetting(configCancel, nobodyKnown, codes)
+    const cleanedConfigDefault = cleanSetting(configDefault, nobodyKnown, codes, SECRET)
+    const cleanedConfigCancel = cleanSetting(configCancel, nobodyKnown, codes, SECRET)
     expect(cleanedConfigDefault.setting.value).toBe(replacement)
     expect(cleanedConfigCancel.setting.value).toBe(replacement)
     expect([...cleanedConfigDefault.codes]).toEqual([oldCode])
     expect([...cleanedConfigCancel.codes]).toEqual([oldCode])
 
     // In SettingChange, the value is the already-parsed JSON string, replaced with the new code string.
-    const cleanedHistoryDefault = cleanSetting(historyDefault, nobodyKnown, codes)
-    const cleanedHistoryCancel = cleanSetting(historyCancel, nobodyKnown, codes)
+    const cleanedHistoryDefault = cleanSetting(historyDefault, nobodyKnown, codes, SECRET)
+    const cleanedHistoryCancel = cleanSetting(historyCancel, nobodyKnown, codes, SECRET)
     expect(cleanedHistoryDefault.setting.value).toBe(replacement)
     expect(cleanedHistoryCancel.setting.value).toBe(replacement)
     expect([...cleanedHistoryDefault.codes]).toEqual([oldCode])
@@ -505,26 +533,38 @@ describe('Cleaning settings values: preservation, shapes and non-JSON (AC-2, AC-
     const badNames = cleanSetting(
       configPlain(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, badRaw),
       nobodyKnown,
-      NO_CODES
+      NO_CODES,
+      SECRET
     )
-    expect(badNames.setting.value).toBe(textCode(badRaw))
+    expect(badNames.setting.value).toBe(expectedRef(badRaw))
     expect([...badNames.texts]).toEqual([badRaw])
     expect(badNames.codes.size).toBe(0)
 
-    const badChat = cleanSetting(configPlain(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, badRaw), nobodyKnown, NO_CODES)
-    expect(badChat.setting.value).toBe(textCode(badRaw))
+    const badChat = cleanSetting(
+      configPlain(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, badRaw),
+      nobodyKnown,
+      NO_CODES,
+      SECRET
+    )
+    expect(badChat.setting.value).toBe(expectedRef(badRaw))
     expect([...badChat.texts]).toEqual([badRaw])
 
     // A corrupt policies menu has no texts report line of its own, so a replaced corrupt string is recorded under codes.
-    const badMenu = cleanSetting(configPlain(ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, badRaw), nobodyKnown, NO_CODES)
-    expect(badMenu.setting.value).toBe(textCode(badRaw))
+    const badMenu = cleanSetting(
+      configPlain(ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, badRaw),
+      nobodyKnown,
+      NO_CODES,
+      SECRET
+    )
+    expect(badMenu.setting.value).toBe(expectedRef(badRaw))
     expect([...badMenu.codes]).toEqual([badRaw])
     expect(badMenu.texts.size).toBe(0)
 
     const harmlessNames = cleanSetting(
       configPlain(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, harmlessRaw),
       nobodyKnown,
-      NO_CODES
+      NO_CODES,
+      SECRET
     )
     expect(harmlessNames.setting.value).toBe(harmlessRaw)
     expect(harmlessNames.texts.size).toBe(0)
@@ -536,13 +576,13 @@ describe('Cleaning settings values: preservation, shapes and non-JSON (AC-2, AC-
     const setting = configJson(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, {
       BONUS_6941234567: { el: 'Μπόνους', en: badName },
     })
-    const codes = policyCodesToReplace([setting], [], nobodyKnown)
+    const codes = policyCodesToReplace([setting], [], nobodyKnown, SECRET)
     const replacement = codes.get('BONUS_6941234567')!
 
-    const result = cleanSetting(setting, nobodyKnown, codes)
+    const result = cleanSetting(setting, nobodyKnown, codes, SECRET)
 
     expect(JSON.parse(result.setting.value as string)).toEqual({
-      [replacement]: { el: 'Μπόνους', en: textCode(badName) },
+      [replacement]: { el: 'Μπόνους', en: expectedRef(badName) },
     })
     expect([...result.texts]).toEqual([badName])
     expect([...result.codes]).toEqual(['BONUS_6941234567'])

@@ -1,3 +1,4 @@
+import { createHash } from 'crypto'
 import { renderEventMessage } from 'src/localization/translate'
 import { CleanedCopyRepository, ColumnInfo, EventToClean } from 'src/persistence/repositories/cleaned-copy.repository'
 import { foldSearchText } from 'src/rest-api/common/search-fold'
@@ -9,16 +10,31 @@ import * as cleanedCopyRules from './cleaned-copy'
 import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS, WHO_CANCELLED_CODES } from './cleaned-copy'
 import { CleanedCopyRefused, CleanedCopyService } from './cleaned-copy.service'
 import { SEARCHED_SETTINGS, StoredSetting } from './kept-settings'
-import { GREEK_MOBILE_PATTERN, KEPT_TYPED_TEXT, textCode } from './kept-text'
+import { GREEK_MOBILE_PATTERN, KEPT_TYPED_TEXT } from './kept-text'
 import { PERSONAL_DATA_REGISTER } from './personal-data-register'
 
-// Spec 0078 (AC-27, AC-29, Value sourcing "a former rider's number"): end-to-end tests of CleanedCopyService over a
-// small in-memory fake of CleanedCopyRepository that really holds rows, so skipping any step leaves data behind.
+// Spec 0078 (AC-27, AC-29, Value sourcing "a former rider's number") & spec 0116 (row 425): end-to-end tests of
+// CleanedCopyService over a small in-memory fake of CleanedCopyRepository that really holds rows, so skipping any
+// step leaves data behind.
 
 type Row = Record<string, unknown>
 
 const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i
 const ADMIN_CODE_RE = new RegExp(ADMIN_CODE_PATTERN)
+const REF_CODE_RE = /^Ref [0-9a-f]{8}$/
+const FIXED_SECRET = Buffer.from('01'.repeat(32), 'hex')
+
+function plainHash8(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 8)
+}
+
+function plainRef(text: string): string {
+  return `Ref ${plainHash8(text)}`
+}
+
+function plainAdmin(label: string): string {
+  return `Admin ${plainHash8(label)}`
+}
 
 // Column metadata overrides for columns that cannot be null or are non-text types, matching prisma/schema.prisma.
 const COLUMN_TYPES: Record<string, { dataType: string; nullable: boolean }> = {
@@ -205,6 +221,23 @@ class FakeCleanedCopyRepository {
   skipKeptTextReplacement = false
   skipSettingsReplacement = false
   maxFindCalls = Infinity
+  // Spec 0116: track transactions, lock attempts, and an optional hook that runs after work() to simulate commit.
+  allOrNothingCalls = 0
+  takeRunLockCalls = 0
+  runLockAvailable = true
+  onCommit?: () => Promise<void>
+
+  async allOrNothing<T>(work: (repository: CleanedCopyRepository) => Promise<T>): Promise<T> {
+    this.allOrNothingCalls++
+    const result = await work(this as unknown as CleanedCopyRepository)
+    if (this.onCommit) await this.onCommit()
+    return result
+  }
+
+  async takeRunLock(): Promise<boolean> {
+    this.takeRunLockCalls++
+    return this.runLockAvailable
+  }
 
   rows(table: string): Row[] {
     return (this.tables[table] ??= [])
@@ -783,6 +816,7 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
         await expect(service.make()).rejects.toThrow(CleanedCopyRefused)
         await expect(service.make()).rejects.toThrow(badName)
+        expect(repo.allOrNothingCalls).toBe(0)
         expect(repo.writes).toBe(0)
         expect(JSON.stringify(repo.tables)).toBe(snapshot)
       }
@@ -797,6 +831,7 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       await expect(service.make()).rejects.toThrow(CleanedCopyRefused)
       await expect(service.make()).rejects.toThrow('Partner.webhookSecret')
+      expect(repo.allOrNothingCalls).toBe(0)
       expect(repo.writes).toBe(0)
       expect(JSON.stringify(repo.tables)).toBe(snapshot)
     })
@@ -819,6 +854,7 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       expect(caught).toBeInstanceOf(CleanedCopyRefused)
       expect(caught?.message).toContain('Partner.taxId')
       expect(caught?.message).toContain('Delivery.oldField')
+      expect(repo.allOrNothingCalls).toBe(0)
       expect(repo.writes).toBe(0)
       expect(JSON.stringify(repo.tables)).toBe(snapshot)
     })
@@ -926,24 +962,32 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
         disabledReason: null,
       })
 
-      // Admin labels become deterministic codes (same label -> same code).
-      expect(repo.get('User', 'u-admin')).toMatchObject({
+      // Admin labels become secret-backed codes (same label -> same code within one run, never plain SHA-256).
+      const adminUserRow = repo.get('User', 'u-admin')
+      expect(adminUserRow).toMatchObject({
         email: null,
         password: null,
         username: null,
         apiKeyHash: null,
-        displayName: 'Admin 28842c64',
       })
-      expect(repo.get('PartnerBill', 'bill-1')).toMatchObject({
-        billedByLabel: 'Admin 556d124e',
-        undoneByLabel: 'Admin c6ccfea9',
-        undoReason: null,
-      })
-      expect(repo.get('PartnerBill', 'bill-2').billedByLabel).toBe('Admin 556d124e')
+      expect(String(adminUserRow.displayName)).toMatch(ADMIN_CODE_RE)
+      expect(adminUserRow.displayName).not.toBe(plainAdmin('Maria Admin'))
+
+      const bill1 = repo.get('PartnerBill', 'bill-1')
+      const mariaBillCode = String(bill1.billedByLabel)
+      const kostasBillCode = String(bill1.undoneByLabel)
+      expect(mariaBillCode).toMatch(ADMIN_CODE_RE)
+      expect(kostasBillCode).toMatch(ADMIN_CODE_RE)
+      expect(mariaBillCode).not.toBe(plainAdmin('Maria (maria@coop.gr)'))
+      expect(kostasBillCode).not.toBe(plainAdmin('Kostas (kostas@coop.gr)'))
+      expect(mariaBillCode).not.toBe(kostasBillCode)
+      expect(mariaBillCode).not.toBe(adminUserRow.displayName)
+      expect(bill1.undoReason).toBeNull()
+      expect(repo.get('PartnerBill', 'bill-2').billedByLabel).toBe(mariaBillCode)
 
       // Events: note/door/admin cleaned, no-code sentence emptied, clean event untouched.
       expect(repo.get('DeliveryEvent', 'ev-1').messageParams).toEqual({
-        admin: 'Admin 556d124e',
+        admin: mariaBillCode,
         courierId: 'courier-active-1',
         note: '',
         noteErased: true,
@@ -1410,6 +1454,7 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
         (error: unknown) => error as Error
       )
       expect(caught).toBeInstanceOf(CleanedCopyRefused)
+      expect(repo.allOrNothingCalls).toBe(0)
       expect(repo.writes).toBe(0)
       expect(JSON.stringify(repo.tables)).toBe(snapshot)
       return (caught as Error).message
@@ -1587,14 +1632,24 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
     test.each(EVENTS)(
       '%s: the query finds it exactly when the cleaner has something to do',
       (_name, code, params, message) => {
-        const cleaned = cleanedCopyRules.cleanedEventText(code, params as EventMessageParams | null, message)
+        const cleaned = cleanedCopyRules.cleanedEventText(
+          code,
+          params as EventMessageParams | null,
+          message,
+          FIXED_SECRET
+        )
 
         expect(cleaned !== null).toBe(sqlSaysLeft(code, params, message))
       }
     )
 
     test.each(EVENTS)('%s: after the cleaner, the query finds nothing more', (_name, code, params, message) => {
-      const cleaned = cleanedCopyRules.cleanedEventText(code, params as EventMessageParams | null, message)
+      const cleaned = cleanedCopyRules.cleanedEventText(
+        code,
+        params as EventMessageParams | null,
+        message,
+        FIXED_SECRET
+      )
       if (!cleaned) return
 
       expect(sqlSaysLeft(code, cleaned.messageParams, cleaned.message)).toBe(false)
@@ -1752,7 +1807,9 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
         const report = await run(repo)
 
-        expect(kept.read(repo)).toBe('Ref ca9cab71')
+        const value = String(kept.read(repo))
+        expect(value).toMatch(REF_CODE_RE)
+        expect(value).not.toBe(plainRef('Eleni Papadaki'))
         expect(stepFor(report, name)?.rows).toBe(1)
         expect(report.left).toEqual([])
       }
@@ -1766,8 +1823,11 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       const report = await run(repo)
 
       const event = repo.get('DeliveryEvent', 'ev-item')
-      expect(event.messageParams).toEqual({ kind: 'MISSING', itemName: 'Ref ca9cab71', source: 'RIDER' })
-      expect(String(event.message)).toContain('Ref ca9cab71')
+      const itemCode = String((event.messageParams as { itemName?: unknown }).itemName)
+      expect(itemCode).toMatch(REF_CODE_RE)
+      expect(itemCode).not.toBe(plainRef('Eleni Papadaki'))
+      expect(event.messageParams).toEqual({ kind: 'MISSING', itemName: itemCode, source: 'RIDER' })
+      expect(String(event.message)).toContain(itemCode)
       expect(String(event.message)).not.toContain('Eleni')
       expect(stepFor(report, 'DeliveryEvent.messageParams.itemName')?.rows).toBe(1)
       expect(report.left).toEqual([])
@@ -1795,21 +1855,28 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       const report = await run(repo)
 
-      expect(repo.get('Delivery', 'del-1').orderReference).toBe('Ref 3e5009f7')
-      expect(repo.get('PartnerBill', 'bill-ref-1').reference).toBe('Ref ea10b87e')
-      expect(repo.get('Refund', 'rf-1').description).toBe('Ref a5724b04')
+      const delCode = String(repo.get('Delivery', 'del-1').orderReference)
+      const billCode = String(repo.get('PartnerBill', 'bill-ref-1').reference)
+      const refundCode = String(repo.get('Refund', 'rf-1').description)
+      expect(delCode).toMatch(REF_CODE_RE)
+      expect(billCode).toMatch(REF_CODE_RE)
+      expect(refundCode).toMatch(REF_CODE_RE)
+      expect(delCode).not.toBe(plainRef('Μαρία 6912345678'))
+      expect(billCode).not.toBe(plainRef('call 698 765 4321'))
+      expect(refundCode).not.toBe(plainRef('kitchen@example.gr'))
+      expect(new Set([delCode, billCode, refundCode]).size).toBe(3)
       expect(report.left).toEqual([])
     })
 
     test.each([
-      ['Delivery', 'name', 'Order Zoe Alexiou', 'Ref 84bfd0da'],
-      ['Delivery', 'phone', 'call 24210 55501', 'Ref 1b445df0'],
-      ['DeliveryQuote', 'name', 'Order Zoe Alexiou', 'Ref 84bfd0da'],
-      ['DeliveryQuote', 'phone', 'call 24210 55501', 'Ref 1b445df0'],
-      ['SavedCustomer', 'name', 'Order Zoe Alexiou', 'Ref 84bfd0da'],
-      ['SavedCustomer', 'phone', 'call 24210 55501', 'Ref 1b445df0'],
-      ['DataRequest', 'phone', 'call 24210 55501', 'Ref 1b445df0'],
-    ])('a customer known only from %s (%s) is found: "%s"', async (source, _kind, text, code) => {
+      ['Delivery', 'name', 'Order Zoe Alexiou'],
+      ['Delivery', 'phone', 'call 24210 55501'],
+      ['DeliveryQuote', 'name', 'Order Zoe Alexiou'],
+      ['DeliveryQuote', 'phone', 'call 24210 55501'],
+      ['SavedCustomer', 'name', 'Order Zoe Alexiou'],
+      ['SavedCustomer', 'phone', 'call 24210 55501'],
+      ['DataRequest', 'phone', 'call 24210 55501'],
+    ])('a customer known only from %s (%s) is found: "%s"', async (source, _kind, text) => {
       const repo = new FakeCleanedCopyRepository()
       nobodyKnown(repo)
       // The text sits on another delivery, so it is the known customer and not the delivery's own that finds it.
@@ -1825,7 +1892,9 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       await run(repo)
 
-      expect(repo.get('Delivery', 'del-2').orderReference).toBe(code)
+      const replaced = String(repo.get('Delivery', 'del-2').orderReference)
+      expect(replaced).toMatch(REF_CODE_RE)
+      expect(replaced).not.toBe(plainRef(text))
     })
 
     test('with nobody known the same texts stay', async () => {
@@ -1847,8 +1916,11 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       await run(repo)
 
-      expect(repo.get('Delivery', 'del-1').orderReference).toBe('Ref 8b310a23')
-      expect(repo.get('Delivery', 'del-2').orderReference).toBe('Ref 8b310a23')
+      const leg1 = String(repo.get('Delivery', 'del-1').orderReference)
+      const leg2 = String(repo.get('Delivery', 'del-2').orderReference)
+      expect(leg1).toMatch(REF_CODE_RE)
+      expect(leg1).not.toBe(plainRef('Eleni #12'))
+      expect(leg2).toBe(leg1)
     })
 
     test('it is the first write, made while the customers are still known', async () => {
@@ -1859,7 +1931,8 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       await run(repo)
 
       expect(repo.firstWrite).toBe('replaceKeptText')
-      expect(repo.get('Delivery', 'del-1').orderReference).toBe('Ref 8b310a23')
+      expect(String(repo.get('Delivery', 'del-1').orderReference)).toMatch(REF_CODE_RE)
+      expect(repo.get('Delivery', 'del-1').orderReference).not.toBe(plainRef('Eleni #12'))
       // And the customer was cleared after, as ever.
       expect(repo.get('Delivery', 'del-1').dropoffName).toBe('')
     })
@@ -1917,7 +1990,8 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       await run(repo)
 
-      expect(repo.get('Delivery', 'del-1').externalStoreId).toBe('Ref 8b310a23')
+      expect(String(repo.get('Delivery', 'del-1').externalStoreId)).toMatch(REF_CODE_RE)
+      expect(repo.get('Delivery', 'del-1').externalStoreId).not.toBe(plainRef('Eleni #12'))
       expect(repo.get('ProductReport', 'pr-1').itemName).toBe('Eleni special')
       expect(repo.get('PartnerBill', 'bill-ref-1').reference).toBe('Eleni')
       expect(repo.get('DeliveryEvent', 'ev-item').messageParams).toMatchObject({ itemName: 'Eleni special' })
@@ -1933,7 +2007,8 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       await run(repo)
 
       expect(repo.get('ProductReport', 'pr-dish').itemName).toBe('Πίτσα Μαργαρίτα')
-      expect(repo.get('ProductReport', 'pr-name').itemName).toBe('Ref 6bd4d7dd')
+      expect(String(repo.get('ProductReport', 'pr-name').itemName)).toMatch(REF_CODE_RE)
+      expect(repo.get('ProductReport', 'pr-name').itemName).not.toBe(plainRef('Pizza Eleni Papadaki'))
     })
 
     test('an order number beside a date, an ordinary reference and a code already made are left alone', async () => {
@@ -1983,9 +2058,11 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       const report = await run(repo)
 
-      // By text: both rows hold the one text, so one text is replaced in two rows.
-      expect(repo.get('Delivery', 'd-1100').orderReference).toBe('Ref ca9cab71')
-      expect(repo.get('Delivery', 'd-1400').orderReference).toBe('Ref ca9cab71')
+      // By text: both rows hold the one text, so one text is replaced in two rows with the same code.
+      const firstCode = String(repo.get('Delivery', 'd-1100').orderReference)
+      expect(firstCode).toMatch(REF_CODE_RE)
+      expect(firstCode).not.toBe(plainRef('Eleni Papadaki'))
+      expect(repo.get('Delivery', 'd-1400').orderReference).toBe(firstCode)
       expect(stepFor(report, 'Delivery.orderReference')?.rows).toBe(2)
       expect(repo.keptTextReads).toBeGreaterThanOrEqual(2)
     })
@@ -2021,12 +2098,12 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       report.changed.find((change) => change.step.startsWith(`${name}:`))
 
     test.each([
-      ['a Greek mobile', 'call 698 765 4321', 'Ref ea10b87e'],
-      ['an email address', 'kitchen@example.gr', 'Ref a5724b04'],
-      ["a known customer's phone", 'call 24210 55501', 'Ref 1b445df0'],
-      ["a known customer's full name", 'Eleni Papadaki', 'Ref ca9cab71'],
-      ['a full name inside a longer text', 'Eleni Papadaki Grill', 'Ref 6abb02dc'],
-    ])('%s in it becomes a code, and the copy is clean', async (_name, text, code) => {
+      ['a Greek mobile', 'call 698 765 4321'],
+      ['an email address', 'kitchen@example.gr'],
+      ["a known customer's phone", 'call 24210 55501'],
+      ["a known customer's full name", 'Eleni Papadaki'],
+      ['a full name inside a longer text', 'Eleni Papadaki Grill'],
+    ])('%s in it becomes a code, and the copy is clean', async (_name, text) => {
       const repo = new FakeCleanedCopyRepository()
       seedCopy(repo)
       Object.assign(repo.get('DeliveryQuote', 'quote-1'), { dropoffPhoneNumber: '24210 55501' })
@@ -2034,7 +2111,8 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       const report = await run(repo)
 
-      expect(pickupName(repo)).toBe(code)
+      expect(String(pickupName(repo))).toMatch(REF_CODE_RE)
+      expect(pickupName(repo)).not.toBe(plainRef(text))
       expect(stepFor(report, 'Delivery.pickupBusinessName')?.rows).toBe(1)
       expect(report.left).toEqual([])
     })
@@ -2088,7 +2166,8 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
         await run(repo)
 
-        expect(pickupName(repo, 'del-3')).toBe('Ref 6abb02dc')
+        expect(String(pickupName(repo, 'del-3'))).toMatch(REF_CODE_RE)
+        expect(pickupName(repo, 'del-3')).not.toBe(plainRef('Eleni Papadaki Grill'))
         expect(pickupName(repo, 'del-1')).toBe('Eleni Papadaki')
       })
 
@@ -2099,7 +2178,8 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
         await run(repo)
 
-        expect(repo.get('Delivery', 'del-2').orderReference).toBe('Ref ca9cab71')
+        expect(String(repo.get('Delivery', 'del-2').orderReference)).toMatch(REF_CODE_RE)
+        expect(repo.get('Delivery', 'del-2').orderReference).not.toBe(plainRef('Eleni Papadaki'))
         expect(pickupName(repo, 'del-2')).toBe('Eleni Papadaki')
       })
 
@@ -2132,7 +2212,6 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       const repo = new FakeCleanedCopyRepository()
       seedCopy(repo)
       const note = 'Κλειστά, πάρτε τον Νίκο 6941234567'
-      const code = textCode(note)
 
       repo.add('ShiftDateChange', {
         id: 'sdc-1',
@@ -2160,6 +2239,9 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       const report = await run(repo)
 
       expect(report.left).toEqual([])
+      const code = String(repo.get('ShiftDateChange', 'sdc-1').note)
+      expect(code).toMatch(REF_CODE_RE)
+      expect(code).not.toBe(plainRef(note))
       expect(repo.get('ShiftDateChange', 'sdc-1')).toMatchObject({
         date: '2026-12-28',
         closed: false,
@@ -2208,22 +2290,29 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       expect(report.left).toEqual([])
       const evEl = repo.get('DeliveryEvent', 'ev-rem-el')
-      expect(evEl.messageParams).toEqual({ label: 'Bike breakdown', labelEl: textCode(dirtyEl) })
+      const elCode = String((evEl.messageParams as { labelEl?: unknown }).labelEl)
+      expect(elCode).toMatch(REF_CODE_RE)
+      expect(elCode).not.toBe(plainRef(dirtyEl))
+      expect(evEl.messageParams).toEqual({ label: 'Bike breakdown', labelEl: elCode })
       expect(evEl.message).toBe(
         renderEventMessage('en', 'REMOVAL_REQUESTED', evEl.messageParams as EventMessageParams)
       )
 
       const evEn = repo.get('DeliveryEvent', 'ev-rem-en')
-      expect(evEn.messageParams).toEqual({ label: textCode(dirtyEn), labelEl: 'Βλάβη μηχανής' })
+      const enCode = String((evEn.messageParams as { label?: unknown }).label)
+      expect(enCode).toMatch(REF_CODE_RE)
+      expect(enCode).not.toBe(plainRef(dirtyEn))
+      expect(enCode).not.toBe(elCode)
+      expect(evEn.messageParams).toEqual({ label: enCode, labelEl: 'Βλάβη μηχανής' })
       expect(evEn.message).toBe(
         renderEventMessage('en', 'REMOVAL_REQUESTED', evEn.messageParams as EventMessageParams)
       )
-      expect(String(evEn.message)).toContain(textCode(dirtyEn))
+      expect(String(evEn.message)).toContain(enCode)
       expect(String(evEn.message)).not.toContain('6947654321')
 
       expect(repo.get('SettingChange', 'sc-rem-1')).toMatchObject({
-        oldValue: { label: 'Bike breakdown', labelEl: textCode(dirtyEl), paidToRider: true },
-        newValue: { label: textCode(dirtyEn), labelEl: 'Βλάβη μηχανής', paidToRider: false },
+        oldValue: { label: 'Bike breakdown', labelEl: elCode, paidToRider: true },
+        newValue: { label: enCode, labelEl: 'Βλάβη μηχανής', paidToRider: false },
       })
     })
 
@@ -2324,7 +2413,8 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       expect(report.left).toEqual([])
       expect(report.changed.some((c) => c.step.startsWith('ShiftDateChange.'))).toBe(false)
-      expect(repo.get('RemovalReason', 'rr-old').labelEl).toBe(textCode(dirtyLabel))
+      expect(String(repo.get('RemovalReason', 'rr-old').labelEl)).toMatch(REF_CODE_RE)
+      expect(repo.get('RemovalReason', 'rr-old').labelEl).not.toBe(plainRef(dirtyLabel))
     })
   })
 
@@ -2714,6 +2804,159 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       expect(serialized).not.toContain(gluedName)
       expect(serialized).not.toContain(gluedChat)
       expect(serialized).not.toContain('6941234567')
+    })
+  })
+
+  describe('single transaction, run lock, time limit, and commit ordering (spec 0116, AC-2, AC-5, AC-7, AC-8)', () => {
+    test('refuses at once with the exact sentence and makes no writes when takeRunLock returns false (AC-8)', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.runLockAvailable = false
+      const snapshot = JSON.stringify(repo.tables)
+      const service = new CleanedCopyService(repo as unknown as CleanedCopyRepository)
+
+      const caught = await service.make().then(
+        () => null,
+        (error: unknown) => error as Error
+      )
+
+      expect(caught).toBeInstanceOf(CleanedCopyRefused)
+      expect(caught?.message).toBe('Refused: another run is cleaning this database now. Wait for it to end.')
+      expect(repo.allOrNothingCalls).toBe(1)
+      expect(repo.takeRunLockCalls).toBe(1)
+      expect(repo.writes).toBe(0)
+      expect(JSON.stringify(repo.tables)).toBe(snapshot)
+    })
+
+    test.each([
+      ['at the exact one-hour limit (3600000 ms)', 3600000],
+      ['past the one-hour limit (3600001 ms)', 3600001],
+    ])(
+      'an error %s throws CleanedCopyRefused with the plain time-limit sentence (AC-5)',
+      async (_label, elapsedMs) => {
+        const repo = new FakeCleanedCopyRepository()
+        seedCopy(repo)
+        let now = 10_000_000
+        jest.spyOn(Date, 'now').mockImplementation(() => now)
+        const prismaTimeoutError = new Error('Transaction API error: Transaction already closed')
+        jest.spyOn(repo, 'allOrNothing').mockImplementation(async () => {
+          now += elapsedMs
+          throw prismaTimeoutError
+        })
+        const service = new CleanedCopyService(repo as unknown as CleanedCopyRepository)
+
+        const caught = await service.make().then(
+          () => null,
+          (error: unknown) => error as Error
+        )
+
+        expect(caught).toBeInstanceOf(CleanedCopyRefused)
+        expect(caught?.message).toBe('Stopped: the cleaning took longer than one hour. Nothing was saved.')
+      }
+    )
+
+    test.each([
+      ['1 ms before the one-hour limit (3599999 ms)', 3599999],
+      ['well before the limit (2000 ms)', 2000],
+    ])('an error %s rethrows the very same error instance unchanged (AC-5)', async (_label, elapsedMs) => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      let now = 10_000_000
+      jest.spyOn(Date, 'now').mockImplementation(() => now)
+      const originalError = new Error('connection dropped')
+      jest.spyOn(repo, 'allOrNothing').mockImplementation(async () => {
+        now += elapsedMs
+        throw originalError
+      })
+      const service = new CleanedCopyService(repo as unknown as CleanedCopyRepository)
+
+      const caught = await service.make().then(
+        () => null,
+        (error: unknown) => error
+      )
+
+      expect(caught).toBe(originalError)
+      expect(caught).not.toBeInstanceOf(CleanedCopyRefused)
+    })
+
+    test('returns the final report only after the transaction is saved, also when something is left (AC-7)', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      // Plant a mobile in a scanned-only column so report.left is non-empty.
+      repo.get('Partner', 'partner-1').logo = '694 123 45 67'
+
+      let markReached!: () => void
+      const commitReached = new Promise<void>((resolve) => {
+        markReached = resolve
+      })
+      let releaseCommit!: () => void
+      const commitGate = new Promise<void>((resolve) => {
+        releaseCommit = resolve
+      })
+      repo.onCommit = async () => {
+        markReached()
+        await commitGate
+      }
+
+      const service = new CleanedCopyService(repo as unknown as CleanedCopyRepository)
+      let settled = false
+      const runPromise = service.make().then((report) => {
+        settled = true
+        return report
+      })
+
+      await commitReached
+      // Give the event loop a turn to make sure make() did not resolve before commitGate.
+      await new Promise((resolve) => setImmediate(resolve))
+      expect(settled).toBe(false)
+
+      releaseCommit()
+      const report = await runPromise
+      expect(settled).toBe(true)
+      expect(report.left).toContainEqual({ what: 'Partner.logo: a mobile number', rows: 1 })
+    })
+
+    test('if committing the transaction fails after work() built the report, make() rejects and returns no report', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      const commitFailure = new Error('commit failed on disk')
+      repo.onCommit = async () => {
+        throw commitFailure
+      }
+      const service = new CleanedCopyService(repo as unknown as CleanedCopyRepository)
+
+      const caught = await service.make().then(
+        () => null,
+        (error: unknown) => error
+      )
+
+      expect(caught).toBe(commitFailure)
+    })
+
+    test('two runs on equal data produce different Ref, POLICY_ and Admin codes, while Former rider stays identical (AC-2, AC-9)', async () => {
+      const setup = () => {
+        const repo = new FakeCleanedCopyRepository()
+        seedCopy(repo)
+        repo.get('Delivery', 'del-1').orderReference = 'Eleni 6941234567'
+        repo.add('Config', {
+          key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+          type: 'JSON',
+          value: JSON.stringify({ BONUS_6941234567: 75 }),
+        })
+        repo.get('CourierCompensation', 'cc-1').policy = 'BONUS_6941234567'
+        return repo
+      }
+
+      const repo1 = setup()
+      const repo2 = setup()
+      await new CleanedCopyService(repo1 as unknown as CleanedCopyRepository).make()
+      await new CleanedCopyService(repo2 as unknown as CleanedCopyRepository).make()
+
+      expect(repo1.get('Delivery', 'del-1').orderReference).not.toBe(repo2.get('Delivery', 'del-1').orderReference)
+      expect(repo1.get('CourierCompensation', 'cc-1').policy).not.toBe(repo2.get('CourierCompensation', 'cc-1').policy)
+      expect(repo1.get('User', 'u-admin').displayName).not.toBe(repo2.get('User', 'u-admin').displayName)
+      expect(repo1.get('Courier', 'courier-left-1').firstName).toBe('Former rider 36aab3a6')
+      expect(repo2.get('Courier', 'courier-left-1').firstName).toBe('Former rider 36aab3a6')
     })
   })
 

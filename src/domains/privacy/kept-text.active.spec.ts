@@ -1,3 +1,4 @@
+import { createHash, createHmac } from 'crypto'
 import {
   COUNTRY_CODE_PREFIXES,
   DATE_RULE_FOUND,
@@ -34,6 +35,14 @@ const MARIA: CustomerRow = { name: 'Μαρία Παπαδοπούλου', phone:
 const JOHN: CustomerRow = { name: 'John Smith', phone: '2421012345' }
 const known = knownCustomers([MARIA, JOHN])
 const nobodyKnown = knownCustomers([])
+const SECRET = Buffer.from('01'.repeat(32), 'hex')
+const OTHER_SECRET = Buffer.from('02'.repeat(32), 'hex')
+
+// Independent reference HMAC computed directly with Node crypto (never by calling textCode).
+function expectedRefCode(text: string, secret: Buffer = SECRET): string {
+  const hex = createHmac('sha256', secret).update(`Ref:${text}`, 'utf8').digest('hex').slice(0, 8)
+  return `Ref ${hex}`
+}
 
 describe('Which kept texts are searched (clause C, spec 0113)', () => {
   test('exactly the texts a person or another system types (twenty-six), in this order', () => {
@@ -93,28 +102,32 @@ describe('Which kept texts are searched (clause C, spec 0113)', () => {
   })
 })
 
-describe('The code a text becomes (clause C1)', () => {
-  test.each([
-    ['Μαρία 6912345678', 'Ref 3e5009f7'],
-    ['Eleni Papadaki', 'Ref ca9cab71'],
-    ['kitchen@example.gr', 'Ref a5724b04'],
-  ])('"%s" becomes %s (Ref, then 8 hex characters of its SHA-256)', (text, code) => {
-    expect(textCode(text)).toBe(code)
-  })
+describe('The code a text becomes (clause C1, spec 0116)', () => {
+  test.each(['Μαρία 6912345678', 'Eleni Papadaki', 'kitchen@example.gr'])(
+    '"%s" becomes "Ref " plus 8 hex characters of HMAC-SHA256 over "Ref:" and the text, not plain SHA-256',
+    (text) => {
+      const code = textCode(text, SECRET)
+      expect(code).toMatch(/^Ref [0-9a-f]{8}$/)
+      expect(code).toBe(expectedRefCode(text, SECRET))
+      const plainHash = createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 8)
+      expect(code).not.toBe(`Ref ${plainHash}`)
+      expect(textCode(text, OTHER_SECRET)).not.toBe(code)
+    }
+  )
 
-  test('the same text always gets the same code, and another text another code', () => {
-    expect(textCode('Eleni #12')).toBe(textCode('Eleni #12'))
-    expect(textCode('Eleni #12')).not.toBe(textCode('Eleni #13'))
+  test('the same text with the same secret always gets the same code, and another text another code', () => {
+    expect(textCode('Eleni #12', SECRET)).toBe(textCode('Eleni #12', SECRET))
+    expect(textCode('Eleni #12', SECRET)).not.toBe(textCode('Eleni #13', SECRET))
   })
 
   test('a code already made names nobody, so a second run replaces nothing more, also when the customer is called "Test Ref"', () => {
     const withTestRef = knownCustomers([MARIA, { name: 'Test Ref', phone: null }])
     expect(namesACustomer('Ref 1a2b3c4d', 'Μαρία Παπαδοπούλου', known)).toBe(false)
     expect(namesACustomer('Ref 1a2b3c4d', 'Test Ref', withTestRef)).toBe(false)
-    expect(namesACustomer(textCode('Ref 12'), 'Test Ref', withTestRef)).toBe(false)
+    expect(namesACustomer(textCode('Ref 12', SECRET), 'Test Ref', withTestRef)).toBe(false)
     expect(
       namesACustomer(
-        textCode('Eleni Papadaki'),
+        textCode('Eleni Papadaki', SECRET),
         'Eleni Papadaki',
         knownCustomers([{ name: 'Eleni Papadaki', phone: null }])
       )

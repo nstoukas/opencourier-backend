@@ -1,3 +1,4 @@
+import { createHash, createHmac } from 'crypto'
 import { Prisma } from '@prisma/types'
 import { renderEventMessage } from 'src/localization/translate'
 import { EventMessageParams } from 'src/shared-types/event-messages'
@@ -14,6 +15,15 @@ import {
 
 // Spec 0078 (AC-27, AC-29, Value sourcing "a former rider's number", decisions 46.65 & 46.66):
 // rules for turning a restored throwaway database into the 5-year cleaned copy.
+
+const SECRET = Buffer.from('01'.repeat(32), 'hex')
+const OTHER_SECRET = Buffer.from('02'.repeat(32), 'hex')
+
+// Independent reference HMAC computed directly with Node crypto (never by calling the code under test).
+function expectedAdminCode(label: string, secret: Buffer = SECRET): string {
+  const hex = createHmac('sha256', secret).update(`Admin:${label}`, 'utf8').digest('hex').slice(0, 8)
+  return `Admin ${hex}`
+}
 
 // Written out from spec 0078 and decision 46.65 (not read from CLEANED_COPY_RULES), so dropping a column from both
 // the register and the rules still fails here.
@@ -203,25 +213,33 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
     })
   })
 
-  describe('admin code (AC-27, decision 46.66)', () => {
-    test('produces "Admin " plus the first 8 hex characters of SHA-256 of the stored label', () => {
-      // Precomputed SHA-256 literals for each label.
-      expect(adminCode('Maria (maria@coop.gr)')).toBe('Admin 556d124e')
-      expect(adminCode('Kostas (kostas@coop.gr)')).toBe('Admin c6ccfea9')
-      expect(adminCode('Maria Admin')).toBe('Admin 28842c64')
-      // Same label always produces the same code.
-      expect(adminCode('Maria (maria@coop.gr)')).toBe('Admin 556d124e')
+  describe('admin code (AC-27, decision 46.66, spec 0116)', () => {
+    test('produces "Admin " plus the first 8 hex characters of HMAC-SHA256 over "Admin:" and the label, not plain SHA-256', () => {
+      const maria = expectedAdminCode('Maria (maria@coop.gr)')
+      const kostas = expectedAdminCode('Kostas (kostas@coop.gr)')
+      const mariaAdmin = expectedAdminCode('Maria Admin')
+
+      expect(adminCode('Maria (maria@coop.gr)', SECRET)).toBe(maria)
+      expect(adminCode('Kostas (kostas@coop.gr)', SECRET)).toBe(kostas)
+      expect(adminCode('Maria Admin', SECRET)).toBe(mariaAdmin)
+      // Same label with the same secret always produces the same code.
+      expect(adminCode('Maria (maria@coop.gr)', SECRET)).toBe(maria)
+      // Another secret produces another code.
+      expect(adminCode('Maria (maria@coop.gr)', OTHER_SECRET)).not.toBe(maria)
+      // Never equals the plain SHA-256 hash of the label.
+      const plainHash = createHash('sha256').update('Maria (maria@coop.gr)', 'utf8').digest('hex').slice(0, 8)
+      expect(maria).not.toBe(`Admin ${plainHash}`)
     })
 
     test('leaves an existing admin code unchanged on a second run', () => {
-      expect(adminCode('Admin 556d124e')).toBe('Admin 556d124e')
-      expect(adminCode('Admin 0000ffff')).toBe('Admin 0000ffff')
+      expect(adminCode('Admin 556d124e', SECRET)).toBe('Admin 556d124e')
+      expect(adminCode('Admin 0000ffff', SECRET)).toBe('Admin 0000ffff')
     })
 
     test('still hashes strings that only resemble an admin code', () => {
-      expect(adminCode('Admin 556D124E')).not.toBe('Admin 556D124E')
-      expect(adminCode('Admin 1234')).not.toBe('Admin 1234')
-      expect(adminCode('Admin 556d124e extra')).not.toBe('Admin 556d124e extra')
+      expect(adminCode('Admin 556D124E', SECRET)).not.toBe('Admin 556D124E')
+      expect(adminCode('Admin 1234', SECRET)).not.toBe('Admin 1234')
+      expect(adminCode('Admin 556d124e extra', SECRET)).not.toBe('Admin 556d124e extra')
     })
   })
 
@@ -232,11 +250,12 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
         courierId: 'rider-7',
         note: 'Customer Eleni called from 6912345678',
       }
-      const cleaned = cleanedEventText('OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON', params, 'old sentence')
+      const cleaned = cleanedEventText('OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON', params, 'old sentence', SECRET)
+      const mariaCode = expectedAdminCode('Maria (maria@coop.gr)')
 
       expect(cleaned).not.toBeNull()
       expect(cleaned?.messageParams).toEqual({
-        admin: 'Admin 556d124e',
+        admin: mariaCode,
         courierId: 'rider-7',
         note: '',
         noteErased: true,
@@ -244,7 +263,7 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
       expect(cleaned?.message).toBe(
         renderEventMessage('en', 'OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON', cleaned!.messageParams!)
       )
-      expect(cleaned?.message).toContain('Admin 556d124e')
+      expect(cleaned?.message).toContain(mariaCode)
       expect(cleaned?.message).toContain('(text erased)')
       expect(cleaned?.message).not.toContain('maria@coop.gr')
       expect(cleaned?.message).not.toContain('Eleni')
@@ -260,7 +279,7 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
         note: 'Flat tyre near Iasonos 12',
         awardId: 'award-9',
       }
-      const cleaned = cleanedEventText('REASSIGNED_WITH_NOTE', params, 'old sentence')
+      const cleaned = cleanedEventText('REASSIGNED_WITH_NOTE', params, 'old sentence', SECRET)
 
       expect(cleaned?.messageParams).toEqual({
         droppedCourierId: 'rider-1',
@@ -284,7 +303,7 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
         to: '39.365678, 22.948765',
         outcome: 'UPDATED',
       }
-      const cleaned = cleanedEventText('DROPOFF_MOVED_BY_RIDER', params, 'old sentence')
+      const cleaned = cleanedEventText('DROPOFF_MOVED_BY_RIDER', params, 'old sentence', SECRET)
 
       expect(cleaned?.messageParams).toEqual({
         metres: 120,
@@ -362,7 +381,7 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
     ])(
       '$code erases its note while keeping from, to and charge fields, with no pointErased and both sides in words',
       ({ code, params, expectedKept, fromWord, toWord, note }) => {
-        const cleaned = cleanedEventText(code, params, 'old sentence')
+        const cleaned = cleanedEventText(code, params, 'old sentence', SECRET)
 
         expect(cleaned).not.toBeNull()
         expect(cleaned?.messageParams).toEqual({ ...expectedKept, note: '', noteErased: true })
@@ -408,7 +427,7 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
         },
       ],
     ])('%s whose note is already erased is left alone (returns null)', (code, params) => {
-      expect(cleanedEventText(code, params, 'already clean')).toBeNull()
+      expect(cleanedEventText(code, params, 'already clean', SECRET)).toBeNull()
     })
 
     test.each<[string, EventMessageParams]>([
@@ -422,7 +441,7 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
       ],
       ['REASSIGNED_WITH_NOTE', { from: '39.361234, 22.944321', to: '39.365678, 22.948765' }],
     ])('both pin move codes and any other code (%s) still lose from and to with pointErased', (code, params) => {
-      const cleaned = cleanedEventText(code, params, 'old sentence')
+      const cleaned = cleanedEventText(code, params, 'old sentence', SECRET)
 
       expect(cleaned?.messageParams).toMatchObject({ from: '', to: '', pointErased: true })
       expect(cleaned?.message).not.toMatch(/39\.36|22\.94/)
@@ -432,7 +451,7 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
       ['only from', { metres: 120, from: '39.361234, 22.944321', to: '' }],
       ['only to', { metres: 120, from: '', to: '39.365678, 22.948765' }],
     ])('a moved pin event holding %s is still cleaned, with pointErased', (_name, params) => {
-      const cleaned = cleanedEventText('DROPOFF_MOVED_BY_RIDER', params as EventMessageParams, 'old sentence')
+      const cleaned = cleanedEventText('DROPOFF_MOVED_BY_RIDER', params as EventMessageParams, 'old sentence', SECRET)
 
       expect(cleaned?.messageParams).toEqual({ metres: 120, from: '', to: '', pointErased: true })
       expect(cleaned?.message).not.toMatch(/39\.36|22\.94/)
@@ -445,7 +464,12 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
       ['a number as from', { from: 39.36, to: '' }, { from: '', to: '', pointErased: true }],
       ['an object as to', { from: '', to: { lat: 39.36 } }, { from: '', to: '', pointErased: true }],
     ])('cleans %s too (clause F)', (_name, params, expected) => {
-      const cleaned = cleanedEventText('REASSIGNED_WITH_NOTE', params as unknown as EventMessageParams, 'old sentence')
+      const cleaned = cleanedEventText(
+        'REASSIGNED_WITH_NOTE',
+        params as unknown as EventMessageParams,
+        'old sentence',
+        SECRET
+      )
 
       expect(cleaned?.messageParams).toMatchObject(expected)
       expect(JSON.stringify(cleaned?.messageParams)).not.toMatch(/side door|39\.36/)
@@ -455,35 +479,40 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
       ['a number', 12, 'Admin '],
       ['an object', { name: 'Maria' }, 'Admin '],
     ])('turns an admin that is %s into a code (clause F)', (_name, admin, prefix) => {
-      const cleaned = cleanedEventText('OFFER_WITHDRAWN_BY_ADMIN', { admin } as unknown as EventMessageParams, 'old')
+      const cleaned = cleanedEventText(
+        'OFFER_WITHDRAWN_BY_ADMIN',
+        { admin } as unknown as EventMessageParams,
+        'old',
+        SECRET
+      )
 
       expect(String(cleaned?.messageParams?.admin)).toMatch(new RegExp(`^${prefix}[0-9a-f]{8}$`))
     })
 
     test('an admin that is already a code is left, also when it is the only thing in the event', () => {
-      expect(cleanedEventText('OFFER_WITHDRAWN_BY_ADMIN', { admin: 'Admin 0a1b2c3d' }, 'old')).toBeNull()
+      expect(cleanedEventText('OFFER_WITHDRAWN_BY_ADMIN', { admin: 'Admin 0a1b2c3d' }, 'old', SECRET)).toBeNull()
     })
 
     test('an event with an empty code loses its sentence like one with no code, and one already empty is skipped (clause F)', () => {
-      expect(cleanedEventText('', null, 'Delivered to Eleni at Iasonos 12')).toEqual({
+      expect(cleanedEventText('', null, 'Delivered to Eleni at Iasonos 12', SECRET)).toEqual({
         messageParams: null,
         message: '',
       })
-      expect(cleanedEventText('', { note: 'x' }, 'Delivered to Eleni')).toEqual({
+      expect(cleanedEventText('', { note: 'x' }, 'Delivered to Eleni', SECRET)).toEqual({
         messageParams: { note: 'x' },
         message: '',
       })
-      expect(cleanedEventText('', null, '')).toBeNull()
-      expect(cleanedEventText('', null, null)).toBeNull()
+      expect(cleanedEventText('', null, '', SECRET)).toBeNull()
+      expect(cleanedEventText('', null, null, SECRET)).toBeNull()
     })
 
     test('clears the sentence of an older event with no messageCode, and skips one already empty', () => {
-      expect(cleanedEventText(null, null, 'Delivered to Eleni at Iasonos 12')).toEqual({
+      expect(cleanedEventText(null, null, 'Delivered to Eleni at Iasonos 12', SECRET)).toEqual({
         messageParams: null,
         message: '',
       })
-      expect(cleanedEventText(null, null, '')).toBeNull()
-      expect(cleanedEventText(null, null, null)).toBeNull()
+      expect(cleanedEventText(null, null, '', SECRET)).toBeNull()
+      expect(cleanedEventText(null, null, null, SECRET)).toBeNull()
     })
 
     test('returns null without rewriting an event that holds nothing personal or is already cleaned', () => {
@@ -494,7 +523,7 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
         policy: 'FULL_COMPENSATION',
         cancelledBy: 'PARTNER',
       }
-      expect(cleanedEventText('CANCELLATION_PAY', cleanPay, 'Paid')).toBeNull()
+      expect(cleanedEventText('CANCELLATION_PAY', cleanPay, 'Paid', SECRET)).toBeNull()
 
       const alreadyCleaned: EventMessageParams = {
         admin: 'Admin 556d124e',
@@ -502,7 +531,7 @@ describe('Cleaned copy rules (spec 0078, AC-27 and AC-29)', () => {
         note: '',
         noteErased: true,
       }
-      expect(cleanedEventText('OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON', alreadyCleaned, 'Already clean')).toBeNull()
+      expect(cleanedEventText('OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON', alreadyCleaned, 'Already clean', SECRET)).toBeNull()
     })
   })
 })

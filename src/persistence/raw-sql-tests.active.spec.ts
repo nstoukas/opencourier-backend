@@ -27,7 +27,7 @@ const UNTESTED_IN_ALL = 45
 const RAW_SQL: Record<string, RawSql> = {
   'persistence/repositories/case-text-erasure.repository.ts': { calls: 3, untested: 3 },
   'persistence/repositories/chat.repository.ts': { calls: 4, untested: 3 },
-  'persistence/repositories/cleaned-copy.repository.ts': { calls: 21, untested: 0 },
+  'persistence/repositories/cleaned-copy.repository.ts': { calls: 22, untested: 0 },
   'persistence/repositories/courier-account.repository.ts': { calls: 4, untested: 3 },
   'persistence/repositories/courier.repository.ts': { calls: 17, untested: 0 },
   'persistence/repositories/customer-erasure.repository.ts': { calls: 3, untested: 0 },

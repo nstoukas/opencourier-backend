@@ -1,4 +1,6 @@
+import { createHash, createHmac, randomBytes } from 'crypto'
 import { Prisma } from '@prisma/types'
+import { Client } from 'pg'
 import {
   ADMIN_CODE_PATTERN,
   adminCode,
@@ -9,22 +11,23 @@ import {
   PICKUP_ADDRESS_COLUMNS,
   tablesUnder,
 } from 'src/domains/privacy/cleaned-copy'
-import { CleanedCopyService } from 'src/domains/privacy/cleaned-copy.service'
+import { CleanedCopyRefused, CleanedCopyService } from 'src/domains/privacy/cleaned-copy.service'
 import {
   CUSTOMER_SOURCES,
   CustomerRow,
   KEPT_TYPED_TEXT,
   knownCustomers,
   namesACustomer,
-  textCode,
 } from 'src/domains/privacy/kept-text'
 import { PERSONAL_DATA_REGISTER } from 'src/domains/privacy/personal-data-register'
+import * as secretCodeModule from 'src/domains/privacy/secret-code'
 import { renderEventMessage } from 'src/localization/translate'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { ConfigKey } from 'src/shared-types/config'
 import { EventMessageParams } from 'src/shared-types/event-messages'
 import { SHIFT_DATE_KEY } from 'src/shared-types/rider-facing-settings'
-import { freshDatabase } from '../test-database.spec'
+import { template } from '../../../test-db/database.json'
+import { freshDatabase, testDatabaseAddress } from '../test-database.spec'
 import {
   addAddressNote,
   addAddressNoteFlag,
@@ -99,6 +102,94 @@ const ALL_RULES_MAP: Record<CleanedCopyRule, true> = {
 const ALL_RULES = Object.keys(ALL_RULES_MAP) as CleanedCopyRule[]
 
 const TEXT_OR_JSON_TYPES = new Set(['text', 'character varying', 'json', 'jsonb', 'ARRAY'])
+const REF_CODE_RE = /^Ref [0-9a-f]{8}$/
+const POLICY_CODE_RE = /^POLICY_[0-9A-F]{8}$/
+const ADMIN_CODE_RE = new RegExp(ADMIN_CODE_PATTERN)
+const FIXED_SECRET = Buffer.from('01'.repeat(32), 'hex')
+
+function plainHash8(value: string): string {
+  return createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 8)
+}
+
+function expectedHmac8(kind: 'Ref' | 'POLICY' | 'Admin', value: string, secret: Buffer): string {
+  return createHmac('sha256', secret).update(`${kind}:${value}`, 'utf8').digest('hex').slice(0, 8)
+}
+
+// One SHA-256 fingerprint per public base table (all columns, deterministic row order) so before/after comparisons
+// catch any write left behind in any table.
+async function fingerprintAllTables(prisma: PrismaService): Promise<Record<string, string>> {
+  const tables = await prisma.$queryRaw<{ table: string }[]>`
+    SELECT table_name AS "table"
+    FROM information_schema.tables
+    WHERE table_schema = 'public'
+      AND table_type = 'BASE TABLE'
+      AND table_name <> '_prisma_migrations'
+    ORDER BY table_name
+  `
+  const fingerprints: Record<string, string> = {}
+  for (const { table } of tables) {
+    const rows = await prisma.$queryRaw<{ row: string }[]>(
+      Prisma.sql`SELECT t::text AS "row" FROM ${Prisma.raw(`"${table}"`)} t ORDER BY t::text COLLATE "C"`
+    )
+    const hash = createHash('sha256')
+    hash.update(`${rows.length}\n`, 'utf8')
+    for (const { row } of rows) {
+      hash.update(`${row.length}:${row}\n`, 'utf8')
+    }
+    fingerprints[table] = hash.digest('hex')
+  }
+  return fingerprints
+}
+
+// Opens another PrismaService connected to the same throwaway test database (never touches DB_URL or dev).
+async function connectToSameDatabase(
+  prisma: PrismaService,
+  options: Prisma.PrismaClientOptions = {}
+): Promise<PrismaService> {
+  const [row] = await prisma.$queryRaw<{ name: string }[]>`SELECT current_database() AS "name"`
+  if (!row?.name) throw new Error('Could not read current_database()')
+  const address = testDatabaseAddress()
+  address.pathname = `/${row.name}`
+  address.searchParams.set('connection_limit', '5')
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+  let client: PrismaService
+  try {
+    client = new PrismaService({ ...options, datasources: { postgres: { url: address.toString() } } })
+  } finally {
+    warn.mockRestore()
+  }
+  await client.$connect()
+  return client
+}
+
+// Creates a second isolated throwaway *_cleancopy database on the test server and drops it on exit.
+async function withSecondCleanCopyDatabase(work: (prisma: PrismaService) => Promise<void>): Promise<void> {
+  const dbName = `test_${randomBytes(8).toString('hex')}_cleancopy`
+  const admin = new Client({ connectionString: testDatabaseAddress().toString() })
+  await admin.connect()
+  let client: PrismaService | undefined
+  try {
+    await admin.query(`CREATE DATABASE "${dbName}" TEMPLATE "${template}"`)
+    const address = testDatabaseAddress()
+    address.pathname = `/${dbName}`
+    address.searchParams.set('connection_limit', '5')
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      client = new PrismaService({ datasources: { postgres: { url: address.toString() } } })
+    } finally {
+      warn.mockRestore()
+    }
+    await client.$connect()
+    await work(client)
+  } finally {
+    try {
+      if (client) await client.$disconnect()
+    } finally {
+      await admin.query(`DROP DATABASE IF EXISTS "${dbName}" WITH (FORCE)`)
+      await admin.end()
+    }
+  }
+}
 
 interface SchemaColumn {
   table: string
@@ -1719,34 +1810,41 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       expect(cleanedFormerRider.lastName).toBe('')
 
       const cleanedAdmin = await prisma.user.findUniqueOrThrow({ where: { id: seeded.adminUser.id } })
-      expect(cleanedAdmin.displayName).toBe(adminCode(seeded.adminDisplayName))
-      expect(cleanedAdmin.displayName).toMatch(new RegExp(ADMIN_CODE_PATTERN))
+      expect(cleanedAdmin.displayName).toMatch(ADMIN_CODE_RE)
+      expect(cleanedAdmin.displayName).not.toBe(`Admin ${plainHash8(seeded.adminDisplayName)}`)
       // Spec 0108 (AC-25): a dispatcher's name and login go as an admin's do. The close and the record of it stay.
       const cleanedDispatcher = await prisma.user.findUniqueOrThrow({ where: { id: seeded.dispatcherUser.id } })
       expect(cleanedDispatcher).toMatchObject({
-        displayName: adminCode(seeded.dispatcherDisplayName),
         email: null,
         password: null,
         username: null,
         role: ['DISPATCHER'],
         closedAt: seeded.dispatcherUser.closedAt,
       })
+      expect(cleanedDispatcher.displayName).toMatch(ADMIN_CODE_RE)
+      expect(cleanedDispatcher.displayName).not.toBe(`Admin ${plainHash8(seeded.dispatcherDisplayName)}`)
+      expect(cleanedDispatcher.displayName).not.toBe(cleanedAdmin.displayName)
       expect(await prisma.dashboardLoginChange.count({ where: { userId: seeded.dispatcherUser.id } })).toBe(1)
 
       const cleanedDirtyBill = await prisma.partnerBill.findUniqueOrThrow({ where: { id: seeded.dirtyBill.id } })
       const cleanedCleanBill = await prisma.partnerBill.findUniqueOrThrow({ where: { id: seeded.cleanBill.id } })
-      expect(cleanedDirtyBill.billedByLabel).toBe(adminCode(seeded.billBilledBy))
-      expect(cleanedCleanBill.billedByLabel).toBe(adminCode(seeded.billBilledBy))
-      expect(cleanedDirtyBill.undoneByLabel).toBe(adminCode(seeded.billUndoneBy))
+      expect(cleanedDirtyBill.billedByLabel).toMatch(ADMIN_CODE_RE)
+      expect(cleanedDirtyBill.billedByLabel).not.toBe(`Admin ${plainHash8(seeded.billBilledBy)}`)
+      expect(cleanedCleanBill.billedByLabel).toBe(cleanedDirtyBill.billedByLabel)
+      expect(cleanedDirtyBill.undoneByLabel).toMatch(ADMIN_CODE_RE)
+      expect(cleanedDirtyBill.undoneByLabel).not.toBe(`Admin ${plainHash8(seeded.billUndoneBy)}`)
+      expect(cleanedDirtyBill.undoneByLabel).not.toBe(cleanedDirtyBill.billedByLabel)
 
       const cleanedAdminEvent = await prisma.deliveryEvent.findUniqueOrThrow({
         where: { id: seeded.eventWithAdminAndNote.id },
       })
       expect(cleanedAdminEvent.messageParams).toMatchObject({
-        admin: adminCode(seeded.eventAdminLabel),
         note: '',
         noteErased: true,
       })
+      const cleanedEventAdmin = (cleanedAdminEvent.messageParams as { admin?: unknown }).admin
+      expect(String(cleanedEventAdmin)).toMatch(ADMIN_CODE_RE)
+      expect(cleanedEventAdmin).not.toBe(`Admin ${plainHash8(seeded.eventAdminLabel)}`)
 
       const cleanedPinEvent = await prisma.deliveryEvent.findUniqueOrThrow({
         where: { id: seeded.eventWithPinMove.id },
@@ -1756,79 +1854,102 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const cleanedLegacyEvent = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: seeded.legacyEvent.id } })
       expect(cleanedLegacyEvent.message).toBe('')
 
-      // Customer-naming KEPT_TYPED_TEXT rows replaced with deterministic `Ref <hash8>` codes.
-      expect(cleanedDelivery.orderReference).toBe(textCode(seeded.dirtyKept.orderReference))
-      expect(cleanedDelivery.externalId).toBe(textCode(seeded.dirtyKept.externalId))
-      expect(cleanedDelivery.externalStoreId).toBe(textCode(seeded.dirtyKept.externalStoreId))
-      expect(cleanedDelivery.idempotencyKey).toBe(textCode(seeded.dirtyKept.idempotencyKey))
-      expect(cleanedDelivery.pickupBusinessName).toBe(textCode(seeded.dirtyKept.pickupBusinessName))
-      expect(
-        (await prisma.productReport.findUniqueOrThrow({ where: { id: seeded.dirtyProductReport.id } })).itemName
-      ).toBe(textCode(seeded.dirtyKept.productItem))
-      expect(
-        (await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: seeded.eventWithCustomerItem.id } })).messageParams
-      ).toMatchObject({ itemName: textCode(seeded.dirtyKept.eventItem) })
-      expect(cleanedDirtyBill.reference).toBe(textCode(seeded.dirtyKept.billReference))
-      const cleanedDirtyPayout = await prisma.payout.findUniqueOrThrow({ where: { id: seeded.dirtyPayout.id } })
-      expect(cleanedDirtyPayout.description).toBe(textCode(seeded.dirtyKept.payoutDesc))
-      expect(cleanedDirtyPayout.statementDescriptor).toBe(textCode(seeded.dirtyKept.payoutStmt))
-      expect((await prisma.refund.findUniqueOrThrow({ where: { id: seeded.dirtyRefund.id } })).description).toBe(
-        textCode(seeded.dirtyKept.refundDesc)
+      // Customer-naming KEPT_TYPED_TEXT rows replaced with secret-backed `Ref <hex8>` codes (never plain SHA-256).
+      const expectRefCode = (actual: unknown, original: string) => {
+        expect(typeof actual).toBe('string')
+        expect(actual).toMatch(REF_CODE_RE)
+        expect(actual).not.toBe(`Ref ${plainHash8(original)}`)
+      }
+      expectRefCode(cleanedDelivery.orderReference, seeded.dirtyKept.orderReference)
+      expectRefCode(cleanedDelivery.externalId, seeded.dirtyKept.externalId)
+      expectRefCode(cleanedDelivery.externalStoreId, seeded.dirtyKept.externalStoreId)
+      expectRefCode(cleanedDelivery.idempotencyKey, seeded.dirtyKept.idempotencyKey)
+      expectRefCode(cleanedDelivery.pickupBusinessName, seeded.dirtyKept.pickupBusinessName)
+      expectRefCode(
+        (await prisma.productReport.findUniqueOrThrow({ where: { id: seeded.dirtyProductReport.id } })).itemName,
+        seeded.dirtyKept.productItem
       )
-      // Spec 0113: all fifteen shift date note and removal reason label places replaced with deterministic codes.
-      expect(
-        (await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: seeded.dirtyShiftDateChange.id } })).note
-      ).toBe(textCode(seeded.dirtyKept.shiftDateNote))
+      expectRefCode(
+        (
+          (await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: seeded.eventWithCustomerItem.id } }))
+            .messageParams as { itemName?: unknown }
+        ).itemName,
+        seeded.dirtyKept.eventItem
+      )
+      expectRefCode(cleanedDirtyBill.reference, seeded.dirtyKept.billReference)
+      const cleanedDirtyPayout = await prisma.payout.findUniqueOrThrow({ where: { id: seeded.dirtyPayout.id } })
+      expectRefCode(cleanedDirtyPayout.description, seeded.dirtyKept.payoutDesc)
+      expectRefCode(cleanedDirtyPayout.statementDescriptor, seeded.dirtyKept.payoutStmt)
+      expectRefCode(
+        (await prisma.refund.findUniqueOrThrow({ where: { id: seeded.dirtyRefund.id } })).description,
+        seeded.dirtyKept.refundDesc
+      )
+      // Spec 0113: all fifteen shift date note and removal reason label places replaced with secret-backed Ref codes.
+      expectRefCode(
+        (await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: seeded.dirtyShiftDateChange.id } })).note,
+        seeded.dirtyKept.shiftDateNote
+      )
       const cleanedDirtyShiftSlotChange = await prisma.shiftSlotChange.findUniqueOrThrow({
         where: { id: seeded.dirtyShiftSlotChange.id },
       })
-      expect(cleanedDirtyShiftSlotChange.before).toEqual({
+      const dirtyBefore = cleanedDirtyShiftSlotChange.before as Record<string, unknown>
+      expectRefCode(dirtyBefore.note, seeded.dirtyKept.shiftBeforeNote)
+      expect(dirtyBefore).toEqual({
         date: '2026-12-27',
         startMinute: 600,
         endMinute: 900,
         closed: true,
         riderCap: null,
-        note: textCode(seeded.dirtyKept.shiftBeforeNote),
+        note: dirtyBefore.note,
       })
-      expect(cleanedDirtyShiftSlotChange.after).toEqual({
+      const dirtyAfter = cleanedDirtyShiftSlotChange.after as Record<string, unknown>
+      expectRefCode(dirtyAfter.note, seeded.dirtyKept.shiftAfterNote)
+      expect(dirtyAfter).toEqual({
         date: '2026-12-27',
         startMinute: 600,
         endMinute: 900,
         closed: false,
         riderCap: 3,
-        note: textCode(seeded.dirtyKept.shiftAfterNote),
+        note: dirtyAfter.note,
       })
       const cleanedDirtyNoteSetting = await prisma.settingChange.findUniqueOrThrow({
         where: { id: seeded.dirtyNoteSettingChange.id },
       })
+      const dirtySettingOldNote = (cleanedDirtyNoteSetting.oldValue as Record<string, unknown>).note
+      expectRefCode(dirtySettingOldNote, seeded.dirtyKept.settingOldNote)
       expect(cleanedDirtyNoteSetting.oldValue).toEqual({
         date: '2026-12-27',
         closed: true,
         riderCap: null,
-        note: textCode(seeded.dirtyKept.settingOldNote),
+        note: dirtySettingOldNote,
       })
+      const dirtySettingNewNote = (cleanedDirtyNoteSetting.newValue as Record<string, unknown>).note
+      expectRefCode(dirtySettingNewNote, seeded.dirtyKept.settingNewNote)
       expect(cleanedDirtyNoteSetting.newValue).toEqual({
         date: '2026-12-27',
         closed: false,
         riderCap: 3,
-        note: textCode(seeded.dirtyKept.settingNewNote),
+        note: dirtySettingNewNote,
       })
       const cleanedDirtyReason = await prisma.removalReason.findUniqueOrThrow({
         where: { id: seeded.dirtyRemovalReason.id },
       })
-      expect(cleanedDirtyReason.label).toBe(textCode(seeded.dirtyKept.reasonLabel))
-      expect(cleanedDirtyReason.labelEl).toBe(textCode(seeded.dirtyKept.reasonLabelEl))
+      expectRefCode(cleanedDirtyReason.label, seeded.dirtyKept.reasonLabel)
+      expectRefCode(cleanedDirtyReason.labelEl, seeded.dirtyKept.reasonLabelEl)
       const cleanedDirtyReq = await prisma.deliveryRemovalRequest.findUniqueOrThrow({
         where: { id: seeded.dirtyLabelRemovalRequest.id },
       })
-      expect(cleanedDirtyReq.label).toBe(textCode(seeded.dirtyKept.reqLabel))
-      expect(cleanedDirtyReq.labelEl).toBe(textCode(seeded.dirtyKept.reqLabelEl))
+      expectRefCode(cleanedDirtyReq.label, seeded.dirtyKept.reqLabel)
+      expectRefCode(cleanedDirtyReq.labelEl, seeded.dirtyKept.reqLabelEl)
       const cleanedDirtyRemEvent = await prisma.deliveryEvent.findUniqueOrThrow({
         where: { id: seeded.eventWithCustomerRemovalLabel.id },
       })
+      const dirtyEventParams = cleanedDirtyRemEvent.messageParams as { label?: unknown; labelEl?: unknown }
+      expectRefCode(dirtyEventParams.label, seeded.dirtyKept.eventLabel)
+      expectRefCode(dirtyEventParams.labelEl, seeded.dirtyKept.eventLabelEl)
       expect(cleanedDirtyRemEvent.messageParams).toEqual({
-        label: textCode(seeded.dirtyKept.eventLabel),
-        labelEl: textCode(seeded.dirtyKept.eventLabelEl),
+        label: dirtyEventParams.label,
+        labelEl: dirtyEventParams.labelEl,
       })
       expect(cleanedDirtyRemEvent.message).toBe(
         renderEventMessage('en', 'REMOVAL_REQUESTED', cleanedDirtyRemEvent.messageParams as EventMessageParams)
@@ -1836,14 +1957,20 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const cleanedDirtyLabelSetting = await prisma.settingChange.findUniqueOrThrow({
         where: { id: seeded.dirtyLabelSettingChange.id },
       })
+      const dirtyOldLabelVal = cleanedDirtyLabelSetting.oldValue as Record<string, unknown>
+      expectRefCode(dirtyOldLabelVal.label, seeded.dirtyKept.settingOldLabel)
+      expectRefCode(dirtyOldLabelVal.labelEl, seeded.dirtyKept.settingOldLabelEl)
       expect(cleanedDirtyLabelSetting.oldValue).toEqual({
-        label: textCode(seeded.dirtyKept.settingOldLabel),
-        labelEl: textCode(seeded.dirtyKept.settingOldLabelEl),
+        label: dirtyOldLabelVal.label,
+        labelEl: dirtyOldLabelVal.labelEl,
         paidToRider: true,
       })
+      const dirtyNewLabelVal = cleanedDirtyLabelSetting.newValue as Record<string, unknown>
+      expectRefCode(dirtyNewLabelVal.label, seeded.dirtyKept.settingNewLabel)
+      expectRefCode(dirtyNewLabelVal.labelEl, seeded.dirtyKept.settingNewLabelEl)
       expect(cleanedDirtyLabelSetting.newValue).toEqual({
-        label: textCode(seeded.dirtyKept.settingNewLabel),
-        labelEl: textCode(seeded.dirtyKept.settingNewLabelEl),
+        label: dirtyNewLabelVal.label,
+        labelEl: dirtyNewLabelVal.labelEl,
         paidToRider: false,
       })
 
@@ -2067,6 +2194,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
 
       // Re-read every surviving table AFTER cleaning and verify every compared cell is unchanged.
       const changes: string[] = []
+      const seenRefCodes = new Map<string, string>()
       for (const [table, columns] of keptByTable) {
         const pkColumn = primaryKeys.get(table)!
         const beforeRows = before.get(table)!
@@ -2121,11 +2249,20 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
               }
               for (const key of prevKeys) {
                 if (changedParams.has(key)) {
-                  const expectedCode = textCode(String(prevRecord[key]))
-                  if (nextRecord[key] !== expectedCode) {
+                  const original = String(prevRecord[key])
+                  const actual = nextRecord[key]
+                  if (typeof actual !== 'string' || !REF_CODE_RE.test(actual)) {
                     changes.push(
-                      `${table}.${column}.${key} [${pk}]: expected ${expectedCode}, got ${JSON.stringify(nextRecord[key])}`
+                      `${table}.${column}.${key} [${pk}]: expected Ref code, got ${JSON.stringify(actual)}`
                     )
+                  } else if (actual === `Ref ${plainHash8(original)}`) {
+                    changes.push(`${table}.${column}.${key} [${pk}]: got plain SHA-256 code ${actual}`)
+                  } else {
+                    const prior = seenRefCodes.get(original)
+                    if (prior && prior !== actual) {
+                      changes.push(`${table}.${column}.${key} [${pk}]: inconsistent code ${actual} vs ${prior}`)
+                    }
+                    seenRefCodes.set(original, actual)
                   }
                 } else if (
                   JSON.stringify(canonicalJson(prevRecord[key])) !== JSON.stringify(canonicalJson(nextRecord[key]))
@@ -2582,7 +2719,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         messageCode: 'OFFER_WITHDRAWN_BY_ADMIN',
         messageParams: { admin: 'Eleni', courierId: 'courier-1' },
         message: 'Withdrawn by Eleni',
-        expectedAfter: { admin: adminCode('Eleni'), courierId: 'courier-1' },
+        expectedAfter: { admin: expect.stringMatching(ADMIN_CODE_RE), courierId: 'courier-1' },
       },
     ])(
       'eventTextLeft finds, counts, and cleans an event holding ONLY $field',
@@ -2728,7 +2865,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       await addEvent(prisma, {
         deliveryId: delivery.id,
         messageCode: 'OFFER_WITHDRAWN_BY_ADMIN',
-        messageParams: { admin: adminCode('Eleni'), courierId: 'courier-1' },
+        messageParams: { admin: adminCode('Eleni', FIXED_SECRET), courierId: 'courier-1' },
         message: 'Withdrawn by Admin',
       })
       // Null messageParams with a code.
@@ -3125,7 +3262,6 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const admin = await addUser(prisma, { role: ['ADMIN'] })
       const slot = await addShiftSlot(prisma, { weekday: 5, startMinute: 600, endMinute: 900, riderCap: 4 })
       const note = 'Κλειστά, πάρτε τον Νίκο 6941234567'
-      const code = textCode(note)
       const createdAt = daysAgo(4)
       const updatedAt = daysAgo(2)
 
@@ -3175,9 +3311,11 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const report = await service.make()
 
       expect(report.left).toEqual([])
-      expect(code).toMatch(/^Ref [0-9a-f]{8}$/)
 
       const cleanedDate = await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: dateChange.id } })
+      const code = cleanedDate.note!
+      expect(code).toMatch(REF_CODE_RE)
+      expect(code).not.toBe(`Ref ${plainHash8(note)}`)
       expect(cleanedDate).toMatchObject({
         date: '2026-12-28',
         closed: false,
@@ -3210,7 +3348,6 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const delivery = await addDelivery(prisma, { courierId: rider.id })
       const cleanEn = 'Bike breakdown'
       const dirtyEl = 'Βλάβη, κάλεσε 6941234567'
-      const elCode = textCode(dirtyEl)
 
       const reason = await addRemovalReason(prisma, {
         label: cleanEn,
@@ -3262,7 +3399,11 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const report = await service.make()
 
       expect(report.left).toEqual([])
-      expect(await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })).toMatchObject({
+      const cleanedReason = await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })
+      const elCode = cleanedReason.labelEl!
+      expect(elCode).toMatch(REF_CODE_RE)
+      expect(elCode).not.toBe(`Ref ${plainHash8(dirtyEl)}`)
+      expect(cleanedReason).toMatchObject({
         label: cleanEn,
         labelEl: elCode,
         paidToRider: true,
@@ -3317,7 +3458,6 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const delivery = await addDelivery(prisma, { courierId: rider.id })
       const dirtyEn = 'Call Nikos 6941234567'
       const cleanEl = 'Βλάβη μηχανής'
-      const enCode = textCode(dirtyEn)
 
       const reason = await addRemovalReason(prisma, { label: dirtyEn, labelEl: cleanEl })
       const request = await addRemovalRequest(prisma, {
@@ -3338,6 +3478,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const settingChange = await addSettingChange(prisma, {
         key: 'removalReason',
         subject: reason.id,
+        changedByUserId: undefined,
         oldValue: { label: dirtyEn, labelEl: cleanEl, paidToRider: true },
         newValue: { label: dirtyEn, labelEl: cleanEl, paidToRider: false },
       })
@@ -3345,7 +3486,11 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const report = await service.make()
 
       expect(report.left).toEqual([])
-      expect(await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })).toMatchObject({
+      const cleanedReason = await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })
+      const enCode = cleanedReason.label
+      expect(enCode).toMatch(REF_CODE_RE)
+      expect(enCode).not.toBe(`Ref ${plainHash8(dirtyEn)}`)
+      expect(cleanedReason).toMatchObject({
         label: enCode,
         labelEl: cleanEl,
       })
@@ -3429,9 +3574,13 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const report = await service.make()
 
       expect(report.left).toEqual([])
-      const noteCode = textCode(note)
-      const labelCode = textCode(label)
-      expect((await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: dateChange.id } })).note).toBe(noteCode)
+      const noteCode = (await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: dateChange.id } })).note!
+      const labelCode = (await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })).label
+      expect(noteCode).toMatch(REF_CODE_RE)
+      expect(noteCode).not.toBe(`Ref ${plainHash8(note)}`)
+      expect(labelCode).toMatch(REF_CODE_RE)
+      expect(labelCode).not.toBe(`Ref ${plainHash8(label)}`)
+      expect(noteCode).not.toBe(labelCode)
       expect(await prisma.shiftSlotChange.findUniqueOrThrow({ where: { id: slotChange.id } })).toMatchObject({
         before: { date: '2026-12-25', note: noteCode },
         after: { date: '2026-12-25', note: noteCode },
@@ -3497,9 +3646,13 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         oldValue: ['a@example.gr', '+306944444444'],
         newValue: ['b@example.gr', '+306945555555'],
       })
-      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: dirtyNoteRow.id } })).toMatchObject({
-        oldValue: { note: textCode(dirtyNote) },
-        newValue: { note: textCode(dirtyNote) },
+      const cleanedDirtyNote = await prisma.settingChange.findUniqueOrThrow({ where: { id: dirtyNoteRow.id } })
+      const dirtyNoteCode = (cleanedDirtyNote.oldValue as { note?: unknown }).note
+      expect(String(dirtyNoteCode)).toMatch(REF_CODE_RE)
+      expect(dirtyNoteCode).not.toBe(`Ref ${plainHash8(dirtyNote)}`)
+      expect(cleanedDirtyNote).toMatchObject({
+        oldValue: { note: dirtyNoteCode },
+        newValue: { note: dirtyNoteCode },
       })
     })
 
@@ -3693,13 +3846,17 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
 
       expect(report.left).toEqual([])
       expect(report.changed.some((step) => step.step.startsWith('ShiftDateChange.'))).toBe(false)
-      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: setting.id } })).toMatchObject({
-        oldValue: { note: textCode(dirtyNote) },
-        newValue: { note: textCode(dirtyNote) },
+      const cleanedSetting = await prisma.settingChange.findUniqueOrThrow({ where: { id: setting.id } })
+      const noteCode = (cleanedSetting.oldValue as { note?: unknown }).note
+      expect(String(noteCode)).toMatch(REF_CODE_RE)
+      expect(noteCode).not.toBe(`Ref ${plainHash8(dirtyNote)}`)
+      expect(cleanedSetting).toMatchObject({
+        oldValue: { note: noteCode },
+        newValue: { note: noteCode },
       })
-      expect((await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })).labelEl).toBe(
-        textCode(dirtyLabel)
-      )
+      const cleanedLabel = (await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })).labelEl
+      expect(cleanedLabel).toMatch(REF_CODE_RE)
+      expect(cleanedLabel).not.toBe(`Ref ${plainHash8(dirtyLabel)}`)
     })
   })
 
@@ -3863,14 +4020,24 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       expect(Object.keys(cleanedMenu)).toEqual(['FULL_COMPENSATION', newMobileCode, newEmailCode])
       expect(cleanedMenu).toEqual({ FULL_COMPENSATION: 100, [newMobileCode]: 75, [newEmailCode]: 60 })
 
-      // Policy names: mobile and email names become Ref codes; harmless Greek name stays.
+      // Policy names: mobile and email names become secret-backed Ref codes; harmless Greek name stays.
       const cleanedNames = JSON.parse(
         (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
       ) as Record<string, { el: string; en: string }>
+      const mobileElCode = cleanedNames[newMobileCode]?.el
+      const mobileEnCode = cleanedNames[newMobileCode]?.en
+      const emailEnCode = cleanedNames[newEmailCode]?.en
+      expect(mobileElCode).toMatch(REF_CODE_RE)
+      expect(mobileEnCode).toMatch(REF_CODE_RE)
+      expect(emailEnCode).toMatch(REF_CODE_RE)
+      expect(mobileElCode).not.toBe(`Ref ${plainHash8(mobileEl)}`)
+      expect(mobileEnCode).not.toBe(`Ref ${plainHash8(mobileEn)}`)
+      expect(emailEnCode).not.toBe(`Ref ${plainHash8(emailEn)}`)
+      expect(new Set([mobileElCode, mobileEnCode, emailEnCode]).size).toBe(3)
       expect(cleanedNames).toEqual({
         FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: 'Full pay' },
-        [newMobileCode]: { el: textCode(mobileEl), en: textCode(mobileEn) },
-        [newEmailCode]: { el: emailEl, en: textCode(emailEn) },
+        [newMobileCode]: { el: mobileElCode, en: mobileEnCode },
+        [newEmailCode]: { el: emailEl, en: emailEnCode },
       })
 
       // SettingChange rows: codes, texts, percentages, who and when.
@@ -3883,10 +4050,10 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scNames.id } })).toMatchObject({
         changedByUserId: admin.id,
         createdAt: changedAt,
-        oldValue: { [newMobileCode]: { el: textCode(mobileEl), en: textCode(mobileEn) } },
+        oldValue: { [newMobileCode]: { el: mobileElCode, en: mobileEnCode } },
         newValue: {
-          [newMobileCode]: { el: textCode(mobileEl), en: textCode(mobileEn) },
-          [newEmailCode]: { el: emailEl, en: textCode(emailEn) },
+          [newMobileCode]: { el: mobileElCode, en: mobileEnCode },
+          [newEmailCode]: { el: emailEl, en: emailEnCode },
         },
       })
       expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scDefault.id } })).toMatchObject({
@@ -4014,8 +4181,12 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       expect(menu.FULL_COMPENSATION).toBe(100)
       expect(menu.WINTER_BONUS).toBe(55)
       expect(menu.HOLIDAY_POLICY).toBe(50)
-      expect(names.FULL_COMPENSATION).toEqual({ el: 'Πλήρης αμοιβή', en: textCode('Full, call 6941234567') })
-      expect(names.WINTER_BONUS).toEqual({ el: textCode('Χειμερινό 6949876543'), en: 'Winter bonus' })
+      expect(names.FULL_COMPENSATION?.el).toBe('Πλήρης αμοιβή')
+      expect(names.FULL_COMPENSATION?.en).toMatch(REF_CODE_RE)
+      expect(names.FULL_COMPENSATION?.en).not.toBe(`Ref ${plainHash8('Full, call 6941234567')}`)
+      expect(names.WINTER_BONUS?.el).toMatch(REF_CODE_RE)
+      expect(names.WINTER_BONUS?.el).not.toBe(`Ref ${plainHash8('Χειμερινό 6949876543')}`)
+      expect(names.WINTER_BONUS?.en).toBe('Winter bonus')
       expect(names.HOLIDAY_POLICY).toEqual({ el: 'Κλειστά 25-12-2026', en: 'Έκπτωση 69,50 ευρώ' })
 
       // Codes that must be replaced and stay linked to their menu percentages.
@@ -4080,10 +4251,12 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
           (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
         )
       ).toEqual({ [newCode]: { el: 'Παλιό μπόνους', en: 'Old bonus' } })
-      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: historyRow.id } })).toMatchObject({
-        oldValue: { [newCode]: { el: 'Μπόνους', en: textCode('nikos@example.gr') } },
-        newValue: { [newCode]: { el: 'Παλιό μπόνους', en: 'Old bonus' } },
-      })
+      const cleanedHistory = await prisma.settingChange.findUniqueOrThrow({ where: { id: historyRow.id } })
+      const cleanedHistoryOld = cleanedHistory.oldValue as Record<string, { el: string; en: string }>
+      expect(cleanedHistoryOld[newCode]?.el).toBe('Μπόνους')
+      expect(cleanedHistoryOld[newCode]?.en).toMatch(REF_CODE_RE)
+      expect(cleanedHistoryOld[newCode]?.en).not.toBe(`Ref ${plainHash8('nikos@example.gr')}`)
+      expect(cleanedHistory.newValue).toEqual({ [newCode]: { el: 'Παλιό μπόνους', en: 'Old bonus' } })
     })
 
     test('chat replies in each of the three lists and in the old plain-text shape are cleaned in Config and SettingChange (AC-1, AC-6)', async () => {
@@ -4130,34 +4303,42 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const report = await service.make()
 
       expect(report.left).toEqual([])
-      expect(
-        JSON.parse(
-          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH } })).value
-        )
-      ).toEqual([{ el: textCode(dirtyDispatchEl), en: 'On my way' }, { el: 'Κλειστά 25-12-2026', en: 'Closed' }])
-      expect(
-        JSON.parse(
-          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH_PARTNER } }))
-            .value
-        )
-      ).toEqual([{ el: 'Ετοιμάζεται', en: textCode(dirtyPartnerEn) }])
-      expect(
-        JSON.parse(
-          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_COURIER } })).value
-        )
-      ).toEqual([textCode(dirtyCourierPlain), 'Φτάνω σε 5 λεπτά'])
+      const dispatchConfig = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH } })).value
+      ) as { el: string; en: string }[]
+      const dispatchElCode = dispatchConfig[0]?.el
+      expect(dispatchElCode).toMatch(REF_CODE_RE)
+      expect(dispatchElCode).not.toBe(`Ref ${plainHash8(dirtyDispatchEl)}`)
+      expect(dispatchConfig).toEqual([{ el: dispatchElCode, en: 'On my way' }, { el: 'Κλειστά 25-12-2026', en: 'Closed' }])
+
+      const partnerConfig = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH_PARTNER } }))
+          .value
+      ) as { el: string; en: string }[]
+      const partnerEnCode = partnerConfig[0]?.en
+      expect(partnerEnCode).toMatch(REF_CODE_RE)
+      expect(partnerEnCode).not.toBe(`Ref ${plainHash8(dirtyPartnerEn)}`)
+      expect(partnerConfig).toEqual([{ el: 'Ετοιμάζεται', en: partnerEnCode }])
+
+      const courierConfig = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_COURIER } })).value
+      ) as string[]
+      const courierPlainCode = courierConfig[0]
+      expect(courierPlainCode).toMatch(REF_CODE_RE)
+      expect(courierPlainCode).not.toBe(`Ref ${plainHash8(dirtyCourierPlain)}`)
+      expect(courierConfig).toEqual([courierPlainCode, 'Φτάνω σε 5 λεπτά'])
 
       expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scDispatch.id } })).toMatchObject({
-        oldValue: [textCode(dirtyDispatchEl), 'Safe old'],
-        newValue: [{ el: textCode(dirtyDispatchEl), en: 'On my way' }],
+        oldValue: [dispatchElCode, 'Safe old'],
+        newValue: [{ el: dispatchElCode, en: 'On my way' }],
       })
       expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scPartner.id } })).toMatchObject({
-        oldValue: [{ el: 'Ετοιμάζεται', en: textCode(dirtyPartnerEn) }],
+        oldValue: [{ el: 'Ετοιμάζεται', en: partnerEnCode }],
         newValue: null,
       })
       expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scCourier.id } })).toMatchObject({
-        oldValue: [textCode(dirtyCourierPlain)],
-        newValue: [{ el: textCode(dirtyCourierPlain), en: 'Arriving' }],
+        oldValue: [courierPlainCode],
+        newValue: [{ el: courierPlainCode, en: 'Arriving' }],
       })
     })
 
@@ -4299,18 +4480,23 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
 
       const nonJsonReport = await service.make()
       expect(nonJsonReport.left).toEqual([])
-      expect(
-        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
-      ).toBe(textCode(badNamesRaw))
-      expect(
-        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })).value
-      ).toBe(textCode(badMenuRaw))
+      const badNamesAfter = (
+        await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })
+      ).value
+      const badMenuAfter = (
+        await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })
+      ).value
+      expect(badNamesAfter).toMatch(REF_CODE_RE)
+      expect(badNamesAfter).not.toBe(`Ref ${plainHash8(badNamesRaw)}`)
+      expect(badMenuAfter).toMatch(REF_CODE_RE)
+      expect(badMenuAfter).not.toBe(`Ref ${plainHash8(badMenuRaw)}`)
+      expect(badNamesAfter).not.toBe(badMenuAfter)
       expect(
         (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH } })).value
       ).toBe(safeChatRaw)
     })
 
-    test('replaceSettings saves all or nothing: when one statement fails, earlier statements are rolled back', async () => {
+    test('replaceSettings inside allOrNothing saves all or nothing: when one statement fails, earlier statements are rolled back', async () => {
       const { prisma } = database
       const repository = new CleanedCopyRepository(prisma)
 
@@ -4323,32 +4509,35 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         newValue: originalHistory,
       })
 
-      // Statement 1 and 2 are valid writes; statement 3 names a column that does not exist, so Postgres fails it.
+      // Statement 1 and 2 are valid writes; statement 3 names a column that does not exist, so Postgres fails it
+      // and allOrNothing rolls back the earlier statements.
       await expect(
-        repository.replaceSettings([
-          {
-            table: 'Config',
-            id: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
-            key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
-            column: 'value',
-            value: JSON.stringify({ POLICY_00000001: 75 }),
-          },
-          {
-            table: 'SettingChange',
-            id: sc.id,
-            key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
-            column: 'oldValue',
-            value: { POLICY_00000001: 75 },
-          },
-          {
-            table: 'SettingChange',
-            id: sc.id,
-            key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
-            // Deliberately invalid column name (passes ident regex, fails in Postgres) to force transaction rollback.
-            column: 'noSuchColumn' as 'newValue',
-            value: { POLICY_00000001: 75 },
-          },
-        ])
+        repository.allOrNothing((txRepo) =>
+          txRepo.replaceSettings([
+            {
+              table: 'Config',
+              id: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+              key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+              column: 'value',
+              value: JSON.stringify({ POLICY_00000001: 75 }),
+            },
+            {
+              table: 'SettingChange',
+              id: sc.id,
+              key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+              column: 'oldValue',
+              value: { POLICY_00000001: 75 },
+            },
+            {
+              table: 'SettingChange',
+              id: sc.id,
+              key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+              // Deliberately invalid column name (passes ident regex, fails in Postgres) to force transaction rollback.
+              column: 'noSuchColumn' as 'newValue',
+              value: { POLICY_00000001: 75 },
+            },
+          ])
+        )
       ).rejects.toThrow()
 
       // Neither the Config row nor the SettingChange row was saved.
@@ -4358,7 +4547,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       expect((await prisma.settingChange.findUniqueOrThrow({ where: { id: sc.id } })).oldValue).toEqual(originalHistory)
     })
 
-    test('a run stopped before settings are written can be run again and still cleans an email policy code everywhere (AC-2, AC-3)', async () => {
+    test('a run stopped at replaceSettings leaves nothing changed and a second run finishes cleaning the email policy code everywhere (AC-2, AC-3, spec 0116 AC-5)', async () => {
       const { prisma } = database
       const repository = new CleanedCopyRepository(prisma)
       const service = new CleanedCopyService(repository)
@@ -4398,36 +4587,46 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       )
       await putConfig(prisma, ConfigKey.CANCELLATION_PAYOUT_POLICY, emailCode, 'STRING')
 
-      // Fail the first run right at replaceSettings (after payments and events were already updated).
-      const spy = jest.spyOn(repository, 'replaceSettings').mockRejectedValueOnce(new Error('stopped before settings'))
-      await expect(service.make()).rejects.toThrow('stopped before settings')
-      spy.mockRestore()
+      // Fail the first run right at replaceSettings (spy on the prototype because the transaction uses its own repository).
+      const spy = jest
+        .spyOn(CleanedCopyRepository.prototype, 'replaceSettings')
+        .mockRejectedValueOnce(new Error('stopped before settings'))
+      try {
+        await expect(service.make()).rejects.toThrow('stopped before settings')
+      } finally {
+        spy.mockRestore()
+      }
 
-      // Payments and events already hold the new code, while settings still hold the email name and old code.
-      const codeFromFirstRun = (await prisma.courierCompensation.findUniqueOrThrow({ where: { id: comp.id } })).policy!
-      expect(codeFromFirstRun).toMatch(/^POLICY_[0-9A-F]{8}$/)
+      // Spec 0116: the whole transaction rolled back, so payments, events and settings all still hold the old code.
+      expect((await prisma.courierCompensation.findUniqueOrThrow({ where: { id: comp.id } })).policy).toBe(emailCode)
+      expect((await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: event.id } })).messageParams).toMatchObject({
+        policy: emailCode,
+      })
       expect(
         (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CANCELLATION_PAYOUT_POLICY } })).value
       ).toBe(emailCode)
 
-      // Restarting the command finishes cleaning the settings to the exact same new code.
+      // Restarting the command finishes cleaning everything to one consistent new code.
       const retryReport = await service.make()
       expect(retryReport.left).toEqual([])
+      const codeFromSecondRun = (await prisma.courierCompensation.findUniqueOrThrow({ where: { id: comp.id } })).policy!
+      expect(codeFromSecondRun).toMatch(POLICY_CODE_RE)
       expect(
         (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CANCELLATION_PAYOUT_POLICY } })).value
-      ).toBe(codeFromFirstRun)
+      ).toBe(codeFromSecondRun)
       expect(
         JSON.parse(
           (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })).value
         )
-      ).toEqual({ [codeFromFirstRun]: 60 })
-      expect(
-        JSON.parse(
-          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
-        )
-      ).toEqual({ [codeFromFirstRun]: { el: 'Μπόνους Νίκου', en: textCode('nikos@example.gr') } })
+      ).toEqual({ [codeFromSecondRun]: 60 })
+      const cleanedNames = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
+      ) as Record<string, { el: string; en: string }>
+      expect(cleanedNames[codeFromSecondRun]?.el).toBe('Μπόνους Νίκου')
+      expect(cleanedNames[codeFromSecondRun]?.en).toMatch(REF_CODE_RE)
+      expect(cleanedNames[codeFromSecondRun]?.en).not.toBe(`Ref ${plainHash8('nikos@example.gr')}`)
       expect((await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: event.id } })).messageParams).toMatchObject({
-        policy: codeFromFirstRun,
+        policy: codeFromSecondRun,
       })
     })
 
@@ -4561,26 +4760,37 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const cleanedNames = JSON.parse(
         (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
       ) as Record<string, { el: string; en: string }>
+      const gluedAfterEnCode = cleanedNames.FULL_COMPENSATION?.en
+      const gluedElCode = cleanedNames[newCode]?.el
+      const gluedEnCode = cleanedNames[newCode]?.en
+      expect(gluedAfterEnCode).toMatch(REF_CODE_RE)
+      expect(gluedElCode).toMatch(REF_CODE_RE)
+      expect(gluedEnCode).toMatch(REF_CODE_RE)
+      expect(gluedAfterEnCode).not.toBe(`Ref ${plainHash8(gluedAfterEn)}`)
+      expect(gluedElCode).not.toBe(`Ref ${plainHash8(gluedEl)}`)
+      expect(gluedEnCode).not.toBe(`Ref ${plainHash8(gluedEn)}`)
       expect(cleanedNames).toEqual({
-        FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: textCode(gluedAfterEn) },
-        [newCode]: { el: textCode(gluedEl), en: textCode(gluedEn) },
+        FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: gluedAfterEnCode },
+        [newCode]: { el: gluedElCode, en: gluedEnCode },
       })
 
-      expect(
-        JSON.parse(
-          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH } })).value
-        )
-      ).toEqual([{ el: textCode(gluedChat), en: 'On my way' }])
+      const cleanedChat = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH } })).value
+      ) as { el: string; en: string }[]
+      const gluedChatCode = cleanedChat[0]?.el
+      expect(gluedChatCode).toMatch(REF_CODE_RE)
+      expect(gluedChatCode).not.toBe(`Ref ${plainHash8(gluedChat)}`)
+      expect(cleanedChat).toEqual([{ el: gluedChatCode, en: 'On my way' }])
 
       expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scPolicies.id } })).toMatchObject({
         oldValue: { FULL_COMPENSATION: 100 },
         newValue: { FULL_COMPENSATION: 100, [newCode]: 75 },
       })
       expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scNames.id } })).toMatchObject({
-        oldValue: { [newCode]: { el: textCode(gluedEl), en: textCode(gluedEn) } },
+        oldValue: { [newCode]: { el: gluedElCode, en: gluedEnCode } },
         newValue: {
-          FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: textCode(gluedAfterEn) },
-          [newCode]: { el: textCode(gluedEl), en: textCode(gluedEn) },
+          FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: gluedAfterEnCode },
+          [newCode]: { el: gluedElCode, en: gluedEnCode },
         },
       })
       expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scDefault.id } })).toMatchObject({
@@ -4592,8 +4802,8 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         newValue: newCode,
       })
       expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scChat.id } })).toMatchObject({
-        oldValue: [textCode(gluedChat)],
-        newValue: [{ el: textCode(gluedChat), en: 'On my way' }],
+        oldValue: [gluedChatCode],
+        newValue: [{ el: gluedChatCode, en: 'On my way' }],
       })
 
       expect((await prisma.delivery.findUniqueOrThrow({ where: { id: delivery.id } })).cancellationPayoutPolicy).toBe(
@@ -4741,12 +4951,14 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         T358_TEST: 50,
         RAIN2026: 40,
       })
-      expect(
-        JSON.parse(
-          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
-        )
-      ).toEqual({
-        [newEmailDigitCode]: { el: 'Νίκος 2', en: textCode('nikos2@example.gr') },
+      const cleanedNamesAfter = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
+      ) as Record<string, { el: string; en: string }>
+      const emailDigitEnCode = cleanedNamesAfter[newEmailDigitCode]?.en
+      expect(emailDigitEnCode).toMatch(REF_CODE_RE)
+      expect(emailDigitEnCode).not.toBe(`Ref ${plainHash8('nikos2@example.gr')}`)
+      expect(cleanedNamesAfter).toEqual({
+        [newEmailDigitCode]: { el: 'Νίκος 2', en: emailDigitEnCode },
         X16987654321: { el: 'X16987654321', en: 'X16987654321' },
         BONUS69412345678: { el: 'Bonus69412345678', en: 'Bonus69412345678' },
         T358_TEST: { el: 'T358_TEST', en: 'T358_TEST' },
@@ -4815,7 +5027,8 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH } })).value
       ) as { el: string; en: string }[]
 
-      // Each planted mobile text became its Ref + 8 hex digits code.
+      // Each planted mobile text became its secret-backed Ref + 8 hex digits code (never plain SHA-256).
+      const producedCodes: string[] = []
       for (const [actual, original] of [
         [cleanedOrderRef, dirtyOrderRef],
         [cleanedShiftNote, dirtyShiftNote],
@@ -4823,9 +5036,11 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         [cleanedPolicyNames.FULL_COMPENSATION?.en, dirtyPolicyName],
         [cleanedChatReplies[0]?.el, dirtyChatReply],
       ] as const) {
-        expect(actual).toMatch(/^Ref [0-9a-f]{8}$/)
-        expect(actual).toBe(textCode(original))
+        expect(actual).toMatch(REF_CODE_RE)
+        expect(actual).not.toBe(`Ref ${plainHash8(original)}`)
+        producedCodes.push(actual!)
       }
+      expect(new Set(producedCodes).size).toBe(5)
 
       // The harmless order number beside a date stayed untouched, and harmless sibling texts stayed too.
       expect((await prisma.delivery.findUniqueOrThrow({ where: { id: harmlessDelivery.id } })).orderReference).toBe(
@@ -4875,6 +5090,854 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         const elapsedMs = Date.now() - started
         expect(elapsedMs).toBeLessThan(2_000)
         expect(count).toBe(matches ? 1 : 0)
+      }
+    })
+  })
+
+  describe('spec 0116: a secret behind the codes and single-transaction run on real Postgres', () => {
+    const putConfig = (prisma: PrismaService, key: string, value: string, type = 'JSON') =>
+      prisma.config.upsert({ where: { key }, create: { key, type, value }, update: { type, value } })
+
+    afterEach(() => {
+      jest.restoreAllMocks()
+    })
+
+    test('AC-1 & AC-9: Ref, POLICY_ and Admin codes are never the plain SHA-256 of their values, while Former rider stays on plain SHA-256', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const refText = 'Order 6941234567'
+      const policyOldCode = 'BONUS_6941234567'
+      const policyNameEn = 'Bonus 6941234567'
+      const adminLabel = 'Maria (maria@coop.gr)'
+      const formerRiderId = 'rider-former-ac1'
+
+      const admin = await addUser(prisma, { role: ['ADMIN'], displayName: adminLabel })
+      await addRider(prisma, {
+        id: formerRiderId,
+        firstName: 'Nikos',
+        lastName: 'Georgiou',
+        deactivatedAt: daysAgo(5),
+      })
+      const rider = await addRider(prisma)
+      const delivery = await addDelivery(prisma, {
+        courierId: rider.id,
+        orderReference: refText,
+        cancellationPayoutPolicy: policyOldCode,
+      })
+      const comp = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        policy: policyOldCode,
+      })
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, JSON.stringify({ [policyOldCode]: 75 }))
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        JSON.stringify({ [policyOldCode]: { el: 'Μπόνους', en: policyNameEn } })
+      )
+
+      const report = await service.make()
+      expect(report.left).toEqual([])
+
+      const cleanedRef = (await prisma.delivery.findUniqueOrThrow({ where: { id: delivery.id } })).orderReference!
+      const cleanedPolicy = (await prisma.courierCompensation.findUniqueOrThrow({ where: { id: comp.id } })).policy!
+      const cleanedAdmin = (await prisma.user.findUniqueOrThrow({ where: { id: admin.id } })).displayName!
+      const cleanedFormer = await prisma.courier.findUniqueOrThrow({ where: { id: formerRiderId } })
+
+      expect(cleanedRef).toMatch(REF_CODE_RE)
+      expect(cleanedPolicy).toMatch(POLICY_CODE_RE)
+      expect(cleanedAdmin).toMatch(ADMIN_CODE_RE)
+
+      expect(cleanedRef).not.toBe(`Ref ${plainHash8(refText)}`)
+      expect(cleanedPolicy).not.toBe(`POLICY_${plainHash8(policyOldCode).toUpperCase()}`)
+      expect(cleanedAdmin).not.toBe(`Admin ${plainHash8(adminLabel)}`)
+
+      // Former rider code stays the fixed plain SHA-256 of the rider's id (AC-9).
+      expect(cleanedFormer.firstName).toBe(`Former rider ${plainHash8(formerRiderId)}`)
+      expect(cleanedFormer.firstName).toBe(formerRiderName(formerRiderId))
+      expect(cleanedFormer.lastName).toBe('')
+    })
+
+    test('AC-2 & AC-9: two runs on two equal databases produce different Ref, POLICY_ and Admin codes, and the same Former rider code', async () => {
+      const seedEqualData = async (prisma: PrismaService) => {
+        await addUser(prisma, { id: 'u-ac2-admin', role: ['ADMIN'], displayName: 'Maria (maria@coop.gr)' })
+        await addRider(prisma, {
+          id: 'r-ac2-former',
+          firstName: 'Nikos',
+          lastName: 'Pappas',
+          deactivatedAt: daysAgo(10),
+        })
+        await addRider(prisma, { id: 'r-ac2-active' })
+        await addDelivery(prisma, {
+          id: 'd-ac2-1',
+          courierId: 'r-ac2-active',
+          orderReference: 'Order 6941234567',
+          cancellationPayoutPolicy: 'BONUS_6941234567',
+        })
+        await addCompensation(prisma, {
+          id: 'c-ac2-1',
+          deliveryId: 'd-ac2-1',
+          courierId: 'r-ac2-active',
+          policy: 'BONUS_6941234567',
+        })
+        await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, JSON.stringify({ BONUS_6941234567: 75 }))
+      }
+
+      const runAndRead = async (prisma: PrismaService) => {
+        await seedEqualData(prisma)
+        const report = await new CleanedCopyService(new CleanedCopyRepository(prisma)).make()
+        expect(report.left).toEqual([])
+        return {
+          ref: (await prisma.delivery.findUniqueOrThrow({ where: { id: 'd-ac2-1' } })).orderReference!,
+          policy: (await prisma.courierCompensation.findUniqueOrThrow({ where: { id: 'c-ac2-1' } })).policy!,
+          admin: (await prisma.user.findUniqueOrThrow({ where: { id: 'u-ac2-admin' } })).displayName!,
+          formerRider: (await prisma.courier.findUniqueOrThrow({ where: { id: 'r-ac2-former' } })).firstName,
+        }
+      }
+
+      const first = await runAndRead(database.prisma)
+      let second!: typeof first
+      await withSecondCleanCopyDatabase(async (secondPrisma) => {
+        second = await runAndRead(secondPrisma)
+      })
+
+      expect(first.ref).toMatch(REF_CODE_RE)
+      expect(second.ref).toMatch(REF_CODE_RE)
+      expect(first.ref).not.toBe(second.ref)
+
+      expect(first.policy).toMatch(POLICY_CODE_RE)
+      expect(second.policy).toMatch(POLICY_CODE_RE)
+      expect(first.policy).not.toBe(second.policy)
+
+      expect(first.admin).toMatch(ADMIN_CODE_RE)
+      expect(second.admin).toMatch(ADMIN_CODE_RE)
+      expect(first.admin).not.toBe(second.admin)
+
+      // Former rider stays fixed across copies.
+      expect(first.formerRider).toBe(`Former rider ${plainHash8('r-ac2-former')}`)
+      expect(second.formerRider).toBe(first.formerRider)
+    })
+
+    test('AC-3: the secret never appears (hex lower/upper or base64) in any table column, report, console output, error, or Prisma query/params', async () => {
+      const { prisma } = database
+      const sentinelText = 'sentinel-ac3-6941234567'
+      const sentinelPolicy = 'BONUS_6941234567'
+      const sentinelAdmin = 'Maria AC3 Admin'
+
+      const admin = await addUser(prisma, { role: ['ADMIN'], displayName: sentinelAdmin })
+      const rider = await addRider(prisma)
+      const delivery = await addDelivery(prisma, {
+        courierId: rider.id,
+        orderReference: sentinelText,
+        cancellationPayoutPolicy: sentinelPolicy,
+      })
+      await addCompensation(prisma, { deliveryId: delivery.id, courierId: rider.id, policy: sentinelPolicy })
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, JSON.stringify({ [sentinelPolicy]: 75 }))
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        JSON.stringify({ [sentinelPolicy]: { el: 'Μπόνους 6941234567', en: 'Bonus 6941234567' } })
+      )
+
+      // Spy on newSecret calling through so we learn the exact 32-byte secret the run generates.
+      const secrets: Buffer[] = []
+      const originalNewSecret = secretCodeModule.newSecret
+      jest.spyOn(secretCodeModule, 'newSecret').mockImplementation(() => {
+        const s = originalNewSecret()
+        secrets.push(Buffer.from(s))
+        return s
+      })
+
+      // Capture all console output during the run.
+      const consoleLines: string[] = []
+      for (const method of ['log', 'warn', 'error', 'info', 'debug'] as const) {
+        jest.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+          consoleLines.push(args.map(String).join(' '))
+        })
+      }
+
+      // Connect a second Prisma client with query event logging so we inspect every SQL query AND its parameters.
+      const recordedQueries: { query: string; params: string }[] = []
+      const loggedPrisma = await connectToSameDatabase(prisma, {
+        log: [{ emit: 'event', level: 'query' }],
+      })
+      try {
+        ;(
+          loggedPrisma as unknown as {
+            $on: (event: 'query', cb: (e: { query: string; params: string }) => void) => void
+          }
+        ).$on('query', (event) => {
+          recordedQueries.push({ query: event.query, params: event.params })
+        })
+
+        const service = new CleanedCopyService(new CleanedCopyRepository(loggedPrisma))
+        const report = await service.make()
+        expect(report.left).toEqual([])
+
+        expect(secrets).toHaveLength(1)
+        const secret = secrets[0]!
+        expect(secret.length).toBe(32)
+
+        const hexLower = secret.toString('hex')
+        const hexUpper = hexLower.toUpperCase()
+        const base64 = secret.toString('base64')
+        const base64NoPad = base64.replace(/=+$/, '')
+        const needles = [hexLower, hexUpper, base64, base64NoPad]
+
+        // Prove the query capture really works: a value we know was sent must appear in the captured query list.
+        const writtenRefCode = (await prisma.delivery.findUniqueOrThrow({ where: { id: delivery.id } }))
+          .orderReference!
+        expect(writtenRefCode).toBe(`Ref ${expectedHmac8('Ref', sentinelText, secret)}`)
+        const allQueriesText = recordedQueries.map((entry) => `${entry.query} ${entry.params}`).join('\n')
+        expect(recordedQueries.length).toBeGreaterThan(0)
+        expect(allQueriesText).toContain(sentinelText)
+        expect(allQueriesText).toContain(writtenRefCode)
+        expect(allQueriesText).toContain('cleaned-copy')
+
+        // 1) Not in any query or its parameters.
+        for (const needle of needles) {
+          expect(allQueriesText).not.toContain(needle)
+        }
+
+        // 2) Not in the report.
+        const reportText = JSON.stringify(report)
+        for (const needle of needles) {
+          expect(reportText).not.toContain(needle)
+        }
+
+        // 3) Not in any console output.
+        const consoleText = consoleLines.join('\n')
+        for (const needle of needles) {
+          expect(consoleText).not.toContain(needle)
+        }
+
+        // 4) Not in ANY text, varchar, json, jsonb or ARRAY column of ANY table in the database.
+        const schema = await readInformationSchema(prisma)
+        const textColsByTable = new Map<string, string[]>()
+        for (const col of schema) {
+          if (!TEXT_OR_JSON_TYPES.has(col.dataType)) continue
+          const list = textColsByTable.get(col.table) ?? []
+          list.push(col.column)
+          textColsByTable.set(col.table, list)
+        }
+        const leakedInDb: string[] = []
+        for (const [table, cols] of textColsByTable) {
+          const selectList = Prisma.join(
+            cols.map((col) => Prisma.sql`${Prisma.raw(`"${col}"`)}::text AS ${Prisma.raw(`"${col}"`)}`),
+            ', '
+          )
+          const rows = await prisma.$queryRaw<Record<string, string | null>[]>(
+            Prisma.sql`SELECT ${selectList} FROM ${Prisma.raw(`"${table}"`)}`
+          )
+          for (const row of rows) {
+            for (const col of cols) {
+              const value = row[col]
+              if (!value) continue
+              for (const needle of needles) {
+                if (value.includes(needle)) leakedInDb.push(`${table}.${col}`)
+              }
+            }
+          }
+        }
+        expect(leakedInDb).toEqual([])
+        // Also confirm the admin row really was rewritten using that secret.
+        expect((await prisma.user.findUniqueOrThrow({ where: { id: admin.id } })).displayName).toBe(
+          `Admin ${expectedHmac8('Admin', sentinelAdmin, secret)}`
+        )
+
+        // 5) Not in an error thrown mid-run (e.g. when a write fails).
+        const failSpy = jest
+          .spyOn(CleanedCopyRepository.prototype, 'replaceAdminLabel')
+          .mockRejectedValueOnce(new Error('simulated write error'))
+        try {
+          await addUser(prisma, { role: ['ADMIN'], displayName: 'Second AC3 Admin' })
+          const caught = await service.make().then(
+            () => null,
+            (error: unknown) => error as Error
+          )
+          expect(caught).toBeInstanceOf(Error)
+          const secondSecret = secrets[1]!
+          const secondHex = secondSecret.toString('hex')
+          const secondNeedles = [
+            secondHex,
+            secondHex.toUpperCase(),
+            secondSecret.toString('base64'),
+            secondSecret.toString('base64').replace(/=+$/, ''),
+          ]
+          const errText = `${caught?.message ?? ''}\n${caught?.stack ?? ''}`
+          for (const needle of secondNeedles) {
+            expect(errText).not.toContain(needle)
+          }
+        } finally {
+          failSpy.mockRestore()
+        }
+      } finally {
+        await loggedPrisma.$disconnect()
+      }
+    })
+
+    test('AC-4: one policy in all twelve places, two legs with one reference, one admin on user/bill/charge/event, and kind separation for the same text', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      // One text used BOTH as the two legs' orderReference AND as the admin's label across all four admin places.
+      const sharedText = 'Maria 6941234567'
+      const otherRefText = 'Eleni 6947654321'
+      const otherAdminLabel = 'Kostas (kostas@coop.gr)'
+      const badPolicy = 'BONUS_6941234567'
+      const otherBadPolicy = 'EXTRA_6947654321'
+
+      // Admin places: User, PartnerBill (billedByLabel & undoneByLabel), PartnerCharge (waivedByLabel), DeliveryEvent.
+      const adminUser = await addUser(prisma, { role: ['ADMIN'], displayName: sharedText })
+      const otherAdmin = await addUser(prisma, { role: ['ADMIN'], displayName: otherAdminLabel })
+      const partner = await addRestaurant(prisma)
+      const rider = await addRider(prisma)
+
+      // Two legs of one order sharing `sharedText` as orderReference, plus another order with a different ref.
+      const leg1 = await addDelivery(prisma, {
+        partnerId: partner.id,
+        courierId: rider.id,
+        legNumber: 1,
+        legCount: 2,
+        orderReference: sharedText,
+        cancellationPayoutPolicy: badPolicy,
+      })
+      const leg2 = await addDelivery(prisma, {
+        partnerId: partner.id,
+        courierId: rider.id,
+        legNumber: 2,
+        legCount: 2,
+        orderReference: sharedText,
+        cancellationPayoutPolicy: otherBadPolicy,
+      })
+      const otherOrder = await addDelivery(prisma, {
+        partnerId: partner.id,
+        courierId: rider.id,
+        orderReference: otherRefText,
+      })
+
+      const bill = await addBill(prisma, {
+        partnerId: partner.id,
+        billedByUserId: adminUser.id,
+        billedByLabel: sharedText,
+        undoneAt: daysAgo(1),
+        undoneByUserId: adminUser.id,
+        undoneByLabel: sharedText,
+      })
+      const charge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: partner.id,
+          deliveryId: leg1.id,
+          amount: 150,
+          currencyCode: 'EUR',
+          reason: 'WAITING',
+          waivedAt: daysAgo(1),
+          waivedCause: 'ADMIN',
+          waivedByUserId: adminUser.id,
+          waivedByLabel: sharedText,
+          waiveReason: 'Waived',
+        },
+      })
+      const adminEvent = await addEvent(prisma, {
+        deliveryId: leg1.id,
+        courierId: rider.id,
+        type: 'OFFER_WITHDRAWN',
+        messageCode: 'OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON',
+        messageParams: { admin: sharedText, courierId: rider.id, note: 'Test note' },
+        message: `Withdrawn by ${sharedText}: Test note`,
+      })
+
+      // Policy in ALL TWELVE places of spec 0114:
+      // 1-4: Config rows
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+        JSON.stringify({ FULL_COMPENSATION: 100, [badPolicy]: 75, [otherBadPolicy]: 50 }),
+        'JSON'
+      )
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        JSON.stringify({
+          [badPolicy]: { el: 'Μπόνους 6941234567', en: 'Bonus 6941234567' },
+          [otherBadPolicy]: { el: 'Έξτρα 6947654321', en: 'Extra 6947654321' },
+        }),
+        'JSON'
+      )
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY, badPolicy, 'STRING')
+      await putConfig(prisma, ConfigKey.CANCELLATION_PAYOUT_POLICY, badPolicy, 'STRING')
+
+      // 5-8: SettingChange rows
+      const scPolicies = await addSettingChange(prisma, {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+        oldValue: { [badPolicy]: 75 },
+        newValue: { [badPolicy]: 75, [otherBadPolicy]: 50 },
+      })
+      const scNames = await addSettingChange(prisma, {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        oldValue: { [badPolicy]: { el: 'Μπόνους 6941234567', en: 'Bonus 6941234567' } },
+        newValue: { [badPolicy]: { el: 'Μπόνους 6941234567', en: 'Bonus 6941234567' } },
+      })
+      const scDefault = await addSettingChange(prisma, {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY,
+        oldValue: badPolicy,
+        newValue: badPolicy,
+      })
+      const scCancel = await addSettingChange(prisma, {
+        key: ConfigKey.CANCELLATION_PAYOUT_POLICY,
+        oldValue: badPolicy,
+        newValue: badPolicy,
+      })
+
+      // 9-12: Delivery (leg1 above), DeliveryRemovalRequest, CourierCompensation, DeliveryEvent
+      const removalReq = await addRemovalRequest(prisma, {
+        deliveryId: leg1.id,
+        courierId: rider.id,
+        payPolicy: badPolicy,
+      })
+      const comp = await addCompensation(prisma, {
+        deliveryId: leg1.id,
+        courierId: rider.id,
+        policy: badPolicy,
+      })
+      const policyEvent = await addEvent(prisma, {
+        deliveryId: leg1.id,
+        courierId: rider.id,
+        type: 'CANCELED',
+        messageCode: 'CANCELLATION_PAY',
+        messageParams: {
+          courierId: rider.id,
+          amount: 350,
+          currency: 'EUR',
+          policy: badPolicy,
+          cancelledBy: 'RESTAURANT',
+        },
+        message: `Paid under ${badPolicy}`,
+      })
+
+      const report = await service.make()
+      expect(report.left).toEqual([])
+
+      // 1) Two legs share one Ref code, distinct from otherOrder.
+      const leg1Ref = (await prisma.delivery.findUniqueOrThrow({ where: { id: leg1.id } })).orderReference!
+      const leg2Ref = (await prisma.delivery.findUniqueOrThrow({ where: { id: leg2.id } })).orderReference!
+      const otherRef = (await prisma.delivery.findUniqueOrThrow({ where: { id: otherOrder.id } })).orderReference!
+      expect(leg1Ref).toMatch(REF_CODE_RE)
+      expect(leg2Ref).toBe(leg1Ref)
+      expect(otherRef).toMatch(REF_CODE_RE)
+      expect(otherRef).not.toBe(leg1Ref)
+
+      // 2) One policy holds the exact same POLICY_ code in all twelve places (and differs from otherBadPolicy).
+      const policyCode = (
+        await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY } })
+      ).value
+      expect(policyCode).toMatch(POLICY_CODE_RE)
+      const otherPolicyCode = (await prisma.delivery.findUniqueOrThrow({ where: { id: leg2.id } }))
+        .cancellationPayoutPolicy!
+      expect(otherPolicyCode).toMatch(POLICY_CODE_RE)
+      expect(otherPolicyCode).not.toBe(policyCode)
+
+      const configPolicies = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })).value
+      ) as Record<string, number>
+      expect(configPolicies[policyCode]).toBe(75)
+      const configNames = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
+      ) as Record<string, unknown>
+      expect(configNames[policyCode]).toBeDefined()
+      expect(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CANCELLATION_PAYOUT_POLICY } })).value
+      ).toBe(policyCode)
+
+      expect((await prisma.settingChange.findUniqueOrThrow({ where: { id: scPolicies.id } })).oldValue).toEqual({
+        [policyCode]: 75,
+      })
+      const scNamesOld = (await prisma.settingChange.findUniqueOrThrow({ where: { id: scNames.id } }))
+        .oldValue as Record<string, unknown>
+      expect(scNamesOld[policyCode]).toBeDefined()
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scDefault.id } })).toMatchObject({
+        oldValue: policyCode,
+        newValue: policyCode,
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scCancel.id } })).toMatchObject({
+        oldValue: policyCode,
+        newValue: policyCode,
+      })
+      expect((await prisma.delivery.findUniqueOrThrow({ where: { id: leg1.id } })).cancellationPayoutPolicy).toBe(
+        policyCode
+      )
+      expect((await prisma.deliveryRemovalRequest.findUniqueOrThrow({ where: { id: removalReq.id } })).payPolicy).toBe(
+        policyCode
+      )
+      expect((await prisma.courierCompensation.findUniqueOrThrow({ where: { id: comp.id } })).policy).toBe(policyCode)
+      const cleanedPolicyEvent = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: policyEvent.id } })
+      expect(cleanedPolicyEvent.messageParams).toMatchObject({ policy: policyCode })
+      expect(cleanedPolicyEvent.message).toContain(policyCode)
+
+      // 3) One admin holds the exact same Admin code on User, PartnerBill, PartnerCharge, and DeliveryEvent.
+      const adminUserCode = (await prisma.user.findUniqueOrThrow({ where: { id: adminUser.id } })).displayName!
+      const otherAdminCode = (await prisma.user.findUniqueOrThrow({ where: { id: otherAdmin.id } })).displayName!
+      expect(adminUserCode).toMatch(ADMIN_CODE_RE)
+      expect(otherAdminCode).toMatch(ADMIN_CODE_RE)
+      expect(otherAdminCode).not.toBe(adminUserCode)
+
+      const cleanedBill = await prisma.partnerBill.findUniqueOrThrow({ where: { id: bill.id } })
+      expect(cleanedBill.billedByLabel).toBe(adminUserCode)
+      expect(cleanedBill.undoneByLabel).toBe(adminUserCode)
+      expect((await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })).waivedByLabel).toBe(
+        adminUserCode
+      )
+      const cleanedAdminEvent = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: adminEvent.id } })
+      expect(cleanedAdminEvent.messageParams).toMatchObject({ admin: adminUserCode })
+      expect(cleanedAdminEvent.message).toContain(adminUserCode)
+
+      // 4) The exact same text as a Ref and as an Admin label gets DIFFERENT 8-character hex tails.
+      expect(leg1Ref.slice('Ref '.length)).not.toBe(adminUserCode.slice('Admin '.length))
+    })
+
+    describe('AC-5: a failure at any of the five steps leaves every table unchanged, and a second run finishes clean', () => {
+      async function seedRollbackData(prisma: PrismaService) {
+        const admin = await addUser(prisma, { role: ['ADMIN'], displayName: 'Maria Admin' })
+        const partner = await addRestaurant(prisma)
+        const rider = await addRider(prisma)
+        const leg1 = await addDelivery(prisma, {
+          partnerId: partner.id,
+          courierId: rider.id,
+          orderReference: 'LegRef 6941234567',
+          dropoffName: 'Eleni Papadaki',
+          dropoffPhoneNumber: '+306912345678',
+          cancellationPayoutPolicy: 'BONUS_6941234567',
+        })
+        const leg2 = await addDelivery(prisma, {
+          partnerId: partner.id,
+          courierId: rider.id,
+          orderReference: 'LegRef 6941234567',
+          dropoffName: 'Eleni Papadaki',
+          dropoffPhoneNumber: '+306912345678',
+          cancellationPayoutPolicy: 'BONUS_6941234567',
+        })
+        const comp = await addCompensation(prisma, {
+          deliveryId: leg1.id,
+          courierId: rider.id,
+          policy: 'BONUS_6941234567',
+        })
+        const bill = await addBill(prisma, {
+          partnerId: partner.id,
+          billedByUserId: admin.id,
+          billedByLabel: 'Maria Admin',
+        })
+        const event = await addEvent(prisma, {
+          deliveryId: leg1.id,
+          courierId: rider.id,
+          type: 'OFFER_WITHDRAWN',
+          messageCode: 'OFFER_WITHDRAWN_BY_ADMIN_WITH_REASON',
+          messageParams: { admin: 'Maria Admin', courierId: rider.id, note: 'Customer called' },
+          message: 'Withdrawn by Maria Admin: Customer called',
+        })
+        await addChatMessage(prisma, {
+          deliveryId: leg1.id,
+          senderUserId: admin.id,
+          body: 'Message to delete',
+        })
+        await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, JSON.stringify({ BONUS_6941234567: 75 }))
+        await putConfig(
+          prisma,
+          ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+          JSON.stringify({ BONUS_6941234567: { el: 'Μπόνους 6941234567', en: 'Bonus 6941234567' } })
+        )
+        return { admin, leg1, leg2, comp, bill, event }
+      }
+
+      const failureSteps: [
+        string,
+        (onSawWrite: () => void) => jest.SpyInstance,
+      ][] = [
+        [
+          'after the texts',
+          (onSawWrite) =>
+            jest.spyOn(CleanedCopyRepository.prototype, 'findSettings').mockImplementationOnce(async function (
+              this: CleanedCopyRepository
+            ) {
+              // Prove kept-text writes already happened inside this transaction before we fail.
+              const refs = await this.findDifferentTexts({ table: 'Delivery', column: 'orderReference' })
+              if (refs.length === 1 && REF_CODE_RE.test(refs[0]!)) onSawWrite()
+              throw new Error('forced failure after the texts')
+            }),
+        ],
+        [
+          'after the policy columns',
+          (onSawWrite) =>
+            jest.spyOn(CleanedCopyRepository.prototype, 'replaceSettings').mockImplementationOnce(async function (
+              this: CleanedCopyRepository
+            ) {
+              // Prove policy columns were already rewritten inside this transaction before we fail.
+              const policies = await this.findDifferentTexts({ table: 'CourierCompensation', column: 'policy' })
+              if (policies.length === 1 && POLICY_CODE_RE.test(policies[0]!)) onSawWrite()
+              throw new Error('forced failure after the policy columns')
+            }),
+        ],
+        [
+          'at the settings',
+          (onSawWrite) => {
+            const originalReplaceSettings = CleanedCopyRepository.prototype.replaceSettings
+            return jest
+              .spyOn(CleanedCopyRepository.prototype, 'replaceSettings')
+              .mockImplementationOnce(async function (this: CleanedCopyRepository, settings) {
+                // Actually write the first setting inside this transaction, verify it changed, then throw.
+                await originalReplaceSettings.call(this, settings.slice(0, 1))
+                const afterOne = await this.findSettings()
+                const changed = afterOne.some((row) => JSON.stringify(row.value).includes('POLICY_'))
+                if (changed) onSawWrite()
+                throw new Error('forced failure at the settings')
+              })
+          },
+        ],
+        [
+          'at the admin codes',
+          (onSawWrite) => {
+            const originalReplaceAdmin = CleanedCopyRepository.prototype.replaceAdminLabel
+            let calls = 0
+            return jest
+              .spyOn(CleanedCopyRepository.prototype, 'replaceAdminLabel')
+              .mockImplementation(async function (this: CleanedCopyRepository, table, column, label, code) {
+                calls++
+                if (calls === 1) return originalReplaceAdmin.call(this, table, column, label, code)
+                // On the second admin column, prove the first admin column and earlier deletes already wrote in tx.
+                const chatsLeft = await this.countRows('ChatMessage')
+                const firstAdminLeft = await this.countNotAdminCode('PartnerBill', 'billedByLabel')
+                const userAdminLeft = await this.countNotAdminCode('User', 'displayName')
+                if (chatsLeft === 0 && (firstAdminLeft === 0 || userAdminLeft === 0)) onSawWrite()
+                throw new Error('forced failure at the admin codes')
+              })
+          },
+        ],
+        [
+          'in the last check',
+          (onSawWrite) =>
+            jest.spyOn(CleanedCopyRepository.prototype, 'countMobiles').mockImplementationOnce(async function (
+              this: CleanedCopyRepository
+            ) {
+              // Prove the whole cleaning phase had written inside this transaction before the check fails.
+              const chatsLeft = await this.countRows('ChatMessage')
+              const adminLeft = await this.countNotAdminCode('User', 'displayName')
+              if (chatsLeft === 0 && adminLeft === 0) onSawWrite()
+              throw new Error('forced failure in the last check')
+            }),
+        ],
+      ]
+
+      test.each(failureSteps)(
+        'failure %s rolls back every table identically, and a second run finishes clean with one code per text',
+        async (label, installSpy) => {
+          const { prisma } = database
+          const seeded = await seedRollbackData(prisma)
+          const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+          const before = await fingerprintAllTables(prisma)
+          let sawWriteInsideTx = false
+          const spy = installSpy(() => {
+            sawWriteInsideTx = true
+          })
+          try {
+            await expect(service.make()).rejects.toThrow(`forced failure ${label}`)
+          } finally {
+            spy.mockRestore()
+          }
+
+          // Prove the failure really happened AFTER writes inside the transaction.
+          expect(sawWriteInsideTx).toBe(true)
+
+          // Every single table in Postgres must match its before-run fingerprint byte for byte.
+          const afterFailure = await fingerprintAllTables(prisma)
+          expect(afterFailure).toEqual(before)
+
+          // Now run again without the fault: finishes clean with ONE consistent code for each duplicated text.
+          const retry = await service.make()
+          expect(retry.left).toEqual([])
+
+          const ref1 = (await prisma.delivery.findUniqueOrThrow({ where: { id: seeded.leg1.id } })).orderReference!
+          const ref2 = (await prisma.delivery.findUniqueOrThrow({ where: { id: seeded.leg2.id } })).orderReference!
+          expect(ref1).toMatch(REF_CODE_RE)
+          expect(ref2).toBe(ref1)
+
+          const policy1 = (await prisma.delivery.findUniqueOrThrow({ where: { id: seeded.leg1.id } }))
+            .cancellationPayoutPolicy!
+          const policy2 = (await prisma.courierCompensation.findUniqueOrThrow({ where: { id: seeded.comp.id } }))
+            .policy!
+          const configPolicies = JSON.parse(
+            (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })).value
+          ) as Record<string, number>
+          expect(policy1).toMatch(POLICY_CODE_RE)
+          expect(policy2).toBe(policy1)
+          expect(configPolicies[policy1]).toBe(75)
+
+          const admin1 = (await prisma.user.findUniqueOrThrow({ where: { id: seeded.admin.id } })).displayName!
+          const admin2 = (await prisma.partnerBill.findUniqueOrThrow({ where: { id: seeded.bill.id } })).billedByLabel
+          const admin3 = (
+            (await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: seeded.event.id } })).messageParams as {
+              admin?: unknown
+            }
+          ).admin
+          expect(admin1).toMatch(ADMIN_CODE_RE)
+          expect(admin2).toBe(admin1)
+          expect(admin3).toBe(admin1)
+        }
+      )
+    })
+
+    test('AC-6: a second run on a finished copy reports 0 on every step and leaves every table fingerprint identical', async () => {
+      const { prisma } = database
+      await seedDatabase(prisma)
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, JSON.stringify({ BONUS_6941234567: 75 }))
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        JSON.stringify({ BONUS_6941234567: { el: 'Μπόνους 6941234567', en: 'Bonus 6941234567' } })
+      )
+
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+      const first = await service.make()
+      expect(first.left).toEqual([])
+
+      const afterFirst = await fingerprintAllTables(prisma)
+
+      const second = await service.make()
+      expect(second.left).toEqual([])
+      expect(second.changed.length).toBeGreaterThan(0)
+      expect(second.changed.filter((step) => step.rows !== 0)).toEqual([])
+      expect(await fingerprintAllTables(prisma)).toEqual(afterFirst)
+    })
+
+    test('AC-7: a Greek mobile left in Partner.logo reports not clean AND really saves all other changes', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const admin = await addUser(prisma, { role: ['ADMIN'], displayName: 'Maria Admin' })
+      const partner = await addRestaurant(prisma, { logo: '694 123 45 67' })
+      const rider = await addRider(prisma)
+      const delivery = await addDelivery(prisma, {
+        partnerId: partner.id,
+        courierId: rider.id,
+        dropoffName: 'Eleni Papadaki',
+        dropoffPhoneNumber: '+306912345678',
+        orderReference: 'Order 6941234567',
+        cancellationPayoutPolicy: 'BONUS_6941234567',
+      })
+      const comp = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        policy: 'BONUS_6941234567',
+      })
+      await addChatMessage(prisma, {
+        deliveryId: delivery.id,
+        senderUserId: admin.id,
+        body: 'Should be deleted',
+      })
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, JSON.stringify({ BONUS_6941234567: 75 }))
+
+      const report = await service.make()
+
+      // Report names the left-over mobile ("not clean").
+      expect(report.left).toContainEqual({ what: 'Partner.logo: a mobile number', rows: 1 })
+
+      // All other cleaning changes really were committed to Postgres.
+      expect(await prisma.chatMessage.count()).toBe(0)
+      const cleanedDelivery = await prisma.delivery.findUniqueOrThrow({ where: { id: delivery.id } })
+      expect(cleanedDelivery.dropoffName).toBe('')
+      expect(cleanedDelivery.dropoffPhoneNumber).toBe('')
+      expect(cleanedDelivery.orderReference).toMatch(REF_CODE_RE)
+      expect(cleanedDelivery.cancellationPayoutPolicy).toMatch(POLICY_CODE_RE)
+      expect((await prisma.courierCompensation.findUniqueOrThrow({ where: { id: comp.id } })).policy).toBe(
+        cleanedDelivery.cancellationPayoutPolicy
+      )
+      expect((await prisma.user.findUniqueOrThrow({ where: { id: admin.id } })).displayName).toMatch(ADMIN_CODE_RE)
+      // Partner.logo itself was untouched (it is scanned, never searched).
+      expect((await prisma.partner.findUniqueOrThrow({ where: { id: partner.id } })).logo).toBe('694 123 45 67')
+    })
+
+    test('AC-8: a second run started while the first holds the advisory lock is refused at once, and only the first run’s codes are saved', async () => {
+      const { prisma } = database
+      const refText = 'Order 6941234567'
+      const policyCode = 'BONUS_6941234567'
+      const adminLabel = 'Maria Lock Admin'
+
+      const admin = await addUser(prisma, { role: ['ADMIN'], displayName: adminLabel })
+      const rider = await addRider(prisma)
+      const delivery = await addDelivery(prisma, {
+        courierId: rider.id,
+        orderReference: refText,
+        cancellationPayoutPolicy: policyCode,
+      })
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, JSON.stringify({ [policyCode]: 75 }))
+
+      // Track every secret generated so we can verify only run 1 created one and its codes are the ones saved.
+      const secrets: Buffer[] = []
+      const originalNewSecret = secretCodeModule.newSecret
+      jest.spyOn(secretCodeModule, 'newSecret').mockImplementation(() => {
+        const s = originalNewSecret()
+        secrets.push(Buffer.from(s))
+        return s
+      })
+
+      // Pause the first run right after it has taken the advisory lock and replaced kept texts.
+      let markFirstPaused!: () => void
+      const firstPaused = new Promise<void>((resolve) => {
+        markFirstPaused = resolve
+      })
+      let releaseFirst!: () => void
+      const firstCanResume = new Promise<void>((resolve) => {
+        releaseFirst = resolve
+      })
+      const originalFindSettings = CleanedCopyRepository.prototype.findSettings
+      jest.spyOn(CleanedCopyRepository.prototype, 'findSettings').mockImplementationOnce(async function (
+        this: CleanedCopyRepository
+      ) {
+        markFirstPaused()
+        await firstCanResume
+        return originalFindSettings.call(this)
+      })
+
+      const secondPrisma = await connectToSameDatabase(prisma)
+      try {
+        const firstRun = new CleanedCopyService(new CleanedCopyRepository(prisma)).make()
+        await firstPaused
+
+        // While the first run is paused mid-transaction, a second run on another connection is refused at once.
+        const secondService = new CleanedCopyService(new CleanedCopyRepository(secondPrisma))
+        const caught = await secondService.make().then(
+          () => null,
+          (error: unknown) => error as Error
+        )
+        expect(caught).toBeInstanceOf(CleanedCopyRefused)
+        expect(caught?.message).toBe('Refused: another run is cleaning this database now. Wait for it to end.')
+        // Run 2 stopped at takeRunLock() before ever creating a secret.
+        expect(secrets).toHaveLength(1)
+
+        // Let the first run finish and commit.
+        releaseFirst()
+        const firstReport = await firstRun
+        expect(firstReport.left).toEqual([])
+
+        // Only the first run's codes (derived from secrets[0]) are in the database.
+        const firstSecret = secrets[0]!
+        const cleanedDelivery = await prisma.delivery.findUniqueOrThrow({ where: { id: delivery.id } })
+        expect(cleanedDelivery.orderReference).toBe(`Ref ${expectedHmac8('Ref', refText, firstSecret)}`)
+        expect(cleanedDelivery.cancellationPayoutPolicy).toBe(
+          `POLICY_${expectedHmac8('POLICY', policyCode, firstSecret).toUpperCase()}`
+        )
+        expect((await prisma.user.findUniqueOrThrow({ where: { id: admin.id } })).displayName).toBe(
+          `Admin ${expectedHmac8('Admin', adminLabel, firstSecret)}`
+        )
+
+        // Once the first transaction ended, the advisory lock is free again.
+        const lockFreeAfterCommit = await new CleanedCopyRepository(secondPrisma).allOrNothing((txRepo) =>
+          txRepo.takeRunLock()
+        )
+        expect(lockFreeAfterCommit).toBe(true)
+      } finally {
+        releaseFirst()
+        await secondPrisma.$disconnect()
       }
     })
   })

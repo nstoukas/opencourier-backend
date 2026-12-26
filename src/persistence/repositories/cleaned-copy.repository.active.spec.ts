@@ -210,6 +210,48 @@ describe('CleanedCopyRepository, non-database guards (spec 0078, AC-27)', () => 
     })
   })
 
+  describe('allOrNothing and takeRunLock (spec 0116, AC-5, AC-8)', () => {
+    test('allOrNothing opens a transaction with timeout of exactly 3600000 ms (one hour) and passes a repository bound to tx', async () => {
+      const txPrisma = new RecordingPrisma()
+      let receivedOptions: unknown
+      const outer = Object.assign(prisma, {
+        $transaction: async <T>(
+          work: (tx: unknown) => Promise<T>,
+          options?: { timeout?: number }
+        ): Promise<T> => {
+          receivedOptions = options
+          return work(txPrisma)
+        },
+      })
+      const repo = new CleanedCopyRepository(outer as unknown as PrismaService)
+
+      const result = await repo.allOrNothing(async (innerRepo) => {
+        expect(innerRepo).toBeInstanceOf(CleanedCopyRepository)
+        expect(innerRepo).not.toBe(repo)
+        await innerRepo.deleteRows('ChatMessage')
+        return 'saved-report'
+      })
+
+      expect(result).toBe('saved-report')
+      // Written as the literal 3600000 (not the exported constant), so changing the constant fails this test.
+      expect(receivedOptions).toEqual({ timeout: 3600000 })
+      // The inner repository used txPrisma, never the outer Prisma client.
+      expect(txPrisma.sent).toHaveLength(1)
+      expect(prisma.sent).toHaveLength(0)
+    })
+
+    test('takeRunLock answers false when Postgres returns no row, and true when it answers taken: true', async () => {
+      prisma.answers = [[]]
+      expect(await repository.takeRunLock()).toBe(false)
+
+      prisma.answers = [[{ taken: true }]]
+      expect(await repository.takeRunLock()).toBe(true)
+
+      prisma.answers = [[{ taken: false }]]
+      expect(await repository.takeRunLock()).toBe(false)
+    })
+  })
+
   describe('empty inputs and empty results', () => {
     test('findCustomers asks nothing when no source is given', async () => {
       expect(await repository.findCustomers([])).toEqual([])
