@@ -568,9 +568,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       })
       mockRemovalRequestRepository.findApprovedAfterPickup.mockResolvedValue(approvedRequest)
       mockCourierCompensationRepository.findCancellationAward.mockResolvedValue(null)
-      mockCourierCompensationRepository.create.mockRejectedValue(
-        new Error('Failed writing cancellation award')
-      )
+      mockCourierCompensationRepository.create.mockRejectedValue(new Error('Failed writing cancellation award'))
 
       await service.settleCancellation(deliveryId)
 
@@ -1244,6 +1242,120 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       )
       expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledTimes(1)
       expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledWith(requestId)
+    })
+
+    test("clause 4 (logged when skipped): REMOVAL_NOT_CHARGED is logged with deliveryId, requestId and why, never the rider's note", async () => {
+      const serviceLogger = (
+        service as unknown as {
+          logger: {
+            log: (...args: unknown[]) => void
+            warn: (...args: unknown[]) => void
+            error: (...args: unknown[]) => void
+          }
+        }
+      ).logger
+      const logSpy = jest.spyOn(serviceLogger, 'log').mockImplementation(() => {})
+      const warnSpy = jest.spyOn(serviceLogger, 'warn').mockImplementation(() => {})
+      const errorSpy = jest.spyOn(serviceLogger, 'error').mockImplementation(() => {})
+
+      mockPartnerChargeRepository.splitLegChargeCounts.mockResolvedValue(true)
+      const privateNote = 'Customer Maria at 4th floor gave wrong doorbell'
+      const request = makeRequest({
+        paidToRider: true,
+        chargedToRestaurant: true,
+        payAmount: 500,
+        payPolicy: 'FULL_COMPENSATION',
+        afterPickup: true,
+        settledAt: null,
+        note: privateNote,
+      })
+      const delivery = makeDelivery({
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.COOP,
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+        cancelledAt: fixedCancelledAt,
+        courierId,
+        partnerId,
+      })
+      mockDeliveryRepository.findById.mockResolvedValue(delivery)
+      mockRemovalRequestRepository.findApprovedAfterPickup.mockResolvedValue(request)
+
+      await service.settleCancellation(deliveryId)
+
+      const logLines = logSpy.mock.calls.map((call) => String(call[0]))
+      const skippedLines = logLines.filter((line) => line.startsWith('REMOVAL_NOT_CHARGED '))
+      expect(skippedLines).toHaveLength(1)
+      expect(JSON.parse((skippedLines[0] ?? '').slice('REMOVAL_NOT_CHARGED '.length))).toEqual({
+        deliveryId,
+        requestId,
+        why: 'charged at the split',
+      })
+
+      // Never logs the rider's note at any log level (spec 0035 AC-22).
+      const allLines = [
+        ...logLines,
+        ...warnSpy.mock.calls.map((call) => String(call[0])),
+        ...errorSpy.mock.calls.map((call) => String(call[0])),
+      ]
+      expect(allLines.some((line) => line.includes(privateNote) || line.includes('Maria'))).toBe(false)
+    })
+
+    test('clause 4 (not logged when a charge is written): REMOVAL_NOT_CHARGED is not logged after pickup when no split charge counts, nor before pickup', async () => {
+      const serviceLogger = (service as unknown as { logger: { log: (...args: unknown[]) => void } }).logger
+      const logSpy = jest.spyOn(serviceLogger, 'log').mockImplementation(() => {})
+
+      // (a) After pickup with no counting split charge (ordinary order or waived split charge) -> charge written.
+      mockPartnerChargeRepository.splitLegChargeCounts.mockResolvedValue(false)
+      const afterPickupRequest = makeRequest({
+        paidToRider: true,
+        chargedToRestaurant: true,
+        payAmount: 450,
+        payPolicy: 'FULL_COMPENSATION',
+        afterPickup: true,
+        settledAt: null,
+      })
+      mockDeliveryRepository.findById.mockResolvedValue(
+        makeDelivery({
+          status: EnumDeliveryStatus.CANCELED,
+          cancelledBy: EnumCancelledBy.COOP,
+          cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+          cancelledAt: fixedCancelledAt,
+          courierId,
+          partnerId,
+        })
+      )
+      mockRemovalRequestRepository.findApprovedAfterPickup.mockResolvedValue(afterPickupRequest)
+
+      await service.settleCancellation(deliveryId)
+
+      expect(mockPartnerChargeRepository.createRemovalChargeOnce).toHaveBeenCalledTimes(1)
+      expect(
+        logSpy.mock.calls.map((call) => String(call[0])).some((line) => line.includes('REMOVAL_NOT_CHARGED'))
+      ).toBe(false)
+
+      // (b) Before pickup on a split leg (even when splitLegChargeCounts would be true) -> charge written.
+      logSpy.mockClear()
+      mockPartnerChargeRepository.createRemovalChargeOnce.mockClear()
+      mockPartnerChargeRepository.splitLegChargeCounts.mockResolvedValue(true)
+      const beforePickupRequest = makeRequest({
+        paidToRider: true,
+        chargedToRestaurant: true,
+        payAmount: 500,
+        payPolicy: 'FULL_COMPENSATION',
+        afterPickup: false,
+        settledAt: null,
+      })
+      mockRemovalRequestRepository.findById.mockResolvedValue(beforePickupRequest)
+      mockDeliveryRepository.findById.mockResolvedValue(
+        makeDelivery({ status: EnumDeliveryStatus.ASSIGNING_COURIER, courierId: null, partnerId })
+      )
+
+      await service.settleRemoval(requestId)
+
+      expect(mockPartnerChargeRepository.createRemovalChargeOnce).toHaveBeenCalledTimes(1)
+      expect(
+        logSpy.mock.calls.map((call) => String(call[0])).some((line) => line.includes('REMOVAL_NOT_CHARGED'))
+      ).toBe(false)
     })
   })
 

@@ -117,6 +117,7 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
     removalRequestRepository = {
       closeOpenForDelivery: jest.fn().mockResolvedValue(undefined),
       findApprovedAfterPickup: jest.fn().mockResolvedValue(null),
+      wasChargedBeforePickup: jest.fn().mockResolvedValue(false),
     }
     stored = null
     splitRequestRepository = {
@@ -1104,6 +1105,100 @@ describe('DeliveryEventService - split at pickup (spec 0047)', () => {
       await expect(
         saveLegMoved(EnumDeliveryEventType.CANCELED, EnumDeliveryStatus.ASSIGNING_COURIER, EnumDeliveryStatus.CANCELED)
       ).resolves.toMatchObject({ type: EnumDeliveryEventType.CANCELED })
+    })
+
+    // Row 417 review fix: when a split leg was accepted by rider A, removed before pickup for a charged reason,
+    // and ends while no rider holds it, the split charge would cover nobody and is taken back.
+    it.each([
+      ['cancelled while waiting', EnumDeliveryEventType.CANCELED, EnumDeliveryStatus.CANCELED],
+      ['failed while waiting', EnumDeliveryEventType.FAILED, EnumDeliveryStatus.FAILED],
+    ])(
+      'Row 417 (%s): after a charged pre-pickup removal and with no rider holding the leg, the SPLIT_LEG charge is taken back with PARTNER_SPLIT_CHARGE_VOIDED',
+      async (_name, type, newStatus) => {
+        deliveryEventRepository.hasSuccessfulEvent.mockResolvedValue(true)
+        deliveryRepository.findById.mockResolvedValue(makeDelivery({ id: LEG_ID, status: newStatus, courierId: null }))
+        removalRequestRepository.wasChargedBeforePickup.mockResolvedValue(true)
+        partnerChargeRepository.deleteUnbilledSplitLegCharge.mockResolvedValue({ removed: voidedCharge, kept: null })
+
+        await saveLegMoved(type, EnumDeliveryStatus.ASSIGNING_COURIER, newStatus)
+
+        expect(removalRequestRepository.wasChargedBeforePickup).toHaveBeenCalledWith(LEG_ID)
+        expect(partnerChargeRepository.deleteUnbilledSplitLegCharge).toHaveBeenCalledWith(LEG_ID)
+        const voided = savedOfType(EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED)
+        expect(voided).toHaveLength(1)
+        expect(voided[0]).toMatchObject({
+          deliveryId: LEG_ID,
+          actor: EnumEventActor.SYSTEM,
+          transitionSuccessful: true,
+          oldStatus: newStatus,
+          newStatus,
+        })
+      }
+    )
+
+    it('Row 417: when a rider holds the leg at cancel, wasChargedBeforePickup is not even checked and the split charge stays', async () => {
+      deliveryEventRepository.hasSuccessfulEvent.mockResolvedValue(true)
+      deliveryRepository.findById.mockResolvedValue(
+        makeDelivery({ id: LEG_ID, status: EnumDeliveryStatus.CANCELED, courierId: 'rider-b' })
+      )
+      removalRequestRepository.wasChargedBeforePickup.mockResolvedValue(true)
+
+      await saveLegMoved(EnumDeliveryEventType.CANCELED, EnumDeliveryStatus.ACCEPTED, EnumDeliveryStatus.CANCELED)
+
+      expect(removalRequestRepository.wasChargedBeforePickup).not.toHaveBeenCalled()
+      expect(partnerChargeRepository.deleteUnbilledSplitLegCharge).not.toHaveBeenCalled()
+      expect(savedOfType(EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED)).toHaveLength(0)
+    })
+
+    it('Row 417: when no charged pre-pickup removal exists, the split charge stays even with courierId null', async () => {
+      deliveryEventRepository.hasSuccessfulEvent.mockResolvedValue(true)
+      deliveryRepository.findById.mockResolvedValue(
+        makeDelivery({ id: LEG_ID, status: EnumDeliveryStatus.CANCELED, courierId: null })
+      )
+      removalRequestRepository.wasChargedBeforePickup.mockResolvedValue(false)
+
+      await saveLegMoved(
+        EnumDeliveryEventType.CANCELED,
+        EnumDeliveryStatus.ASSIGNING_COURIER,
+        EnumDeliveryStatus.CANCELED
+      )
+
+      expect(removalRequestRepository.wasChargedBeforePickup).toHaveBeenCalledWith(LEG_ID)
+      expect(partnerChargeRepository.deleteUnbilledSplitLegCharge).not.toHaveBeenCalled()
+      expect(savedOfType(EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED)).toHaveLength(0)
+    })
+
+    it('Row 417 (clause 5): if wasChargedBeforePickup throws during cancel, the cancel still succeeds and the split charge stays', async () => {
+      const errorSpy = jest.spyOn(Logger.prototype, 'error')
+      deliveryEventRepository.hasSuccessfulEvent.mockResolvedValue(true)
+      deliveryRepository.findById.mockResolvedValue(
+        makeDelivery({ id: LEG_ID, status: EnumDeliveryStatus.CANCELED, courierId: null })
+      )
+      removalRequestRepository.wasChargedBeforePickup.mockRejectedValue(new Error('DB lookup error'))
+
+      await expect(
+        saveLegMoved(EnumDeliveryEventType.CANCELED, EnumDeliveryStatus.ASSIGNING_COURIER, EnumDeliveryStatus.CANCELED)
+      ).resolves.toMatchObject({ type: EnumDeliveryEventType.CANCELED })
+
+      expect(partnerChargeRepository.deleteUnbilledSplitLegCharge).not.toHaveBeenCalled()
+      expect(savedOfType(EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED)).toHaveLength(0)
+      expect(
+        errorSpy.mock.calls
+          .map((call) => String(call[0]))
+          .some((line) => line.includes(`Could not take back the split charge of delivery ${LEG_ID}`))
+      ).toBe(true)
+    })
+
+    it('Row 417 (clause 5): if deliveryRepository.findById throws during cancel, the cancel still succeeds and the split charge stays', async () => {
+      deliveryEventRepository.hasSuccessfulEvent.mockResolvedValue(true)
+      deliveryRepository.findById.mockRejectedValue(new Error('DB read error'))
+
+      await expect(
+        saveLegMoved(EnumDeliveryEventType.CANCELED, EnumDeliveryStatus.ASSIGNING_COURIER, EnumDeliveryStatus.CANCELED)
+      ).resolves.toMatchObject({ type: EnumDeliveryEventType.CANCELED })
+
+      expect(partnerChargeRepository.deleteUnbilledSplitLegCharge).not.toHaveBeenCalled()
+      expect(savedOfType(EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED)).toHaveLength(0)
     })
   })
 
