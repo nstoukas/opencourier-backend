@@ -111,6 +111,9 @@ export const SPEC_0115_NOT_FOUND = [
   // Web addresses
   'https://x.gr/img/694/1234567.jpg',
   '694/1234567/2',
+  'https://x.gr/img/30694/1234567.jpg',
+  'x.gr/img/+30694/1234567.jpg',
+  'x.gr/img/0030 694/1234567.jpg',
   // Ids and words
   'ck6912345678ab',
   'tel6941234567',
@@ -136,8 +139,14 @@ export const SPEC_0115_NOT_FOUND = [
 ]
 
 // Spec 0115 (AC-1, AC-2): the 4-2-2-2 date rule at its edges and in each order alone.
-export const DATE_RULE_FOUND = ['6941-32-12-45', '6941-31-13-26']
-// Years 00 and 45 cannot be a day of a month, so the last four only read as a date in one order (day-first or year-first).
+export const DATE_RULE_FOUND = [
+  '6941-32-12-45',
+  '6941-31-13-26',
+  // Day 00 and month 00 are not valid dates (year 45 cannot be a day in the other order).
+  '6941-00-12-45',
+  '6941-18-00-45',
+]
+// Years 00 and 45 cannot be a day of a month, so these only read as a date in one order (day-first or year-first).
 export const DATE_RULE_NOT_FOUND = [
   '6941-31-12-26',
   '6941-26-12-31',
@@ -145,6 +154,61 @@ export const DATE_RULE_NOT_FOUND = [
   '6912 18-12-00',
   '6912-45-12-18',
   '6912 00-12-18',
+  // Day 31 in one order only (year 45 cannot be a day), pinning 3[01] in both date orders.
+  '6941-31-12-45',
+  '6941-45-12-31',
+]
+
+// Spec 0115 (AC-1, AC-3): texts that each pin one line or character class of GREEK_MOBILE_PATTERN alone.
+export const PATTERN_LINE_FOUND = [
+  // One-gap 3, 7 with a dash (AC-3)
+  '691-2345678',
+  // One-gap 4, 6 with a dash (AC-3)
+  '6912-345678',
+  // One-gap 2, 8 with a dash (AC-3)
+  '69-12345678',
+  // Two-gap 4, 3, 3 with dashes (AC-3)
+  '6912-345-678',
+  // Two-gap 4, 3, 3 with dots (AC-3)
+  '6912.345.678',
+  // Three-gap 3, 2, 3, 2 with dashes
+  '694-12-345-67',
+  // 2, 2, 3 cut after a bracket (LAST_SEVEN)
+  '(694) 12-34-567',
+  // 0030 country code glued with no separator
+  '00306941234567',
+  // Any-split spaces way (2, 4, 4) with U+00A0 (NBSP)
+  '69\u00a04123\u00a04567',
+  // Any-split spaces way (2, 4, 4) with tab
+  '69\t4123\t4567',
+  // Any-split spaces way (2, 4, 4) with U+2009 (thin space)
+  '69\u20094123\u20094567',
+  // Any-split spaces way (2, 4, 4) with U+202F (narrow NBSP)
+  '69\u202f4123\u202f4567',
+  // Any-split spaces way after a bracket (2, 3, 2) with U+00A0 (NBSP)
+  '(694)\u00a012\u00a0345\u00a067',
+  // One-gap 3, 7 with U+2010 (hyphen) in SPACE_OR_DASH
+  '694\u20101234567',
+  // One-gap 3, 7 with U+2011 (non-breaking hyphen) in SPACE_OR_DASH
+  '694\u20111234567',
+  // One-gap 3, 7 with U+2012 (figure dash) in SPACE_OR_DASH
+  '694\u20121234567',
+  // One-gap 3, 7 with U+2013 (en dash) in SPACE_OR_DASH
+  '694\u20131234567',
+  // Slash way with glued +30 country code (no leading slash)
+  '+30694/1234567',
+  // Slash way with glued 30 country code (no leading slash)
+  '30694/1234567',
+  // Slash way with 0030 country code and space (no leading slash)
+  '0030 694/1234567',
+]
+
+// Spec 0115 (AC-2): exclusions that pin signs kept out of SEPARATOR and SPACE_OR_DASH.
+export const PATTERN_LINE_NOT_FOUND = [
+  // Slash is not a general separator in SEPARATOR (only allowed right after the first three digits)
+  '694/123/4567',
+  // Comma with no space is not a separator
+  '694,1234567',
 ]
 
 // Spec 0115 (AC-7): short pieces repeated 100,000 times to verify neither JavaScript nor Postgres slows down.
@@ -173,6 +237,7 @@ export const GREEK_MOBILE_SHOULD_MATCH = [
   ...PREVIOUS_SEVEN_WAYS,
   ...SPEC_0115_FOUND,
   ...DATE_RULE_FOUND,
+  ...PATTERN_LINE_FOUND,
 ]
 
 export const GREEK_MOBILE_SHOULD_NOT_MATCH = [
@@ -193,4 +258,5 @@ export const GREEK_MOBILE_SHOULD_NOT_MATCH = [
   '69412.34567',
   ...SPEC_0115_NOT_FOUND,
   ...DATE_RULE_NOT_FOUND,
+  ...PATTERN_LINE_NOT_FOUND,
 ]

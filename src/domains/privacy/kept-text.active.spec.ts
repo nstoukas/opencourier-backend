@@ -4,6 +4,8 @@ import {
   DATE_RULE_NOT_FOUND,
   GREEK_MOBILE_SHOULD_MATCH,
   LONG_REPEATED_PIECES,
+  PATTERN_LINE_FOUND,
+  PATTERN_LINE_NOT_FOUND,
   PREVIOUS_SEVEN_WAYS,
   SPEC_0115_FOUND,
   SPEC_0115_NOT_FOUND,
@@ -252,7 +254,7 @@ describe('A Greek mobile, nobody known (clause C4, spec 0115)', () => {
   })
 
   // Spec 0115 (AC-1, AC-2): the 4-2-2-2 date rule in both orders (day-month-year and year-month-day) and at its edges.
-  test('the 4-2-2-2 date rule keeps real dates in either order (any year) and finds day 32 or month 13', () => {
+  test('the 4-2-2-2 date rule keeps real dates in either order (any year) and finds day 00 or 32 and month 00 or 13', () => {
     for (const text of DATE_RULE_NOT_FOUND) {
       expect(namesACustomer(text, null, nobodyKnown)).toBe(false)
       expect(namesACustomer(`Order ${text} please`, null, nobodyKnown)).toBe(false)
@@ -265,6 +267,24 @@ describe('A Greek mobile, nobody known (clause C4, spec 0115)', () => {
       }
     }
   })
+
+  // Spec 0115 (AC-1, AC-3): each individual line and character class of GREEK_MOBILE_PATTERN, alone and in a sentence.
+  test.each(PATTERN_LINE_FOUND)(
+    'spec 0115 pinned way: %j is found alone and inside a sentence (AC-1, AC-3)',
+    (text) => {
+      expect(namesACustomer(text, null, nobodyKnown)).toBe(true)
+      expect(namesACustomer(`Order ${text} please`, null, nobodyKnown)).toBe(true)
+    }
+  )
+
+  // Spec 0115 (AC-2): signs kept out of SEPARATOR and SPACE_OR_DASH, alone and in a sentence.
+  test.each(PATTERN_LINE_NOT_FOUND)(
+    'spec 0115 pinned exclusion: %j is not found alone or inside a sentence (AC-2)',
+    (text) => {
+      expect(namesACustomer(text, null, nobodyKnown)).toBe(false)
+      expect(namesACustomer(`Order ${text} please`, null, nobodyKnown)).toBe(false)
+    }
+  )
 })
 
 describe('An email address (clause C4)', () => {
