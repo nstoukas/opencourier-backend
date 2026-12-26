@@ -38,6 +38,8 @@ describe('CancellationSweepService.settleTakenAwayPayouts (Spec 0068 AC-7)', () 
         { deliveryId: 'del-2', courierId: 'rider-B' },
       ]),
       settlePayoutsAtDropOffGuarded: jest.fn().mockResolvedValue(undefined),
+      findEndedSplitLegsStillCharged: jest.fn().mockResolvedValue([]),
+      retrySplitChargeTakeBack: jest.fn().mockResolvedValue(false),
     } as unknown as DeliveryEventService
 
     const sweep = new CancellationSweepService(
@@ -65,6 +67,8 @@ describe('CancellationSweepService.settleTakenAwayPayouts (Spec 0068 AC-7)', () 
       completeTakenAccepts: jest.fn().mockResolvedValue(0),
       findDropOffsToSettle: jest.fn().mockRejectedValue(new Error('DB connection lost')),
       settlePayoutsAtDropOffGuarded: jest.fn(),
+      findEndedSplitLegsStillCharged: jest.fn().mockResolvedValue([]),
+      retrySplitChargeTakeBack: jest.fn().mockResolvedValue(false),
     } as unknown as DeliveryEventService
 
     const sweep = new CancellationSweepService(
@@ -166,7 +170,7 @@ describe('CancellationSweepService.settleTakenAwayPayouts (Spec 0068 AC-7)', () 
       {} as any,
       {} as any,
       compRepo,
-      {} as any,
+      { findEndedSplitLegsStillCharged: jest.fn().mockResolvedValue([]) } as any,
       {} as any
     )
 

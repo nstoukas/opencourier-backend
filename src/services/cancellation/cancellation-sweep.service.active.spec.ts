@@ -32,6 +32,9 @@ describe('CancellationSweepService (Spec 0015 AC-10)', () => {
       // Spec 0068 (AC-7): the minute sweep retries unsettled stop/reassign payouts on delivered orders.
       findDropOffsToSettle: jest.fn().mockResolvedValue([]),
       settlePayoutsAtDropOffGuarded: jest.fn().mockResolvedValue(undefined),
+      // Row 422: the minute sweep retries failed take-backs of split leg charges.
+      findEndedSplitLegsStillCharged: jest.fn().mockResolvedValue([]),
+      retrySplitChargeTakeBack: jest.fn().mockResolvedValue(false),
     } as unknown as jest.Mocked<DeliveryEventService>
 
     mockBullMQService = {

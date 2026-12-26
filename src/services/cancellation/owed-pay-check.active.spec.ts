@@ -48,6 +48,9 @@ describe('the hourly owed pay check (spec 0109)', () => {
       completeTakenAccepts: jest.fn(),
       findDropOffsToSettle: jest.fn(),
       settleOwedSplitWaits: jest.fn(),
+      // Row 422: the hourly check also retries failed take-backs of split leg charges.
+      findEndedSplitLegsStillCharged: jest.fn().mockResolvedValue([]),
+      retrySplitChargeTakeBack: jest.fn().mockResolvedValue(false),
     }
     owedMoney = { findUnfinishedOfKind: jest.fn(async (kind: OwedMoneyKind) => found[kind] ?? []) }
     removalRepo = {

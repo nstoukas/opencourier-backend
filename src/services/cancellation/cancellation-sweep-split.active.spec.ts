@@ -19,6 +19,9 @@ describe('CancellationSweepService - the split leg step (spec 0047)', () => {
       settleOwedSplitWaits,
       // Spec 0048 (cross check 8), row 172: the minute sweep completes accepts of taken orders.
       completeTakenAccepts: jest.fn().mockResolvedValue(0),
+      // Row 422: the minute sweep retries failed take-backs of split leg charges.
+      findEndedSplitLegsStillCharged: jest.fn().mockResolvedValue([]),
+      retrySplitChargeTakeBack: jest.fn().mockResolvedValue(false),
     }
     const service = new CancellationSweepService(
       deliveryRepository as any,
