@@ -27,24 +27,36 @@ describe('WeatherSupplementRepository on a real Postgres (spec 0112)', () => {
   })
 
   describe('switchOn and the advisory lock (AC-1, AC-2, AC-3, AC-5, AC-6)', () => {
-    test('while one switchOn holds the lock, a second waits and then answers ALREADY_ON with one row saved (AC-6)', async () => {
+    test('while the advisory lock is held by a transaction that switches the supplement on, a second admin waits and then answers ALREADY_ON with one row saved (AC-6)', async () => {
       const holdingLock = deferred()
       const release = deferred()
       let secondFinished = false
 
-      // readPercent runs inside the transaction while pg_advisory_xact_lock('weather-supplement') is held.
-      const first = repository.switchOn(
-        { weather: EnumHarshWeather.RAIN, endsAt: null, startedByUserId: 'admin-1' },
-        async () => {
+      // Hold the advisory lock directly in a transaction of our own (readPercent runs before the lock, so it cannot hold it).
+      const firstTx = database.prisma.$transaction(
+        async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('weather-supplement'))`
+          const created = await tx.weatherSupplement.create({
+            data: {
+              weather: EnumHarshWeather.RAIN,
+              percent: 20,
+              startsAt: new Date(),
+              endsAt: null,
+              startedByUserId: 'admin-1',
+            },
+          })
           holdingLock.resolve()
           await release.promise
-          return 20
-        }
+          return created
+        },
+        { timeout: 20_000 }
       )
       await holdingLock.promise
 
       const second = repository
-        .switchOn({ weather: EnumHarshWeather.WIND, endsAt: null, startedByUserId: 'admin-2' }, async () => 20)
+        .switchOn({ weather: EnumHarshWeather.WIND, endsAt: null, startedByUserId: 'admin-2' }, () =>
+          Promise.resolve(20)
+        )
         .finally(() => {
           secondFinished = true
         })
@@ -55,20 +67,124 @@ describe('WeatherSupplementRepository on a real Postgres (spec 0112)', () => {
         release.resolve()
       }
 
-      const firstResult = await first
+      const firstRow = await firstTx
       const secondResult = await second
 
-      expect(typeof firstResult).not.toBe('string')
-      expect(firstResult).toMatchObject({
+      expect(firstRow).toMatchObject({
         weather: EnumHarshWeather.RAIN,
         percent: 20,
         startedByUserId: 'admin-1',
         endsAt: null,
         endedAt: null,
-        endChanges: [],
       })
       expect(secondResult).toBe('ALREADY_ON')
       expect(await database.prisma.weatherSupplement.count()).toBe(1)
+    })
+
+    test('two concurrent switchOn calls held at the advisory lock race cleanly: one creates the period and the other answers ALREADY_ON (AC-6)', async () => {
+      const holdingLock = deferred()
+      const release = deferred()
+      let anyFinished = false
+
+      const gateTx = database.prisma.$transaction(
+        async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('weather-supplement'))`
+          holdingLock.resolve()
+          await release.promise
+        },
+        { timeout: 20_000 }
+      )
+      await holdingLock.promise
+
+      const first = repository
+        .switchOn({ weather: EnumHarshWeather.RAIN, endsAt: null, startedByUserId: 'admin-1' }, () =>
+          Promise.resolve(20)
+        )
+        .finally(() => {
+          anyFinished = true
+        })
+      const second = repository
+        .switchOn({ weather: EnumHarshWeather.WIND, endsAt: null, startedByUserId: 'admin-2' }, () =>
+          Promise.resolve(20)
+        )
+        .finally(() => {
+          anyFinished = true
+        })
+
+      // Wait until both switchOn transactions are genuinely parked on the advisory lock in Postgres.
+      const hasAnyFinished = () => anyFinished
+      try {
+        for (let tries = 0; tries < 2000; tries++) {
+          if (hasAnyFinished()) throw new Error('Expected both switchOn calls to wait for the open advisory lock')
+          const rows = await database.prisma.$queryRaw<Array<{ waiting: number }>>`
+            SELECT count(*)::int AS waiting
+            FROM pg_locks l
+            JOIN pg_stat_activity a ON a.pid = l.pid
+            WHERE NOT l.granted AND a.datname = current_database()
+          `
+          if ((rows[0]?.waiting ?? 0) >= 2) break
+          if (tries === 1999) throw new Error('Timed out waiting for both switchOn calls to block on the advisory lock')
+        }
+      } finally {
+        release.resolve()
+        await gateTx
+      }
+
+      const results = await Promise.all([first, second])
+      const created = results.filter((r) => typeof r !== 'string')
+      const refused = results.filter((r) => r === 'ALREADY_ON')
+
+      expect(created).toHaveLength(1)
+      expect(refused).toHaveLength(1)
+      expect(await database.prisma.weatherSupplement.count()).toBe(1)
+    })
+
+    test('readPercent runs to completion BEFORE switchOn asks for the advisory lock', async () => {
+      const holdingLock = deferred()
+      const release = deferred()
+      let readPercentFinished = false
+      let switchOnFinished = false
+
+      // Hold the advisory lock from another transaction so switchOn must park as soon as it asks for the lock.
+      const holderTx = database.prisma.$transaction(
+        async (tx) => {
+          await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('weather-supplement'))`
+          holdingLock.resolve()
+          await release.promise
+        },
+        { timeout: 20_000 }
+      )
+      await holdingLock.promise
+
+      // Use a real DB query inside readPercent, matching ConfigRepository.getByKey.
+      const switchOnPromise = repository
+        .switchOn({ weather: EnumHarshWeather.RAIN, endsAt: null, startedByUserId: 'admin-1' }, async () => {
+          await database.prisma.config.findFirst()
+          readPercentFinished = true
+          return 25
+        })
+        .finally(() => {
+          switchOnFinished = true
+        })
+
+      try {
+        // Once switchOn is blocked on the advisory lock, readPercent must already have finished.
+        // If readPercent were moved inside underLock, switchOn would block first and readPercentFinished would be false.
+        await waitForLockWaiter(database.prisma, () => switchOnFinished)
+        expect(readPercentFinished).toBe(true)
+        expect(switchOnFinished).toBe(false)
+      } finally {
+        release.resolve()
+        await holderTx
+        await switchOnPromise.catch(() => {})
+      }
+
+      const created = await switchOnPromise
+      expect(created).toMatchObject({
+        weather: EnumHarshWeather.RAIN,
+        percent: 25,
+        startedByUserId: 'admin-1',
+      })
     })
 
     test('refuses PERCENT_NOT_SET when the setting is 0, writing nothing (AC-1)', async () => {

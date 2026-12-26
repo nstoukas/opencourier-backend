@@ -15,6 +15,7 @@ import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.serv
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { ChargeEffect } from 'src/domains/partner-billing/charge-correction'
 import { translate } from 'src/localization/translate'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
@@ -129,6 +130,7 @@ describe('ChargeCorrectionService (Spec 0110, AC-1 to AC-7, AC-9, AC-10)', () =>
   let mockEventService: jest.Mocked<DeliveryEventService>
   let mockBillingService: jest.Mocked<PartnerBillingService>
   let mockQuoteRepo: jest.Mocked<DeliveryQuoteRepository>
+  let mockDeliveryEventRepo: jest.Mocked<DeliveryEventRepository>
   let loggedLines: string[]
 
   beforeEach(() => {
@@ -167,7 +169,13 @@ describe('ChargeCorrectionService (Spec 0110, AC-1 to AC-7, AC-9, AC-10)', () =>
     mockEventService = {
       // Runs the in-transaction callback just like the real writeWithEvents does when the conditional write matches.
       writeWithEvents: jest.fn(
-        async (_id, _where, _data, _records, alsoInTx?: (tx: Prisma.TransactionClient, rowIds: string[]) => Promise<void>) => {
+        async (
+          _id,
+          _where,
+          _data,
+          _records,
+          alsoInTx?: (tx: Prisma.TransactionClient, rowIds: string[]) => Promise<void>
+        ) => {
           if (alsoInTx) await alsoInTx(mockTx as unknown as Prisma.TransactionClient, ['evt-1'])
           return true
         }
@@ -187,13 +195,20 @@ describe('ChargeCorrectionService (Spec 0110, AC-1 to AC-7, AC-9, AC-10)', () =>
       }),
     } as unknown as jest.Mocked<DeliveryQuoteRepository>
 
+    // Spec 0112: ChargeCorrectionService checks COURIER_PAID_FOR_CANCELLATION to know whether the rider was paid with
+    // the harsh weather supplement. Default is no pay record yet.
+    mockDeliveryEventRepo = {
+      findLatestOfTypes: jest.fn().mockResolvedValue(null),
+    } as unknown as jest.Mocked<DeliveryEventRepository>
+
     service = new ChargeCorrectionService(
       mockDeliveryRepo,
       mockChargeRepo,
       mockRemovalRepo,
       mockEventService,
       mockBillingService,
-      mockQuoteRepo
+      mockQuoteRepo,
+      mockDeliveryEventRepo
     )
   })
 
@@ -460,7 +475,11 @@ describe('ChargeCorrectionService (Spec 0110, AC-1 to AC-7, AC-9, AC-10)', () =>
 
     it('allows correcting an order whose status became FAILED after being cancelled (cancelledAt set)', async () => {
       mockDeliveryRepo.findByIdOrThrow.mockResolvedValue(
-        makeDelivery({ status: EnumDeliveryStatus.FAILED, cancelledBy: EnumCancelledBy.COOP, cancelledAt: daysBefore(2) })
+        makeDelivery({
+          status: EnumDeliveryStatus.FAILED,
+          cancelledBy: EnumCancelledBy.COOP,
+          cancelledAt: daysBefore(2),
+        })
       )
       mockChargeRepo.findByDeliveryId.mockResolvedValue(null)
 
@@ -685,42 +704,45 @@ describe('ChargeCorrectionService (Spec 0110, AC-1 to AC-7, AC-9, AC-10)', () =>
       EnumPartnerChargeReason.WAITING,
       EnumPartnerChargeReason.REMOVAL,
       EnumPartnerChargeReason.SPLIT_LEG,
-    ])('waives a %s charge, saves exactly one PARTNER_CHARGE_WAIVED event, and returns the charge line', async (reason) => {
-      const charge = makeCharge({ id: `ch-${reason}`, reason, amount: 315, currencyCode: 'EUR' })
-      mockChargeRepo.findWithCancelOrThrow.mockResolvedValue({ ...charge, delivery: { cancelledBy: null } })
-      const expectedLine = makeLine({ id: charge.id, reason, amount: 315 })
-      mockBillingService.getChargeLine.mockResolvedValue(expectedLine)
+    ])(
+      'waives a %s charge, saves exactly one PARTNER_CHARGE_WAIVED event, and returns the charge line',
+      async (reason) => {
+        const charge = makeCharge({ id: `ch-${reason}`, reason, amount: 315, currencyCode: 'EUR' })
+        mockChargeRepo.findWithCancelOrThrow.mockResolvedValue({ ...charge, delivery: { cancelledBy: null } })
+        const expectedLine = makeLine({ id: charge.id, reason, amount: 315 })
+        mockBillingService.getChargeLine.mockResolvedValue(expectedLine)
 
-      const result = await service.waive(charge.id, 'Co-op absorbed the cost', ADMIN)
+        const result = await service.waive(charge.id, 'Co-op absorbed the cost', ADMIN)
 
-      expect(result).toEqual(expectedLine)
-      expect(mockChargeRepo.waiveIfUnbilled).toHaveBeenCalledWith(
-        charge.id,
-        {
-          cause: EnumChargeWaivedCause.ADMIN,
-          waivedByUserId: 'admin-1',
-          waivedByLabel: 'Eleni Papadopoulou (eleni@coop.gr)',
-          reason: 'Co-op absorbed the cost',
-        },
-        mockTx
-      )
-      expect(mockEventService.saveStatuslessRecordInTransaction).toHaveBeenCalledTimes(1)
-      const savedEvent = mockEventService.saveStatuslessRecordInTransaction.mock.calls[0]![0]
-      expect(savedEvent).toMatchObject({
-        deliveryId: 'del-1',
-        type: EnumDeliveryEventType.PARTNER_CHARGE_WAIVED,
-        actor: EnumEventActor.ADMIN,
-        source: EnumDeliveryEventSource.OPENCOURIER,
-        messageCode: 'PARTNER_CHARGE_WAIVED',
-        messageParams: {
-          chargeReason: reason,
-          amount: 315,
-          currency: 'EUR',
-          chargeId: charge.id,
-          note: 'Co-op absorbed the cost',
-        },
-      })
-    })
+        expect(result).toEqual(expectedLine)
+        expect(mockChargeRepo.waiveIfUnbilled).toHaveBeenCalledWith(
+          charge.id,
+          {
+            cause: EnumChargeWaivedCause.ADMIN,
+            waivedByUserId: 'admin-1',
+            waivedByLabel: 'Eleni Papadopoulou (eleni@coop.gr)',
+            reason: 'Co-op absorbed the cost',
+          },
+          mockTx
+        )
+        expect(mockEventService.saveStatuslessRecordInTransaction).toHaveBeenCalledTimes(1)
+        const savedEvent = mockEventService.saveStatuslessRecordInTransaction.mock.calls[0]![0]
+        expect(savedEvent).toMatchObject({
+          deliveryId: 'del-1',
+          type: EnumDeliveryEventType.PARTNER_CHARGE_WAIVED,
+          actor: EnumEventActor.ADMIN,
+          source: EnumDeliveryEventSource.OPENCOURIER,
+          messageCode: 'PARTNER_CHARGE_WAIVED',
+          messageParams: {
+            chargeReason: reason,
+            amount: 315,
+            currency: 'EUR',
+            chargeId: charge.id,
+            note: 'Co-op absorbed the cost',
+          },
+        })
+      }
+    )
 
     it.each([
       ['billId set', { billId: 'bill-1', invoicedAt: null, waivedAt: null }, 'CHARGE_ON_BILL'],
@@ -879,9 +901,9 @@ describe('ChargeCorrectionService (Spec 0110, AC-1 to AC-7, AC-9, AC-10)', () =>
         {} as any
       )
 
-      await expect(
-        domain.submitDeliveryEvent({ deliveryId: 'del-1', eventType: type } as any)
-      ).rejects.toBeInstanceOf(BadRequestException)
+      await expect(domain.submitDeliveryEvent({ deliveryId: 'del-1', eventType: type } as any)).rejects.toBeInstanceOf(
+        BadRequestException
+      )
       expect(eventService.processDeliveryEvent).not.toHaveBeenCalled()
     })
   })
@@ -911,9 +933,99 @@ describe('ChargeCorrectionService (Spec 0110, AC-1 to AC-7, AC-9, AC-10)', () =>
   })
 
   describe('Spec 0112: harsh weather supplement in cancellation corrections', () => {
-    it('ADDED: preview, saved charge and CANCELLATION_CORRECTED event all leave out the supplement (650 - 100 = 550)', async () => {
+    it.each([
+      ['paid event has no weatherCents field', { amount: 500, currency: 'EUR', policy: 'FULL_COMPENSATION' }],
+      [
+        'paid event has weatherCents: 0',
+        { amount: 500, currency: 'EUR', policy: 'FULL_COMPENSATION', weatherCents: 0 },
+      ],
+      ['paid event has null messageParams', null],
+    ])(
+      'ADDED when rider was paid without the supplement (%s): preview, saved charge and event all agree on 550 (650 - 100)',
+      async (_label, messageParams) => {
+        const delivery = makeDelivery({
+          id: 'del-ws-add-without',
+          deliveryQuoteId: 'quote-ws-1',
+          cancelledBy: EnumCancelledBy.CUSTOMER,
+          cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+          totalCost: 650,
+          currencyCode: 'EUR',
+        })
+        mockDeliveryRepo.findByIdOrThrow.mockResolvedValue(delivery)
+        mockChargeRepo.findCancellationChargeWithBill.mockResolvedValue(null)
+        mockChargeRepo.findByDeliveryId.mockResolvedValue(null)
+        mockQuoteRepo.findByIdOrThrow.mockResolvedValue({
+          id: 'quote-ws-1',
+          weatherFee: 100,
+          source: EnumQuoteSource.PARTNER,
+        } as any)
+        mockDeliveryEventRepo.findLatestOfTypes.mockResolvedValue({
+          id: 'evt-paid-without',
+          type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
+          messageParams,
+        } as any)
+
+        // 1. Preview shows the supplement-free amount (550).
+        const preview = await service.previewCorrection(delivery.id)
+        const restaurantChoice = preview.choices.find((c) => c.cancelledBy === EnumCancelledBy.RESTAURANT)
+        expect(restaurantChoice).toEqual({
+          cancelledBy: EnumCancelledBy.RESTAURANT,
+          chargeEffect: 'ADDED',
+          amount: 550,
+          currencyCode: 'EUR',
+          refusal: null,
+        })
+        expect(mockQuoteRepo.findByIdOrThrow).toHaveBeenCalledWith('quote-ws-1')
+        expect(mockDeliveryEventRepo.findLatestOfTypes).toHaveBeenCalledWith('del-ws-add-without', [
+          EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
+        ])
+
+        // 2. Confirming writes the PartnerCharge with 550 and emits an event naming 550.
+        const result = await service.correct(
+          delivery.id,
+          {
+            from: EnumCancelledBy.CUSTOMER,
+            to: EnumCancelledBy.RESTAURANT,
+            chargeEffect: 'ADDED',
+            reason: 'Kitchen actually cancelled',
+          },
+          ADMIN
+        )
+        expect(result).toEqual({ cancelledBy: EnumCancelledBy.RESTAURANT, chargeEffect: 'ADDED' })
+
+        expect(mockChargeRepo.createCancellationCharge).toHaveBeenCalledWith(
+          expect.objectContaining({
+            partnerId: 'partner-1',
+            deliveryId: 'del-ws-add-without',
+            amount: 550,
+            currencyCode: 'EUR',
+            reason: EnumPartnerChargeReason.CANCELLATION,
+          }),
+          mockTx
+        )
+
+        const [, , , records] = mockEventService.writeWithEvents.mock.calls[0]!
+        const savedEvent = records[0]!.event
+        expect(savedEvent.type).toBe(EnumDeliveryEventType.CANCELLATION_CORRECTED)
+        expect(savedEvent.messageCode).toBe('CANCELLATION_CORRECTED_CHARGE_ADDED')
+        expect(savedEvent.messageParams).toMatchObject({
+          from: 'CUSTOMER',
+          to: 'RESTAURANT',
+          amount: 550,
+          currency: 'EUR',
+          note: 'Kitchen actually cancelled',
+        })
+        expect(savedEvent.message).toContain('550 EUR (cents)')
+      }
+    )
+
+    it.each([
+      ['full supplement paid (weatherCents: 100)', { amount: 600, currency: 'EUR', weatherCents: 100 }],
+      ['partial supplement paid (weatherCents: 50)', { amount: 300, currency: 'EUR', weatherCents: 50 }],
+      ['no pay record yet (null)', undefined],
+    ])('ADDED when %s: preview, saved charge and event all agree on full 650', async (_label, messageParams) => {
       const delivery = makeDelivery({
-        id: 'del-ws-add',
+        id: 'del-ws-add-full',
         deliveryQuoteId: 'quote-ws-1',
         cancelledBy: EnumCancelledBy.CUSTOMER,
         cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
@@ -928,27 +1040,38 @@ describe('ChargeCorrectionService (Spec 0110, AC-1 to AC-7, AC-9, AC-10)', () =>
         weatherFee: 100,
         source: EnumQuoteSource.PARTNER,
       } as any)
+      mockDeliveryEventRepo.findLatestOfTypes.mockResolvedValue(
+        messageParams === undefined
+          ? null
+          : ({
+              id: 'evt-paid-with',
+              type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
+              messageParams,
+            } as any)
+      )
 
-      // 1. Preview shows the supplement-free amount (550).
+      // 1. Preview shows the full price (650).
       const preview = await service.previewCorrection(delivery.id)
       const restaurantChoice = preview.choices.find((c) => c.cancelledBy === EnumCancelledBy.RESTAURANT)
       expect(restaurantChoice).toEqual({
         cancelledBy: EnumCancelledBy.RESTAURANT,
         chargeEffect: 'ADDED',
-        amount: 550,
+        amount: 650,
         currencyCode: 'EUR',
         refusal: null,
       })
-      expect(mockQuoteRepo.findByIdOrThrow).toHaveBeenCalledWith('quote-ws-1')
+      expect(mockDeliveryEventRepo.findLatestOfTypes).toHaveBeenCalledWith('del-ws-add-full', [
+        EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
+      ])
 
-      // 2. Confirming writes the PartnerCharge with 550 and emits an event naming 550.
+      // 2. Confirming writes the PartnerCharge with 650 and emits an event naming 650.
       const result = await service.correct(
         delivery.id,
         {
           from: EnumCancelledBy.CUSTOMER,
           to: EnumCancelledBy.RESTAURANT,
           chargeEffect: 'ADDED',
-          reason: 'Kitchen actually cancelled',
+          reason: 'Restaurant cancelled after rider accepted',
         },
         ADMIN
       )
@@ -957,8 +1080,8 @@ describe('ChargeCorrectionService (Spec 0110, AC-1 to AC-7, AC-9, AC-10)', () =>
       expect(mockChargeRepo.createCancellationCharge).toHaveBeenCalledWith(
         expect.objectContaining({
           partnerId: 'partner-1',
-          deliveryId: 'del-ws-add',
-          amount: 550,
+          deliveryId: 'del-ws-add-full',
+          amount: 650,
           currencyCode: 'EUR',
           reason: EnumPartnerChargeReason.CANCELLATION,
         }),
@@ -972,11 +1095,40 @@ describe('ChargeCorrectionService (Spec 0110, AC-1 to AC-7, AC-9, AC-10)', () =>
       expect(savedEvent.messageParams).toMatchObject({
         from: 'CUSTOMER',
         to: 'RESTAURANT',
-        amount: 550,
+        amount: 650,
         currency: 'EUR',
-        note: 'Kitchen actually cancelled',
+        note: 'Restaurant cancelled after rider accepted',
       })
-      expect(savedEvent.message).toContain('550 EUR (cents)')
+      expect(savedEvent.message).toContain('650 EUR (cents)')
+    })
+
+    it('fails closed when reading COURIER_PAID_FOR_CANCELLATION fails: neither preview nor correct guesses an amount', async () => {
+      const delivery = makeDelivery({
+        id: 'del-ws-event-err',
+        deliveryQuoteId: 'quote-ws-1',
+        cancelledBy: EnumCancelledBy.CUSTOMER,
+        totalCost: 650,
+      })
+      mockDeliveryRepo.findByIdOrThrow.mockResolvedValue(delivery)
+      mockChargeRepo.findCancellationChargeWithBill.mockResolvedValue(null)
+      mockChargeRepo.findByDeliveryId.mockResolvedValue(null)
+      mockQuoteRepo.findByIdOrThrow.mockResolvedValue({
+        id: 'quote-ws-1',
+        weatherFee: 100,
+        source: EnumQuoteSource.PARTNER,
+      } as any)
+      mockDeliveryEventRepo.findLatestOfTypes.mockRejectedValue(new Error('Event lookup failed'))
+
+      await expect(service.previewCorrection(delivery.id)).rejects.toThrow('Event lookup failed')
+      await expect(
+        service.correct(
+          delivery.id,
+          { from: EnumCancelledBy.CUSTOMER, to: EnumCancelledBy.RESTAURANT, chargeEffect: 'ADDED', reason: 'Retry' },
+          ADMIN
+        )
+      ).rejects.toThrow('Event lookup failed')
+      expect(mockEventService.writeWithEvents).not.toHaveBeenCalled()
+      expect(mockChargeRepo.createCancellationCharge).not.toHaveBeenCalled()
     })
 
     it('WAIVED and PUT_BACK keep the charge own amount (650) even when the quote has a 100 supplement', async () => {
