@@ -78,6 +78,7 @@ import {
   EMAIL_SHOULD_NOT_MATCH,
   GREEK_MOBILE_SHOULD_MATCH,
   GREEK_MOBILE_SHOULD_NOT_MATCH,
+  LONG_REPEATED_PIECES,
 } from './cleaned-copy-patterns.spec'
 import { CleanedCopyRepository, ColumnInfo } from './cleaned-copy.repository'
 
@@ -4757,6 +4758,124 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       expect((await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: shiftNote.id } })).note).toBe(
         'Bonus6941234567'
       )
+    })
+  })
+
+  describe('spec 0115: the ways of writing a mobile on real Postgres', () => {
+    const putConfig = (prisma: PrismaService, key: string, value: string, type = 'JSON') =>
+      prisma.config.upsert({ where: { key }, create: { key, type, value }, update: { type, value } })
+
+    test('"694 123 45 67" in an order reference, shift date note, removal reason label, policy name and chat reply becomes a Ref code, harmless "6912 18-12-26" stays, and report.left is empty (AC-5)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const dirtyOrderRef = 'Order 694 123 45 67'
+      const dirtyShiftNote = 'Κλειστά 694 123 45 67'
+      const dirtyReasonLabel = 'Call 694 123 45 67'
+      const dirtyPolicyName = 'Bonus 694 123 45 67'
+      const dirtyChatReply = 'Πάρε 694 123 45 67'
+      const harmlessOrderDate = '6912 18-12-26'
+
+      // Plant the new spaced mobile and the harmless order-number-plus-date across all five searched text kinds.
+      const dirtyDelivery = await addDelivery(prisma, { orderReference: dirtyOrderRef })
+      const harmlessDelivery = await addDelivery(prisma, { orderReference: harmlessOrderDate })
+      const slot = await addShiftSlot(prisma)
+      const dirtyShift = await addShiftDateChange(prisma, { shiftSlotId: slot.id, date: '2026-12-28', note: dirtyShiftNote })
+      const harmlessShift = await addShiftDateChange(prisma, {
+        shiftSlotId: slot.id,
+        date: '2026-12-29',
+        note: harmlessOrderDate,
+      })
+      const reason = await addRemovalReason(prisma, { label: dirtyReasonLabel, labelEl: harmlessOrderDate })
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, JSON.stringify({ FULL_COMPENSATION: 100 }), 'JSON')
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        JSON.stringify({ FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: dirtyPolicyName } }),
+        'JSON'
+      )
+      await putConfig(
+        prisma,
+        ConfigKey.CHAT_QUICK_REPLIES_DISPATCH,
+        JSON.stringify([{ el: dirtyChatReply, en: 'On my way' }]),
+        'JSON'
+      )
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+
+      const cleanedOrderRef = (await prisma.delivery.findUniqueOrThrow({ where: { id: dirtyDelivery.id } })).orderReference
+      const cleanedShiftNote = (await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: dirtyShift.id } })).note
+      const cleanedReason = await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })
+      const cleanedPolicyNames = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
+      ) as Record<string, { el: string; en: string }>
+      const cleanedChatReplies = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH } })).value
+      ) as { el: string; en: string }[]
+
+      // Each planted mobile text became its Ref + 8 hex digits code.
+      for (const [actual, original] of [
+        [cleanedOrderRef, dirtyOrderRef],
+        [cleanedShiftNote, dirtyShiftNote],
+        [cleanedReason.label, dirtyReasonLabel],
+        [cleanedPolicyNames.FULL_COMPENSATION?.en, dirtyPolicyName],
+        [cleanedChatReplies[0]?.el, dirtyChatReply],
+      ] as const) {
+        expect(actual).toMatch(/^Ref [0-9a-f]{8}$/)
+        expect(actual).toBe(textCode(original))
+      }
+
+      // The harmless order number beside a date stayed untouched, and harmless sibling texts stayed too.
+      expect((await prisma.delivery.findUniqueOrThrow({ where: { id: harmlessDelivery.id } })).orderReference).toBe(
+        harmlessOrderDate
+      )
+      expect((await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: harmlessShift.id } })).note).toBe(
+        harmlessOrderDate
+      )
+      expect(cleanedReason.labelEl).toBe(harmlessOrderDate)
+      expect(cleanedPolicyNames.FULL_COMPENSATION?.el).toBe('Πλήρης αμοιβή')
+      expect(cleanedChatReplies[0]?.en).toBe('On my way')
+    })
+
+    test('"694 123 45 67" left in Partner.logo (scanned, never searched) is reported and not clean; a web address with slashes there is clean (AC-6)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const restaurant = await addRestaurant(prisma, { logo: '694 123 45 67' })
+
+      const dirtyReport = await service.make()
+      expect(dirtyReport.left.length).toBeGreaterThan(0)
+      expect(dirtyReport.left).toContainEqual({ what: 'Partner.logo: a mobile number', rows: 1 })
+
+      // Replacing the logo with a web address holding digits between slashes makes the copy clean.
+      await prisma.partner.update({
+        where: { id: restaurant.id },
+        data: { logo: 'https://x.gr/img/694/1234567.jpg' },
+      })
+
+      const cleanReport = await service.make()
+      expect(cleanReport.left).toEqual([])
+    })
+
+    test('100,000 repeats of each short piece answer in under 2 seconds in real Postgres (AC-7)', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      // DeliveryEvent.message is an unbounded, unindexed text column, so Postgres stores 100,000 repeats (over 1 MB).
+      const event = await addEvent(prisma, { message: '' })
+
+      for (const { piece, matches } of LONG_REPEATED_PIECES) {
+        await prisma.deliveryEvent.update({
+          where: { id: event.id },
+          data: { message: piece.repeat(100_000) },
+        })
+        const started = Date.now()
+        const count = await repository.countMobiles('DeliveryEvent', 'message')
+        const elapsedMs = Date.now() - started
+        expect(elapsedMs).toBeLessThan(2_000)
+        expect(count).toBe(matches ? 1 : 0)
+      }
     })
   })
 })

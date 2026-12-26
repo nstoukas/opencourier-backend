@@ -1,5 +1,5 @@
-// Shared pattern tables used by both cleaned-copy.repository.active.spec.ts (JavaScript RegExp) and
-// cleaned-copy.repository.db.spec.ts (real Postgres ~* and ~ through countEmails and countMobiles).
+// Shared pattern tables used by kept-text.active.spec.ts, cleaned-copy.repository.active.spec.ts (JavaScript RegExp)
+// and cleaned-copy.repository.db.spec.ts (real Postgres ~* and ~ through countEmails and countMobiles).
 // Ends in .spec.ts with no tests of its own so neither Jest config runs it directly.
 
 export const EMAIL_SHOULD_MATCH = [
@@ -18,7 +18,138 @@ export const EMAIL_SHOULD_NOT_MATCH = [
   '+306912345678',
 ]
 
+// Spec 0115 (AC-3): the seven ways found before this change, which must all stay found.
+export const PREVIOUS_SEVEN_WAYS = [
+  '6912345678',
+  '691 2345678',
+  '691 234 5678',
+  '6912 345 678',
+  '6912 345678',
+  '69 12345678',
+  '69 12 34 56 78',
+]
+
+// Spec 0115 (AC-1, AC-3): country code prefixes that may stand in front of a Greek mobile.
+export const COUNTRY_CODE_PREFIXES = ['+30 ', '0030 ', '30 ', '+30']
+
+// Spec 0115 (AC-1): every text of the spec's *Found* table. Every special space and dash is written as a \u escape.
+export const SPEC_0115_FOUND = [
+  // Spaces
+  '694 123 45 67',
+  '694 12 34 567',
+  '694 12 345 67',
+  '694 1234 567',
+  '6941 23 45 67',
+  '69412 34567',
+  '69 4123 4567',
+  '69 412 345 67',
+  '694  123  4567',
+  // Dashes and dots
+  '694-123-45-67',
+  '694.123.45.67',
+  '694-123 45 67',
+  '694-12-34-567',
+  '694-1234-567',
+  '69412-34567',
+  '6941-23-45-67',
+  '6941 23-45-67',
+  '6912-12-31-99',
+  // Brackets and slash
+  '(694) 1234567',
+  '(694)1234567',
+  '(694) 123 4567',
+  '(694) 1234 567',
+  '(694) 12 345 67',
+  '(694)  1234567',
+  '+30 (694) 123 45 67',
+  '694/1234567',
+  '694/123-45-67',
+  '(691) 234.5678',
+  // Pasted: U+00A0 (NBSP), tab, U+2009 (thin space), U+202F (narrow NBSP), U+2010..U+2013 (hyphen to en dash)
+  '694\u00a0123\u00a04567',
+  '694\t123\t4567',
+  '694\u2009123\u20094567',
+  '694\u202f123\u202f4567',
+  '694\u2010123\u20104567',
+  '694\u2011123\u20114567',
+  '694\u2012123\u20124567',
+  '694\u2013123\u20134567',
+  // Stuck to Greek (U+0386 is Ά)
+  'Νίκος6941234567',
+  '6941234567Νίκος',
+  '\u03866912345678',
+  // Accented Latin letter is not in A-Za-z, so Café6941234567 is found too
+  'Caf\u00e96941234567',
+  // Accepted wrong hits
+  '6912 18 12 26',
+  '69 18 12 2026',
+  '6912 12 2026',
+  '694 1 12 2026',
+  '6941 2345 67 89',
+  '69 18-12-26 10:30',
+]
+
+// Spec 0115 (AC-2): every text of the spec's *Not found* table. Special characters are written as escapes.
+export const SPEC_0115_NOT_FOUND = [
+  // An order number and a date
+  '#6912 18/12/26',
+  '6912 18-12-26',
+  '6912 18.12.2026',
+  '6912-18-12-26',
+  '6912-26-12-18',
+  '69 18-12-2026',
+  '69-18-12-2026',
+  '69-2026-12-18',
+  '69 2026-12-18',
+  '69-2026-1218',
+  '694/1-12-2026',
+  // Longer numbers
+  '16912345678',
+  '69123456789',
+  '123456912345678123',
+  '6941 2345 6789',
+  // Web addresses
+  'https://x.gr/img/694/1234567.jpg',
+  '694/1234567/2',
+  // Ids and words
+  'ck6912345678ab',
+  'tel6941234567',
+  '694_123_4567',
+  // Decimals and prices
+  '39.6912345678',
+  '69.12345678',
+  '694.1234567',
+  '69,50 100 200',
+  // Too few digits
+  '6912 382 21',
+  '694 12:30',
+  // Not usual, left out on purpose (line break, U+2014 em dash, U+2212 minus)
+  '694, 1234567',
+  '694 - 1234567',
+  '694 / 1234567',
+  '6941/234567',
+  '69-4123-4567',
+  '694\n1234567',
+  '694\n123\n4567',
+  '694\u2014123\u20144567',
+  '694\u2212123\u22124567',
+]
+
+// Spec 0115 (AC-1, AC-2): the 4-2-2-2 date rule at its edges.
+export const DATE_RULE_FOUND = ['6941-32-12-45', '6941-31-13-26']
+export const DATE_RULE_NOT_FOUND = ['6941-31-12-26', '6941-26-12-31']
+
+// Spec 0115 (AC-7): short pieces repeated 100,000 times to verify neither JavaScript nor Postgres slows down.
+// The first two repeat into a valid ten-digit match immediately; the last two never match and scan the whole text.
+export const LONG_REPEATED_PIECES: readonly { piece: string; matches: boolean }[] = [
+  { piece: '69 ', matches: true },
+  { piece: '694-12-', matches: true },
+  { piece: '6941-23-45-', matches: false },
+  { piece: '69 4 1 2 3 4 5 6 ', matches: false },
+]
+
 export const GREEK_MOBILE_SHOULD_MATCH = [
+  // Existing entries that must stay found (AC-3).
   '6987654321',
   '+30 698 765 4321',
   '0030 6987654321',
@@ -26,6 +157,14 @@ export const GREEK_MOBILE_SHOULD_MATCH = [
   'call 698 7654321 now',
   '691-234-5678',
   '\u03876987654321',
+  // Moved from NOT_MATCH under spec 0115: a number touching an accented Greek capital (U+0386, U+0388, U+038F) is found.
+  '\u03866987654321',
+  '6987654321\u0386',
+  '\u03886912345678',
+  '6912345678\u038f',
+  ...PREVIOUS_SEVEN_WAYS,
+  ...SPEC_0115_FOUND,
+  ...DATE_RULE_FOUND,
 ]
 
 export const GREEK_MOBILE_SHOULD_NOT_MATCH = [
@@ -36,6 +175,14 @@ export const GREEK_MOBILE_SHOULD_NOT_MATCH = [
   '698765432',
   'N-1042',
   '18/12/2026',
-  '\u03866987654321',
-  '6987654321\u0386',
+  // A number touching a Latin letter on either side stays not found.
+  'a6987654321',
+  'Z6987654321',
+  '6987654321a',
+  '6987654321Z',
+  // One-gap dot splits stay not found (beside 69.12345678 and 694.1234567 in SPEC_0115_NOT_FOUND).
+  '6941.234567',
+  '69412.34567',
+  ...SPEC_0115_NOT_FOUND,
+  ...DATE_RULE_NOT_FOUND,
 ]

@@ -1,4 +1,14 @@
 import {
+  COUNTRY_CODE_PREFIXES,
+  DATE_RULE_FOUND,
+  DATE_RULE_NOT_FOUND,
+  GREEK_MOBILE_SHOULD_MATCH,
+  LONG_REPEATED_PIECES,
+  PREVIOUS_SEVEN_WAYS,
+  SPEC_0115_FOUND,
+  SPEC_0115_NOT_FOUND,
+} from 'src/persistence/repositories/cleaned-copy-patterns.spec'
+import {
   CUSTOMER_SOURCES,
   CustomerRow,
   EMAIL_PATTERN,
@@ -162,23 +172,23 @@ describe("A known customer's phone (clause C4)", () => {
   })
 })
 
-describe('A Greek mobile, nobody known (clause C4)', () => {
-  const WAYS = [
-    '6912345678',
-    '691 2345678',
-    '691 234 5678',
-    '6912 345 678',
-    '6912 345678',
-    '69 12345678',
-    '69 12 34 56 78',
-  ]
+describe('A Greek mobile, nobody known (clause C4, spec 0115)', () => {
+  const WAYS = PREVIOUS_SEVEN_WAYS
 
-  test.each(WAYS)('"%s" is found', (text) => {
+  test.each(WAYS)('"%s" is found (AC-3)', (text) => {
     expect(namesACustomer(text, null, nobodyKnown)).toBe(true)
   })
 
-  test.each(['+30 ', '0030 ', '30 ', '+30'])('with the prefix "%s" it is found, in each way of writing', (prefix) => {
+  test.each(COUNTRY_CODE_PREFIXES)('with the prefix "%s" it is found, in each of the seven previous ways (AC-3)', (prefix) => {
     for (const way of WAYS) expect(namesACustomer(`${prefix}${way}`, null, nobodyKnown)).toBe(true)
+  })
+
+  test('every text the shared list expects to be found is found (AC-3, AC-4)', () => {
+    const pattern = new RegExp(GREEK_MOBILE_PATTERN)
+    for (const text of GREEK_MOBILE_SHOULD_MATCH) {
+      expect(namesACustomer(text, null, nobodyKnown)).toBe(true)
+      expect(pattern.test(text)).toBe(true)
+    }
   })
 
   test('beside an order number, or in a sentence', () => {
@@ -192,15 +202,64 @@ describe('A Greek mobile, nobody known (clause C4)', () => {
     expect(pattern.test('#6912 18/12/26')).toBe(false)
   })
 
-  test('a Greek mobile right after the raised dot (U+0387) is found, and right after or before an accented capital (such as U+0386) is not', () => {
+  test('a Greek mobile touching the raised dot (U+0387) or an accented Greek capital (U+0386, U+0388, U+038F) is found, while one touching a Latin letter or a digit on either side is not', () => {
     const pattern = new RegExp(GREEK_MOBILE_PATTERN)
-    for (const text of ['\u03876912345678', 'Παραγγελία\u03876912345678', '6912345678\u0387']) {
+    for (const text of [
+      '\u03876912345678',
+      'Παραγγελία\u03876912345678',
+      '6912345678\u0387',
+      '\u03866912345678',
+      '\u03886912345678',
+      '6912345678\u0386',
+      '6912345678\u038f',
+    ]) {
       expect(namesACustomer(text, null, nobodyKnown)).toBe(true)
       expect(pattern.test(text)).toBe(true)
     }
-    for (const text of ['\u03866912345678', '\u03886912345678', '6912345678\u0386', '6912345678\u038f']) {
+    for (const text of ['a6912345678', 'Z6912345678', '6912345678a', '6912345678Z', '16912345678', '69123456780']) {
       expect(namesACustomer(text, null, nobodyKnown)).toBe(false)
       expect(pattern.test(text)).toBe(false)
+    }
+  })
+
+  // Spec 0115 (AC-1): every text of the *Found* table, alone and inside a sentence, with nobody known.
+  test.each(SPEC_0115_FOUND)('spec 0115 Found: %j is found alone and inside a sentence (AC-1)', (text) => {
+    expect(namesACustomer(text, null, nobodyKnown)).toBe(true)
+    expect(namesACustomer(`Order ${text} please`, null, nobodyKnown)).toBe(true)
+  })
+
+  // Spec 0115 (AC-1): every *Found* way that starts with 6 or a bracket (and has no country code yet) after each prefix.
+  const FOUND_WITHOUT_COUNTRY_CODE = SPEC_0115_FOUND.filter((text) => /^[6(]/.test(text))
+
+  test.each(COUNTRY_CODE_PREFIXES)(
+    'spec 0115 Found: each way starting with 6 or "(" is also found after "%s" (AC-1)',
+    (prefix) => {
+      for (const text of FOUND_WITHOUT_COUNTRY_CODE) {
+        const prefixed = `${prefix}${text}`
+        expect(namesACustomer(prefixed, null, nobodyKnown)).toBe(true)
+        expect(namesACustomer(`Call ${prefixed} now`, null, nobodyKnown)).toBe(true)
+      }
+    }
+  )
+
+  // Spec 0115 (AC-2): every text of the *Not found* table, alone and inside a sentence, with nobody known.
+  test.each(SPEC_0115_NOT_FOUND)('spec 0115 Not found: %j is not found alone or inside a sentence (AC-2)', (text) => {
+    expect(namesACustomer(text, null, nobodyKnown)).toBe(false)
+    expect(namesACustomer(`Order ${text} please`, null, nobodyKnown)).toBe(false)
+  })
+
+  // Spec 0115 (AC-1, AC-2): the 4-2-2-2 date rule at its day and month edges.
+  test('the 4-2-2-2 date rule keeps real dates (day 31, month 12) and finds impossible ones (day 32, month 13)', () => {
+    for (const text of DATE_RULE_NOT_FOUND) {
+      expect(namesACustomer(text, null, nobodyKnown)).toBe(false)
+      expect(namesACustomer(`Order ${text} please`, null, nobodyKnown)).toBe(false)
+    }
+    for (const text of DATE_RULE_FOUND) {
+      expect(namesACustomer(text, null, nobodyKnown)).toBe(true)
+      expect(namesACustomer(`Order ${text} please`, null, nobodyKnown)).toBe(true)
+      for (const prefix of COUNTRY_CODE_PREFIXES) {
+        expect(namesACustomer(`${prefix}${text}`, null, nobodyKnown)).toBe(true)
+      }
     }
   })
 })
@@ -379,4 +438,18 @@ describe('Very long text answers quickly (clause C)', () => {
     namesACustomer('6 '.repeat(50_000) + '6912', null, nobodyKnown)
     expect(Date.now() - started).toBeLessThan(LIMIT_MS)
   })
+
+  // Spec 0115 (AC-7): 100,000 repeats of each short piece answer in under 2 seconds in JavaScript.
+  test.each(LONG_REPEATED_PIECES)(
+    '100,000 repeats of $piece answer in under 2 seconds in JavaScript (spec 0115, AC-7)',
+    ({ piece, matches }) => {
+      const pattern = new RegExp(GREEK_MOBILE_PATTERN)
+      const text = piece.repeat(100_000)
+      const started = Date.now()
+      const matched = pattern.test(text)
+      const elapsedMs = Date.now() - started
+      expect(elapsedMs).toBeLessThan(2_000)
+      expect(matched).toBe(matches)
+    }
+  )
 })
