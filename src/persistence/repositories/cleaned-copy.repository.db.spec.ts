@@ -4429,5 +4429,334 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         policy: codeFromFirstRun,
       })
     })
+
+    test('a policy with a mobile glued to a Latin word (Bonus6941234567 / BONUS6941234567) and chat reply Πάρε tel6941234567: all twelve places hold the same new code, payment stays on the menu with its percentage, nothing is left, and a second run changes 0 rows (AC-1 to AC-3, AC-6)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const admin = await addUser(prisma, { role: ['ADMIN'] })
+      const rider = await addRider(prisma)
+      const gluedCode = 'BONUS6941234567'
+      const gluedEn = 'Bonus6941234567'
+      const gluedEl = 'Μπόνους Bonus6941234567'
+      const gluedAfterEn = 'Bonus 6941234567x'
+      const gluedChat = 'Πάρε tel6941234567'
+      const changedAt = daysAgo(4)
+
+      // 1-4: Config rows (menu, names, default policy, cancellation policy) plus chat replies.
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+        JSON.stringify({ FULL_COMPENSATION: 100, [gluedCode]: 75 }),
+        'JSON'
+      )
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        JSON.stringify({
+          FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: gluedAfterEn },
+          [gluedCode]: { el: gluedEl, en: gluedEn },
+        }),
+        'JSON'
+      )
+      await putConfig(prisma, ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY, gluedCode, 'STRING')
+      await putConfig(prisma, ConfigKey.CANCELLATION_PAYOUT_POLICY, gluedCode, 'STRING')
+      await putConfig(
+        prisma,
+        ConfigKey.CHAT_QUICK_REPLIES_DISPATCH,
+        JSON.stringify([{ el: gluedChat, en: 'On my way' }]),
+        'JSON'
+      )
+
+      // 5-8: SettingChange rows for all four policy code settings plus chat replies.
+      const scPolicies = await addSettingChange(prisma, {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+        changedByUserId: admin.id,
+        createdAt: changedAt,
+        oldValue: { FULL_COMPENSATION: 100 },
+        newValue: { FULL_COMPENSATION: 100, [gluedCode]: 75 },
+      })
+      const scNames = await addSettingChange(prisma, {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        changedByUserId: admin.id,
+        createdAt: changedAt,
+        oldValue: { [gluedCode]: { el: gluedEl, en: gluedEn } },
+        newValue: {
+          FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: gluedAfterEn },
+          [gluedCode]: { el: gluedEl, en: gluedEn },
+        },
+      })
+      const scDefault = await addSettingChange(prisma, {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY,
+        changedByUserId: admin.id,
+        createdAt: changedAt,
+        oldValue: 'FULL_COMPENSATION',
+        newValue: gluedCode,
+      })
+      const scCancel = await addSettingChange(prisma, {
+        key: ConfigKey.CANCELLATION_PAYOUT_POLICY,
+        changedByUserId: admin.id,
+        createdAt: changedAt,
+        oldValue: gluedCode,
+        newValue: gluedCode,
+      })
+      const scChat = await addSettingChange(prisma, {
+        key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH,
+        changedByUserId: admin.id,
+        createdAt: changedAt,
+        oldValue: [gluedChat],
+        newValue: [{ el: gluedChat, en: 'On my way' }],
+      })
+
+      // 9-12: Delivery, DeliveryRemovalRequest, CourierCompensation and DeliveryEvent.
+      const delivery = await addDelivery(prisma, {
+        courierId: rider.id,
+        status: 'CANCELED',
+        cancellationPayoutPolicy: gluedCode,
+      })
+      const removal = await addRemovalRequest(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        payPolicy: gluedCode,
+      })
+      const comp = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        amount: 375,
+        policy: gluedCode,
+      })
+      const event = await addEvent(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        type: 'CANCELED',
+        messageCode: 'CANCELLATION_PAY',
+        messageParams: {
+          courierId: rider.id,
+          amount: 375,
+          currency: 'EUR',
+          policy: gluedCode,
+          cancelledBy: 'RESTAURANT',
+        },
+        message: `Courier ${rider.id} paid 375 EUR (cents) under ${gluedCode} for cancellation by the restaurant`,
+      })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+
+      const newCode = (
+        await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY } })
+      ).value
+      expect(newCode).toMatch(/^POLICY_[0-9A-F]{8}$/)
+      expect(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CANCELLATION_PAYOUT_POLICY } })).value
+      ).toBe(newCode)
+
+      const cleanedMenu = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })).value
+      ) as Record<string, number>
+      expect(cleanedMenu).toEqual({ FULL_COMPENSATION: 100, [newCode]: 75 })
+
+      const cleanedNames = JSON.parse(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
+      ) as Record<string, { el: string; en: string }>
+      expect(cleanedNames).toEqual({
+        FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: textCode(gluedAfterEn) },
+        [newCode]: { el: textCode(gluedEl), en: textCode(gluedEn) },
+      })
+
+      expect(
+        JSON.parse(
+          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH } })).value
+        )
+      ).toEqual([{ el: textCode(gluedChat), en: 'On my way' }])
+
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scPolicies.id } })).toMatchObject({
+        oldValue: { FULL_COMPENSATION: 100 },
+        newValue: { FULL_COMPENSATION: 100, [newCode]: 75 },
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scNames.id } })).toMatchObject({
+        oldValue: { [newCode]: { el: textCode(gluedEl), en: textCode(gluedEn) } },
+        newValue: {
+          FULL_COMPENSATION: { el: 'Πλήρης αμοιβή', en: textCode(gluedAfterEn) },
+          [newCode]: { el: textCode(gluedEl), en: textCode(gluedEn) },
+        },
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scDefault.id } })).toMatchObject({
+        oldValue: 'FULL_COMPENSATION',
+        newValue: newCode,
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scCancel.id } })).toMatchObject({
+        oldValue: newCode,
+        newValue: newCode,
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scChat.id } })).toMatchObject({
+        oldValue: [textCode(gluedChat)],
+        newValue: [{ el: textCode(gluedChat), en: 'On my way' }],
+      })
+
+      expect((await prisma.delivery.findUniqueOrThrow({ where: { id: delivery.id } })).cancellationPayoutPolicy).toBe(
+        newCode
+      )
+      expect((await prisma.deliveryRemovalRequest.findUniqueOrThrow({ where: { id: removal.id } })).payPolicy).toBe(
+        newCode
+      )
+
+      const cleanedComp = await prisma.courierCompensation.findUniqueOrThrow({ where: { id: comp.id } })
+      expect(cleanedComp).toMatchObject({ policy: newCode, amount: 375 })
+      expect(cleanedMenu[cleanedComp.policy!]).toBe(75)
+
+      const cleanedEvent = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: event.id } })
+      expect(cleanedEvent.messageParams).toMatchObject({ policy: newCode, amount: 375 })
+      expect(cleanedEvent.message).toBe(
+        renderEventMessage('en', 'CANCELLATION_PAY', cleanedEvent.messageParams as EventMessageParams)
+      )
+      expect(cleanedEvent.message).toContain(newCode)
+
+      // The mobile number and old code are nowhere in the six searched tables.
+      const dump = JSON.stringify([
+        await prisma.config.findMany(),
+        await prisma.settingChange.findMany(),
+        await prisma.delivery.findMany(),
+        await prisma.deliveryRemovalRequest.findMany(),
+        await prisma.courierCompensation.findMany(),
+        await prisma.deliveryEvent.findMany(),
+      ])
+      expect(dump).not.toContain('6941234567')
+      expect(dump).not.toContain(gluedCode)
+      expect(dump).not.toContain(gluedChat)
+
+      // A second run on the glued case changes 0 rows (AC-6).
+      const second = await service.make()
+      expect(second.left).toEqual([])
+      const textSteps = second.changed.filter((c) => c.step.endsWith(': texts replaced by a code'))
+      const codeSteps = second.changed.filter((c) => c.step.endsWith(': policy codes replaced'))
+      expect(textSteps).toHaveLength(34)
+      expect(codeSteps).toHaveLength(12)
+      expect([...textSteps, ...codeSteps].filter((c) => c.rows !== 0)).toEqual([])
+    })
+
+    test('BONUS6941234567 with no saved name and nikos2@example.gr are replaced; harmless lookalikes and a glued shift note stay untouched and clean (AC-2, AC-4, Consequences)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const rider = await addRider(prisma)
+      const slot = await addShiftSlot(prisma)
+      const delivery = await addDelivery(prisma, {
+        courierId: rider.id,
+        cancellationPayoutPolicy: 'BONUS6941234567',
+      })
+      const compNoName = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        policy: 'BONUS6941234567',
+      })
+      const compEmailDigit = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        policy: 'NIKOS2_EXAMPLE_GR',
+      })
+      const compSafeLong = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        policy: 'X16987654321',
+      })
+      const compSafeRain = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        policy: 'RAIN2026',
+      })
+
+      // BONUS6941234567 has NO entry in reassignmentPayoutPolicyNames; it breaks the rule by itself.
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+        JSON.stringify({
+          BONUS6941234567: 75,
+          NIKOS2_EXAMPLE_GR: 65,
+          X16987654321: 60,
+          BONUS69412345678: 55,
+          T358_TEST: 50,
+          RAIN2026: 40,
+        })
+      )
+      await putConfig(
+        prisma,
+        ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        JSON.stringify({
+          NIKOS2_EXAMPLE_GR: { el: 'Νίκος 2', en: 'nikos2@example.gr' },
+          X16987654321: { el: 'X16987654321', en: 'X16987654321' },
+          BONUS69412345678: { el: 'Bonus69412345678', en: 'Bonus69412345678' },
+          T358_TEST: { el: 'T358_TEST', en: 'T358_TEST' },
+          RAIN2026: { el: 'Rain2026', en: 'RAIN2026' },
+        })
+      )
+      const harmlessReplies = [
+        { el: 'X16987654321', en: 'Bonus69412345678' },
+        { el: 'T358_TEST', en: 'Rain2026' },
+        { el: 'RAIN2026', en: 'Safe' },
+      ]
+      const rawHarmlessReplies = JSON.stringify(harmlessReplies)
+      await putConfig(prisma, ConfigKey.CHAT_QUICK_REPLIES_COURIER, rawHarmlessReplies)
+
+      // Spec 0114 Consequences: spec 0113 kept texts and the final scan keep the stricter pattern.
+      const shiftNote = await addShiftDateChange(prisma, {
+        shiftSlotId: slot.id,
+        note: 'Bonus6941234567',
+      })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+
+      const newGluedCode = (await prisma.courierCompensation.findUniqueOrThrow({ where: { id: compNoName.id } }))
+        .policy!
+      const newEmailDigitCode = (
+        await prisma.courierCompensation.findUniqueOrThrow({ where: { id: compEmailDigit.id } })
+      ).policy!
+      expect(newGluedCode).toMatch(/^POLICY_[0-9A-F]{8}$/)
+      expect(newEmailDigitCode).toMatch(/^POLICY_[0-9A-F]{8}$/)
+      expect(newGluedCode).not.toBe(newEmailDigitCode)
+      expect((await prisma.delivery.findUniqueOrThrow({ where: { id: delivery.id } })).cancellationPayoutPolicy).toBe(
+        newGluedCode
+      )
+
+      // Harmless codes, names, chat replies, and the glued shift note stay exactly as they were.
+      expect((await prisma.courierCompensation.findUniqueOrThrow({ where: { id: compSafeLong.id } })).policy).toBe(
+        'X16987654321'
+      )
+      expect((await prisma.courierCompensation.findUniqueOrThrow({ where: { id: compSafeRain.id } })).policy).toBe(
+        'RAIN2026'
+      )
+      expect(
+        JSON.parse(
+          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES } })).value
+        )
+      ).toEqual({
+        [newGluedCode]: 75,
+        [newEmailDigitCode]: 65,
+        X16987654321: 60,
+        BONUS69412345678: 55,
+        T358_TEST: 50,
+        RAIN2026: 40,
+      })
+      expect(
+        JSON.parse(
+          (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES } })).value
+        )
+      ).toEqual({
+        [newEmailDigitCode]: { el: 'Νίκος 2', en: textCode('nikos2@example.gr') },
+        X16987654321: { el: 'X16987654321', en: 'X16987654321' },
+        BONUS69412345678: { el: 'Bonus69412345678', en: 'Bonus69412345678' },
+        T358_TEST: { el: 'T358_TEST', en: 'T358_TEST' },
+        RAIN2026: { el: 'Rain2026', en: 'RAIN2026' },
+      })
+      expect(
+        (await prisma.config.findUniqueOrThrow({ where: { key: ConfigKey.CHAT_QUICK_REPLIES_COURIER } })).value
+      ).toBe(rawHarmlessReplies)
+      expect((await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: shiftNote.id } })).note).toBe(
+        'Bonus6941234567'
+      )
+    })
   })
 })

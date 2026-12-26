@@ -2281,6 +2281,38 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       }
     })
 
+    test('keeps the stricter pattern on spec 0113 notes and the final scan: a mobile glued to a Latin word stays untouched and clean (spec 0114 Consequences)', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      const gluedBefore = 'Bonus6941234567'
+      const gluedAfter = 'Bonus 6941234567x'
+
+      repo.add('ShiftDateChange', {
+        id: 'sdc-glued',
+        date: '2026-12-29',
+        closed: false,
+        riderCap: 2,
+        note: gluedBefore,
+        changedByUserId: 'u-admin',
+      })
+      repo.add('SettingChange', {
+        id: 'sc-shift-glued',
+        key: SHIFT_DATE_KEY,
+        changedByUserId: 'u-admin',
+        oldValue: { date: '2026-12-29', note: gluedBefore },
+        newValue: { date: '2026-12-29', note: gluedAfter },
+      })
+
+      const report = await run(repo)
+
+      expect(report.left).toEqual([])
+      expect(repo.get('ShiftDateChange', 'sdc-glued').note).toBe(gluedBefore)
+      expect(repo.get('SettingChange', 'sc-shift-glued')).toMatchObject({
+        oldValue: { date: '2026-12-29', note: gluedBefore },
+        newValue: { date: '2026-12-29', note: gluedAfter },
+      })
+    })
+
     test('cleans a backup that does not have the ShiftDateChange table without error (AC-6)', async () => {
       const repo = new FakeCleanedCopyRepository()
       seedCopy(repo)
@@ -2573,11 +2605,20 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       expect(report.left).toEqual([])
 
       const settingsAt = repo.writeLog.indexOf('replaceSettings')
+      const deliveryAt = repo.writeLog.indexOf('replaceKeptText:Delivery.cancellationPayoutPolicy')
+      const removalAt = repo.writeLog.indexOf('replaceKeptText:DeliveryRemovalRequest.payPolicy')
+      const compensationAt = repo.writeLog.indexOf('replaceKeptText:CourierCompensation.policy')
+      const eventAt = repo.writeLog.indexOf('updateEventText:ev-order')
+
       expect(settingsAt).toBeGreaterThan(-1)
-      expect(repo.writeLog.indexOf('replaceKeptText:Delivery.cancellationPayoutPolicy')).toBeLessThan(settingsAt)
-      expect(repo.writeLog.indexOf('replaceKeptText:DeliveryRemovalRequest.payPolicy')).toBeLessThan(settingsAt)
-      expect(repo.writeLog.indexOf('replaceKeptText:CourierCompensation.policy')).toBeLessThan(settingsAt)
-      expect(repo.writeLog.indexOf('updateEventText:ev-order')).toBeLessThan(settingsAt)
+      expect(deliveryAt).toBeGreaterThan(-1)
+      expect(removalAt).toBeGreaterThan(-1)
+      expect(compensationAt).toBeGreaterThan(-1)
+      expect(eventAt).toBeGreaterThan(-1)
+      expect(deliveryAt).toBeLessThan(settingsAt)
+      expect(removalAt).toBeLessThan(settingsAt)
+      expect(compensationAt).toBeLessThan(settingsAt)
+      expect(eventAt).toBeLessThan(settingsAt)
     })
 
     test('a code from the first search that is still somewhere counts as left even after its email name in settings has been replaced (AC-5)', async () => {
@@ -2625,6 +2666,54 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
         rows: 1,
       })
       expect(JSON.stringify(report)).not.toContain(emailCode)
+    })
+
+    test('with replacing switched off, reports glued policy names, chat replies and codes in left without leaking them (AC-5)', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.skipSettingsReplacement = true
+      repo.skipKeptTextReplacement = true
+      repo.skipEventUpdates = true
+
+      const gluedCode = 'BONUS6941234567'
+      const gluedName = 'Bonus6941234567'
+      const gluedChat = 'Πάρε tel6941234567'
+
+      repo.add('Config', {
+        key: ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES,
+        type: 'JSON',
+        value: JSON.stringify({ [gluedCode]: { el: 'Ασφαλές', en: gluedName } }),
+      })
+      repo.add('Config', {
+        key: ConfigKey.CHAT_QUICK_REPLIES_DISPATCH,
+        type: 'JSON',
+        value: JSON.stringify([{ el: gluedChat, en: 'Safe' }]),
+      })
+      repo.get('CourierCompensation', 'cc-1').policy = gluedCode
+
+      const report = await run(repo)
+
+      expect(report.left).toContainEqual({
+        what: "Config.reassignmentPayoutPolicyNames: a customer's name, a phone or an email",
+        rows: 1,
+      })
+      expect(report.left).toContainEqual({
+        what: "Config.reassignmentPayoutPolicyNames: a policy code with a customer's name, a phone or an email",
+        rows: 1,
+      })
+      expect(report.left).toContainEqual({
+        what: "Config.chatQuickRepliesDispatch: a customer's name, a phone or an email",
+        rows: 1,
+      })
+      expect(report.left).toContainEqual({
+        what: "CourierCompensation.policy: a policy code with a customer's name, a phone or an email",
+        rows: 1,
+      })
+      const serialized = JSON.stringify(report)
+      expect(serialized).not.toContain(gluedCode)
+      expect(serialized).not.toContain(gluedName)
+      expect(serialized).not.toContain(gluedChat)
+      expect(serialized).not.toContain('6941234567')
     })
   })
 

@@ -138,6 +138,69 @@ describe('How a text is judged: as typed and in its code form (AC-1, AC-4)', () 
     expect(result.texts).toEqual(new Set([dirtyEl, dirtyEn]))
   })
 
+  test('replaces a mobile glued to a Latin word with a letter BEFORE the number in policy names (Greek and English judged apart) and chat replies (AC-1)', () => {
+    const names = configJson(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, {
+      SAFE_CODE_1: { el: 'Ασφαλές μπόνους', en: 'Bonus6941234567' },
+      SAFE_CODE_2: { el: 'Bonus6941234567', en: 'Safe bonus' },
+    })
+    const cleanedNames = cleanSetting(names, nobodyKnown, NO_CODES)
+
+    expect(JSON.parse(cleanedNames.setting.value as string)).toEqual({
+      SAFE_CODE_1: { el: 'Ασφαλές μπόνους', en: textCode('Bonus6941234567') },
+      SAFE_CODE_2: { el: textCode('Bonus6941234567'), en: 'Safe bonus' },
+    })
+    expect([...cleanedNames.texts]).toEqual(['Bonus6941234567'])
+
+    const chat = configJson(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, [{ el: 'Πάρε tel6941234567', en: 'On my way' }])
+    const cleanedChat = cleanSetting(chat, nobodyKnown, NO_CODES)
+
+    expect(JSON.parse(cleanedChat.setting.value as string)).toEqual([
+      { el: textCode('Πάρε tel6941234567'), en: 'On my way' },
+    ])
+    expect([...cleanedChat.texts]).toEqual(['Πάρε tel6941234567'])
+  })
+
+  test('replaces a mobile glued to a Latin word with a letter AFTER the number in policy names (Greek and English judged apart) and chat replies (AC-1)', () => {
+    // Space before the number and letter right after: only the digit-before-letter half of the rule catches this.
+    const names = configJson(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, {
+      SAFE_CODE_1: { el: 'Ασφαλές μπόνους', en: 'Bonus 6941234567x' },
+      SAFE_CODE_2: { el: 'Μπόνους 6941234567x', en: 'Safe bonus' },
+    })
+    const cleanedNames = cleanSetting(names, nobodyKnown, NO_CODES)
+
+    expect(JSON.parse(cleanedNames.setting.value as string)).toEqual({
+      SAFE_CODE_1: { el: 'Ασφαλές μπόνους', en: textCode('Bonus 6941234567x') },
+      SAFE_CODE_2: { el: textCode('Μπόνους 6941234567x'), en: 'Safe bonus' },
+    })
+    expect(cleanedNames.texts).toEqual(new Set(['Bonus 6941234567x', 'Μπόνους 6941234567x']))
+
+    const chat = configJson(ConfigKey.CHAT_QUICK_REPLIES_COURIER, [{ el: 'Πάρε 6941234567x', en: 'Safe' }])
+    const cleanedChat = cleanSetting(chat, nobodyKnown, NO_CODES)
+
+    expect(JSON.parse(cleanedChat.setting.value as string)).toEqual([{ el: textCode('Πάρε 6941234567x'), en: 'Safe' }])
+    expect([...cleanedChat.texts]).toEqual(['Πάρε 6941234567x'])
+  })
+
+  test.each([
+    ['11-digit number after a letter', 'X16987654321'],
+    ['11-digit number starting with 694', 'Bonus69412345678'],
+    ['code with short digits and underscore', 'T358_TEST'],
+    ['word glued to a year (mixed case)', 'Rain2026'],
+    ['word glued to a year (uppercase)', 'RAIN2026'],
+  ])('keeps harmless %s ("%s") untouched as both a policy name and a chat reply (AC-4)', (_kind, text) => {
+    const names = configJson(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, {
+      SAFE_CODE: { el: text, en: text },
+    })
+    const cleanedNames = cleanSetting(names, nobodyKnown, NO_CODES)
+    expect(cleanedNames.setting.value).toBe(names.value)
+    expect(cleanedNames.texts.size).toBe(0)
+
+    const chat = configJson(ConfigKey.CHAT_QUICK_REPLIES_DISPATCH, [{ el: text, en: text }])
+    const cleanedChat = cleanSetting(chat, nobodyKnown, NO_CODES)
+    expect(cleanedChat.setting.value).toBe(chat.value)
+    expect(cleanedChat.texts.size).toBe(0)
+  })
+
   test('the same text gets the same Ref code in both Config and SettingChange and across lists (AC-1)', () => {
     const text = 'Κάλεσε 694.1234567'
     const inConfig = cleanSetting(
@@ -201,6 +264,63 @@ describe('When a policy code is replaced (AC-2)', () => {
     expect(codes.has('FULL_COMPENSATION')).toBe(false)
     expect(codes.has('WAIT_PAY')).toBe(false)
     expect(codes.has('RETURN_TRIP')).toBe(false)
+  })
+
+  test('replaces BONUS6941234567 (letter before number) when no policy name is saved for it (AC-2)', () => {
+    const menu = configJson(ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, { BONUS6941234567: 75 })
+
+    const fromSettings = policyCodesToReplace([menu], [], nobodyKnown)
+    const fromOtherPlace = policyCodesToReplace([], ['BONUS6941234567'], nobodyKnown)
+
+    expect(fromSettings.get('BONUS6941234567')).toMatch(/^POLICY_[0-9A-F]{8}$/)
+    expect(fromOtherPlace.get('BONUS6941234567')).toBe(fromSettings.get('BONUS6941234567'))
+  })
+
+  test('replaces BONUS_6941234567X (letter after number) when no policy name is saved for it (AC-2)', () => {
+    const codes = policyCodesToReplace([], ['BONUS_6941234567X'], nobodyKnown)
+
+    expect(codes.get('BONUS_6941234567X')).toMatch(/^POLICY_[0-9A-F]{8}$/)
+  })
+
+  test('keeps harmless code-shaped lookalikes (X16987654321, BONUS69412345678, T358_TEST, RAIN2026) as policy codes (AC-4)', () => {
+    const safeCodes = ['X16987654321', 'BONUS69412345678', 'T358_TEST', 'RAIN2026']
+    const settings: StoredSetting[] = [
+      configJson(ConfigKey.REASSIGNMENT_PAYOUT_POLICIES, {
+        X16987654321: 100,
+        BONUS69412345678: 80,
+        T358_TEST: 60,
+        RAIN2026: 40,
+      }),
+      configJson(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, {
+        X16987654321: { el: 'X16987654321', en: 'X16987654321' },
+        BONUS69412345678: { el: 'Bonus69412345678', en: 'Bonus69412345678' },
+        T358_TEST: { el: 'T358_TEST', en: 'T358_TEST' },
+        RAIN2026: { el: 'Rain2026', en: 'Rain2026' },
+      }),
+    ]
+
+    const codes = policyCodesToReplace(settings, safeCodes, nobodyKnown)
+
+    for (const code of safeCodes) {
+      expect(codes.has(code)).toBe(false)
+    }
+  })
+
+  test('the letter/digit space is only for judging: an email name with a letter beside a digit still matches the code the dashboard built (AC-2)', () => {
+    // Dashboard builds NIKOS2_EXAMPLE_GR (no underscore between S and 2) and 2NIKOS_EXAMPLE_GR (none between 2 and N).
+    const settings: StoredSetting[] = [
+      configJson(ConfigKey.REASSIGNMENT_PAYOUT_POLICY_NAMES, {
+        NIKOS2_EXAMPLE_GR: { el: 'Νίκος 2', en: 'nikos2@example.gr' },
+        NIKOS2_EXAMPLE_GR_2: { el: 'Νίκος 2 β', en: 'nikos2@example.gr' },
+        '2NIKOS_EXAMPLE_GR': { el: '2 Νίκος', en: '2nikos@example.gr' },
+      }),
+    ]
+
+    const codes = policyCodesToReplace(settings, [], nobodyKnown)
+
+    expect(codes.get('NIKOS2_EXAMPLE_GR')).toMatch(/^POLICY_[0-9A-F]{8}$/)
+    expect(codes.get('NIKOS2_EXAMPLE_GR_2')).toMatch(/^POLICY_[0-9A-F]{8}$/)
+    expect(codes.get('2NIKOS_EXAMPLE_GR')).toMatch(/^POLICY_[0-9A-F]{8}$/)
   })
 
   test('replaces a code built from a known customer full name in Latin, and a code built from a known Greek name beside a Latin word', () => {
