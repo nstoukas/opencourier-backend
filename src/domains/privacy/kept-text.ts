@@ -88,16 +88,66 @@ const SHORTEST_NAME_WORD = 3
 // Short words a name can share with any text ("Άννα του Νίκου").
 const JOINING_WORDS = new Set(['του', 'τησ', 'των', 'τον', 'την', 'και', 'the', 'and', 'von', 'van', 'der'])
 
-// A Greek mobile, with or without its country code, in the ways people write one: 6912345678, 691 2345678, 691 234 5678,
-// 6912 345 678, 6912 345678, 69 12345678, 69 12 34 56 78. Not any ten digits in a row of groups: "6912 18-12-26" is an
-// order number and a date. Dots only where there are two or more, since 69.12345678 is a decimal number. Not inside a
-// longer number or word: `(?<!...)` means "not right after this" and `(?!...)` "not right before". Found even when the
-// customer was erased long ago. The Greek letters are ΆΈ-ώ and not Ά-ώ: between Ά and Έ stands the raised dot (·), which is
-// no letter, and a phone right after it must be found. Kept as text because the database is asked the same pattern (cleaned-copy.repository.ts).
+// Spec 0115: the ways people write a Greek mobile. The pattern is built from the small pieces below and kept as text, because
+// the database is asked the very same one (cleaned-copy.repository.ts). So it may use only what both JavaScript and Postgres
+// understand: [0-9] and not \d, no \s, no \p{L}, no flags.
+//
+// The signs between the digits. Text pasted from a phone or a web page often holds other characters that only look like a
+// space (\u00a0, \u2009, \u202f) or a dash (\u2010 to \u2013). The plain dash stands last, where it means itself.
+const SPACE = '[ \t\u00a0\u2009\u202f]'
+const SPACE_OR_DASH = '[ \t\u00a0\u2009\u202f\u2010\u2011\u2012\u2013-]'
+const SEPARATOR = '[ \t\u00a0\u2009\u202f.\u2010\u2011\u2012\u2013-]'
+
+// Six digits that can be a date: 18-12-26, or 26-12-18 with the year first.
+const DAY = '(?:0[1-9]|[12][0-9]|3[01])'
+const MONTH = '(?:0[1-9]|1[0-2])'
+const DATE = `(?:${DAY}[^0-9]${MONTH}[^0-9][0-9]{2}|[0-9]{2}[^0-9]${MONTH}[^0-9]${DAY})`
+
+// The digits after 69, cut by one kind of sign: cut(SEPARATOR, 3, 4) is a sign, 3 digits, a sign, 4 digits.
+// `...sizes` takes any number of sizes as one list.
+const cut = (sign: string, ...sizes: number[]) => sizes.map((size) => `${sign}[0-9]{${size}}`).join('')
+
+// What may follow the first three digits and a bracket or a slash.
+const LAST_SEVEN_CUTS = [
+  '[0-9]{7}',
+  `[0-9]{3}${cut(SEPARATOR, 4)}`,
+  `[0-9]{3}${cut(SEPARATOR, 2, 2)}`,
+  `[0-9]{2}${cut(SEPARATOR, 2, 3)}`,
+].join('|')
+const LAST_SEVEN = `${SEPARATOR}?(?:${LAST_SEVEN_CUTS})`
+
+// Every way that counts, one a line. With spaces only, any split does, so no way is forgotten; the price is that an order
+// number and a date typed with spaces only ("6912 18 12 26") count too, which costs one text in the copy. Dates and machine
+// references use dashes and dots, so with those only the usual ways count. `(?!...)` means "not right before" and `(?<!...)`
+// "not right after".
+const WAYS = [
+  `69(?:${SPACE}{0,2}[0-9]){8}`,
+  // One gap: never a dot, since 69.12345678 is a decimal number.
+  `69[0-9]${cut(SPACE_OR_DASH, 7)}`,
+  `69[0-9]{2}${cut(SPACE_OR_DASH, 6)}`,
+  `69[0-9]{3}${cut(SPACE_OR_DASH, 5)}`,
+  `69${cut(SPACE_OR_DASH, 8)}`,
+  // Two gaps or more.
+  `69[0-9]${cut(SEPARATOR, 3, 4)}`,
+  `69[0-9]${cut(SEPARATOR, 4, 3)}`,
+  `69[0-9]{2}${cut(SEPARATOR, 3, 3)}`,
+  `69[0-9]${cut(SEPARATOR, 3, 2, 2)}`,
+  `69[0-9]${cut(SEPARATOR, 2, 2, 3)}`,
+  `69[0-9]${cut(SEPARATOR, 2, 3, 2)}`,
+  // 6941-23-45-67, but not where the last six can be a date: "6912 18-12-26" is an order number beside one.
+  `69[0-9]{2}(?!${SEPARATOR}${DATE})${cut(SEPARATOR, 2, 2, 2)}`,
+  `69${cut(SEPARATOR, 2, 2, 2, 2)}`,
+  // (694) 123 4567 and 694/1234567. A slash only when no other touches the number, or it is a part of a web address.
+  `69[0-9][)](?:${SPACE}{0,2}[0-9]){7}`,
+  `69[0-9][)]${LAST_SEVEN}`,
+  `(?<!/)69[0-9]/${LAST_SEVEN}(?!/)`,
+].join('|')
+
+// A mobile in any of these ways, with or without its country code, anyone's: found even when the customer was erased long
+// ago. Not inside a longer number, and not beside a Latin letter, because ids made by machines hold such digits by chance.
+// A Greek letter may touch it ("Νίκος6941234567"): no machine writes one, so a person typed it.
 export const GREEK_MOBILE_PATTERN =
-  '(?<![0-9][.])(?<![0-9A-Za-zΆΈ-ώ])(?:(?:[+]|00)?30[ .-]?)?' +
-  '(?:69[0-9]{8}|69[0-9][ -][0-9]{7}|69[0-9][ .-][0-9]{3}[ .-][0-9]{4}|69[0-9]{2}[ .-][0-9]{3}[ .-][0-9]{3}' +
-  '|69[0-9]{2}[ -][0-9]{6}|69[ -][0-9]{8}|69(?:[ .-][0-9]{2}){4})(?![0-9A-Za-zΆΈ-ώ])'
+  `(?<![0-9][.])(?<![0-9A-Za-z])(?:(?:[+]|00)?30${SEPARATOR}?)?(?:${WAYS})` + '(?![0-9A-Za-z])'
 
 // An address of a person, written the usual ways. Asked of the database too.
 export const EMAIL_PATTERN = '[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}'

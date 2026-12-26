@@ -88,8 +88,8 @@ function codeForm(text: string): string {
     .replace(/[A-Z](?=[0-9])|[0-9](?=[A-Z])/g, '$& ')
 }
 
-// Asked twice: of the text as typed, and of its code form. The second finds a number glued to a word or cut in unusual ways
-// ("694/1234567"), so whatever is found in a policy's code is found in its name too.
+// Asked twice: of the text as typed, and of its code form. The second finds a number glued to a Latin word ("tel6941234567")
+// or cut by signs the pattern does not know ("6941/234567"), so whatever is found in a policy's code is found in its name too.
 function breaksTheRule(text: string, known: KnownCustomers): boolean {
   if (ALREADY_A_CODE.test(text)) return false
   return namesACustomer(text, null, known) || namesACustomer(codeForm(text), null, known)
