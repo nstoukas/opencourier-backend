@@ -3,6 +3,7 @@ import { CleanedCopyRepository, ColumnInfo, EventToClean } from 'src/persistence
 import { foldSearchText } from 'src/rest-api/common/search-fold'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { EventMessageParams } from 'src/shared-types/event-messages'
+import { SHIFT_DATE_KEY } from 'src/shared-types/rider-facing-settings'
 import * as cleanedCopyRules from './cleaned-copy'
 import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS, WHO_CANCELLED_CODES } from './cleaned-copy'
 import { CleanedCopyRefused, CleanedCopyService } from './cleaned-copy.service'
@@ -2095,7 +2096,7 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       })
       repo.add('SettingChange', {
         id: 'sc-shift-1',
-        key: 'shiftSlot',
+        key: SHIFT_DATE_KEY,
         changedByUserId: 'u-admin',
         oldValue: { date: '2026-12-28', startMinute: 600, endMinute: 900, closed: true, riderCap: null, note },
         newValue: { date: '2026-12-28', startMinute: 600, endMinute: 900, closed: false, riderCap: 2, note },
@@ -2182,9 +2183,9 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
       const secondLabel = 'Email maria@example.gr'
 
       // Same text in two rows, another text in a third -> 2 different texts, not 3 rows.
-      repo.add('SettingChange', { id: 'sc-n1', key: 'shiftSlot', oldValue: { note: repeatedNote }, newValue: null })
-      repo.add('SettingChange', { id: 'sc-n2', key: 'shiftSlot', oldValue: { note: repeatedNote }, newValue: null })
-      repo.add('SettingChange', { id: 'sc-n3', key: 'shiftSlot', oldValue: { note: secondNote }, newValue: null })
+      repo.add('SettingChange', { id: 'sc-n1', key: SHIFT_DATE_KEY, oldValue: { note: repeatedNote }, newValue: null })
+      repo.add('SettingChange', { id: 'sc-n2', key: SHIFT_DATE_KEY, oldValue: { note: repeatedNote }, newValue: null })
+      repo.add('SettingChange', { id: 'sc-n3', key: SHIFT_DATE_KEY, oldValue: { note: secondNote }, newValue: null })
 
       repo.add('SettingChange', { id: 'sc-l1', key: 'removalReason', oldValue: null, newValue: { labelEl: repeatedLabel } })
       repo.add('SettingChange', { id: 'sc-l2', key: 'removalReason', oldValue: null, newValue: { labelEl: repeatedLabel } })

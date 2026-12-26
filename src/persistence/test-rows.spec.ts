@@ -1,5 +1,6 @@
 import { Delivery, Prisma } from '@prisma/types'
 import { PrismaService } from 'src/services/prisma/prisma.service'
+import { SHIFT_DATE_KEY } from 'src/shared-types/rider-facing-settings'
 
 // Spec 0080: rows for the `*.db.spec.ts` tests. Each maker writes one row, with real parent rows, and a test names only
 // the fields it is about: `await addDelivery(prisma, { orderReference: 'A 12' })`. A parent the test does not name is made
@@ -470,7 +471,7 @@ export function addSettingChange(
   fields: Partial<Prisma.SettingChangeUncheckedCreateInput> = {}
 ) {
   return prisma.settingChange.create({
-    data: { key: 'shiftSlot', ...fields },
+    data: { key: SHIFT_DATE_KEY, ...fields },
   })
 }
 

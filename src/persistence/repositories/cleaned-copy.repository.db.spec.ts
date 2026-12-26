@@ -22,6 +22,7 @@ import { PERSONAL_DATA_REGISTER } from 'src/domains/privacy/personal-data-regist
 import { renderEventMessage } from 'src/localization/translate'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { EventMessageParams } from 'src/shared-types/event-messages'
+import { SHIFT_DATE_KEY } from 'src/shared-types/rider-facing-settings'
 import { freshDatabase } from '../test-database.spec'
 import {
   addAddressNote,
@@ -1266,7 +1267,7 @@ async function seedDatabase(prisma: PrismaService) {
   })
   const cleanNoteSettingChange = await prisma.settingChange.create({
     data: {
-      key: 'shiftSlot',
+      key: SHIFT_DATE_KEY,
       subject: shiftSlot.id,
       oldValue: { date: '2026-12-25', closed: true, riderCap: null, note: safeSettingOldNote },
       newValue: { date: '2026-12-25', closed: false, riderCap: 4, note: safeSettingNewNote },
@@ -1275,7 +1276,7 @@ async function seedDatabase(prisma: PrismaService) {
   })
   const dirtyNoteSettingChange = await prisma.settingChange.create({
     data: {
-      key: 'shiftSlot',
+      key: SHIFT_DATE_KEY,
       subject: shiftSlot.id,
       oldValue: { date: '2026-12-27', closed: true, riderCap: null, note: dirtyKeptSettingOldNote },
       newValue: { date: '2026-12-27', closed: false, riderCap: 3, note: dirtyKeptSettingNewNote },
@@ -3161,7 +3162,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         createdAt: updatedAt,
       })
       const settingChange = await addSettingChange(prisma, {
-        key: 'shiftSlot',
+        key: SHIFT_DATE_KEY,
         subject: slot.id,
         changedByUserId: admin.id,
         oldValue: beforeSnapshot,
@@ -3397,7 +3398,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         after: { date: '2026-12-25', note },
       })
       const noteSetting = await addSettingChange(prisma, {
-        key: 'shiftSlot',
+        key: SHIFT_DATE_KEY,
         oldValue: { date: '2026-12-25', note },
         newValue: { date: '2026-12-25', note },
       })
@@ -3474,7 +3475,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       // Also plant a dirty note row so replaceKeptText runs against SettingChange in the same make() call.
       const dirtyNote = 'Κλειστά 6946666666'
       const dirtyNoteRow = await addSettingChange(prisma, {
-        key: 'shiftSlot',
+        key: SHIFT_DATE_KEY,
         oldValue: { note: dirtyNote },
         newValue: { note: dirtyNote },
       })
@@ -3535,7 +3536,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         after: { date: '2026-12-25', closed: false, riderCap: 2, note: null },
       })
       const settingChange = await addSettingChange(prisma, {
-        key: 'shiftSlot',
+        key: SHIFT_DATE_KEY,
         oldValue: { date: '2026-12-26', note: landline },
         newValue: { date: '2026-12-27', note: null },
       })
@@ -3583,7 +3584,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
 
       // 1) jsonb column (SettingChange.oldValue)
       const scMatch = await addSettingChange(prisma, {
-        key: 'shiftSlot',
+        key: SHIFT_DATE_KEY,
         oldValue: { note: target, closed: true },
       })
       const scDifferentKey = await addSettingChange(prisma, {
@@ -3591,7 +3592,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         oldValue: { label: target, note: 'Keep me' },
       })
       const scLonger = await addSettingChange(prisma, {
-        key: 'shiftSlot',
+        key: SHIFT_DATE_KEY,
         oldValue: { note: `${target} now`, closed: false },
       })
 
@@ -3654,7 +3655,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const labelEl = 'Κάλεσε 6947654321'
       await addShiftDateChange(prisma, { shiftSlotId: slot.id, note })
       await addShiftSlotChange(prisma, { shiftSlotId: slot.id, before: { note }, after: { note } })
-      await addSettingChange(prisma, { key: 'shiftSlot', oldValue: { note }, newValue: { note } })
+      await addSettingChange(prisma, { key: SHIFT_DATE_KEY, oldValue: { note }, newValue: { note } })
       await addRemovalReason(prisma, { label: 'Bike breakdown', labelEl })
 
       const first = await service.make()
@@ -3679,7 +3680,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const dirtyNote = 'Κλειστά 6941234567'
       const dirtyLabel = 'Κάλεσε 6947654321'
       const setting = await addSettingChange(prisma, {
-        key: 'shiftSlot',
+        key: SHIFT_DATE_KEY,
         oldValue: { note: dirtyNote },
         newValue: { note: dirtyNote },
       })
