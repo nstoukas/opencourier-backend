@@ -4066,7 +4066,7 @@ export class DeliveryEventService {
   // the approve, written once (unique removalOf), only on a delivery with a partner, and never a
   // delivery fee. Throws on a failure, for settleRemoval or the sweep to retry; settledAt stays null.
   private async finishRemovalSettlement(delivery: DeliveryEntity, request: DeliveryRemovalRequest): Promise<void> {
-    if (request.chargedToRestaurant && delivery.partnerId && !(await this.legAlreadyCharged(delivery, request))) {
+    if (request.chargedToRestaurant && delivery.partnerId && !(await this.legAlreadyCharged(request))) {
       const amount = request.payAmount ?? 0
       await this.partnerChargeRepository.createRemovalChargeOnce({
         partnerId: delivery.partnerId,
@@ -4101,10 +4101,16 @@ export class DeliveryEventService {
   }
 
   // Row 417: a leg made by a split was charged one rider's whole pay at the split. A removal after pickup ends the leg, so
-  // that rider is the only one it pays, and a removal charge would bill the same pay twice. A removal before pickup sends
-  // the leg on to another rider, who is paid too, so there the charge stands.
-  private async legAlreadyCharged(delivery: DeliveryEntity, request: DeliveryRemovalRequest): Promise<boolean> {
-    return request.afterPickup && (await this.partnerChargeRepository.splitLegChargeCounts(delivery.id))
+  // no other rider is paid for it, and a removal charge would bill the same pay twice (also when the reason does not pay
+  // the rider). A removal before pickup sends the leg on to another rider, who is paid too, so there the charge stands.
+  private async legAlreadyCharged(request: DeliveryRemovalRequest): Promise<boolean> {
+    if (!request.afterPickup || !(await this.partnerChargeRepository.splitLegChargeCounts(request.deliveryId))) {
+      return false
+    }
+    this.logger.log(
+      `REMOVAL_NOT_CHARGED ${JSON.stringify({ deliveryId: request.deliveryId, requestId: request.id, why: 'charged at the split' })}`
+    )
+    return true
   }
 
   // Spec 0035 (AC-16, AC-18). Pays the trip back to the restaurant when a rider recorded RETURNED on
