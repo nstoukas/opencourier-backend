@@ -74,8 +74,8 @@ describe('Which kept texts are searched (clause C, spec 0113)', () => {
   })
 
   test('only Delivery.pickupBusinessName keeps a text matching a restaurant name', () => {
-    const stays = KEPT_TYPED_TEXT.filter((text) => text.restaurantNamesStay).map(
-      ({ table, column, param }) => [table, column, param].filter(Boolean).join('.')
+    const stays = KEPT_TYPED_TEXT.filter((text) => text.restaurantNamesStay).map(({ table, column, param }) =>
+      [table, column, param].filter(Boolean).join('.')
     )
     expect(stays).toEqual(['Delivery.pickupBusinessName'])
   })
