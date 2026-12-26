@@ -6,6 +6,8 @@ import { foldSearchText } from 'src/rest-api/common/search-fold'
 // as a restaurant's order reference. Someone may have typed a customer's name or phone there ("Μαρία 6912345678"), and
 // no rule can see that. So while the database still knows its customers, this text is searched for them, and a text that
 // names one is replaced in the copy by a code. Pure functions, no database.
+// Spec 0113 adds what an admin types: the note of a shift's date and the labels of the removal reasons, with their copies
+// in the histories.
 
 // One kept text to search. `param` reads one value of a Json column instead of the whole column.
 export interface KeptText {
@@ -35,6 +37,25 @@ export const KEPT_TYPED_TEXT: readonly KeptText[] = [
   { table: 'Payout', column: 'description' },
   { table: 'Payout', column: 'statementDescriptor' },
   { table: 'Refund', column: 'description' },
+  // Spec 0113: a shift date's note, on the date itself, in the shift's history and in the settings history. The two
+  // histories are searched whatever the row's action or key, so a later setting with a `note` or a `label` is too.
+  { table: 'ShiftDateChange', column: 'note' },
+  { table: 'ShiftSlotChange', column: 'before', param: 'note' },
+  { table: 'ShiftSlotChange', column: 'after', param: 'note' },
+  { table: 'SettingChange', column: 'oldValue', param: 'note' },
+  { table: 'SettingChange', column: 'newValue', param: 'note' },
+  // Spec 0113: a removal reason's label in English and Greek, each judged alone, and its copies on the riders' requests,
+  // in the orders' events and in the settings history.
+  { table: 'RemovalReason', column: 'label' },
+  { table: 'RemovalReason', column: 'labelEl' },
+  { table: 'DeliveryRemovalRequest', column: 'label' },
+  { table: 'DeliveryRemovalRequest', column: 'labelEl' },
+  { table: 'DeliveryEvent', column: 'messageParams', param: 'label' },
+  { table: 'DeliveryEvent', column: 'messageParams', param: 'labelEl' },
+  { table: 'SettingChange', column: 'oldValue', param: 'label' },
+  { table: 'SettingChange', column: 'oldValue', param: 'labelEl' },
+  { table: 'SettingChange', column: 'newValue', param: 'label' },
+  { table: 'SettingChange', column: 'newValue', param: 'labelEl' },
 ]
 
 // Where the database still holds a customer's name and phone.

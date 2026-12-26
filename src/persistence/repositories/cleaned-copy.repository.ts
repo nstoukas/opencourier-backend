@@ -128,11 +128,16 @@ export class CleanedCopyRepository extends EntityRepository {
 
   // ---- The writes ----
 
-  // Every row holding exactly this text gets the same code.
-  async replaceKeptText({ table, column }: KeptText, text: string, code: string): Promise<number> {
-    return this.prisma.$executeRaw`UPDATE ${ident(table)} SET ${ident(column)} = ${code} WHERE ${ident(
-      column
-    )} = ${text}`
+  // Every row holding exactly this text gets the same code. With a `param`, only that value inside the Json column changes:
+  // `jsonb_set` is Postgres's function for it. It takes only `jsonb`, so a `json` column (ShiftSlotChange's) is read as
+  // `jsonb` first, and Postgres turns the answer back as it saves it.
+  async replaceKeptText({ table, column, param }: KeptText, text: string, code: string): Promise<number> {
+    const name = ident(column)
+    const current = param ? Prisma.sql`${name}->>${param}` : name
+    const replaced = param
+      ? Prisma.sql`jsonb_set(${name}::jsonb, ARRAY[${param}]::text[], to_jsonb(${code}::text))`
+      : Prisma.sql`${code}`
+    return this.prisma.$executeRaw`UPDATE ${ident(table)} SET ${name} = ${replaced} WHERE ${current} = ${text}`
   }
 
   // The events whose values hold exactly this text under `param`. Their sentence repeats it, so it is written again.

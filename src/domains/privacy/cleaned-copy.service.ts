@@ -32,7 +32,8 @@ import { PERSONAL_DATA_REGISTER } from './personal-data-register'
 const CLEAN_COPY_SUFFIX = '_cleancopy'
 
 // Kept whole on purpose, so the email and mobile scans leave them: the co-op's own settings and notices hold the co-op's own
-// address, and PostGIS's table of map projections is not data.
+// address, and PostGIS's table of map projections is not data. The notes and labels inside SettingChange are not left: the
+// kept text rule (KEPT_TYPED_TEXT) searches them, replaces them and searches again (spec 0113).
 const SCAN_SKIPPED = new Set(['Config', 'SettingChange', 'PrivacyNoticeVersion', 'spatial_ref_sys'])
 
 const TEXT_TYPES = new Set(['text', 'character varying', 'jsonb', 'json', 'ARRAY'])
@@ -66,7 +67,7 @@ export class CleanedCopyRefused extends Error {}
 export interface CleanedCopyReport {
   // What each step changed, by name, in rows.
   changed: { step: string; rows: number }[]
-  // What the check found left, by column, in rows. Empty means the copy is clean.
+  // What the check found left, by column, in rows; for a kept text, in different texts. Empty means the copy is clean.
   left: { what: string; rows: number }[]
 }
 
@@ -124,9 +125,9 @@ export class CleanedCopyService {
       let rows = 0
       const stays = kept.restaurantNamesStay ? restaurants : new Set<string>()
       for (const text of await this.textsNamingACustomer(kept, known, stays)) rows += await this.replaceText(kept, text)
-      report.changed.push({ step: `${name}: customer texts replaced by a code`, rows })
+      report.changed.push({ step: `${name}: texts replaced by a code`, rows })
       const left = (await this.textsNamingACustomer(kept, known, stays)).size
-      if (left > 0) report.left.push({ what: `${name}: a customer's name, phone or email`, rows: left })
+      if (left > 0) report.left.push({ what: `${name}: a customer's name, a phone or an email`, rows: left })
     }
     return report
   }
@@ -150,7 +151,8 @@ export class CleanedCopyService {
   // By text, not by row: a leg whose own customer was erased earlier still shares its order's reference.
   private async replaceText(kept: KeptText, text: string): Promise<number> {
     const code = textCode(text)
-    if (!kept.param) return this.repository.replaceKeptText(kept, text, code)
+    // Only an event repeats its values in a sentence, which must then be written again.
+    if (kept.table !== 'DeliveryEvent' || !kept.param) return this.repository.replaceKeptText(kept, text, code)
     const events = await this.repository.findEventsHolding(kept.param, text)
     for (const { id, messageCode, messageParams } of events) {
       const params = { ...messageParams, [kept.param]: code }

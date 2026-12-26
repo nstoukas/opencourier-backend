@@ -499,7 +499,8 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
       'removedAt',
     ],
   },
-  // The note is published to every rider as a co-op record, and its dialog asks to name no one (spec 0111).
+  // The note is published to every rider as a co-op record, and its dialog asks to name no one (spec 0111). One that still
+  // holds a phone, an email or a customer's name becomes a code in the cleaned copy (spec 0113).
   ShiftDateChange: {
     PERSON_ID: ['changedByUserId'],
     RECORD: ['id', 'shiftSlotId', 'date', 'closed', 'riderCap', 'note', 'createdAt', 'updatedAt'],

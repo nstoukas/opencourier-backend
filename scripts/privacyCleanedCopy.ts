@@ -5,8 +5,9 @@
 //
 //   DB_URL=postgresql://…/<name>_cleancopy corepack yarn ts-node -r tsconfig-paths/register scripts/privacyCleanedCopy.ts
 //
-// Text the copy keeps that a person types (an order reference, an item's name) becomes a code, `Ref 1a2b3c4d`, where it
-// holds a customer's name, phone or email. Only in this copy: the live database keeps it.
+// Text the copy keeps that a person types (an order reference, an item's name, the note of a shift's date, a removal
+// reason's label) becomes a code, `Ref 1a2b3c4d`, where it holds a customer's name, a Greek mobile or an email, anyone's.
+// Only in this copy: the live database keeps it. The co-op's own phone and email in its settings and notices stay.
 //
 // It refuses any database whose name does not end in _cleancopy. Exits 1 when it refused, or when its own check found
 // anything left: then the copy must not be kept. Prints counts and column names only, never a value.
@@ -27,12 +28,13 @@ async function main() {
     for (const { step, rows } of report.changed) console.log(`${step}: ${rows}`)
     if (report.left.length === 0) {
       console.log(
-        'Checked: every rule holds, and no email address or Greek mobile was found in the text it keeps. Keep this copy as a pg_dump.'
+        "Checked: every rule holds, and no email address or Greek mobile was found in the text it keeps, but for the co-op's own settings and notices, which are not searched whole. Keep this copy as a pg_dump."
       )
       return
     }
+    // The number counts rows, and for a kept text the different texts.
     console.error('NOT CLEAN, do not keep this copy. Left:')
-    for (const { what, rows } of report.left) console.error(`  ${what}: ${rows} rows`)
+    for (const { what, rows } of report.left) console.error(`  ${what}: ${rows}`)
     process.exitCode = 1
   } finally {
     await db.$disconnect()
