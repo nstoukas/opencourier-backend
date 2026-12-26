@@ -12,7 +12,9 @@ import {
 } from '@prisma/types'
 import { eventText } from 'src/domains/delivery-event/event-text'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
+import { supplementOfOrder } from 'src/domains/delivery-quote/rider-pay'
 import {
+  CancelledOrder,
   ChargeEffect,
   CorrectionPlan,
   CorrectionRefusal,
@@ -25,6 +27,7 @@ import {
 import { AdminLabelSource, adminLabel } from 'src/domains/user/admin-label'
 import { refusalBody } from 'src/localization/coded-sentence'
 import { translate } from 'src/localization/translate'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import {
   PartnerChargeRepository,
@@ -78,8 +81,16 @@ export class ChargeCorrectionService {
     private readonly partnerChargeRepository: PartnerChargeRepository,
     private readonly removalRequestRepository: RemovalRequestRepository,
     private readonly deliveryEventService: DeliveryEventService,
-    private readonly partnerBillingService: PartnerBillingService
+    private readonly partnerBillingService: PartnerBillingService,
+    // Spec 0112: last and optional for TypeScript only (tests that build this by hand); Nest always injects it.
+    private readonly deliveryQuoteRepository?: DeliveryQuoteRepository
   ) {}
+
+  // The order as the rules read it: its own fields, and the supplement kept on its quote.
+  private async withSupplement(delivery: DeliveryEntity): Promise<CancelledOrder & { id: string }> {
+    const { weatherFee } = await supplementOfOrder(this.deliveryQuoteRepository, delivery.deliveryQuoteId)
+    return { ...delivery, weatherFee }
+  }
 
   async previewCorrection(deliveryId: string): Promise<CorrectionPreview> {
     const delivery = await this.deliveryRepository.findByIdOrThrow(deliveryId)
@@ -89,13 +100,14 @@ export class ChargeCorrectionService {
       return { cancelledBy, blocked: 'CORRECTION_OF_REMOVAL', choices: [], bill: null }
     }
     const charge = await this.partnerChargeRepository.findCancellationChargeWithBill(deliveryId)
+    const order = await this.withSupplement(delivery)
     const now = new Date()
     const others = Object.values(EnumCancelledBy).filter((who) => who !== cancelledBy)
     return {
       cancelledBy,
       blocked: null,
       choices: others.map((who) => {
-        const { chargeEffect, amount, currencyCode, refusal } = planCorrection(delivery, charge, who, now)
+        const { chargeEffect, amount, currencyCode, refusal } = planCorrection(order, charge, who, now)
         return { cancelledBy: who, chargeEffect, amount, currencyCode, refusal }
       }),
       bill: charge?.bill ?? null,
@@ -115,8 +127,9 @@ export class ChargeCorrectionService {
     if (await this.removalRequestRepository.wasCancelledByRemoval(deliveryId)) throw refused('CORRECTION_OF_REMOVAL')
 
     const charge = await this.partnerChargeRepository.findByDeliveryId(deliveryId)
+    const order = await this.withSupplement(delivery)
     const now = new Date()
-    const plan = planCorrection(delivery, charge, to, now)
+    const plan = planCorrection(order, charge, to, now)
     if (delivery.cancelledBy !== from || plan.chargeEffect !== input.chargeEffect) throw refused('CORRECTION_CHANGED')
     if (plan.refusal) throw refused(plan.refusal)
 
@@ -127,7 +140,7 @@ export class ChargeCorrectionService {
       { cancelledBy: from },
       { cancelledBy: to },
       [{ event: correctedEvent(deliveryId, input, plan, chargeId), outcome: { transitionSuccessful: true } }],
-      (tx) => this.moveCharge(tx, delivery, input, plan, chargeId, admin, now)
+      (tx) => this.moveCharge(tx, order, input, plan, chargeId, admin, now)
     )
     if (!written) throw refused('CORRECTION_CHANGED')
 
@@ -148,7 +161,7 @@ export class ChargeCorrectionService {
   private async moveCharge(
     tx: Prisma.TransactionClient,
     // As read before the correction: who cancelled is still the old value here.
-    delivery: DeliveryEntity,
+    delivery: CancelledOrder & { id: string },
     { to, reason }: CorrectionInput,
     plan: CorrectionPlan,
     chargeId: string,
@@ -182,7 +195,7 @@ export class ChargeCorrectionService {
           id: chargeId,
           partnerId: delivery.partnerId,
           deliveryId: delivery.id,
-          amount: delivery.totalCost ?? 0,
+          amount: planNow.amount ?? 0,
           currencyCode: delivery.currencyCode,
           reason: EnumPartnerChargeReason.CANCELLATION,
         },
