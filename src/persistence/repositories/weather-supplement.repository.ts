@@ -16,7 +16,9 @@ const ON_AT = (now: Date): Prisma.WeatherSupplementWhereInput => ({
   OR: [{ endsAt: null }, { endsAt: { gt: now } }],
 })
 
-const WITH_CHANGES = { endChanges: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] } } satisfies Prisma.WeatherSupplementInclude
+const WITH_CHANGES = {
+  endChanges: { orderBy: [{ createdAt: 'asc' }, { id: 'asc' }] },
+} satisfies Prisma.WeatherSupplementInclude
 
 // Spec 0112: the periods in which the harsh weather supplement was on. Rows are never deleted.
 @Injectable()
@@ -50,15 +52,16 @@ export class WeatherSupplementRepository extends EntityRepository {
   }
 
   // Switches it on. The only method that makes a period, called only by an admin's request (binding value 5).
-  // `readPercent` runs while the lock is held, so the percentage is the one in force at the switch.
+  // `readPercent` runs just before the lock: it needs a database connection of its own, and asking for a second one while
+  // holding the lock could leave everybody waiting for each other when all connections are taken.
   async switchOn(
     data: { weather: EnumHarshWeather; endsAt: Date | null; startedByUserId: string },
     readPercent: () => Promise<number>
   ): Promise<WeatherSupplementWrite<'PERCENT_NOT_SET' | 'ALREADY_ON' | 'END_NOT_IN_FUTURE'>> {
+    const percent = await readPercent()
     return this.underLock(async (tx) => {
       const now = new Date()
       if (await tx.weatherSupplement.findFirst({ where: ON_AT(now) })) return 'ALREADY_ON'
-      const percent = await readPercent()
       if (percent <= 0) return 'PERCENT_NOT_SET'
       if (data.endsAt && data.endsAt <= now) return 'END_NOT_IN_FUTURE'
       return tx.weatherSupplement.create({ data: { ...data, percent, startsAt: now }, include: WITH_CHANGES })

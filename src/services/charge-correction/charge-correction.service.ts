@@ -27,6 +27,7 @@ import {
 import { AdminLabelSource, adminLabel } from 'src/domains/user/admin-label'
 import { refusalBody } from 'src/localization/coded-sentence'
 import { translate } from 'src/localization/translate'
+import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import {
@@ -82,14 +83,29 @@ export class ChargeCorrectionService {
     private readonly removalRequestRepository: RemovalRequestRepository,
     private readonly deliveryEventService: DeliveryEventService,
     private readonly partnerBillingService: PartnerBillingService,
-    // Spec 0112: last and optional for TypeScript only (tests that build this by hand); Nest always injects it.
-    private readonly deliveryQuoteRepository?: DeliveryQuoteRepository
+    // Spec 0112: last and optional for TypeScript only (tests that build this by hand); Nest always injects them.
+    private readonly deliveryQuoteRepository?: DeliveryQuoteRepository,
+    private readonly deliveryEventRepository?: DeliveryEventRepository
   ) {}
 
-  // The order as the rules read it: its own fields, and the supplement kept on its quote.
+  // The order as the rules read it: its own fields, and the supplement on its quote if the rider was paid without it.
   private async withSupplement(delivery: DeliveryEntity): Promise<CancelledOrder & { id: string }> {
     const { weatherFee } = await supplementOfOrder(this.deliveryQuoteRepository, delivery.deliveryQuoteId)
+    if (weatherFee === 0 || !(await this.riderPaidWithoutSupplement(delivery.id))) return { ...delivery, weatherFee: 0 }
     return { ...delivery, weatherFee }
+  }
+
+  // Read from the record of the pay, not guessed from who cancelled. A rider not paid yet (the pay failed and is tried
+  // again later) is paid by who cancelled at that time: after a correction to the restaurant, with the supplement.
+  private async riderPaidWithoutSupplement(deliveryId: string): Promise<boolean> {
+    if (!this.deliveryEventRepository) return true
+    const paid = await this.deliveryEventRepository.findLatestOfTypes(deliveryId, [
+      EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
+    ])
+    if (!paid) return false
+    // The column is Json, so its shape is checked before it is read.
+    const params = paid.messageParams as { weatherCents?: unknown } | null
+    return !(typeof params?.weatherCents === 'number' && params.weatherCents > 0)
   }
 
   async previewCorrection(deliveryId: string): Promise<CorrectionPreview> {

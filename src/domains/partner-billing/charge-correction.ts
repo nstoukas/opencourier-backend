@@ -32,7 +32,7 @@ export interface CancelledOrder {
   partnerId: string | null
   totalCost: number | null
   currencyCode: string
-  // Spec 0112: the harsh weather supplement inside `totalCost`; left out means none.
+  // Spec 0112: the harsh weather supplement inside `totalCost` that the rider was paid without; left out means none.
   weatherFee?: number
 }
 
@@ -99,8 +99,8 @@ export function planCorrection(
   if (charge === null) {
     return {
       chargeEffect: 'ADDED',
-      // Spec 0112: without the harsh weather supplement. With no charge until now, the rider was paid without it, and a
-      // correction never touches a rider's pay, so the co-op would be keeping it.
+      // Spec 0112: without a harsh weather supplement the rider didn't get. A correction never touches a rider's pay, so
+      // the co-op would be keeping it.
       amount: Math.max(0, (order.totalCost ?? 0) - (order.weatherFee ?? 0)),
       currencyCode: order.currencyCode,
       chargeId: null,
