@@ -137,17 +137,17 @@ const WAYS = [
   // 6941-23-45-67, but not where the last six can be a date: "6912 18-12-26" is an order number beside one.
   `69[0-9]{2}(?!${SEPARATOR}${DATE})${cut(SEPARATOR, 2, 2, 2)}`,
   `69${cut(SEPARATOR, 2, 2, 2, 2)}`,
-  // (694) 123 4567 and 694/1234567. A slash only when no other touches the number, or it is a part of a web address.
+  // (694) 123 4567 and 694/1234567. A slash only when no other touches the number or the country code in front of it, or it
+  // is a part of a web address (x.gr/img/30694/1234567.jpg).
   `69[0-9][)](?:${SPACE}{0,2}[0-9]){7}`,
   `69[0-9][)]${LAST_SEVEN}`,
-  `(?<!/)69[0-9]/${LAST_SEVEN}(?!/)`,
+  `(?<!/)(?<!/(?:[+]|00)?30${SEPARATOR}?)69[0-9]/${LAST_SEVEN}(?!/)`,
 ].join('|')
 
 // A mobile in any of these ways, with or without its country code, anyone's: found even when the customer was erased long
 // ago. Not inside a longer number, and not beside a Latin letter, because ids made by machines hold such digits by chance.
 // A Greek letter may touch it ("Νίκος6941234567"): no machine writes one, so a person typed it.
-export const GREEK_MOBILE_PATTERN =
-  `(?<![0-9][.])(?<![0-9A-Za-z])(?:(?:[+]|00)?30${SEPARATOR}?)?(?:${WAYS})` + '(?![0-9A-Za-z])'
+export const GREEK_MOBILE_PATTERN = `(?<![0-9][.])(?<![0-9A-Za-z])(?:(?:[+]|00)?30${SEPARATOR}?)?(?:${WAYS})(?![0-9A-Za-z])`
 
 // An address of a person, written the usual ways. Asked of the database too.
 export const EMAIL_PATTERN = '[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}'
