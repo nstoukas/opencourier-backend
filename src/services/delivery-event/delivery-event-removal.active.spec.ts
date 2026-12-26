@@ -210,6 +210,7 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       createRemovalChargeOnce: jest.fn().mockImplementation(async (input) => ({ id: 'charge-rem-1', ...input })),
       createOnce: jest.fn().mockImplementation(async (input) => ({ id: 'charge-canc-1', ...input })),
       findByDeliveryId: jest.fn().mockResolvedValue(null),
+      splitLegChargeCounts: jest.fn().mockResolvedValue(false),
     } as unknown as jest.Mocked<PartnerChargeRepository>
 
     mockRemovalRequestRepository = {
@@ -578,7 +579,9 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
     })
 
     test('settleCancellation: failure in finishRemovalSettlement is caught, does not throw, leaves settledAt null, logs REMOVAL_SETTLE_FAILED, runs restaurant cancellation charge, and later settleRemoval finishes settlement', async () => {
-      const loggerSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
+      const loggerSpy = jest
+        .spyOn((service as unknown as { logger: { error: (...args: unknown[]) => void } }).logger, 'error')
+        .mockImplementation(() => {})
       const delivery = makeDelivery({
         status: EnumDeliveryStatus.CANCELED,
         cancelledAt: new Date(),
@@ -635,7 +638,9 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
     })
 
     test('settleCancellation: REMOVAL_LOOKUP_FAILED branch stops award and compensation write, logs error, does not throw', async () => {
-      const loggerSpy = jest.spyOn((service as any).logger, 'error').mockImplementation(() => {})
+      const loggerSpy = jest
+        .spyOn((service as unknown as { logger: { error: (...args: unknown[]) => void } }).logger, 'error')
+        .mockImplementation(() => {})
       const delivery = makeDelivery({
         status: EnumDeliveryStatus.CANCELED,
         cancelledAt: new Date(),
@@ -900,6 +905,345 @@ describe('DeliveryEventService - Removal & Payout (Spec 0035 AC-9, AC-10, AC-14,
       expect(mockDeliveryRepository.inTransaction).not.toHaveBeenCalled()
       expect(mockPartnerChargeRepository.createRemovalChargeOnce).not.toHaveBeenCalled()
       expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Row 417 / AC-15: split leg charged once on removal after pickup', () => {
+    // Fixed timestamp so no test depends on today's date.
+    const fixedCancelledAt = new Date('2026-12-17T10:00:00.000Z')
+
+    test('clause 1 (paid reason): split leg removed after pickup writes no REMOVAL charge and no PARTNER_CHARGED_FOR_REMOVAL event, settles the request, pays the rider as before, and re-settling changes nothing', async () => {
+      mockPartnerChargeRepository.splitLegChargeCounts.mockResolvedValue(true)
+      const request = makeRequest({
+        paidToRider: true,
+        chargedToRestaurant: true,
+        payAmount: 500,
+        payPolicy: 'FULL_COMPENSATION',
+        afterPickup: true,
+        settledAt: null,
+      })
+      const delivery = makeDelivery({
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.COOP,
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+        cancelledAt: fixedCancelledAt,
+        courierId,
+        partnerId,
+      })
+      mockDeliveryRepository.findById.mockResolvedValue(delivery)
+      mockRemovalRequestRepository.findApprovedAfterPickup.mockResolvedValue(request)
+
+      await service.settleCancellation(deliveryId)
+
+      // Checks whether this leg's split charge still counts.
+      expect(mockPartnerChargeRepository.splitLegChargeCounts).toHaveBeenCalledWith(deliveryId)
+
+      // Rider is paid the fixed removal amount via the cancellation award, with its event.
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledTimes(1)
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount: 500,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.CANCELLATION,
+          policy: 'FULL_COMPENSATION',
+          courierId,
+          deliveryId,
+          cancellationOf: deliveryId,
+        }),
+        fakeTx
+      )
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
+          courierId,
+        }),
+        fakeTx
+      )
+
+      // No REMOVAL charge, no CANCELLATION charge, and no PARTNER_CHARGED_FOR_REMOVAL event.
+      expect(mockPartnerChargeRepository.createRemovalChargeOnce).not.toHaveBeenCalled()
+      expect(mockPartnerChargeRepository.createOnce).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.PARTNER_CHARGED_FOR_REMOVAL })
+      )
+
+      // Request is settled so the sweep stops.
+      expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledTimes(1)
+      expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledWith(requestId)
+
+      // Settling again (the sweep) after settledAt is set writes nothing more.
+      const settledRequest = { ...request, settledAt: new Date('2026-12-17T10:00:05.000Z') }
+      mockRemovalRequestRepository.findById.mockResolvedValue(settledRequest)
+      mockRemovalRequestRepository.findApprovedAfterPickup.mockResolvedValue(settledRequest)
+      mockCourierCompensationRepository.findCancellationAward.mockResolvedValue({
+        id: 'comp-canc-1',
+        amount: 500,
+        policy: 'FULL_COMPENSATION',
+        currencyCode: 'EUR',
+      } as unknown as Awaited<ReturnType<CourierCompensationRepository['findCancellationAward']>>)
+      mockDeliveryEventRepository.findLatestOfTypes.mockResolvedValue({
+        id: 'evt-paid-1',
+      } as unknown as Awaited<ReturnType<DeliveryEventRepository['findLatestOfTypes']>>)
+      mockCourierCompensationRepository.create.mockClear()
+      mockPartnerChargeRepository.createRemovalChargeOnce.mockClear()
+      mockDeliveryEventRepository.create.mockClear()
+      mockRemovalRequestRepository.markSettled.mockClear()
+
+      await service.settleRemoval(requestId)
+      await service.settleCancellation(deliveryId)
+
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockPartnerChargeRepository.createRemovalChargeOnce).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalled()
+      expect(mockRemovalRequestRepository.markSettled).not.toHaveBeenCalled()
+    })
+
+    test('clause 1 (unpaid reason): split leg removed after pickup with unpaid reason writes no rider pay, no REMOVAL charge, no charge event, and settles the request', async () => {
+      mockPartnerChargeRepository.splitLegChargeCounts.mockResolvedValue(true)
+      const request = makeRequest({
+        paidToRider: false,
+        chargedToRestaurant: true,
+        payAmount: 500,
+        payPolicy: 'FULL_COMPENSATION',
+        afterPickup: true,
+        settledAt: null,
+      })
+      const delivery = makeDelivery({
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.COOP,
+        cancelledFromStatus: EnumDeliveryStatus.ON_THE_WAY,
+        cancelledAt: fixedCancelledAt,
+        courierId,
+        partnerId,
+      })
+      mockDeliveryRepository.findById.mockResolvedValue(delivery)
+      mockRemovalRequestRepository.findApprovedAfterPickup.mockResolvedValue(request)
+
+      await service.settleCancellation(deliveryId)
+
+      expect(mockPartnerChargeRepository.splitLegChargeCounts).toHaveBeenCalledWith(deliveryId)
+      expect(mockCourierCompensationRepository.create).not.toHaveBeenCalled()
+      expect(mockPartnerChargeRepository.createRemovalChargeOnce).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION }),
+        expect.anything()
+      )
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.PARTNER_CHARGED_FOR_REMOVAL })
+      )
+      expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledTimes(1)
+      expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledWith(requestId)
+    })
+
+    test('clause 2: split leg removed BEFORE pickup still writes the REMOVAL charge and PARTNER_CHARGED_FOR_REMOVAL event without checking the split charge', async () => {
+      // Even though the leg has a counting SPLIT_LEG charge, a removal before pickup sends the leg to another rider.
+      mockPartnerChargeRepository.splitLegChargeCounts.mockResolvedValue(true)
+      const request = makeRequest({
+        paidToRider: true,
+        chargedToRestaurant: true,
+        payAmount: 500,
+        payPolicy: 'FULL_COMPENSATION',
+        afterPickup: false,
+        settledAt: null,
+      })
+      mockRemovalRequestRepository.findById.mockResolvedValue(request)
+      mockDeliveryRepository.findById.mockResolvedValue(
+        makeDelivery({ status: EnumDeliveryStatus.ASSIGNING_COURIER, courierId: null, partnerId })
+      )
+
+      await service.settleRemoval(requestId)
+
+      expect(mockPartnerChargeRepository.splitLegChargeCounts).not.toHaveBeenCalled()
+      expect(mockPartnerChargeRepository.createRemovalChargeOnce).toHaveBeenCalledWith({
+        partnerId,
+        deliveryId,
+        amount: 500,
+        currencyCode: 'EUR',
+        reason: EnumPartnerChargeReason.REMOVAL,
+        removalOf: requestId,
+      })
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.PARTNER_CHARGED_FOR_REMOVAL,
+          message: expect.stringContaining('Restaurant charged 500 EUR (cents)'),
+        })
+      )
+      expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledWith(requestId)
+    })
+
+    test('clause 3: ordinary order (or kept first leg of a split, with no SPLIT_LEG charge) removed after pickup still writes the REMOVAL charge and event', async () => {
+      mockPartnerChargeRepository.splitLegChargeCounts.mockResolvedValue(false)
+      const request = makeRequest({
+        paidToRider: true,
+        chargedToRestaurant: true,
+        payAmount: 450,
+        payPolicy: 'FULL_COMPENSATION',
+        afterPickup: true,
+        settledAt: null,
+      })
+      const delivery = makeDelivery({
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.COOP,
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+        cancelledAt: fixedCancelledAt,
+        courierId,
+        partnerId,
+      })
+      mockDeliveryRepository.findById.mockResolvedValue(delivery)
+      mockRemovalRequestRepository.findApprovedAfterPickup.mockResolvedValue(request)
+
+      await service.settleCancellation(deliveryId)
+
+      expect(mockPartnerChargeRepository.splitLegChargeCounts).toHaveBeenCalledWith(deliveryId)
+      expect(mockPartnerChargeRepository.createRemovalChargeOnce).toHaveBeenCalledWith({
+        partnerId,
+        deliveryId,
+        amount: 450,
+        currencyCode: 'EUR',
+        reason: EnumPartnerChargeReason.REMOVAL,
+        removalOf: requestId,
+      })
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.PARTNER_CHARGED_FOR_REMOVAL,
+          message: expect.stringContaining('Restaurant charged 450 EUR (cents)'),
+        })
+      )
+      expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledWith(requestId)
+    })
+
+    test('clause 4: split leg whose SPLIT_LEG charge was waived (splitLegChargeCounts returns false) writes the REMOVAL charge and event', async () => {
+      mockPartnerChargeRepository.splitLegChargeCounts.mockResolvedValue(false)
+      const request = makeRequest({
+        paidToRider: true,
+        chargedToRestaurant: true,
+        payAmount: 500,
+        payPolicy: 'FULL_COMPENSATION',
+        afterPickup: true,
+        settledAt: null,
+      })
+      const delivery = makeDelivery({
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.COOP,
+        cancelledFromStatus: EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+        cancelledAt: fixedCancelledAt,
+        courierId,
+        partnerId,
+      })
+      mockDeliveryRepository.findById.mockResolvedValue(delivery)
+      mockRemovalRequestRepository.findApprovedAfterPickup.mockResolvedValue(request)
+
+      await service.settleCancellation(deliveryId)
+
+      expect(mockPartnerChargeRepository.splitLegChargeCounts).toHaveBeenCalledWith(deliveryId)
+      expect(mockPartnerChargeRepository.createRemovalChargeOnce).toHaveBeenCalledWith({
+        partnerId,
+        deliveryId,
+        amount: 500,
+        currencyCode: 'EUR',
+        reason: EnumPartnerChargeReason.REMOVAL,
+        removalOf: requestId,
+      })
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.PARTNER_CHARGED_FOR_REMOVAL,
+        })
+      )
+      expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledWith(requestId)
+    })
+
+    test('clause 5: reason that does not charge the restaurant writes no charge, no charge event, and never looks up the split charge', async () => {
+      const request = makeRequest({
+        paidToRider: true,
+        chargedToRestaurant: false,
+        payAmount: 500,
+        payPolicy: 'FULL_COMPENSATION',
+        afterPickup: true,
+        settledAt: null,
+      })
+      const delivery = makeDelivery({
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.COOP,
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+        cancelledAt: fixedCancelledAt,
+        courierId,
+        partnerId,
+      })
+      mockDeliveryRepository.findById.mockResolvedValue(delivery)
+      mockRemovalRequestRepository.findApprovedAfterPickup.mockResolvedValue(request)
+
+      await service.settleCancellation(deliveryId)
+
+      expect(mockPartnerChargeRepository.splitLegChargeCounts).not.toHaveBeenCalled()
+      expect(mockPartnerChargeRepository.createRemovalChargeOnce).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.PARTNER_CHARGED_FOR_REMOVAL })
+      )
+      expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledWith(requestId)
+    })
+
+    test('clause 6: database error in splitLegChargeCounts writes no charge, does not throw out of cancel, leaves settledAt null, and the next sweep finishes settlement', async () => {
+      const loggerSpy = jest
+        .spyOn((service as unknown as { logger: { error: (...args: unknown[]) => void } }).logger, 'error')
+        .mockImplementation(() => {})
+      const request = makeRequest({
+        paidToRider: true,
+        chargedToRestaurant: true,
+        payAmount: 500,
+        payPolicy: 'FULL_COMPENSATION',
+        afterPickup: true,
+        settledAt: null,
+      })
+      const delivery = makeDelivery({
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.COOP,
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+        cancelledAt: fixedCancelledAt,
+        courierId,
+        partnerId,
+      })
+      mockDeliveryRepository.findById.mockResolvedValue(delivery)
+      mockRemovalRequestRepository.findApprovedAfterPickup.mockResolvedValue(request)
+      mockPartnerChargeRepository.splitLegChargeCounts.mockRejectedValueOnce(new Error('DB connection lost'))
+
+      // First run (inside cancel): must not throw.
+      await expect(service.settleCancellation(deliveryId)).resolves.toBeUndefined()
+
+      // No removal charge, no charge event, settledAt stays null (markSettled not called).
+      expect(mockPartnerChargeRepository.createRemovalChargeOnce).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.PARTNER_CHARGED_FOR_REMOVAL })
+      )
+      expect(mockRemovalRequestRepository.markSettled).not.toHaveBeenCalled()
+      expect(loggerSpy).toHaveBeenCalledWith(
+        expect.stringContaining(`REMOVAL_SETTLE_FAILED {"deliveryId":"${deliveryId}"}`)
+      )
+
+      // Next sweep (via settleRemoval -> settleCancellation): database recovers, split leg charge counts.
+      mockRemovalRequestRepository.findById.mockResolvedValue(request)
+      mockCourierCompensationRepository.findCancellationAward.mockResolvedValue({
+        id: 'comp-canc-1',
+        amount: 500,
+        policy: 'FULL_COMPENSATION',
+        currencyCode: 'EUR',
+      } as unknown as Awaited<ReturnType<CourierCompensationRepository['findCancellationAward']>>)
+      mockDeliveryEventRepository.findLatestOfTypes.mockResolvedValue({
+        id: 'evt-paid-1',
+      } as unknown as Awaited<ReturnType<DeliveryEventRepository['findLatestOfTypes']>>)
+      mockPartnerChargeRepository.splitLegChargeCounts.mockResolvedValueOnce(true)
+
+      await service.settleRemoval(requestId)
+
+      expect(mockPartnerChargeRepository.createRemovalChargeOnce).not.toHaveBeenCalled()
+      expect(mockDeliveryEventRepository.create).not.toHaveBeenCalledWith(
+        expect.objectContaining({ type: EnumDeliveryEventType.PARTNER_CHARGED_FOR_REMOVAL })
+      )
+      expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledTimes(1)
+      expect(mockRemovalRequestRepository.markSettled).toHaveBeenCalledWith(requestId)
     })
   })
 

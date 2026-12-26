@@ -149,3 +149,54 @@ describe('PartnerChargeRepository.findCancellationChargesForPartner (row 243)', 
     )
   })
 })
+
+// Row 417: checks whether a delivery's SPLIT_LEG charge still counts (exists and has not been waived).
+describe('PartnerChargeRepository.splitLegChargeCounts (row 417)', () => {
+  let prisma: { partnerCharge: { findUnique: jest.Mock } }
+  let repository: PartnerChargeRepository
+
+  beforeEach(() => {
+    prisma = {
+      partnerCharge: {
+        findUnique: jest.fn().mockResolvedValue(null),
+      },
+    }
+    repository = new PartnerChargeRepository(prisma as unknown as PrismaService)
+  })
+
+  it('queries findUnique by splitLegOf selecting only waivedAt, and returns true when the charge counts', async () => {
+    prisma.partnerCharge.findUnique.mockResolvedValue({ waivedAt: null })
+
+    const counts = await repository.splitLegChargeCounts('split-leg-2')
+
+    expect(counts).toBe(true)
+    expect(prisma.partnerCharge.findUnique).toHaveBeenCalledTimes(1)
+    expect(prisma.partnerCharge.findUnique).toHaveBeenCalledWith({
+      where: { splitLegOf: 'split-leg-2' },
+      select: { waivedAt: true },
+    })
+  })
+
+  it('returns false when no SPLIT_LEG charge exists (ordinary order or kept first leg of a split)', async () => {
+    prisma.partnerCharge.findUnique.mockResolvedValue(null)
+
+    const counts = await repository.splitLegChargeCounts('ordinary-delivery-1')
+
+    expect(counts).toBe(false)
+  })
+
+  it('returns false when the SPLIT_LEG charge was waived by an admin', async () => {
+    // Fixed date so the test never depends on today's clock.
+    prisma.partnerCharge.findUnique.mockResolvedValue({ waivedAt: new Date('2026-12-17T10:00:00.000Z') })
+
+    const counts = await repository.splitLegChargeCounts('split-leg-waived')
+
+    expect(counts).toBe(false)
+  })
+
+  it('rethrows database errors instead of falsely answering false', async () => {
+    prisma.partnerCharge.findUnique.mockRejectedValue(new Error('postgres timeout'))
+
+    await expect(repository.splitLegChargeCounts('split-leg-err')).rejects.toThrow('postgres timeout')
+  })
+})
