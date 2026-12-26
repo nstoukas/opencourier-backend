@@ -19,6 +19,8 @@ import { erasedListJson, parseErasedList } from './erased-list'
 // `mock` in the name is what lets jest.mock factories below read it.
 const mockState = {
   disconnects: 0,
+  // Lets a test make $disconnect fail after the work has finished.
+  disconnect: jest.fn(),
   // True once a script has called process.exit: after that it must not reach the database.
   exited: false,
   databaseRecords: [] as { recordType: string; recordId: string }[],
@@ -35,7 +37,10 @@ jest.mock('src/services/prisma/prisma.service', () => ({
     if (mockState.exited) throw new Error('The script went on to the database after process.exit')
     return {
       refuseUnlessOnUtc: () => mockState.refuseUnlessOnUtc(),
-      $disconnect: async () => void mockState.disconnects++,
+      $disconnect: async () => {
+        mockState.disconnects++
+        await mockState.disconnect()
+      },
     }
   },
 }))
@@ -147,6 +152,7 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
   beforeEach(() => {
     dir = mkdtempSync(join(tmpdir(), 'privacy-scripts-'))
     mockState.disconnects = 0
+    mockState.disconnect.mockReset().mockResolvedValue(undefined)
     mockState.exited = false
     mockState.refuseUnlessOnUtc.mockReset().mockResolvedValue(undefined)
     mockState.findErasedSince.mockReset()
@@ -160,6 +166,9 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
   })
 
   describe('privacyCleanedCopy (AC-27)', () => {
+    // Fixed line printed before the error when CleanedCopyService.make() fails on a fault (row 425).
+    const STOPPED_ON_A_FAULT = 'The cleaning stopped on a fault. Nothing was saved. You can run the command again.'
+
     test('a clean copy: prints each step, exits 0, prints no complaint, and disconnects', async () => {
       mockState.make.mockResolvedValue({ changed: [{ step: 'Delivery cleared', rows: 4 }], left: [] })
 
@@ -183,6 +192,8 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
       expect(outcome.err).toContain('NOT CLEAN')
       expect(outcome.err).toContain('  Delivery.orderReference: an email address: 2')
       expect(outcome.err).not.toContain('2 rows')
+      // The changes were saved even when NOT CLEAN, so the "nothing was saved" sentence must not appear.
+      expect(outcome.err).not.toContain(STOPPED_ON_A_FAULT)
       expect(outcome.exitCode).toBe(1)
       expect(mockState.disconnects).toBe(1)
     })
@@ -194,29 +205,77 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
 
       const outcome = await runScript('privacyCleanedCopy', [])
 
+      // Strict equality also guarantees the "stopped on a fault" sentence is not printed for a refusal.
       expect(outcome.err).toBe('Refused: the database is called live, not *_cleancopy')
       expect(outcome.exit).toBe(1)
       expect(mockState.disconnects).toBe(1)
     })
 
-    test('any other fault exits 1 too, and still disconnects', async () => {
+    test('any other fault prints the "nothing was saved" sentence before the error, exits 1, and still disconnects (row 425)', async () => {
       mockState.make.mockRejectedValue(new Error('connection lost'))
 
       const outcome = await runScript('privacyCleanedCopy', [])
 
+      const lines = outcome.err.split('\n')
+      expect(lines[0]).toBe(STOPPED_ON_A_FAULT)
+      expect(lines[1]).toContain('connection lost')
+      expect(outcome.out).toBe('')
       expect(outcome.exit).toBe(1)
-      expect(outcome.err).toContain('connection lost')
       expect(mockState.disconnects).toBe(1)
     })
 
-    test('a database error that repeats a customer is never printed, on stdout or stderr (clause H)', async () => {
+    test('a database error that repeats a customer prints the fault sentence before the safe error line and never customer data (clause H, row 425)', async () => {
       mockState.make.mockRejectedValue(prismaErrorWithACustomer())
 
       const outcome = await runScript('privacyCleanedCopy', [])
 
-      expect(outcome.exit).toBe(1)
-      expect(outcome.err).toContain('P2002')
+      const lines = outcome.err.split('\n')
+      expect(lines[0]).toBe(STOPPED_ON_A_FAULT)
+      expect(lines[1]).toContain('P2002')
       expect(outcome.out + outcome.err).not.toMatch(THE_CUSTOMER)
+      expect(outcome.exit).toBe(1)
+      expect(mockState.disconnects).toBe(1)
+    })
+
+    test('a non-Error thrown by make prints the fault sentence before the safe error line and never customer data (row 425)', async () => {
+      mockState.make.mockRejectedValue('Eleni Papadaki 6912345678')
+
+      const outcome = await runScript('privacyCleanedCopy', [])
+
+      const lines = outcome.err.split('\n')
+      expect(lines[0]).toBe(STOPPED_ON_A_FAULT)
+      expect(lines[1]).toContain('not an Error')
+      expect(outcome.out + outcome.err).not.toMatch(THE_CUSTOMER)
+      expect(outcome.exit).toBe(1)
+      expect(mockState.disconnects).toBe(1)
+    })
+
+    test('a fault after make has answered ($disconnect rejects) does not print the "nothing was saved" sentence (row 425)', async () => {
+      mockState.make.mockResolvedValue({ changed: [{ step: 'Delivery cleared', rows: 4 }], left: [] })
+      mockState.disconnect.mockRejectedValue(new Error('disconnect failed'))
+
+      const outcome = await runScript('privacyCleanedCopy', [])
+
+      expect(outcome.out).toContain('Delivery cleared: 4')
+      expect(outcome.err).not.toContain(STOPPED_ON_A_FAULT)
+      expect(outcome.err).toContain('disconnect failed')
+      expect(outcome.exit).toBe(1)
+      expect(mockState.disconnects).toBe(1)
+    })
+
+    test('a fault in $disconnect after a NOT CLEAN copy does not print the "nothing was saved" sentence either (row 425)', async () => {
+      mockState.make.mockResolvedValue({
+        changed: [{ step: 'Delivery cleared', rows: 4 }],
+        left: [{ what: 'Delivery.orderReference: an email address', rows: 2 }],
+      })
+      mockState.disconnect.mockRejectedValue(new Error('disconnect failed'))
+
+      const outcome = await runScript('privacyCleanedCopy', [])
+
+      expect(outcome.err).toContain('NOT CLEAN')
+      expect(outcome.err).toContain('disconnect failed')
+      expect(outcome.err).not.toContain(STOPPED_ON_A_FAULT)
+      expect(outcome.exit).toBe(1)
       expect(mockState.disconnects).toBe(1)
     })
 
@@ -244,6 +303,7 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
 
       expect(mockState.make).not.toHaveBeenCalled()
       expect(outcome.out).toBe('')
+      expect(outcome.err).not.toContain(STOPPED_ON_A_FAULT)
       expect(outcome.err).toContain('The database connection is on Europe/Athens, not UTC')
       expect(outcome.exit).toBe(1)
       expect(mockState.disconnects).toBe(1)
