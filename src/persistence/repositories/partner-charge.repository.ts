@@ -164,14 +164,16 @@ export class PartnerChargeRepository extends EntityRepository {
   // (an admin undoes the bill to take it back, spec 0036). `removed` is the charge taken back, as it was before, or null.
   // Row 420: a charge that an undone bill names is waived instead of deleted, because that bill must still show what it
   // held (its line points to the charge, and the database refuses the delete).
+  // Row 421: `tx` is required, so the charge can only be taken back in the transaction that also saves its event.
   async deleteUnbilledSplitLegCharge(
-    legDeliveryId: string
+    legDeliveryId: string,
+    tx: Prisma.TransactionClient
   ): Promise<{ removed: PartnerCharge | null; kept: PartnerCharge | null }> {
     // Two tries: an admin can waive the charge or put it back between the read and the delete (spec 0110), and the
     // caller records an event only for one that counted, so the row must go exactly as it was read.
     for (let attempt = 1; ; attempt++) {
       // `_count` brings the number of its bill lines in the same read, so nothing can change between the two.
-      const charge = await this.prisma.partnerCharge.findUnique({
+      const charge = await tx.partnerCharge.findUnique({
         where: { splitLegOf: legDeliveryId },
         include: { _count: { select: { billLines: true } } },
       })
@@ -182,12 +184,12 @@ export class PartnerChargeRepository extends EntityRepository {
       // Waived already, by an admin or by this method on an earlier ending: it stays as it is.
       if (onUndoneBill && charge.waivedAt) return { removed: charge, kept: null }
       const takenBack = onUndoneBill
-        ? await this.prisma.partnerCharge.updateMany({
+        ? await tx.partnerCharge.updateMany({
             where: asRead,
             data: { waivedAt: new Date(), waivedCause: EnumChargeWaivedCause.LEG_ENDED },
           })
         : // Only while no bill line names it: a bill made and undone since the read is found on the second try.
-          await this.prisma.partnerCharge.deleteMany({ where: { ...asRead, billLines: { none: {} } } })
+          await tx.partnerCharge.deleteMany({ where: { ...asRead, billLines: { none: {} } } })
       if (takenBack.count === 1) return { removed: charge, kept: null }
       // Billed, or changed twice, between the read and the write: it stays.
       if (attempt === 2) return { removed: null, kept: charge }

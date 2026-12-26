@@ -249,7 +249,8 @@ export interface DeliveryBoxOverCapacityConfirmedEvent extends BaseDeliveryEvent
   courierId: string
 }
 // Spec 0047: split at pickup. Written by DeliveryEventService.recordSplitEvent with the old status equal to
-// the new, never through processDeliveryEvent. The request, the answer and the close name the rider;
+// the new, never through processDeliveryEvent; the voided charge's event is saved in the same transaction that
+// takes the charge back (row 421). The request, the answer and the close name the rider;
 // the restaurant's charge and its voiding do not depend on who rode. A message names the legs and sizes,
 // never the admin's sentence.
 export interface DeliverySplitRequestedEvent extends BaseDeliveryEvent {

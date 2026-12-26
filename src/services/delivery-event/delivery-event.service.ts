@@ -3875,7 +3875,9 @@ export class DeliveryEventService {
 
   // Spec 0047 (cross check 5): a leg made by a split that ends without ever being accepted takes back its
   // restaurant charge (unless already billed), with an event. Row 417: also when that charge covers no rider.
-  // Guarded by the caller.
+  // Row 421: the charge and its event are saved in one transaction, so money never changes without its line on the
+  // trail (binding value 1). If the event cannot be saved, the charge goes back to counting.
+  // Guarded by the caller, which logs the error.
   private async voidSplitLegChargeIfNotNeeded(deliveryId: string, status: EnumDeliveryStatus): Promise<void> {
     if (
       (await this.deliveryEventRepository.hasSuccessfulEvent(deliveryId, EnumDeliveryEventType.ACCEPTED)) &&
@@ -3883,22 +3885,28 @@ export class DeliveryEventService {
     ) {
       return
     }
-    const { removed: voided, kept } = await this.partnerChargeRepository.deleteUnbilledSplitLegCharge(deliveryId)
+    // An error thrown inside this function makes the database undo everything written through `tx`.
+    const kept = await this.deliveryRepository.inTransaction(async (tx) => {
+      const result = await this.partnerChargeRepository.deleteUnbilledSplitLegCharge(deliveryId, tx)
+      const voided = result.removed
+      // Spec 0110 (AC-18): a waived one was taken back already, and the trail says so.
+      if (voided && !voided.waivedAt) {
+        const event: DeliveryPartnerSplitChargeVoidedEvent = {
+          deliveryId,
+          type: EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED,
+          actor: EnumEventActor.SYSTEM,
+          source: EnumDeliveryEventSource.OPENCOURIER,
+          ...eventText('SPLIT_LEG_CHARGE_VOIDED', { amount: voided.amount, currency: voided.currencyCode }),
+        }
+        await this.saveRecordInTransaction(event, status, tx)
+      }
+      return result.kept
+    })
     if (kept) {
       // Nothing changed, so no event: the charge is on a bill already, and an admin undoes that bill to take
       // it back (row 11 review).
       this.logger.warn(`Split leg ${deliveryId} ended with no rider to pay from it, but its charge ${kept.id} is already billed and stays`)
     }
-    // Spec 0110 (AC-18): a waived one was taken back already, and the trail says so.
-    if (!voided || voided.waivedAt) return
-    const event: DeliveryPartnerSplitChargeVoidedEvent = {
-      deliveryId,
-      type: EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED,
-      actor: EnumEventActor.SYSTEM,
-      source: EnumDeliveryEventSource.OPENCOURIER,
-      ...eventText('SPLIT_LEG_CHARGE_VOIDED', { amount: voided.amount, currency: voided.currencyCode }),
-    }
-    await this.recordSplitEvent(event, status)
   }
 
   // Spec 0035: a removal event with no status change (or, `successful` false, an approval that did
