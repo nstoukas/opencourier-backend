@@ -49,6 +49,24 @@ export function cancellationPayBase(
     : payWithoutSupplement(delivery.totalCompensation, quote.weatherFee)
 }
 
+// Row 419: whether a cancelled job's pay left out a supplement its offer had, so the rider and dispatch can read why it is
+// less. `paidRecords` are the order's "courier paid for cancellation" events: with none yet it is not known, so false.
+// Nothing paid at all is not said either: harsh weather is not why.
+export function cancellationLeftOutSupplement(
+  amount: number,
+  weatherFee: number,
+  paidRecords: { messageParams: unknown }[]
+): boolean {
+  return amount > 0 && weatherFee > 0 && paidRecords.length > 0 && paidRecords.every((r) => weatherCentsOf(r) === 0)
+}
+
+// How much of a cancellation's pay is supplement, kept on its record beside the sentence's values; absent means none.
+export function weatherCentsOf(paidRecord: { messageParams: unknown }): number {
+  // The column is Json, so its shape is checked before it is read.
+  const params = paidRecord.messageParams as { weatherCents?: unknown } | null
+  return typeof params?.weatherCents === 'number' ? params.weatherCents : 0
+}
+
 // The two facts of an order's quote the payouts need.
 export type SupplementOfOrder = { weatherFee: number; source: EnumQuoteSource }
 

@@ -19,6 +19,7 @@ import {
   DeliveryFoodNotReturnedEvent,
   DeliveryFoodReturnedEvent,
 } from 'src/shared-types'
+import { cancellationLeftOutSupplement } from 'src/domains/delivery-quote/rider-pay'
 import { streetLine } from 'src/domains/location/street-line'
 import { DeliveryNotFoundException } from 'src/errors'
 import { CancelledJobCourierDto } from './dtos/cancelled-job.courier.dto'
@@ -195,6 +196,7 @@ export class CancelledJobsCourierService {
       leftSplit: left !== undefined,
       // A stamp still there means the wait's pay is not written yet.
       splitWaitPayAmount: splitWait ? splitWait.amount : left?.waitOwedAt ? null : 0,
+      payWithoutWeather: cancellationLeftOutSupplement(award?.amount ?? 0, row.delivery.weatherFee, row.deliveryEvent),
     })
   }
 }

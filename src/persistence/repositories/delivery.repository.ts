@@ -34,6 +34,7 @@ import { OrderLeg } from 'src/domains/delivery/legs'
 import { wouldOverfillBox } from 'src/domains/delivery/box'
 import { DeliveryWithLocationsEntity } from 'src/domains/delivery/entities/delivery-with-locations.entity'
 import { HAND_OVER_EVENTS } from 'src/domains/partner/wait-record'
+import { cancellationLeftOutSupplement } from 'src/domains/delivery-quote/rider-pay'
 import { DeliveryQuoteEntity } from 'src/domains/delivery-quote/entities/delivery-quote.entity'
 
 export type PrismaDeliveryWithLocations = Delivery & {
@@ -594,6 +595,12 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
       take: 20,
       include: {
         pickupLocation: true,
+        // Row 419: the supplement in the order's price, and the pay record that says whether the rider was paid it.
+        delivery: { select: { weatherFee: true } },
+        deliveryEvent: {
+          where: { type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION },
+          select: { messageParams: true },
+        },
         courierCompensations: {
           where: {
             courierId,
@@ -729,9 +736,9 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
   }
 
   // Row 253: every payment to a rider and every charge to the restaurant on this delivery, each list oldest first.
-  // `Promise.all` runs the two reads at the same time and waits for both.
+  // `Promise.all` runs the reads at the same time and waits for all.
   async findPaymentsAndCharges(deliveryId: string) {
-    const [payments, charges] = await Promise.all([
+    const [payments, charges, order] = await Promise.all([
       this.prisma.courierCompensation.findMany({
         where: { deliveryId },
         select: {
@@ -760,12 +767,26 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
         },
         orderBy: { createdAt: 'asc' },
       }),
+      // Row 419: whether a cancelled job's pay left out the supplement of its offer.
+      this.prisma.delivery.findUniqueOrThrow({
+        where: { id: deliveryId },
+        select: {
+          delivery: { select: { weatherFee: true } },
+          deliveryEvent: {
+            where: { type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION },
+            select: { messageParams: true },
+          },
+        },
+      }),
     ])
     return {
       // The rider named as the rest of this file does; the nested courier is left out of the answer.
       payments: payments.map(({ courier, ...payment }) => ({
         ...payment,
         courierName: `${courier.firstName} ${courier.lastName}`.trim(),
+        withoutWeather:
+          payment.reason === EnumCourierCompensationReason.CANCELLATION &&
+          cancellationLeftOutSupplement(payment.amount, order.delivery.weatherFee, order.deliveryEvent),
       })),
       charges,
     }

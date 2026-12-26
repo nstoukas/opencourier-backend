@@ -52,6 +52,10 @@ export class DeliveryPaymentAdminDto {
 
   @ApiProperty({ type: Date })
   createdAt: Date
+
+  // Row 419: a cancelled job's pay whose offer had the harsh weather supplement and which left it out.
+  @ApiProperty({ type: Boolean })
+  withoutWeather: boolean
 }
 
 // The open bill a charge is on, enough to name it and to open the restaurant's month.

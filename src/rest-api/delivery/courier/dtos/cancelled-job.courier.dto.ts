@@ -55,6 +55,10 @@ export class CancelledJobCourierDto {
   @ApiProperty({ required: true, type: Number, nullable: true })
   splitWaitPayAmount: number | null
 
+  // Row 419: the offer had the harsh weather supplement and payAmount left it out.
+  @ApiProperty({ required: true, type: Boolean })
+  payWithoutWeather: boolean
+
   constructor(data: CancelledJobCourierDto) {
     this.id = data.id
     this.orderReference = data.orderReference
@@ -71,5 +75,6 @@ export class CancelledJobCourierDto {
     this.foodOutcome = data.foodOutcome
     this.leftSplit = data.leftSplit
     this.splitWaitPayAmount = data.splitWaitPayAmount
+    this.payWithoutWeather = data.payWithoutWeather
   }
 }

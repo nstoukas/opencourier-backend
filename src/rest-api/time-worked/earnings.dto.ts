@@ -124,6 +124,8 @@ export class EarningsCompensationLineDto {
   @ApiProperty({ type: Boolean }) addedLater: boolean
   // Spec 0112 (AC-16): how much of a cancellation's pay is the harsh weather supplement; 0 when none.
   @ApiProperty({ type: Number }) weatherCents: number
+  // Row 419: the offer had the supplement and this pay left it out.
+  @ApiProperty({ type: Boolean }) withoutWeather: boolean
 }
 
 export class EarningsBreakdownDto {
@@ -292,6 +294,7 @@ export function toEarningsDeliveryDto(detail: EarningsDeliveryDetail): EarningsD
         createdAt: c.createdAt,
         addedLater: c.addedLater,
         weatherCents: c.weatherCents,
+        withoutWeather: c.withoutWeather,
       })),
       totalCents: detail.breakdown.totalCents,
     },

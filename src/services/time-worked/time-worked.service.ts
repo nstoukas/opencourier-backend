@@ -28,7 +28,7 @@ import {
   recordsCutoff,
   TIME_WORKED_NOT_KEPT_MESSAGE,
 } from 'src/domains/time-worked/time-worked-kept'
-import { payWithoutSupplement, riderPayOf } from 'src/domains/delivery-quote/rider-pay'
+import { cancellationLeftOutSupplement, payWithoutSupplement, riderPayOf } from 'src/domains/delivery-quote/rider-pay'
 import { TimeWorkedRecords, TimeWorkedRepository } from 'src/persistence/repositories/time-worked.repository'
 
 // Spec 0040 (AC-18): the longest ranges a request may ask for.
@@ -108,6 +108,7 @@ export interface EarningsDeliveryDetail {
       createdAt: Date
       addedLater: boolean
       weatherCents: number
+      withoutWeather: boolean
     }>
     totalCents: number
   }
@@ -555,6 +556,10 @@ export class TimeWorkedService {
         addedLater: c.addedLater,
         // Spec 0112 (AC-16): the line says "includes harsh weather" when above 0.
         weatherCents: c.reason === EnumCourierCompensationReason.CANCELLATION ? pay.cancellationWeatherCents : 0,
+        // Row 419: or "without harsh weather", when the offer had it and this pay left it out.
+        withoutWeather:
+          c.reason === EnumCourierCompensationReason.CANCELLATION &&
+          cancellationLeftOutSupplement(c.amountCents, pay.weatherFee, pay.cancellationPaidRecords),
       }))
 
     // The rider's holds as the server received them, for the timeline (no recordedFrom floor: a hold

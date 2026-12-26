@@ -12,7 +12,7 @@ import {
 } from '@prisma/types'
 import { eventText } from 'src/domains/delivery-event/event-text'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
-import { supplementOfOrder } from 'src/domains/delivery-quote/rider-pay'
+import { supplementOfOrder, weatherCentsOf } from 'src/domains/delivery-quote/rider-pay'
 import {
   CancelledOrder,
   ChargeEffect,
@@ -103,9 +103,7 @@ export class ChargeCorrectionService {
       EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
     ])
     if (!paid) return false
-    // The column is Json, so its shape is checked before it is read.
-    const params = paid.messageParams as { weatherCents?: unknown } | null
-    return !(typeof params?.weatherCents === 'number' && params.weatherCents > 0)
+    return weatherCentsOf(paid) === 0
   }
 
   async previewCorrection(deliveryId: string): Promise<CorrectionPreview> {

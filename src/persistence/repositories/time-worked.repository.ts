@@ -10,6 +10,7 @@ import {
   Prisma,
 } from '@prisma/types'
 import { convertToKM } from 'src/shared-types/distance-unit'
+import { weatherCentsOf } from 'src/domains/delivery-quote/rider-pay'
 import { DELIVERY_ONGOING_STATUSES } from 'src/shared-types/stateMachine'
 import { CompensationRow, JobDeliveryRow, JobEventRow, StatusChangeRow } from 'src/domains/time-worked/worked-shifts'
 import { PrismaService } from '../../services/prisma/prisma.service'
@@ -54,6 +55,8 @@ export interface DeliveryPayRow {
   weatherPercent: number
   weatherFee: number
   cancellationWeatherCents: number
+  // Row 419: the "courier paid for cancellation" events, which say whether that pay left the supplement out.
+  cancellationPaidRecords: { messageParams: unknown }[]
   paidKm: number
   // Spec 0072: the drop off location's stored neighbourhood as it is (raw `Location.area`), or null. The service that
   // answers the reader applies the town and the language (dropoffAreaFor); no address line is ever read here.
@@ -285,9 +288,8 @@ export class TimeWorkedRepository extends EntityRepository {
     })
     const cents = new Map<string, number>()
     for (const event of events) {
-      // The column is Json, so its shape is checked before it is read.
-      const params = event.messageParams as { weatherCents?: unknown } | null
-      if (typeof params?.weatherCents === 'number') cents.set(event.deliveryId, params.weatherCents)
+      const weatherCents = weatherCentsOf(event)
+      if (weatherCents > 0) cents.set(event.deliveryId, weatherCents)
     }
     return cents
   }
@@ -327,10 +329,13 @@ export class TimeWorkedRepository extends EntityRepository {
         },
         dropoffLocation: { select: { area: true } },
         customerErasedAt: true,
+        deliveryEvent: {
+          where: { type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION },
+          select: { messageParams: true },
+        },
       },
     })
     if (!row) return null
-    const cancellationWeather = await this.findCancellationWeatherCents([deliveryId])
     return {
       id: row.id,
       status: row.status,
@@ -344,7 +349,8 @@ export class TimeWorkedRepository extends EntityRepository {
       distanceFee: row.delivery.distanceFee,
       weatherPercent: row.delivery.weatherPercent,
       weatherFee: row.delivery.weatherFee,
-      cancellationWeatherCents: cancellationWeather.get(deliveryId) ?? 0,
+      cancellationWeatherCents: Math.max(0, ...row.deliveryEvent.map(weatherCentsOf)),
+      cancellationPaidRecords: row.deliveryEvent,
       paidKm: paidKmOf(row.delivery),
       dropoffArea: row.dropoffLocation?.area ?? null,
       customerErasedAt: row.customerErasedAt,
