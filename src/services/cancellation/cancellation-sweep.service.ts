@@ -1,5 +1,5 @@
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
-import { EnumDeliveryEventType } from '@prisma/types'
+import { EnumDeliveryEventType, EnumDeliveryStatus } from '@prisma/types'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { runAsAdmin } from 'src/services/acting-admin/acting-admin'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
@@ -99,6 +99,7 @@ export class CancellationSweepService implements OnModuleInit {
         }
       }
     }
+    await this.takeBackSplitCharges(oldestRetried(now), oneDayBefore(now))
     // How many it tried, not how many worked: a settle that fails logs its own line. The time matters because offers wait
     // in the same queue.
     if (Object.keys(found).length > 0) {
@@ -161,6 +162,32 @@ export class CancellationSweepService implements OnModuleInit {
     await this.startSplitLegs(now)
     await this.completeTakenAccepts(now)
     await this.settleTakenAwayPayouts(now)
+    await this.takeBackSplitCharges(oneDayBefore(now), new Date(now.getTime() - LEAVE_THE_INLINE_STEP_MS))
+  }
+
+  // Row 422: a split leg that ended with no rider to pay, whose charge could not be taken back at that moment. Every
+  // minute for a day, then every hour up to 30 days, as for owed pay. Not one of OWED_MONEY_KINDS, because no rider is
+  // owed anything.
+  private async takeBackSplitCharges(since: Date, before: Date): Promise<void> {
+    let legs: Awaited<ReturnType<DeliveryEventService['findEndedSplitLegsStillCharged']>>
+    try {
+      legs = await this.deliveryEventService.findEndedSplitLegsStillCharged(since, before)
+    } catch (error) {
+      this.logger.error(`The split charge sweep could not read: ${errorSummaryForLog(error)}`)
+      return
+    }
+    let takenBack = 0
+    for (const { deliveryId, status } of legs) {
+      const endedBy =
+        status === EnumDeliveryStatus.FAILED ? EnumDeliveryEventType.FAILED : EnumDeliveryEventType.CANCELED
+      // Spec 0107: in the name of the admin who ended the leg, if one did, as when it works the first time.
+      await this.inNameOfAdminBehind(deliveryId, endedBy, async () => {
+        if (await this.deliveryEventService.retrySplitChargeTakeBack(deliveryId, status)) takenBack++
+      })
+    }
+    if (takenBack > 0) {
+      this.logger.warn(`Took back ${takenBack} split charge(s) left on ended legs with no rider to pay`)
+    }
   }
 
   // Spec 0068 (AC-7): a drop off whose settling failed is settled here, for a day. Settling skips rows already settled,

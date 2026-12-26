@@ -3877,20 +3877,29 @@ export class DeliveryEventService {
   // restaurant charge (unless already billed), with an event. Row 417: also when that charge covers no rider.
   // Row 421: the charge and its event are saved in one transaction, so money never changes without its line on the
   // trail (binding value 1). If the event cannot be saved, the charge goes back to counting.
+  // Row 422: a later try (`isRetry`) leaves a charge that an admin put back. Answers whether this call took it back.
   // Guarded by the caller, which logs the error.
-  private async voidSplitLegChargeIfNotNeeded(deliveryId: string, status: EnumDeliveryStatus): Promise<void> {
+  private async voidSplitLegChargeIfNotNeeded(
+    deliveryId: string,
+    status: EnumDeliveryStatus,
+    isRetry = false
+  ): Promise<boolean> {
     if (
       (await this.deliveryEventRepository.hasSuccessfulEvent(deliveryId, EnumDeliveryEventType.ACCEPTED)) &&
       !(await this.splitChargeCoversNobody(deliveryId))
     ) {
-      return
+      return false
     }
     // An error thrown inside this function makes the database undo everything written through `tx`.
-    const kept = await this.deliveryRepository.inTransaction(async (tx) => {
+    const { kept, takenBack } = await this.deliveryRepository.inTransaction(async (tx) => {
+      if (isRetry && (await this.partnerChargeRepository.lockSplitLegChargeAndCheckPutBack(deliveryId, tx))) {
+        return { kept: null, takenBack: false }
+      }
       const result = await this.partnerChargeRepository.deleteUnbilledSplitLegCharge(deliveryId, tx)
       const voided = result.removed
       // Spec 0110 (AC-18): a waived one was taken back already, and the trail says so.
-      if (voided && !voided.waivedAt) {
+      const counted = voided !== null && !voided.waivedAt
+      if (counted) {
         const event: DeliveryPartnerSplitChargeVoidedEvent = {
           deliveryId,
           type: EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED,
@@ -3900,12 +3909,29 @@ export class DeliveryEventService {
         }
         await this.saveRecordInTransaction(event, status, tx)
       }
-      return result.kept
+      return { kept: result.kept, takenBack: counted }
     })
     if (kept) {
       // Nothing changed, so no event: the charge is on a bill already, and an admin undoes that bill to take
       // it back (row 11 review).
       this.logger.warn(`Split leg ${deliveryId} ended with no rider to pay from it, but its charge ${kept.id} is already billed and stays`)
+    }
+    return takenBack
+  }
+
+  // Row 422: the split legs that ended from `since` to `before` and still have a charge that counts, for the sweeps.
+  async findEndedSplitLegsStillCharged(since: Date, before: Date) {
+    return this.partnerChargeRepository.findEndedSplitLegsStillCharged(since, before)
+  }
+
+  // Row 422: the sweeps' later try at taking back an ended leg's charge, by the same rules as when the leg ended.
+  // Answers whether it took the charge back. Never throws: a failure is logged and the next run tries again.
+  async retrySplitChargeTakeBack(deliveryId: string, status: EnumDeliveryStatus): Promise<boolean> {
+    try {
+      return await this.voidSplitLegChargeIfNotNeeded(deliveryId, status, true)
+    } catch (error) {
+      this.logger.error(`Could not take back the split charge of delivery ${deliveryId}: ${errorSummaryForLog(error)}`)
+      return false
     }
   }
 

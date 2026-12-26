@@ -1,5 +1,13 @@
 import { Injectable } from '@nestjs/common'
-import { EnumCancelledBy, EnumChargeWaivedCause, EnumPartnerChargeReason, PartnerCharge, Prisma } from '@prisma/types'
+import {
+  EnumCancelledBy,
+  EnumChargeWaivedCause,
+  EnumDeliveryEventType,
+  EnumDeliveryStatus,
+  EnumPartnerChargeReason,
+  PartnerCharge,
+  Prisma,
+} from '@prisma/types'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
 import { isUniqueConstraintError } from 'src/prisma.util'
@@ -196,6 +204,55 @@ export class PartnerChargeRepository extends EntityRepository {
       // Billed, or changed twice, between the read and the write: it stays.
       if (attempt === 2) return { removed: null, kept: charge }
     }
+  }
+
+  // Row 422: the split legs that ended from `since` to `before` while their charge still counts and is on no open bill,
+  // oldest first. Only a list to look at: whether a charge should go is decided by the caller, as when the leg ended.
+  async findEndedSplitLegsStillCharged(
+    since: Date,
+    before: Date
+  ): Promise<{ deliveryId: string; status: EnumDeliveryStatus }[]> {
+    const rows = await this.prisma.partnerCharge.findMany({
+      where: {
+        splitLegOf: { not: null },
+        billId: null,
+        waivedAt: null,
+        delivery: {
+          status: { in: [EnumDeliveryStatus.CANCELED, EnumDeliveryStatus.FAILED] },
+          deliveryEvent: {
+            some: {
+              type: { in: [EnumDeliveryEventType.CANCELED, EnumDeliveryEventType.FAILED] },
+              transitionSuccessful: true,
+              createdAt: { gte: since, lte: before },
+            },
+          },
+        },
+      },
+      select: { deliveryId: true, delivery: { select: { status: true } } },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    })
+    return rows.map((row) => ({ deliveryId: row.deliveryId, status: row.delivery.status }))
+  }
+
+  // Row 422: whether an admin ever put this leg's charge back (spec 0110). The first write changes nothing: it takes the
+  // charge's row lock, so no admin can waive it or put it back between this answer and the end of the transaction.
+  async lockSplitLegChargeAndCheckPutBack(legDeliveryId: string, tx: Prisma.TransactionClient): Promise<boolean> {
+    await tx.partnerCharge.updateMany({
+      where: { splitLegOf: legDeliveryId },
+      data: { reason: EnumPartnerChargeReason.SPLIT_LEG },
+    })
+    const charge = await tx.partnerCharge.findUnique({ where: { splitLegOf: legDeliveryId }, select: { id: true } })
+    if (!charge) return false
+    // The event names its charge, because the same order can have another charge that was put back.
+    const putBack = await tx.deliveryEvent.findFirst({
+      where: {
+        deliveryId: legDeliveryId,
+        type: EnumDeliveryEventType.PARTNER_CHARGE_PUT_BACK,
+        messageParams: { path: ['chargeId'], equals: charge.id },
+      },
+      select: { id: true },
+    })
+    return putBack !== null
   }
 
   // Spec 0035: one approved removal's charge, once.
