@@ -3,6 +3,7 @@ import { ICourierCompensationService } from './interfaces/ICourierCompensationSe
 import { ICourierCompensationForDeliveryInput } from './interfaces/ICourierCompensationForDeliveryInput'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
+import { riderPayOf } from 'src/domains/delivery-quote/rider-pay'
 import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 
 @Injectable()
@@ -45,7 +46,7 @@ export class SimpleCourierCompensationService implements ICourierCompensationSer
 
     // Spec 0001: the rider is paid both parts of the quote in full, the base fee plus the
     // distance fee. The co-op fee is on top of this, never taken out of it, and there is no
-    // floor: the base fee now does that job.
-    return deliveryQuote.baseFee + deliveryQuote.distanceFee
+    // floor: the base fee now does that job. Spec 0112: plus the harsh weather supplement it was priced with.
+    return riderPayOf(deliveryQuote)
   }
 }

@@ -7,6 +7,7 @@ import { HttpLoggerMiddleware } from 'src/middleware/HttpLoggingMiddleware'
 import { QueryMiddleware } from 'src/middleware/QueryMiddleware'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { DeliveryPartnerRestApiController } from './delivery.partner.rest-api.controller'
@@ -53,6 +54,7 @@ describe('Spec 0097: GET /api/partner/v1/deliveries with state and search', () =
         { provide: SplitRequestRepository, useValue: { findOutcomesForDeliveries: async () => new Map() } },
         { provide: PartnerChargeRepository, useValue: { findCancellationChargesForPartner: async () => new Map() } },
         { provide: DeliveryEventRepository, useValue: { findPickedUpIds: async () => new Set() } },
+        { provide: DeliveryQuoteRepository, useValue: { findWeatherFeesForRestaurant: async () => new Map() } },
       ],
     }).compile()
 

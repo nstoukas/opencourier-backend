@@ -17,7 +17,10 @@ import {
   inSentence,
   policyName,
 } from 'src/shared-types/rider-facing-settings'
-import { RIDER_REACH_MONTHS } from 'src/services/time-worked/time-worked.service'
+import { RIDER_REACH_MONTHS, dayStart, reachFromOf, todayIn } from 'src/services/time-worked/time-worked.service'
+import { WeatherSupplementRepository } from 'src/persistence/repositories/weather-supplement.repository'
+import { endOf } from 'src/domains/weather-supplement/weather-supplement'
+import { EnumHarshWeather } from '@prisma/types'
 import { EL_WORDS } from './work-rules.el'
 import { riderFacingSettingEl } from 'src/shared-types/rider-facing-settings.el'
 
@@ -34,8 +37,13 @@ export type HowItWorks = {
   timeWorked: string[]
   // Spec 0042 (AC-14): how the Earnings figures are counted, and who can see them.
   earningsFigures: string[]
+  // Spec 0112 (AC-18): when the harsh weather supplement was on within the rider's reach, newest first. No names.
+  weatherPeriods: WeatherPeriodForRiders[]
   reviewAnswerDays: number
 }
+
+// `to` is null while it is on.
+export type WeatherPeriodForRiders = { from: Date; to: Date | null; weather: EnumHarshWeather; percent: number }
 
 // One line of the rider's "What changed" list (AC-13). Never names a person.
 export type RiderSettingChange = { at: Date; label: string; oldText: string; newText: string }
@@ -198,6 +206,8 @@ export interface WorkRulesWords {
   cancelled: (policy: string) => string
   takenOff: (policy: string) => string
   returnTrip: (percent: number) => string
+  // Spec 0112 (AC-18): said while the percentage is above 0.
+  harshWeather: (percent: number) => string
   handBack: (seconds: number) => string
   handBackOff: string
   paidReasons: (list: string) => string
@@ -259,6 +269,8 @@ export const EN_WORDS: WorkRulesWords = {
   takenOff: (policy) => `If a job is taken off you, you are usually paid ${policy}.`,
   returnTrip: (percent) =>
     `Taking food back to the restaurant after a cancellation pays ${percent}% of the order's distance pay.`,
+  harshWeather: (percent) =>
+    `In harsh weather a representative may switch on a supplement: ${percent}% more on every order priced while it is on. The app never switches it on by itself, and it doesn't affect who gets offers. It is paid when the customer or the restaurant pays for it: if the customer or the co-op cancels, if the order is taken off you, or on a return trip, you get the normal pay.`,
   handBack: (seconds) => `You can give an accepted order back for free within ${seconds} seconds.`,
   handBackOff: 'Giving an accepted order back for free is switched off.',
   paidReasons: (list) => `Being taken off an order pays you for these reasons: ${list}.`,
@@ -279,7 +291,9 @@ export class WorkRulesService {
   constructor(
     private readonly configDomainService: ConfigDomainService,
     private readonly removalRequestRepository: RemovalRequestRepository,
-    private readonly settingChangeRepository: SettingChangeRepository
+    private readonly settingChangeRepository: SettingChangeRepository,
+    // Spec 0112: optional only for the tests that build this service by hand; Nest always injects it.
+    private readonly weatherSupplementRepository?: WeatherSupplementRepository
   ) {}
 
   async howItWorks(lang: WorkRulesLang = 'en'): Promise<HowItWorks> {
@@ -346,6 +360,7 @@ export class WorkRulesService {
       words.cancelled(policy(settings.cancellationPayoutPolicy)),
       words.takenOff(policy(settings.reassignmentPayoutDefaultPolicy)),
       words.returnTrip(settings.returnTripPayPercent),
+      ...(settings.weatherSupplementPercent > 0 ? [words.harshWeather(settings.weatherSupplementPercent)] : []),
       settings.handBackSeconds > 0 ? words.handBack(settings.handBackSeconds) : words.handBackOff,
     ]
     if (paid.length > 0) pay.push(words.paidReasons(paid.join(', ')))
@@ -359,8 +374,21 @@ export class WorkRulesService {
       appRecords: [...words.appRecords, words.addressNotes(settings.addressNoteRetentionDays)],
       timeWorked: words.timeWorked(settings.shiftBreakMinutes),
       earningsFigures: words.earningsFigures(),
+      weatherPeriods: await this.weatherPeriods(new Date()),
       reviewAnswerDays: settings.reviewAnswerDays,
     }
+  }
+
+  // Spec 0112 (AC-18): the periods on at some moment within the rider's reach, the one Earnings has (AC-9 of spec 0042).
+  private async weatherPeriods(now: Date): Promise<WeatherPeriodForRiders[]> {
+    const since = dayStart(reachFromOf(todayIn(now)))
+    const periods = (await this.weatherSupplementRepository?.findSince(since)) ?? []
+    return periods.map((period) => ({
+      from: period.startsAt,
+      to: endOf(period, now),
+      weather: period.weather,
+      percent: period.percent,
+    }))
   }
 
   // AC-13: the rider facing changes, newest first. Credited to "a representative" by the app, never

@@ -135,6 +135,13 @@ export const SHIFT_BREAK_MINUTES_MAX = 240
 export const DEFAULT_RETURN_TRIP_PAY_PERCENT = 100
 export const RETURN_TRIP_PAY_PERCENT_MIN = 0
 export const RETURN_TRIP_PAY_PERCENT_MAX = 100
+
+// Spec 0112: what harsh weather adds to an order's pay, as a percentage of its base and distance fee. The assembly votes
+// it; at 0 the supplement can't be switched on, so a new instance ships with it off.
+export const DEFAULT_WEATHER_SUPPLEMENT_PERCENT = 0
+export const WEATHER_SUPPLEMENT_PERCENT_MIN = 0
+export const WEATHER_SUPPLEMENT_PERCENT_MAX = 50
+
 // Spec 0043 (row 9): how many of a rider's 100 box units each size takes. Placeholders until the
 // field study (row 7) replaces them from Instance configuration; fallbacks only.
 export const DEFAULT_BOX_UNITS_SMALL = 30

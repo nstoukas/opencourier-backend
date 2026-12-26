@@ -22,6 +22,9 @@ export const BOTH = [
   'GET dispatch-stops/preview',
   'POST dispatch-stops',
   'POST dispatch-stops/:id/end',
+  // Harsh weather supplement (spec 0112, AC-7): seen by both, switched by admins only
+  'GET weather-supplement',
+  'GET weather-supplement/periods',
   // Split requests
   'GET split-requests',
   'GET split-requests/count',
@@ -90,6 +93,10 @@ export const BOTH = [
 ]
 
 export const ADMIN_ONLY = [
+  // Harsh weather supplement
+  'POST weather-supplement',
+  'PUT weather-supplement/:id/end-time',
+  'POST weather-supplement/:id/end',
   'GET address-search',
   'GET complaints',
   'GET complaints/:id',

@@ -39,6 +39,7 @@ import { DeliveryQuoteEntity } from 'src/domains/delivery-quote/entities/deliver
 export type PrismaDeliveryWithLocations = Delivery & {
   pickupLocation: Location | null
   dropoffLocation: Location | null
+  delivery?: { weatherFee: number } | null
 }
 
 // What a locked claim came to. TWO_HELD (spec 0048): the rider already holds two deliveries. JOB_CHANGED
@@ -74,8 +75,9 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
     super(prisma)
   }
 
-  async create(input: IDeliveryCreateRow) {
-    const delivery = await this.prisma.delivery.create({
+  // `tx`: the caller's transaction, when the order is saved together with something else (spec 0112, AC-14).
+  async create(input: IDeliveryCreateRow, tx: Prisma.TransactionClient = this.prisma) {
+    const delivery = await tx.delivery.create({
       data: input,
     })
 
@@ -984,6 +986,8 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
       include: {
         pickupLocation: true,
         dropoffLocation: true,
+        // The quote (spec 0112): the rider's order shows its supplement.
+        delivery: { select: { weatherFee: true } },
       },
     })
 
@@ -1003,6 +1007,7 @@ export class DeliveryRepository extends EntityRepository implements IDeliveryRep
         include: {
           pickupLocation: true,
           dropoffLocation: true,
+          delivery: { select: { weatherFee: true } },
         },
       },
       { page, perPage }

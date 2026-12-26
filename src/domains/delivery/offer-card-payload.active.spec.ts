@@ -28,6 +28,7 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
     quote: {
       distance: 2.34,
       distanceUnit: EnumDistanceUnit.KILOMETERS,
+      weatherFee: 0,
     },
     // Row 100: the card's trip figures; unknown by default so older checks see the routing down case.
     trip: { ...UNKNOWN_OFFER_TRIP },
@@ -50,10 +51,11 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
     expect(payloadKeys).toEqual(expectedKeys)
     // Spec 0048 (cross check 11): offerGroupId and partnerDeliveryId joined the list on purpose, 16 became 18.
     // Spec 0048 (row 81): addOn and calm joined the list, 18 became 20.
-    expect(payloadKeys).toHaveLength(20)
+    // Spec 0112: payWeather joined the list, 20 became 21.
+    expect(payloadKeys).toHaveLength(21)
   })
 
-  test('row 100 & row 81: the allow list is exactly these twenty keys (no customer field can be added silently)', () => {
+  test('row 100 & row 81: the allow list is exactly these keys (no customer field can be added silently)', () => {
     expect([...OFFER_CARD_PAYLOAD_KEYS].sort()).toEqual(
       [
         'deliveryId',
@@ -76,6 +78,7 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
         'partnerDeliveryId',
         'addOn',
         'calm',
+        'payWeather',
       ].sort()
     )
   })
@@ -210,6 +213,7 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
       quote: {
         distance: 1.8,
         distanceUnit: EnumDistanceUnit.KILOMETERS,
+        weatherFee: 0,
       },
       trip: { toPickupMetres: 873, toDropoffMetres: 1014, minutes: 4 },
     } as OfferCardSource
@@ -301,6 +305,7 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
       source.quote = {
         distance: 3.42,
         distanceUnit: EnumDistanceUnit.KILOMETERS,
+        weatherFee: 0,
       }
 
       const payload = buildOfferCardPayload(source, defaultOptions)
@@ -313,6 +318,7 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
       source.quote = {
         distance: 2.0,
         distanceUnit: EnumDistanceUnit.MILES,
+        weatherFee: 0,
       }
 
       const payload = buildOfferCardPayload(source, defaultOptions)
@@ -327,6 +333,7 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
       source.quote = {
         distance: NaN,
         distanceUnit: EnumDistanceUnit.KILOMETERS,
+        weatherFee: 0,
       }
       expect(buildOfferCardPayload(source, defaultOptions).distanceKm).toBe('')
     })

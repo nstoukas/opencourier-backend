@@ -20,6 +20,8 @@ export const OFFER_CARD_PAYLOAD_KEYS = [
   'offerExpiresAt',
   'serverNow',
   'payTotal',
+  // Spec 0112 (AC-15): how much of payTotal is the harsh weather supplement, in cents; '' when none.
+  'payWeather',
   'currencyCode',
   'restaurantName',
   'dropoffArea',
@@ -72,7 +74,7 @@ export interface OfferCardSource {
   dropoffLocation: Pick<Location, 'area'> | null
   // The quote the delivery was priced from: its distance is restaurant to customer, in the unit the
   // quote was made in.
-  quote: Pick<DeliveryQuote, 'distance' | 'distanceUnit'> | null
+  quote: Pick<DeliveryQuote, 'distance' | 'distanceUnit' | 'weatherFee'> | null
   // The card's trip (spec 0019): road metres to the restaurant and on to the customer, and the
   // minutes for both. Unknown figures are null, as on the card (row 100).
   trip: OfferTrip
@@ -104,6 +106,7 @@ export function buildOfferCardPayload(source: OfferCardSource, options: OfferCar
     serverNow: options.serverNow.toISOString(),
     // Rider pay as the offer shows it, in minor units (cents).
     payTotal: delivery.totalCompensation !== null ? String(Math.round(delivery.totalCompensation)) : '',
+    payWeather: source.quote && source.quote.weatherFee > 0 ? String(source.quote.weatherFee) : '',
     currencyCode: delivery.currencyCode,
     // The business name (what Earnings and History show); pickupName is a contact person.
     restaurantName: delivery.pickupBusinessName,

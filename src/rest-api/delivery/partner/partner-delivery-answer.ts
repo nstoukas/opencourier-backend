@@ -3,6 +3,7 @@ import { CourierDomainService } from 'src/domains/courier/courier.domain.service
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { LocationDomainService } from 'src/domains/location/location.domain.service'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { DeliveryPartnerDto, DeliveryPartnerDtoRelations } from './dtos/delivery.partner.dto'
@@ -38,12 +39,14 @@ export async function partnerDeliveryAnswer(
   partnerId: string,
   splitRequestRepository?: SplitRequestRepository,
   partnerChargeRepository?: PartnerChargeRepository,
-  deliveryEventRepository?: DeliveryEventRepository
+  deliveryEventRepository?: DeliveryEventRepository,
+  deliveryQuoteRepository?: DeliveryQuoteRepository
 ): Promise<DeliveryPartnerDto> {
   const answer = new DeliveryPartnerDto(order.delivery, order)
   await fillSplitOutcomes([answer], splitRequestRepository)
   await fillCancellationCharges([answer], partnerId, partnerChargeRepository)
   await fillFoodLeftShop([answer], deliveryEventRepository)
+  await fillWeatherFees([answer], deliveryQuoteRepository)
   // Row 387: the rule a complaint is filed by (complaint.service.ts): the rider on it now, else one who accepted it.
   if (deliveryEventRepository) {
     answer.hadRider =
@@ -63,6 +66,16 @@ export async function fillFoodLeftShop(
   const open = answers.filter((answer) => !answer.foodLeftShop)
   const pickedUp = await deliveryEventRepository.findPickedUpIds(open.map((answer) => answer.id))
   for (const answer of open) answer.foodLeftShop = pickedUp.has(answer.id)
+}
+
+// Spec 0112 (AC-19): the harsh weather supplement each order was priced with, read once for the whole list.
+export async function fillWeatherFees(
+  answers: DeliveryPartnerDto[],
+  deliveryQuoteRepository?: DeliveryQuoteRepository
+): Promise<void> {
+  if (!deliveryQuoteRepository) return
+  const fees = await deliveryQuoteRepository.findWeatherFeesForRestaurant(answers.map((answer) => answer.quoteId))
+  for (const answer of answers) answer.weatherFee = fees.get(answer.quoteId) ?? 0
 }
 
 // Spec 0047 (AC-8, AC-10): tells the restaurant which of these orders were split at pickup or left unsplit.

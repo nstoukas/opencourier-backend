@@ -12,6 +12,13 @@ export class DeliveryQuotePartnerDto implements Partial<DeliveryQuoteEntity> {
   @ApiProperty({ type: Number })
   quoteRangeTo: number
 
+  // Spec 0112 (AC-19): the harsh weather supplement inside the price, in cents, all of it the rider's; 0 when none.
+  @ApiProperty({ type: Number })
+  weatherPercent: number
+
+  @ApiProperty({ type: Number })
+  weatherFee: number
+
   @ApiProperty({ type: String })
   currency: string
 
@@ -67,6 +74,8 @@ export class DeliveryQuotePartnerDto implements Partial<DeliveryQuoteEntity> {
 
     this.quoteRangeFrom = data.quoteRangeFrom
     this.quoteRangeTo = data.quoteRangeTo
+    this.weatherPercent = data.weatherPercent
+    this.weatherFee = data.weatherFee
     this.currency = data.currency
     this.duration = data.duration
     this.distance = data.distance

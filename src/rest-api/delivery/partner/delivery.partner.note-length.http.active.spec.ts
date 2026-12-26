@@ -5,6 +5,7 @@ import { EnumCountryCode, EnumDeliverableAction, EnumDeliveryStatus } from '@pri
 import request from 'supertest'
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
@@ -123,6 +124,7 @@ describe('Row 281: note length on the partner delivery routes', () => {
         { provide: SplitRequestRepository, useValue: {} },
         { provide: PartnerChargeRepository, useValue: { findCancellationChargesForPartner: async () => new Map() } },
         { provide: DeliveryEventRepository, useValue: { findPickedUpIds: async () => new Set() } },
+        { provide: DeliveryQuoteRepository, useValue: { findWeatherFeesForRestaurant: async () => new Map() } },
       ],
     }).compile()
 

@@ -117,6 +117,8 @@ import { WebsocketDispatcher } from '../websocket/models/WebsocketDispatcher'
 import { TaskBusScheduler } from '../taskBus/models/TaskBusScheduler'
 import { TaskBusService } from '../taskBus/taskBus.service'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
+import { cancellationPayBase, payWithoutSupplement, supplementOfOrder } from 'src/domains/delivery-quote/rider-pay'
 import { SOS_SENTENCES } from 'src/domains/sos/sos-incident-state'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
@@ -264,6 +266,9 @@ export const BOX_EVENT_TYPES: EnumDeliveryEventType[] = [
   EnumDeliveryEventType.BOX_OVER_CAPACITY_CONFIRMED,
 ]
 
+// Spec 0112: saved with the order's own row, and refused on the event route.
+export const WEATHER_EVENT_TYPES: EnumDeliveryEventType[] = [EnumDeliveryEventType.WEATHER_SUPPLEMENT_ADDED]
+
 // What one try at offering a delivery came to. NOT_WAITING: someone else offered or took it first.
 // STOPPED: dispatch is stopped (spec 0014); no offer is made and nothing is recorded or retried.
 // NOBODY_FOUND (spec 0066, AC-4): the matcher found no free rider at all; NO_COURIER: it found one but the offer was refused
@@ -353,7 +358,9 @@ export class DeliveryEventService {
     // it every offer is a single one, as before stacks existed.
     private readonly twoOrderService?: TwoOrderService,
     // Spec 0066: optional for the same reason; tells the rider's phone that Last call ended at their accept.
-    private readonly courierStatusNoticeService?: CourierStatusNoticeService
+    private readonly courierStatusNoticeService?: CourierStatusNoticeService,
+    // Spec 0112: optional for the same reason; leaves the harsh weather supplement out of what the co-op pays.
+    private readonly deliveryQuoteRepository?: DeliveryQuoteRepository
   ) {
     // When a delayed job comes due, BullMQProcessor hands it to the task bus by name, which calls
     // the handler registered here. Arrow functions keep `this` pointing at this service.
@@ -427,6 +434,9 @@ export class DeliveryEventService {
       }
       if (BOX_EVENT_TYPES.includes(deliveryEvent.type)) {
         throw new CantUpdateDeliveryStatusError(`${deliveryEvent.type} is recorded by the box model only`)
+      }
+      if (WEATHER_EVENT_TYPES.includes(deliveryEvent.type)) {
+        throw new CantUpdateDeliveryStatusError(`${deliveryEvent.type} is recorded with the order itself only`)
       }
       if (SPLIT_EVENT_TYPES.includes(deliveryEvent.type)) {
         throw new CantUpdateDeliveryStatusError(`${deliveryEvent.type} is recorded by a split request only`)
@@ -2003,7 +2013,13 @@ export class DeliveryEventService {
     payout: { menu: Record<string, number>; defaultPolicy: string; message: string } | null = null
   ): Promise<
     | { returned: false }
-    | { returned: true; payoutFailed: boolean; totalCompensation: number | null; currencyCode: string }
+    | {
+        returned: true
+        payoutFailed: boolean
+        totalCompensation: number | null
+        weatherFee: number | null
+        currencyCode: string
+      }
   > {
     const delivery = await this.deliveryRepository.findById(deliveryId)
     const returnable: EnumDeliveryStatus[] = [
@@ -2031,9 +2047,14 @@ export class DeliveryEventService {
     // throws here: the return still goes ahead, with no payout.
     let award: { policy: string; amount: number } | null = null
     let payoutFailed = payout === null
+    // Spec 0112 (AC-11): the co-op pays this, so it is a share of the job's pay without the harsh weather supplement. Null
+    // while it is not known (the quote could not be read), which the log for a payment by hand then says.
+    let weatherFee: number | null = null
     if (payout) {
       try {
-        award = resolveReassignmentPayout(payout.menu, payout.defaultPolicy, undefined, delivery.totalCompensation)
+        weatherFee = (await supplementOfOrder(this.deliveryQuoteRepository, delivery.deliveryQuoteId)).weatherFee
+        const pay = payWithoutSupplement(delivery.totalCompensation, weatherFee)
+        award = resolveReassignmentPayout(payout.menu, payout.defaultPolicy, undefined, pay)
       } catch (error) {
         payoutFailed = true
         this.logger.error(`The dispatch stop payout for delivery ${deliveryId} could not be worked out: ${errorSummaryForLog(error)}`)
@@ -2142,6 +2163,7 @@ export class DeliveryEventService {
       returned: true,
       payoutFailed,
       totalCompensation: delivery.totalCompensation,
+      weatherFee,
       currencyCode: delivery.currencyCode,
     }
   }
@@ -3544,6 +3566,7 @@ export class DeliveryEventService {
             : await this.cancellationPayoutThen(delivery)
         logContext.amount = amount
         logContext.policy = policy
+        const weatherCents = await this.weatherCentsIn(delivery, { policy, amount })
         const written = await this.savePayoutWithRecord(
           delivery.status,
           (tx) =>
@@ -3562,7 +3585,7 @@ export class DeliveryEventService {
               },
               tx
             ),
-          (row) => cancellationPaidEvent(delivery, row)
+          (row) => cancellationPaidEvent(delivery, row, weatherCents)
         )
         // Saved with its event: nothing is missing.
         if (written) return true
@@ -3580,7 +3603,8 @@ export class DeliveryEventService {
         EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
       ])
       if (!paidEvent) {
-        await this.recordCancellationEvent(cancellationPaidEvent(delivery, award), delivery.status)
+        const weatherCents = await this.weatherCentsIn(delivery, award)
+        await this.recordCancellationEvent(cancellationPaidEvent(delivery, award, weatherCents), delivery.status)
       }
       return true
     } catch (error) {
@@ -3603,11 +3627,29 @@ export class DeliveryEventService {
     const storedPolicy =
       delivery.cancellationPayoutPolicy ??
       (await this.configDomainService.instanceConfig.getCancellationPayoutPolicy(cancelledAt))
-    const { policy, amount, warnings } = resolveCancellationPayout(menu, storedPolicy, delivery.totalCompensation)
+    // Spec 0112 (AC-11): with the harsh weather supplement only when the restaurant is charged for it.
+    const payBase = cancellationPayBase(
+      delivery,
+      await supplementOfOrder(this.deliveryQuoteRepository, delivery.deliveryQuoteId)
+    )
+    const { policy, amount, warnings } = resolveCancellationPayout(menu, storedPolicy, payBase)
     for (const warning of warnings) {
       this.logger.warn(`Cancellation pay for delivery ${delivery.id}: ${warning}`)
     }
     return { policy, amount }
+  }
+
+  // Spec 0112: how much of a cancellation's pay is the harsh weather supplement: what was paid, minus what the same policy
+  // gives on the normal pay. 0 when the pay left it out. Kept on the pay record for the rider's Earnings and the matcher.
+  private async weatherCentsIn(delivery: DeliveryEntity, paid: { policy: string; amount: number }): Promise<number> {
+    const { weatherFee } = await supplementOfOrder(this.deliveryQuoteRepository, delivery.deliveryQuoteId)
+    if (weatherFee === 0) return 0
+    const menu = await this.configDomainService.instanceConfig.getReassignmentPayoutPolicies(
+      delivery.cancelledAt ?? undefined
+    )
+    const normalPay = payWithoutSupplement(delivery.totalCompensation, weatherFee)
+    const withoutIt = resolveCancellationPayout(menu, paid.policy, normalPay).amount
+    return Math.min(weatherFee, Math.max(0, paid.amount - withoutIt))
   }
 
   // A restaurant's own cancellation after a rider accepted is charged to it, the delivery's price
@@ -5037,7 +5079,9 @@ function stackVariantOf(text: EventText): EventText {
 // sweep's completion of an older award saved without one.
 function cancellationPaidEvent(
   delivery: { id: string; cancelledBy: EnumCancelledBy | null },
-  award: { courierId: string; amount: number; currencyCode: string; policy: string }
+  award: { courierId: string; amount: number; currencyCode: string; policy: string },
+  // Spec 0112: how much of the amount is the harsh weather supplement.
+  weatherCents: number
 ): DeliveryCourierPaidForCancellationEvent {
   return {
     deliveryId: delivery.id,
@@ -5045,13 +5089,18 @@ function cancellationPaidEvent(
     actor: EnumEventActor.SYSTEM,
     source: EnumDeliveryEventSource.OPENCOURIER,
     courierId: award.courierId,
-    ...eventText('CANCELLATION_PAY', {
-      courierId: award.courierId,
-      amount: award.amount,
-      currency: award.currencyCode,
-      policy: award.policy,
-      cancelledBy: delivery.cancelledBy ?? EnumCancelledBy.COOP,
-    }),
+    ...eventText(
+      'CANCELLATION_PAY',
+      {
+        courierId: award.courierId,
+        amount: award.amount,
+        currency: award.currencyCode,
+        policy: award.policy,
+        cancelledBy: delivery.cancelledBy ?? EnumCancelledBy.COOP,
+      },
+      // Beside the sentence's own values, and only when there is some, so other records stay as they were.
+      weatherCents > 0 ? { weatherCents } : {}
+    ),
   }
 }
 

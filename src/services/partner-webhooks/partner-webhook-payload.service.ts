@@ -5,6 +5,7 @@ import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { CourierDomainService } from 'src/domains/courier/courier.domain.service'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { LocationDomainService } from 'src/domains/location/location.domain.service'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
@@ -37,7 +38,9 @@ export class PartnerWebhookPayloadService {
     private readonly configDomainService: ConfigDomainService,
     private readonly splitRequestRepository: SplitRequestRepository,
     private readonly partnerChargeRepository: PartnerChargeRepository,
-    private readonly deliveryEventRepository: DeliveryEventRepository
+    private readonly deliveryEventRepository: DeliveryEventRepository,
+    // Spec 0112: optional only for the tests that build this service by hand; Nest always injects it.
+    private readonly deliveryQuoteRepository?: DeliveryQuoteRepository
   ) {}
 
   // The delivery and the rider are the partner API's own answer (GET /deliveries/:id), so a restaurant's system
@@ -72,7 +75,8 @@ export class PartnerWebhookPayloadService {
       partnerId,
       this.splitRequestRepository,
       this.partnerChargeRepository,
-      this.deliveryEventRepository
+      this.deliveryEventRepository,
+      this.deliveryQuoteRepository
     )
     // `instanceToPlain` is the last step of every API answer (ClassSerializerInterceptor in main.ts): it drops what a
     // DTO hides with @Exclude(). The webhook takes the same step, so a field hidden there is hidden here too.

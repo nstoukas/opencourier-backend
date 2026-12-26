@@ -173,6 +173,13 @@ export class InstanceConfigSettingsAdminInput implements InstanceConfigSettingsI
   @RefuseIfNotSentAsNumber()
   returnTripPayPercent?: number
 
+  // Spec 0112 (AC-1): 0 to 50 (NUMERIC_SETTING_RULES). What harsh weather adds to an order's pay.
+  @ApiProperty({ type: Number, required: false })
+  @IsOptional()
+  @IsNumber()
+  @RefuseIfNotSentAsNumber()
+  weatherSupplementPercent?: number
+
   // Spec 0043: the box units each size takes, whole numbers 1 to 100 (NUMERIC_SETTING_RULES), with
   // Small <= Medium <= Large checked on save; and the size an order with no size counts as.
   @ApiProperty({ type: Number, required: false })

@@ -113,6 +113,9 @@ export class DeliveryWithLocationsEntity implements Delivery {
   pickupLocation: LocationEntity | null
   dropoffLocation: LocationEntity | null
 
+  // Spec 0112: the harsh weather supplement inside the rider's pay, from the order's quote, in cents.
+  weatherFee: number
+
   // Spec 0025: the admin search's folded copy of the searched fields. Declared because the Prisma
   // model has it, never copied from the row: folded personal data stops at the repository.
   // `declare` emits nothing at runtime, so a serialised entity never gains a "searchFold" key
@@ -123,7 +126,12 @@ export class DeliveryWithLocationsEntity implements Delivery {
   updatedAt: Date
 
   constructor(
-    data: DeliveryColumns & { pickupLocation: LocationColumns | null; dropoffLocation: LocationColumns | null }
+    data: DeliveryColumns & {
+      pickupLocation: LocationColumns | null
+      dropoffLocation: LocationColumns | null
+      // The schema's name for the relation to the quote. Every read in DeliveryRepository loads it.
+      delivery?: { weatherFee: number } | null
+    }
   ) {
     this.id = data.id
     this.pickupName = data.pickupName
@@ -213,6 +221,7 @@ export class DeliveryWithLocationsEntity implements Delivery {
     this.foodOutcome = data.foodOutcome
     this.foodOutcomeAt = data.foodOutcomeAt
     this.customerErasedAt = data.customerErasedAt
+    this.weatherFee = data.delivery?.weatherFee ?? 0
 
     this.createdAt = data.createdAt
     this.updatedAt = data.updatedAt

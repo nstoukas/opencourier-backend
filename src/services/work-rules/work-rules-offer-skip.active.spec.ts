@@ -80,6 +80,7 @@ describe('How offers and pay work shows offerSkipMinutes setting (row 144, Claus
     splitAnswerMinutes: 10,
     shiftBreakMinutes: 30,
     returnTripPayPercent: 100,
+    weatherSupplementPercent: 0,
     chatQuickRepliesDispatch: [],
     chatQuickRepliesDispatchPartner: [],
     chatQuickRepliesCourier: [],

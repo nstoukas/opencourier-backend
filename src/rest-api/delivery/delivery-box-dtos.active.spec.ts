@@ -216,7 +216,7 @@ describe('Box Model: DTOs, Validation & Error Response (AC-6, AC-7)', () => {
         {
           delivery: sampleDelivery,
           dropoffLocation: { area: null },
-          quote: { distance: 1.5, distanceUnit: 'KM' as any },
+          quote: { distance: 1.5, distanceUnit: 'KM' as any, weatherFee: 0 },
           trip: { toPickupMetres: 1200, toDropoffMetres: 2400, minutes: 12 },
         },
         { serverNow: new Date(), townName: '', language: 'el' }

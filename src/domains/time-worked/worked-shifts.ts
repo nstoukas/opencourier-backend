@@ -43,6 +43,8 @@ export interface JobDeliveryRow {
   courierId: string | null
   totalCompensation: number | null
   tips: number
+  // Spec 0112: the part of totalCompensation that is harsh weather supplement; only the matcher's read asks for it.
+  weatherFee?: number
   pickupName: string
   // Row 330: when the order was cancelled and from which status, empty when it was not (withMissingCancel). Both reads
   // in TimeWorkedRepository fill them.
@@ -67,6 +69,8 @@ export interface CompensationRow {
   createdAt: Date
   // Spec 0068: set when this payout was settled into the same rider's pay for the delivery; it then counts 0.
   settledAt: Date | null
+  // Spec 0112: the part of a cancellation's amount that is harsh weather supplement; only the matcher's read asks.
+  weatherCents?: number
 }
 
 // Spec 0068 (AC-4): what a payout adds to any total. A settled payout (the same rider later delivered the order) counts

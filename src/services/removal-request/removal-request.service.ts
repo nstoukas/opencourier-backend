@@ -15,6 +15,8 @@ import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { resolveCancellationPayout } from 'src/domains/delivery/utils/cancellation-payout.util'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { DeliveryNotFoundException, NotFoundException } from 'src/errors'
+import { cancellationPayBase, payWithoutSupplement, supplementOfOrder } from 'src/domains/delivery-quote/rider-pay'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import {
@@ -57,7 +59,9 @@ export class RemovalRequestService {
     private readonly deliveryRepository: DeliveryRepository,
     private readonly deliveryEventRepository: DeliveryEventRepository,
     private readonly deliveryEventService: DeliveryEventService,
-    private readonly configDomainService: ConfigDomainService
+    private readonly configDomainService: ConfigDomainService,
+    // Spec 0112: optional only for the tests that build this service by hand; Nest always injects it.
+    private readonly deliveryQuoteRepository?: DeliveryQuoteRepository
   ) {}
 
   // --- The rider's side ---------------------------------------------------------------------
@@ -356,7 +360,13 @@ export class RemovalRequestService {
         `Could not read the removal pay settings for delivery ${delivery.id}: ${errorSummaryForLog(error)}`
       )
     }
-    const { policy, amount, warnings } = resolveCancellationPayout(menu, key, delivery.totalCompensation, settingName)
+    // Spec 0112 (AC-11): a removal after pickup is a cancellation by the co-op, and one before it takes the job off the
+    // rider. The co-op pays neither supplement; a leg made by a split keeps its own when cancelled.
+    const supplement = await supplementOfOrder(this.deliveryQuoteRepository, delivery.deliveryQuoteId)
+    const payBase = pickedUp
+      ? cancellationPayBase({ ...delivery, cancelledBy: EnumCancelledBy.COOP }, supplement)
+      : payWithoutSupplement(delivery.totalCompensation, supplement.weatherFee)
+    const { policy, amount, warnings } = resolveCancellationPayout(menu, key, payBase, settingName)
     for (const warning of warnings) {
       this.logger.warn(`Removal pay for delivery ${delivery.id}: ${warning}`)
     }

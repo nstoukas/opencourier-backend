@@ -55,6 +55,7 @@ export class InstanceConfigSettingsInput {
   waitLimitMinutes?: number
   splitAnswerMinutes?: number
   returnTripPayPercent?: number
+  weatherSupplementPercent?: number
   boxUnitsSmall?: number
   boxUnitsMedium?: number
   boxUnitsLarge?: number

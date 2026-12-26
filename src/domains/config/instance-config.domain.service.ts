@@ -33,6 +33,7 @@ import {
   SPLIT_ANSWER_MINUTES_MAX,
   SPLIT_ANSWER_MINUTES_MIN,
   DEFAULT_RETURN_TRIP_PAY_PERCENT,
+  DEFAULT_WEATHER_SUPPLEMENT_PERCENT,
   DEFAULT_BOX_UNITS_SMALL,
   DEFAULT_BOX_UNITS_MEDIUM,
   DEFAULT_BOX_UNITS_LARGE,
@@ -53,6 +54,8 @@ import {
   FAIRNESS_WEIGHT_MIN,
   RETURN_TRIP_PAY_PERCENT_MIN,
   RETURN_TRIP_PAY_PERCENT_MAX,
+  WEATHER_SUPPLEMENT_PERCENT_MIN,
+  WEATHER_SUPPLEMENT_PERCENT_MAX,
   WAIT_PAY_CENTS_PER_MINUTE_MAX,
   WAIT_PAY_CENTS_PER_MINUTE_MIN,
   WAIT_PAY_FREE_MINUTES_MAX,
@@ -288,6 +291,14 @@ export const NUMERIC_SETTING_RULES: {
     mustBeInteger: true,
     min: RETURN_TRIP_PAY_PERCENT_MIN,
     max: RETURN_TRIP_PAY_PERCENT_MAX,
+  },
+  {
+    // Spec 0112 (AC-1): 0 means the assembly voted none, and the supplement can't be switched on.
+    key: 'weatherSupplementPercent',
+    whyZeroIsRefused: null,
+    mustBeInteger: true,
+    min: WEATHER_SUPPLEMENT_PERCENT_MIN,
+    max: WEATHER_SUPPLEMENT_PERCENT_MAX,
   },
   // Spec 0043 (AC-2): the box units each size takes, out of a rider's 100. An order takes some room,
   // so 0 is refused; the Small <= Medium <= Large order is checked inside the save's transaction.
@@ -685,6 +696,7 @@ export class InstanceConfigDomainService {
     const waitLimitMinutes = await this.getWaitLimitMinutes()
     const splitAnswerMinutes = await this.getSplitAnswerMinutes()
     const returnTripPayPercent = await this.getReturnTripPayPercent()
+    const weatherSupplementPercent = await this.getWeatherSupplementPercent()
     const boxUnitsSmall = await this.getBoxUnitsSmall()
     const boxUnitsMedium = await this.getBoxUnitsMedium()
     const boxUnitsLarge = await this.getBoxUnitsLarge()
@@ -771,6 +783,7 @@ export class InstanceConfigDomainService {
       waitLimitMinutes,
       splitAnswerMinutes,
       returnTripPayPercent,
+      weatherSupplementPercent,
       boxUnitsSmall,
       boxUnitsMedium,
       boxUnitsLarge,
@@ -1227,6 +1240,9 @@ export class InstanceConfigDomainService {
     }
     if (data.returnTripPayPercent !== undefined) {
       save(ConfigKey.RETURN_TRIP_PAY_PERCENT, data.returnTripPayPercent)
+    }
+    if (data.weatherSupplementPercent !== undefined) {
+      save(ConfigKey.WEATHER_SUPPLEMENT_PERCENT, data.weatherSupplementPercent)
     }
     if (data.boxUnitsSmall !== undefined) {
       save(ConfigKey.BOX_UNITS_SMALL, data.boxUnitsSmall)
@@ -1933,6 +1949,16 @@ export class InstanceConfigDomainService {
       WAIT_LIMIT_MINUTES_MIN,
       WAIT_LIMIT_MINUTES_MAX,
       at
+    )
+  }
+
+  // Spec 0112: the percentage a harsh weather period starts with. Read only when it is switched on; a period keeps its own.
+  async getWeatherSupplementPercent(): Promise<number> {
+    return this.getWholeNumberInRange(
+      ConfigKey.WEATHER_SUPPLEMENT_PERCENT,
+      DEFAULT_WEATHER_SUPPLEMENT_PERCENT,
+      WEATHER_SUPPLEMENT_PERCENT_MIN,
+      WEATHER_SUPPLEMENT_PERCENT_MAX
     )
   }
 

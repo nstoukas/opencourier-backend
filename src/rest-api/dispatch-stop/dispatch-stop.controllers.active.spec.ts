@@ -29,9 +29,11 @@ describe('Dispatch Stop Controllers - Roles and Endpoints (Spec 0014, AC-10)', (
       state: jest.fn().mockResolvedValue({ current: null, next: null }),
     }
 
+    // Spec 0112: the harsh weather supplement is off.
+    const noSupplement = { noticeFor: jest.fn().mockResolvedValue(null) }
     adminController = new DispatchStopAdminRestApiController(mockDispatchStopService)
-    courierController = new DispatchStopCourierRestApiController(mockDispatchStopService)
-    partnerController = new DispatchStopPartnerRestApiController(mockDispatchStopService)
+    courierController = new DispatchStopCourierRestApiController(mockDispatchStopService, noSupplement as any)
+    partnerController = new DispatchStopPartnerRestApiController(mockDispatchStopService, noSupplement as any)
   })
 
   describe('DispatchStopAdminRestApiController', () => {

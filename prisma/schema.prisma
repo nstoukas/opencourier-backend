@@ -411,6 +411,13 @@ model DeliveryQuote {
   // The two parts the rider is paid, in whole cents, fixed when the quote is made.
   baseFee        Int
   distanceFee    Int
+  // Spec 0112: the harsh weather supplement on this quote, fixed when it is priced: the percentage of baseFee + distanceFee,
+  // its amount in cents (paid to the rider on top), and the period it came from. 0, 0 and null when none was on.
+  weatherPercent Int              @default(0)
+  weatherFee     Int              @default(0)
+  weatherSupplementId String?
+  // Restrict: a period a quote was priced under can never be deleted.
+  weatherSupplement   WeatherSupplement? @relation(fields: [weatherSupplementId], references: [id], onDelete: Restrict)
   currency       String           @postgres.VarChar(255)
   duration       Int
   distance       Float
@@ -1040,6 +1047,9 @@ enum EnumDeliveryEventType {
   CANCELLATION_CORRECTED
   PARTNER_CHARGE_WAIVED
   PARTNER_CHARGE_PUT_BACK
+  // Spec 0112: this order was priced while the harsh weather supplement was on: its percentage, amount and weather. Saved
+  // with the new delivery's row. No status change, never in STATE_MACHINE.
+  WEATHER_SUPPLEMENT_ADDED
 }
 
 // Spec 0043: the size of an order's bag, picked by the restaurant. Co-op settings map each size to
@@ -1569,6 +1579,50 @@ model DispatchStop {
   endWorkDoneAt     DateTime?
 
   @@index([startsAt])
+}
+
+// The weather an admin names when switching the supplement on (spec 0112). A fixed list, never free text.
+enum EnumHarshWeather {
+  RAIN
+  WIND
+  COLD_SNOW
+  HEAT
+  OTHER
+}
+
+// One period in which the harsh weather supplement was on (spec 0112). On means: started, not switched off, and its end
+// (if any) still to come. It ends by the clock with nothing written, so `endedAt` stays null then: never read it alone.
+// Only an admin's request creates a row (binding value 5), and rows are never deleted.
+model WeatherSupplement {
+  id              String           @id @default(cuid())
+  weather         EnumHarshWeather
+  // Copied from the setting when switched on, so a later change of the setting never touches a running period.
+  percent         Int
+  startsAt        DateTime
+  // The planned end in force now. Null: until an admin switches it off.
+  endsAt          DateTime?
+  startedByUserId String
+  // Set only when an admin switches it off.
+  endedAt         DateTime?
+  endedByUserId   String?
+
+  endChanges WeatherSupplementEndChange[]
+  quotes     DeliveryQuote[]
+
+  @@index([startsAt])
+}
+
+// One change of a period's planned end: who, when, from what, to what (null: no planned end).
+model WeatherSupplementEndChange {
+  id                  String            @id @default(cuid())
+  weatherSupplementId String
+  weatherSupplement   WeatherSupplement @relation(fields: [weatherSupplementId], references: [id], onDelete: Restrict)
+  oldEndsAt           DateTime?
+  newEndsAt           DateTime?
+  changedByUserId     String
+  createdAt           DateTime          @default(now())
+
+  @@index([weatherSupplementId])
 }
 
 enum EnumSosOutcome {

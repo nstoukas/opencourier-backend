@@ -260,6 +260,9 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
       'source',
       'baseFee',
       'distanceFee',
+      'weatherPercent',
+      'weatherFee',
+      'weatherSupplementId',
       'currency',
       'duration',
       'distance',
@@ -647,6 +650,14 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
     FREE_TEXT: ['reasonText'],
     PERSON_ID: ['createdByUserId', 'endedByUserId', 'cancelledByUserId'],
     RECORD: ['id', 'reason', 'startsAt', 'endsAt', 'createdAt', 'startedAt', 'endedAt', 'cancelledAt', 'endWorkDoneAt'],
+  },
+  WeatherSupplement: {
+    PERSON_ID: ['startedByUserId', 'endedByUserId'],
+    RECORD: ['id', 'weather', 'percent', 'startsAt', 'endsAt', 'endedAt'],
+  },
+  WeatherSupplementEndChange: {
+    PERSON_ID: ['changedByUserId'],
+    RECORD: ['id', 'weatherSupplementId', 'oldEndsAt', 'newEndsAt', 'createdAt'],
   },
   // PostGIS's own table of map projections.
   spatial_ref_sys: { RECORD: ['srid', 'auth_name', 'auth_srid', 'srtext', 'proj4text'] },

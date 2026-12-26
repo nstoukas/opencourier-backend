@@ -8,6 +8,7 @@
 // The table is built from the exported constants themselves, never retyped, so editing a sentence moves
 // its code with it. A sentence with numbers in it (a minute count, a leg number) is not here: those still
 // answer with the English sentence until they are thrown with params (listed in the build's inventory).
+import { WEATHER_SUPPLEMENT_SENTENCES } from 'src/domains/weather-supplement/weather-supplement'
 import { API_KEY_DOES_NOT_WORK_MESSAGE, API_KEY_IN_URL_MESSAGE } from 'src/domains/auth/api-key'
 import { CREDENTIALS_CHANGED_MESSAGE } from 'src/domains/auth/credentials-change'
 import {
@@ -312,6 +313,12 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [SHIFT_DATE_SENTENCES.minimumAboveLimit, 'SHIFT_MINIMUM_ABOVE_LIMIT'],
   [OFFLINE_EVENT_SENTENCES.missing, 'OFFLINE_ITEM_MISSING'],
   [OFFLINE_EVENT_SENTENCES.already, 'OFFLINE_ITEM_ALREADY_FOLLOWED_UP'],
+  [WEATHER_SUPPLEMENT_SENTENCES.percentNotSet, 'WEATHER_SUPPLEMENT_PERCENT_NOT_SET'],
+  [WEATHER_SUPPLEMENT_SENTENCES.alreadyOn, 'WEATHER_SUPPLEMENT_ALREADY_ON'],
+  [WEATHER_SUPPLEMENT_SENTENCES.alreadyOff, 'WEATHER_SUPPLEMENT_ALREADY_OFF'],
+  [WEATHER_SUPPLEMENT_SENTENCES.endNotInFuture, 'WEATHER_SUPPLEMENT_END_PAST'],
+  [WEATHER_SUPPLEMENT_SENTENCES.noSuchTime, 'WEATHER_SUPPLEMENT_NO_SUCH_TIME'],
+  [WEATHER_SUPPLEMENT_SENTENCES.notFound, 'WEATHER_SUPPLEMENT_NOT_FOUND'],
   [DISPATCH_STOP_REASON_TEXT_LENGTH_MESSAGE, 'DISPATCH_STOP_REASON_TEXT_LENGTH'],
   [DISPATCH_STOP_SENTENCES.startPast, 'DISPATCH_STOP_START_PAST'],
   [DISPATCH_STOP_SENTENCES.needsEnd, 'DISPATCH_STOP_NEEDS_END'],

@@ -122,11 +122,16 @@ export class EarningsCompensationLineDto {
   @ApiProperty({ type: Number, nullable: true }) waitMinutes: number | null
   @ApiProperty({ type: Date }) createdAt: Date
   @ApiProperty({ type: Boolean }) addedLater: boolean
+  // Spec 0112 (AC-16): how much of a cancellation's pay is the harsh weather supplement; 0 when none.
+  @ApiProperty({ type: Number }) weatherCents: number
 }
 
 export class EarningsBreakdownDto {
   @ApiProperty({ type: Number, nullable: true }) baseFeeCents: number | null
   @ApiProperty({ type: Number, nullable: true }) distanceFeeCents: number | null
+  // Spec 0112 (AC-16).
+  @ApiProperty({ type: Number, nullable: true }) weatherPercent: number | null
+  @ApiProperty({ type: Number, nullable: true }) weatherFeeCents: number | null
   @ApiProperty({ type: Number }) deliveryPayCents: number
   @ApiProperty({ type: Number }) tipsCents: number
   @ApiProperty({ type: () => [EarningsCompensationLineDto] }) compensations: EarningsCompensationLineDto[]
@@ -275,6 +280,8 @@ export function toEarningsDeliveryDto(detail: EarningsDeliveryDetail): EarningsD
     breakdown: {
       baseFeeCents: detail.breakdown.baseFeeCents,
       distanceFeeCents: detail.breakdown.distanceFeeCents,
+      weatherPercent: detail.breakdown.weatherPercent,
+      weatherFeeCents: detail.breakdown.weatherFeeCents,
       deliveryPayCents: detail.breakdown.deliveryPayCents,
       tipsCents: detail.breakdown.tipsCents,
       compensations: detail.breakdown.compensations.map((c) => ({
@@ -284,6 +291,7 @@ export function toEarningsDeliveryDto(detail: EarningsDeliveryDetail): EarningsD
         waitMinutes: c.waitMinutes,
         createdAt: c.createdAt,
         addedLater: c.addedLater,
+        weatherCents: c.weatherCents,
       })),
       totalCents: detail.breakdown.totalCents,
     },

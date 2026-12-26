@@ -17,6 +17,7 @@ describe('SettingChangeCourierRestApiController (row 137, problem 15)', () => {
     appRecords: ['Καταγραφή 1'],
     timeWorked: ['Χρόνος 1'],
     earningsFigures: ['Αποδοχές 1'],
+    weatherPeriods: [],
     reviewAnswerDays: 14,
   }
 

@@ -259,6 +259,7 @@ export const RIDER_FACING_SETTINGS: Record<string, RiderFacingSetting> = {
       asNumber(value) === 0 ? 'none, every Offline with no job ends the shift' : withUnit('minutes')(value),
   },
   returnTripPayPercent: { label: 'Pay for taking food back, as a share of the distance pay', format: withUnit('%') },
+  weatherSupplementPercent: { label: 'Harsh weather supplement', format: withUnit('%') },
   // Spec 0043: how much of the box (100 units) each order size takes, and the size of an order sent with none.
   boxUnitsSmall: { label: 'Room a Small order takes in the box', format: withUnit('of 100 units') },
   boxUnitsMedium: { label: 'Room a Medium order takes in the box', format: withUnit('of 100 units') },

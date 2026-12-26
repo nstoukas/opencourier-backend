@@ -34,6 +34,9 @@ export const EVENT_MESSAGE_CODES = {
   CREATED: ['deliveryId', 'partnerId', 'readyAt'],
   CREATED_BUSY: ['deliveryId', 'partnerId', 'readyAt', 'busyMinutes'],
   BOX_SIZE_ASSUMED: ['size', 'units'],
+  // Spec 0112: the supplement this order was priced with. _OTHER when the admin picked no named weather.
+  WEATHER_SUPPLEMENT_ADDED: ['percent', 'amount', 'currency', 'weather'],
+  WEATHER_SUPPLEMENT_ADDED_OTHER: ['percent', 'amount', 'currency'],
   BOX_SIZE_CHANGED_BY_RESTAURANT: ['fromSize', 'fromUnits', 'toSize', 'toUnits'],
   // Spec 0057: the restaurant resent an assumed size, confirming it.
   BOX_SIZE_CONFIRMED_BY_RESTAURANT: ['size', 'units'],

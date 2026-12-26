@@ -188,6 +188,11 @@ export class DeliveryCourierDto implements Partial<DeliveryEntity> {
   @ApiProperty({ type: Number, nullable: true })
   totalCompensation: number | null
 
+  // Spec 0112 (AC-15): how much of totalCompensation is the harsh weather supplement, in cents. The answers read with
+  // their locations carry it (offers, the job list, a job by id); a step's answer leaves it out.
+  @ApiProperty({ type: Number, required: false })
+  weatherFee?: number
+
   @ApiProperty({ type: [String] })
   pickupTypes: string[]
 
@@ -360,6 +365,7 @@ export class DeliveryCourierDto implements Partial<DeliveryEntity> {
     this.pay = data.pay
     this.tips = data.tips
     this.totalCompensation = data.totalCompensation
+    if ('weatherFee' in data) this.weatherFee = data.weatherFee
     this.pickupTypes = data.pickupTypes
     this.imageType = data.imageType
     this.imageName = data.imageName

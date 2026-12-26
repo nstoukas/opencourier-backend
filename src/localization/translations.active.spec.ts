@@ -103,6 +103,9 @@ describe('Server translations (spec 0054, AC-8)', () => {
         ...placeholders((en.server[group] as Record<string, string>)[code]),
         ...placeholders((el.server[group] as Record<string, string>)[code]),
       ])
+      // `{{amount, money}}` writes the currency too: the formatter reads it from the sibling `currency` (translate.ts).
+      const texts = [en, el].map((file) => (file.server[group] as Record<string, string>)[code] ?? '')
+      if (texts.some((text) => /\{\{\s*\w+\s*,\s*money\s*\}\}/.test(text))) said.add('currency')
       for (const name of params) {
         if (!said.has(name)) wrong.push(`${group}.${code} never says {{${name}}}`)
       }

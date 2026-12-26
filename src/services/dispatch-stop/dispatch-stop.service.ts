@@ -287,11 +287,13 @@ export class DispatchStopService implements OnModuleInit {
     }
     if (!outcome.returned) return false
     if (outcome.payoutFailed) {
-      // Logged with what is needed to pay the rider by hand; the return itself stands.
+      // Logged with what is needed to pay the rider by hand: a share of totalCompensation minus weatherFee (spec 0112;
+      // null means that part could not be read). The return itself stands.
       this.logger.error(
         `DISPATCH_STOP_PAYOUT_FAILED ${JSON.stringify({
           ...logContext,
           totalCompensation: outcome.totalCompensation,
+          weatherFee: outcome.weatherFee,
           currencyCode: outcome.currencyCode,
         })}: the delivery was returned to waiting without its payout`
       )

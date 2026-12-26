@@ -12,6 +12,7 @@ import { ERASED_COURIER_VALUES, NO_EMERGENCY_CONTACT } from 'src/domains/privacy
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { LocationRepository } from 'src/persistence/repositories/location.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
@@ -102,6 +103,7 @@ const DELIVERY_FIELDS = [
   ...SHOWN_CHARGE.map((name) => `partnerCharge.${name}`),
   // Spec 0110: a charge the co-op took back (its amount and currency). Null here: this order's charge counts.
   'waivedCharge',
+  'weatherFee',
   ...COURIER_FIELDS.map((name) => `courier.${name}`),
   ...ADDRESS_FIELDS.map((name) => `pickup.${name}`),
   ...['pickupName', 'pickupPhoneNumber', 'pickupBusinessName', 'pickupNotes', 'pickupTypes'].map((n) => `pickup.${n}`),
@@ -249,6 +251,7 @@ describe('Row 288: the webhook carries exactly what the partner API shows', () =
         { provide: SplitRequestRepository, useValue: splits },
         { provide: PartnerChargeRepository, useValue: charges },
         { provide: DeliveryEventRepository, useValue: events },
+        { provide: DeliveryQuoteRepository, useValue: { findWeatherFeesForRestaurant: async () => new Map() } },
       ],
     }).compile()
     app = moduleRef.createNestApplication()

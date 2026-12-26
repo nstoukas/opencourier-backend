@@ -174,6 +174,7 @@ describe("Row 290: a restaurant's price quotes are its own", () => {
         { provide: SplitRequestRepository, useValue: {} },
         { provide: PartnerChargeRepository, useValue: { findCancellationChargesForPartner: async () => new Map() } },
         { provide: DeliveryEventRepository, useValue: { findPickedUpIds: async () => new Set() } },
+        { provide: DeliveryQuoteRepository, useValue: { findWeatherFeesForRestaurant: async () => new Map() } },
       ],
     }).compile()
     app = moduleRef.createNestApplication()

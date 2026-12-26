@@ -82,6 +82,7 @@ describe('WorkRules Greek "How offers and pay work" (row 137, problem 15)', () =
     splitAnswerMinutes: 10,
     shiftBreakMinutes: 30,
     returnTripPayPercent: 100,
+    weatherSupplementPercent: 0,
     chatQuickRepliesDispatch: [{ el: 'Προεπιλογή 1', en: 'Preset 1' }],
     chatQuickRepliesDispatchPartner: [],
     chatQuickRepliesCourier: [{ el: 'Προεπιλογή 2', en: 'Preset 2' }],
@@ -852,6 +853,7 @@ describe('WorkRules Greek "How offers and pay work" (row 137, problem 15)', () =
         waitLimitMinutes: 12,
         splitAnswerMinutes: 14,
         returnTripPayPercent: 75,
+        weatherSupplementPercent: 0,
         reviewCorrectionMaxCents: 6000,
       })
 

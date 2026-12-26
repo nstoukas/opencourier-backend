@@ -14,6 +14,10 @@ export const el: Translations = {
         'Η παραγγελία {{deliveryId}} δημιουργήθηκε από το κατάστημα {{partnerId}}, έτοιμη στις {{readyAt, clock}}',
       CREATED_BUSY:
         'Η παραγγελία {{deliveryId}} δημιουργήθηκε από το κατάστημα {{partnerId}}, έτοιμη στις {{readyAt, clock}}, λειτουργία φόρτου +{{busyMinutes}} λεπτά',
+      // Spec 0112.
+      WEATHER_SUPPLEMENT_ADDED:
+        'Προσαύξηση κακοκαιρίας: {{percent}}%, {{amount, money}} ($t(server.enum.harshWeather.{{weather}}))',
+      WEATHER_SUPPLEMENT_ADDED_OTHER: 'Προσαύξηση κακοκαιρίας: {{percent}}%, {{amount, money}}',
       BOX_SIZE_ASSUMED:
         'Δεν δόθηκε μέγεθος κουτιού, οπότε μετρά ως $t(server.enum.boxSize.{{size}}) ({{units}} μονάδες), η προεπιλογή του συνεταιρισμού',
       BOX_SIZE_CHANGED_BY_RESTAURANT:
@@ -231,6 +235,8 @@ export const el: Translations = {
         REMOVAL: 'αποδέσμευση διανομέα',
         SPLIT_LEG: 'επιπλέον σκέλος',
       },
+      // Spec 0112.
+      harshWeather: { RAIN: 'βροχή', WIND: 'άνεμος', COLD_SNOW: 'κρύο ή χιόνι', HEAT: 'ζέστη', OTHER: 'άλλο' },
       dispatchStopReason: { HEAT: 'καύσωνας', STORM: 'καταιγίδα', OTHER: 'άλλοι λόγοι' },
       // Row 387: why a rider went Offline during a shift.
       riderOfflineCause: {
@@ -550,6 +556,12 @@ export const el: Translations = {
       DISPATCH_STOPPED_RESTAURANT_OPEN: 'Οι διανομές έχουν σταματήσει μέχρι να ξαναρχίσουν ($t(server.enum.dispatchStopReason.{{reason}})).',
       DISPATCH_STOPPED_ADMIN: 'Οι διανομές έχουν σταματήσει έως τις {{until, when}}.',
       DISPATCH_STOPPED_ADMIN_OPEN: 'Οι διανομές έχουν σταματήσει μέχρι να ξαναρχίσουν.',
+      WEATHER_SUPPLEMENT_PERCENT_NOT_SET: 'Ορίστε πρώτα το ποσοστό κακοκαιρίας.',
+      WEATHER_SUPPLEMENT_ALREADY_ON: 'Η προσαύξηση κακοκαιρίας ισχύει ήδη.',
+      WEATHER_SUPPLEMENT_ALREADY_OFF: 'Η προσαύξηση κακοκαιρίας έχει ήδη σταματήσει.',
+      WEATHER_SUPPLEMENT_END_PAST: 'Διαλέξτε ώρα λήξης στο μέλλον.',
+      WEATHER_SUPPLEMENT_NO_SUCH_TIME: 'Αυτή η ώρα δεν υπάρχει. Διαλέξτε άλλη.',
+      WEATHER_SUPPLEMENT_NOT_FOUND: 'Αυτή η περίοδος κακοκαιρίας δεν βρέθηκε.',
       DISPATCH_STOP_REASON_TEXT_LENGTH: 'Γράψτε την αιτία με έως 140 χαρακτήρες.',
       DISPATCH_STOP_START_PAST: 'Η προγραμματισμένη παύση πρέπει να ξεκινά στο μέλλον.',
       DISPATCH_STOP_NEEDS_END: 'Η προγραμματισμένη παύση χρειάζεται ώρα λήξης.',
@@ -576,6 +588,13 @@ export const el: Translations = {
     },
 
     notice: {
+      // Spec 0112.
+      WEATHER_SUPPLEMENT_RIDER: 'Κακοκαιρία: +{{percent}}% στις νέες παραγγελίες, έως {{endsAt, when}}',
+      WEATHER_SUPPLEMENT_RIDER_OPEN: 'Κακοκαιρία: +{{percent}}% στις νέες παραγγελίες',
+      WEATHER_SUPPLEMENT_RESTAURANT: 'Ισχύει προσαύξηση κακοκαιρίας ($t(server.enum.harshWeather.{{weather}})), έως {{endsAt, when}}.',
+      WEATHER_SUPPLEMENT_RESTAURANT_OPEN: 'Ισχύει προσαύξηση κακοκαιρίας ($t(server.enum.harshWeather.{{weather}})).',
+      WEATHER_SUPPLEMENT_RESTAURANT_OTHER: 'Ισχύει προσαύξηση κακοκαιρίας, έως {{endsAt, when}}.',
+      WEATHER_SUPPLEMENT_RESTAURANT_OTHER_OPEN: 'Ισχύει προσαύξηση κακοκαιρίας.',
       DISPATCH_STOPPED_RIDER: 'Οι διανομές έχουν σταματήσει έως τις {{until, when}} ($t(server.enum.dispatchStopReason.{{reason}})).',
       DISPATCH_STOPPED_RIDER_OPEN: 'Οι διανομές έχουν σταματήσει μέχρι να τις ξεκινήσει ξανά ο συνεταιρισμός ($t(server.enum.dispatchStopReason.{{reason}})).',
       DISPATCH_STOPPED_RESTAURANT: 'Οι διανομές έχουν σταματήσει έως τις {{until, when}} ($t(server.enum.dispatchStopReason.{{reason}})).',

@@ -184,6 +184,11 @@ export class DeliveryPartnerDto implements Partial<DeliveryEntity> {
   @ApiProperty({ type: Number, nullable: true })
   totalCompensation: number | null
 
+  // Spec 0112 (AC-19): the harsh weather supplement inside the price, in cents; 0 when none, and for a leg made by a
+  // split, whose supplement is in its charge. `fillWeatherFees` reads it from the quote.
+  @ApiProperty({ type: Number })
+  weatherFee = 0
+
   @ApiProperty({ type: String, nullable: true })
   idempotencyKey: string | null
 

@@ -11,6 +11,7 @@ import request from 'supertest'
 import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { createPaginator } from 'src/rest-api/Paginator'
@@ -210,6 +211,7 @@ describe('Row 325: GET /api/partner/v1/deliveries drop off shape and page size l
         { provide: SplitRequestRepository, useValue: { findOutcomesForDeliveries: async () => new Map() } },
         { provide: PartnerChargeRepository, useValue: { findCancellationChargesForPartner: async () => new Map() } },
         { provide: DeliveryEventRepository, useValue: { findPickedUpIds: async () => new Set(), hasSuccessfulEvent: async () => false } },
+        { provide: DeliveryQuoteRepository, useValue: { findWeatherFeesForRestaurant: async () => new Map() } },
       ],
     }).compile()
 

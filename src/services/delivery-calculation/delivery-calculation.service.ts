@@ -15,9 +15,15 @@ import { IDeliveryAmountsCalculationsResult } from './interfaces/IDeliveryAmount
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { roundMoney } from 'src/core/utils/money'
+import { normalPayOf, riderPayOf, weatherFeeFor } from 'src/domains/delivery-quote/rider-pay'
+import { WeatherSupplementRepository } from 'src/persistence/repositories/weather-supplement.repository'
 
 interface DeliveryQuoteAmountResultWithFeePercentage extends DeliveryQuoteAmountResult {
   feePercentage: number
+  // Spec 0112: 0, 0 and null when the harsh weather supplement was off.
+  weatherPercent: number
+  weatherFee: number
+  weatherSupplementId: string | null
 }
 
 @Injectable()
@@ -31,7 +37,8 @@ export class DeliveryCalculationService implements IDeliveryCalculationService {
     private readonly geoCalculationService: GeoCalculationService,
     private readonly quoteCalculationService: QuoteCalculationService,
     private readonly courierCompensationService: CourierCompensationService,
-    private readonly deliveryDurationCalculationModule: DeliveryDurationCalculationService
+    private readonly deliveryDurationCalculationModule: DeliveryDurationCalculationService,
+    private readonly weatherSupplementRepository: WeatherSupplementRepository
   ) {}
 
   async calculateDeliveryQuoteDistance(input: IDeliveryCalculationsInput) {
@@ -59,17 +66,27 @@ export class DeliveryCalculationService implements IDeliveryCalculationService {
     // Spec 0001: the customer price is built from the two parts the rider is paid, plus the
     // co-op fee, added once on top. The price services' own totals are not used here.
     const { baseFee, distanceFee } = quote
-    const riderPay = baseFee + distanceFee
+    const normalPay = normalPayOf({ baseFee, distanceFee })
+
+    // Spec 0112 (AC-9, AC-10): this read decides, once, whether the order has the harsh weather supplement. A read that
+    // fails throws on, so no price is given rather than one that quietly leaves it out.
+    const supplement = await this.weatherSupplementRepository.findOn(new Date())
+    const weatherPercent = supplement?.percent ?? 0
+    const weatherFee = weatherFeeFor({ baseFee, distanceFee }, weatherPercent)
 
     const feePercentage = await this.configDomainService.instanceConfig.getFeePercentageAmount()
-    const coopFee = this.calculateCoopFee(riderPay, feePercentage)
-    const customerPrice = riderPay + coopFee
+    // The co-op takes nothing from the supplement: its percentage is worked out on the normal pay.
+    const coopFee = this.calculateCoopFee(normalPay, feePercentage)
+    const customerPrice = riderPayOf({ baseFee, distanceFee, weatherFee }) + coopFee
 
     return {
       quoteRangeFrom: customerPrice,
       quoteRangeTo: customerPrice,
       baseFee,
       distanceFee,
+      weatherPercent,
+      weatherFee,
+      weatherSupplementId: supplement?.id ?? null,
       feePercentage: feePercentage,
     }
   }
@@ -92,7 +109,7 @@ export class DeliveryCalculationService implements IDeliveryCalculationService {
       throw new BadRequestException('Delivery not found')
     }
 
-    // The rider's pay: the quote's base fee plus distance fee, with no fee inside it.
+    // The rider's pay: the quote's base fee, distance fee and harsh weather supplement, with no fee inside it.
     const courierCompensation = await this.courierCompensationService.calculateCourierCompensationForDelivery({
       courierId,
       deliveryId: deliveryId,
@@ -117,7 +134,7 @@ export class DeliveryCalculationService implements IDeliveryCalculationService {
       deliveryId: deliveryId,
       totalCompensation: courierCompensation,
       totalCost: quote.quoteRangeFrom,
-      fee: quote.quoteRangeFrom - (quote.baseFee + quote.distanceFee),
+      fee: quote.quoteRangeFrom - riderPayOf(quote),
       feePercentage: quote.feePercentage,
     }
   }

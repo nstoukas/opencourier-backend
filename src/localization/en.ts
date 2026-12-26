@@ -15,6 +15,10 @@ export const en = {
       CREATED: 'Delivery was created delivery {{deliveryId}} from partner {{partnerId}}, ready at {{readyAt, clock}}',
       CREATED_BUSY:
         'Delivery was created delivery {{deliveryId}} from partner {{partnerId}}, ready at {{readyAt, clock}}, busy mode +{{busyMinutes}} min',
+      // Spec 0112.
+      WEATHER_SUPPLEMENT_ADDED:
+        'Harsh weather supplement: {{percent}}%, {{amount, money}} ($t(server.enum.harshWeather.{{weather}}))',
+      WEATHER_SUPPLEMENT_ADDED_OTHER: 'Harsh weather supplement: {{percent}}%, {{amount, money}}',
       BOX_SIZE_ASSUMED:
         "No box size was sent, so it counts as $t(server.enum.boxSize.{{size}}) ({{units}} units), the co-op's default",
       BOX_SIZE_CHANGED_BY_RESTAURANT:
@@ -218,6 +222,8 @@ export const en = {
         REMOVAL: 'a rider taken off the order',
         SPLIT_LEG: 'an extra leg of a split order',
       },
+      // Spec 0112.
+      harshWeather: { RAIN: 'rain', WIND: 'wind', COLD_SNOW: 'cold or snow', HEAT: 'heat', OTHER: 'other' },
       dispatchStopReason: { HEAT: 'heat', STORM: 'storm', OTHER: 'other reasons' },
       // Row 387: why a rider went Offline during a shift.
       riderOfflineCause: {
@@ -529,6 +535,12 @@ export const en = {
       DISPATCH_STOPPED_RESTAURANT_OPEN: 'Delivery is stopped until dispatch restarts ($t(server.enum.dispatchStopReason.{{reason}})).',
       DISPATCH_STOPPED_ADMIN: 'Dispatch is stopped until {{until, when}}.',
       DISPATCH_STOPPED_ADMIN_OPEN: 'Dispatch is stopped until it is restarted.',
+      WEATHER_SUPPLEMENT_PERCENT_NOT_SET: 'Set the harsh weather percentage first.',
+      WEATHER_SUPPLEMENT_ALREADY_ON: 'The harsh weather supplement is already on.',
+      WEATHER_SUPPLEMENT_ALREADY_OFF: 'The harsh weather supplement is already off.',
+      WEATHER_SUPPLEMENT_END_PAST: 'Pick an end time in the future.',
+      WEATHER_SUPPLEMENT_NO_SUCH_TIME: "This time doesn't exist. Pick another.",
+      WEATHER_SUPPLEMENT_NOT_FOUND: 'This harsh weather period was not found.',
       DISPATCH_STOP_REASON_TEXT_LENGTH: 'Write the reason in 140 characters or fewer.',
       DISPATCH_STOP_START_PAST: 'A scheduled stop must start in the future.',
       DISPATCH_STOP_NEEDS_END: 'A scheduled stop needs an end time.',
@@ -557,6 +569,13 @@ export const en = {
     // Sentences that are not refusals, by code (spec 0054, AC-2, review of 2026-11-22). A dispatch stop's
     // banner: the view sends `messageCode` and `messageParams` beside its English `message`.
     notice: {
+      // Spec 0112.
+      WEATHER_SUPPLEMENT_RIDER: 'Harsh weather: +{{percent}}% on new orders, until {{endsAt, when}}',
+      WEATHER_SUPPLEMENT_RIDER_OPEN: 'Harsh weather: +{{percent}}% on new orders',
+      WEATHER_SUPPLEMENT_RESTAURANT: 'Harsh weather supplement is on ($t(server.enum.harshWeather.{{weather}})), until {{endsAt, when}}.',
+      WEATHER_SUPPLEMENT_RESTAURANT_OPEN: 'Harsh weather supplement is on ($t(server.enum.harshWeather.{{weather}})).',
+      WEATHER_SUPPLEMENT_RESTAURANT_OTHER: 'Harsh weather supplement is on, until {{endsAt, when}}.',
+      WEATHER_SUPPLEMENT_RESTAURANT_OTHER_OPEN: 'Harsh weather supplement is on.',
       DISPATCH_STOPPED_RIDER: 'Dispatch is stopped until {{until, when}} ($t(server.enum.dispatchStopReason.{{reason}})).',
       DISPATCH_STOPPED_RIDER_OPEN: 'Dispatch is stopped until the co-op restarts it ($t(server.enum.dispatchStopReason.{{reason}})).',
       DISPATCH_STOPPED_RESTAURANT: 'Delivery is stopped until {{until, when}} ($t(server.enum.dispatchStopReason.{{reason}})).',

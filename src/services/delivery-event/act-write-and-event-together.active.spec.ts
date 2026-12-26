@@ -1498,7 +1498,7 @@ describe('Spec 0062: Act conditional write and event saved in one transaction (A
         eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.HEAT })
       )
 
-      expect(res).toEqual({ returned: true, payoutFailed: true, totalCompensation: 500, currencyCode: 'EUR' })
+      expect(res).toEqual({ returned: true, payoutFailed: true, totalCompensation: 500, weatherFee: null, currencyCode: 'EUR' })
       expect(createdTxs).toHaveLength(1)
       const tx = createdTxs[0]!
 

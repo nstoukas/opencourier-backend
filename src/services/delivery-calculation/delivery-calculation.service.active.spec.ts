@@ -64,7 +64,9 @@ describe('DeliveryCalculationService', () => {
       geoCalculationService,
       quoteCalculationService,
       courierCompensationService,
-      deliveryDurationCalculationModule
+      deliveryDurationCalculationModule,
+      // Spec 0112: the harsh weather supplement is off.
+      { findOn: jest.fn().mockResolvedValue(null) } as any
     )
   })
 
@@ -100,6 +102,7 @@ describe('DeliveryCalculationService', () => {
         id: 'quote-worked-example',
         baseFee: 200,
         distanceFee: 107,
+        weatherFee: 0,
         quoteRangeFrom: 338,
         quoteRangeTo: 338,
         feePercentage: 10,
@@ -183,6 +186,7 @@ describe('DeliveryCalculationService', () => {
         id: 'quote-123',
         baseFee: 200,
         distanceFee: 107,
+        weatherFee: 0,
         quoteRangeFrom: 338,
         quoteRangeTo: 338,
         feePercentage: 10,

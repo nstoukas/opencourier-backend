@@ -241,6 +241,8 @@ describe('SplitRequestService (spec 0047)', () => {
     feePercentage: 20,
     baseFee: 200,
     distanceFee: 156,
+    weatherPercent: 0,
+    weatherFee: 0,
     currency: 'EUR',
     duration: 420,
     distance: 2600,
@@ -954,6 +956,8 @@ describe('SplitRequestService (spec 0047)', () => {
           // Cross check 4: the rider pay parts are the original's.
           baseFee: 200,
           distanceFee: 156,
+    weatherPercent: 0,
+    weatherFee: 0,
           distance: 2600,
           duration: 420,
           currency: 'EUR',

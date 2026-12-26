@@ -7,6 +7,10 @@ export interface IDeliveryQuoteCreate {
   feePercentage?: number
   baseFee: number
   distanceFee: number
+  // Spec 0112. Required, so a new caller can't forget the supplement.
+  weatherPercent: number
+  weatherFee: number
+  weatherSupplementId: string | null
   currency: string
   duration: number
   distance: number

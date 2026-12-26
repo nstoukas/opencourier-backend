@@ -193,6 +193,8 @@ describe('Earnings Privacy (spec 0042 AC-11, AC-12)', () => {
       breakdown: {
         baseFeeCents: 300,
         distanceFeeCents: 350,
+        weatherPercent: 0,
+        weatherFeeCents: 0,
         deliveryPayCents: 650,
         tipsCents: 50,
         compensations: [
@@ -202,6 +204,7 @@ describe('Earnings Privacy (spec 0042 AC-11, AC-12)', () => {
             waitMinutes: 10,
             createdAt: new Date('2026-11-20T10:30:00Z'),
             addedLater: true,
+            weatherCents: 0,
           },
         ],
         totalCents: 800,
@@ -318,6 +321,8 @@ describe('Why this offer privacy guard (spec 0045 AC-5, cross check 1)', () => {
       breakdown: {
         baseFeeCents: 300,
         distanceFeeCents: 350,
+        weatherPercent: 0,
+        weatherFeeCents: 0,
         deliveryPayCents: 650,
         tipsCents: 0,
         compensations: [],

@@ -94,7 +94,7 @@ describe('An erased delivery in the answers (spec 0078, AC-5)', () => {
       totalCompensation: 450,
       tips: 100,
       pickupBusinessName: 'Nosh',
-      delivery: { baseFee: 200, distanceFee: 150, distance: 2.4, distanceUnit: EnumDistanceUnit.KILOMETERS },
+      delivery: { baseFee: 200, distanceFee: 150, weatherPercent: 0, weatherFee: 0, distance: 2.4, distanceUnit: EnumDistanceUnit.KILOMETERS },
       dropoffLocation: { area: 'Άγιος Κωνσταντίνος' },
       customerErasedAt: erased ? ERASED_AT : null,
     })
@@ -103,7 +103,7 @@ describe('An erased delivery in the answers (spec 0078, AC-5)', () => {
       const findUnique = jest.fn(async ({ select }: { select: object }) =>
         Object.fromEntries(Object.entries(stored(erased)).filter(([column]) => column in select))
       )
-      return new TimeWorkedRepository({ delivery: { findUnique } } as never).findDeliveryPay('d')
+      return new TimeWorkedRepository({ delivery: { findUnique }, deliveryEvent: { findMany: async () => [] } } as never).findDeliveryPay('d')
     }
 
     test("one delivery's pay reads the date and the neighbourhood, with the same money", async () => {

@@ -11,6 +11,11 @@ export class DeliveryQuoteEntity implements DeliveryQuote {
   // The two parts the rider is paid, in whole cents (spec 0001).
   baseFee: number
   distanceFee: number
+  // Spec 0112: the harsh weather supplement in force when it was priced: the percentage, its whole cents, and the period
+  // it came from. 0, 0 and null when there was none. Add the three pay parts with riderPayOf only.
+  weatherPercent: number
+  weatherFee: number
+  weatherSupplementId: string | null
   currency: string
   duration: number
   distance: number
@@ -49,6 +54,9 @@ export class DeliveryQuoteEntity implements DeliveryQuote {
     this.source = data.source
     this.baseFee = data.baseFee
     this.distanceFee = data.distanceFee
+    this.weatherPercent = data.weatherPercent
+    this.weatherFee = data.weatherFee
+    this.weatherSupplementId = data.weatherSupplementId
     this.currency = data.currency
     this.duration = data.duration
     this.distance = data.distance

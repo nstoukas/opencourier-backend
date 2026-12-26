@@ -4,6 +4,7 @@ import { IQuoteCalculationInput } from './interfaces/IQuoteCalculationInput'
 import { GeoCalculationService } from '../geo-calculation/geo-calculation.service'
 import { IQuoteCalculationService } from './interfaces/IQuoteCalculationService'
 import { calculateDistanceQuote } from './utils/distance-quote.util'
+import { normalPayOf } from 'src/domains/delivery-quote/rider-pay'
 import { roundMoney } from 'src/core/utils/money'
 
 @Injectable()
@@ -36,7 +37,7 @@ export class SimpleQuoteCalculationService implements IQuoteCalculationService {
     // Each part is rounded to whole cents on its own, so the parts always add up exactly.
     const distanceFee = roundMoney(calculateDistanceQuote(distance, ratePerDistanceUnit))
     const baseFee = await this.configDomainService.instanceConfig.getQuoteBaseFee()
-    const quote = baseFee + distanceFee
+    const quote = normalPayOf({ baseFee, distanceFee })
 
     return { quoteRangeFrom: quote, quoteRangeTo: quote, baseFee, distanceFee }
   }

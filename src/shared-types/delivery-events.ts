@@ -316,6 +316,12 @@ export type DeliverySplitEvent =
   | DeliveryPartnerChargedForSplitEvent
   | DeliveryPartnerSplitChargeVoidedEvent
 
+// Spec 0112: the order was priced while the harsh weather supplement was on. Saved in the same transaction as the order's
+// (or the split leg's) row, never through processDeliveryEvent.
+export interface DeliveryWeatherSupplementAddedEvent extends BaseDeliveryEvent {
+  type: typeof EnumDeliveryEventType.WEATHER_SUPPLEMENT_ADDED
+}
+
 export type DeliveryBoxEvent =
   | DeliveryBoxSizeAssumedEvent
   | DeliveryBoxSizeChangedEvent
@@ -386,6 +392,7 @@ export type DeliveryEvent =
   | DeliveryRemovalEvent
   | DeliveryReviewEvent
   | DeliveryBoxEvent
+  | DeliveryWeatherSupplementAddedEvent
   | DeliverySplitEvent
   | DeliveryAddOnJoinedEvent
   | DeliveryAddOnLeftEvent

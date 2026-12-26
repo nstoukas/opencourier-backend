@@ -17,6 +17,7 @@ import {
   DEFAULT_WAIT_LIMIT_MINUTES,
   DEFAULT_SPLIT_ANSWER_MINUTES,
   DEFAULT_RETURN_TRIP_PAY_PERCENT,
+  DEFAULT_WEATHER_SUPPLEMENT_PERCENT,
   DEFAULT_BOX_UNITS_SMALL,
   DEFAULT_BOX_UNITS_MEDIUM,
   DEFAULT_BOX_UNITS_LARGE,
@@ -130,6 +131,7 @@ export async function seedInitialInstanceConfig(prisma: PrismaClient) {
     waitLimitMinutes: DEFAULT_WAIT_LIMIT_MINUTES,
     splitAnswerMinutes: DEFAULT_SPLIT_ANSWER_MINUTES,
     returnTripPayPercent: DEFAULT_RETURN_TRIP_PAY_PERCENT,
+    weatherSupplementPercent: DEFAULT_WEATHER_SUPPLEMENT_PERCENT,
     // Spec 0043: placeholders until the field study (row 7).
     boxUnitsSmall: DEFAULT_BOX_UNITS_SMALL,
     boxUnitsMedium: DEFAULT_BOX_UNITS_MEDIUM,

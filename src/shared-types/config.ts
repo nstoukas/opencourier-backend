@@ -67,6 +67,8 @@ export type InstanceConfigSettings = {
   // Time worked (spec 0040): the longest Offline that still counts as a break inside a shift.
   shiftBreakMinutes: number
   returnTripPayPercent: number
+  // Spec 0112: what harsh weather adds to an order's pay, in percent; 0 means it can't be switched on.
+  weatherSupplementPercent: number
   // Box model (spec 0043): the box units each size takes, and the size an order with none sent counts as.
   boxUnitsSmall: number
   boxUnitsMedium: number
@@ -217,6 +219,7 @@ export enum ConfigKey {
   WAIT_LIMIT_MINUTES = 'waitLimitMinutes',
   SPLIT_ANSWER_MINUTES = 'splitAnswerMinutes',
   RETURN_TRIP_PAY_PERCENT = 'returnTripPayPercent',
+  WEATHER_SUPPLEMENT_PERCENT = 'weatherSupplementPercent',
   BOX_UNITS_SMALL = 'boxUnitsSmall',
   BOX_UNITS_MEDIUM = 'boxUnitsMedium',
   BOX_UNITS_LARGE = 'boxUnitsLarge',

@@ -243,6 +243,7 @@ export const RIDER_FACING_SETTINGS_EL: Record<string, RiderFacingSetting> = {
     label: 'Αμοιβή για επιστροφή φαγητού, ως μερίδιο της αμοιβής απόστασης',
     format: withUnit('%'),
   },
+  weatherSupplementPercent: { label: 'Προσαύξηση κακοκαιρίας', format: withUnit('%') },
   boxUnitsSmall: { label: 'Χώρος που πιάνει μια μικρή παραγγελία στο κουτί', format: withUnit('από 100 μονάδες') },
   boxUnitsMedium: { label: 'Χώρος που πιάνει μια μεσαία παραγγελία στο κουτί', format: withUnit('από 100 μονάδες') },
   boxUnitsLarge: { label: 'Χώρος που πιάνει μια μεγάλη παραγγελία στο κουτί', format: withUnit('από 100 μονάδες') },

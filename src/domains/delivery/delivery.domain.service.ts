@@ -100,6 +100,10 @@ import {
 } from 'src/shared-types/index'
 import { ISubmitDeliveryEvent } from '../delivery-event/interfaces/ISubmitDeliveryEvent'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
+import { IDeliveryCreateRow } from './interfaces/IDeliveryCreate'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
+import { payWithoutSupplement, supplementOfOrder } from 'src/domains/delivery-quote/rider-pay'
+import { weatherSupplementAddedEvent } from 'src/domains/weather-supplement/weather-supplement'
 import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
 import { ConfigDomainService } from '../config/config.domain.service'
 import {
@@ -156,7 +160,9 @@ export class DeliveryDomainService {
     // Spec 0044 (decision 12.6): last and optional for TypeScript only; Nest always injects it.
     private offerReasonRepository?: OfferReasonRepository,
     // Spec 0066: optional for the same reason; tells the rider's phone an admin set them Offline.
-    private courierStatusNoticeService?: CourierStatusNoticeService
+    private courierStatusNoticeService?: CourierStatusNoticeService,
+    // Spec 0112: optional for the same reason; the harsh weather supplement on an order's quote.
+    private deliveryQuoteRepository?: DeliveryQuoteRepository
   ) {}
 
   async getById(deliveryId: string, otherFilters?: DeliveryWhereArgs) {
@@ -303,7 +309,7 @@ export class DeliveryDomainService {
     const routeMinutes = await readRouteMinutes(this.deliveryRepository, rest.deliveryQuoteId, this.logger)
     const dropoffEta = etaFrom(readyAt, routeMinutes) ?? rest.dropoffEta ?? null
     // Spec 0033 (decision 23.6): the first promise is kept apart, so a later "+10" cannot erase a wait.
-    const delivery = await this.deliveryRepository.create({
+    const delivery = await this.createWithSupplementRecord({
       ...rest,
       dropoffEta,
       readyAt,
@@ -348,6 +354,20 @@ export class DeliveryDomainService {
     })
 
     return delivery
+  }
+
+  // Spec 0112 (AC-14): an order priced in harsh weather is saved together with its supplement's record, in one
+  // transaction: if the record can't be saved, there is no order and the restaurant gets an error. An order with no
+  // supplement is saved as before.
+  private async createWithSupplementRecord(row: IDeliveryCreateRow): Promise<DeliveryEntity> {
+    const supplement = await this.deliveryQuoteRepository?.findWeatherSupplement(row.deliveryQuoteId)
+    if (!supplement) return this.deliveryRepository.create(row)
+    return this.deliveryRepository.inTransaction(async (tx) => {
+      const delivery = await this.deliveryRepository.create(row, tx)
+      const event = weatherSupplementAddedEvent(delivery.id, { ...supplement, currency: delivery.currencyCode })
+      await this.deliveryEventService.saveRecordInTransaction(event, delivery.status, tx)
+      return delivery
+    })
   }
 
   // Spec 0043 (AC-3, cross check 4) and row 167: what a restaurant's new size means for its edit. Refused while a
@@ -1100,11 +1120,13 @@ export class DeliveryDomainService {
     const menu = await this.configDomainService.instanceConfig.getReassignmentPayoutPolicies()
     const defaultPolicy = await this.configDomainService.instanceConfig.getReassignmentPayoutDefaultPolicy()
 
+    // Spec 0112 (AC-11): the co-op pays this, so it is a share of the job's pay without the harsh weather supplement.
+    const { weatherFee } = await supplementOfOrder(this.deliveryQuoteRepository, delivery.deliveryQuoteId)
     const { policy, amount } = resolveReassignmentPayout(
       menu,
       defaultPolicy,
       payoutPolicy,
-      delivery.totalCompensation
+      payWithoutSupplement(delivery.totalCompensation, weatherFee)
     )
     const currencyCode = delivery.currencyCode
 

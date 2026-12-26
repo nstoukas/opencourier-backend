@@ -431,6 +431,7 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
         returned: true,
         payoutFailed: true,
         totalCompensation: 850,
+        weatherFee: null, // spec 0112: no quote was read here, so the log says it is unknown
         currencyCode: 'EUR',
       })
 

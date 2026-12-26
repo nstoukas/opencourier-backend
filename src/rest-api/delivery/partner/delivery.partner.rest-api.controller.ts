@@ -1,4 +1,5 @@
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { DeliveryReadyDelayPartnerInput } from './queries/delivery-ready-delay.partner.input'
@@ -14,6 +15,7 @@ import { ProductReportPartnerDto } from './dtos/product-report.partner.dto'
 import { DeliveryCreatePartnerInput } from './queries/delivery-create.partner.input'
 import { DeliveryPartnerRestApiService } from './delivery.partner.rest-api.service'
 import { CurrentUserPartner } from 'src/decorators/currentUserPartner.decorator'
+import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { DeliveryOrderLegsPartnerDto } from './dtos/delivery-order-legs.partner.dto'
 import { DeliveryPartnerDto } from './dtos/delivery.partner.dto'
@@ -25,6 +27,7 @@ import {
   fillCancellationCharges,
   fillFoodLeftShop,
   fillSplitOutcomes,
+  fillWeatherFees,
   partnerDeliveryAnswer,
 } from './partner-delivery-answer'
 import { PARTNER_DELIVERY_STATES, readPartnerListFilter } from './partner-delivery-list-filter'
@@ -41,7 +44,9 @@ export class DeliveryPartnerRestApiController {
     // Row 243: optional for the same reason; it reads this restaurant's cancellation charges.
     private readonly partnerChargeRepository?: PartnerChargeRepository,
     // Row 348: optional for the same reason; it says which orders were already picked up.
-    private readonly deliveryEventRepository?: DeliveryEventRepository
+    private readonly deliveryEventRepository?: DeliveryEventRepository,
+    // Spec 0112: optional for the same reason; it reads each order's harsh weather supplement.
+    private readonly deliveryQuoteRepository?: DeliveryQuoteRepository
   ) {}
 
   @common.Get('')
@@ -79,6 +84,7 @@ export class DeliveryPartnerRestApiController {
     await fillSplitOutcomes(dto.data, this.splitRequestRepository)
     await fillCancellationCharges(dto.data, partner.id, this.partnerChargeRepository)
     await fillFoodLeftShop(dto.data, this.deliveryEventRepository)
+    await fillWeatherFees(dto.data, this.deliveryQuoteRepository)
 
     return dto
   }
@@ -107,7 +113,8 @@ export class DeliveryPartnerRestApiController {
       partner.id,
       this.splitRequestRepository,
       this.partnerChargeRepository,
-      this.deliveryEventRepository
+      this.deliveryEventRepository,
+      this.deliveryQuoteRepository
     )
   }
 
@@ -137,6 +144,7 @@ export class DeliveryPartnerRestApiController {
     await fillSplitOutcomes(legs, this.splitRequestRepository)
     await fillCancellationCharges(legs, partner.id, this.partnerChargeRepository)
     await fillFoodLeftShop(legs, this.deliveryEventRepository)
+    await fillWeatherFees(legs, this.deliveryQuoteRepository)
     return { legs, missingLegNumbers: result.missingLegNumbers }
   }
 
@@ -162,11 +170,7 @@ export class DeliveryPartnerRestApiController {
   ): Promise<DeliveryPartnerDto> {
     const delivery = await this.deliveryPartnerRestApiService.create(partner.id, data)
 
-    const dto = new DeliveryPartnerDto(delivery)
-    // Row 243 review: every answer carrying a delivery reads its charge, so null always means "no charge".
-    await fillCancellationCharges([dto], partner.id, this.partnerChargeRepository)
-    await fillFoodLeftShop([dto], this.deliveryEventRepository)
-    return dto
+    return this.answerFor(delivery, partner.id)
   }
 
   @common.Post(':deliveryId')
@@ -192,11 +196,7 @@ export class DeliveryPartnerRestApiController {
   ): Promise<DeliveryPartnerDto> {
     const delivery = await this.deliveryPartnerRestApiService.update(deliveryId, partner.id, data)
 
-    const dto = new DeliveryPartnerDto(delivery)
-    // Row 243 review: every answer carrying a delivery reads its charge, so null always means "no charge".
-    await fillCancellationCharges([dto], partner.id, this.partnerChargeRepository)
-    await fillFoodLeftShop([dto], this.deliveryEventRepository)
-    return dto
+    return this.answerFor(delivery, partner.id)
   }
 
   @common.Post(':deliveryId/cancel')
@@ -216,12 +216,7 @@ export class DeliveryPartnerRestApiController {
   ): Promise<DeliveryPartnerDto> {
     const result = await this.deliveryPartnerRestApiService.cancel(deliveryId, partner.id, data.cancelledBy)
 
-    const dto = new DeliveryPartnerDto(result)
-    // Row 243: the charge is written inside the cancel (spec 0015), so the answer can already carry it.
-    await fillCancellationCharges([dto], partner.id, this.partnerChargeRepository)
-    await fillFoodLeftShop([dto], this.deliveryEventRepository)
-
-    return dto
+    return this.answerFor(result, partner.id)
   }
 
   // Spec 0023 (AC-3): "+5 / +10 / +15 min". 409 with a fixed sentence when it may not run.
@@ -239,10 +234,7 @@ export class DeliveryPartnerRestApiController {
     const expected = data.expectedReadyAt === null ? null : new Date(data.expectedReadyAt)
     const result = await this.deliveryPartnerRestApiService.delayReady(deliveryId, partner.id, data.minutes, expected)
     // Row 243 review: read the charge here too, so null in any partner answer always means "no charge".
-    const dto = new DeliveryPartnerDto(result)
-    await fillCancellationCharges([dto], partner.id, this.partnerChargeRepository)
-    await fillFoodLeftShop([dto], this.deliveryEventRepository)
-    return dto
+    return this.answerFor(result, partner.id)
   }
 
   // Spec 0023 (AC-4): "Food ready". A repeat answers the delivery as it is.
@@ -259,10 +251,7 @@ export class DeliveryPartnerRestApiController {
     const result = await this.deliveryPartnerRestApiService.markFoodReady(deliveryId, partner.id)
     // Row 243 review: a repeat "Food ready" answers the order as it is, before any status check, so a
     // cancelled and charged order can come back here; reading the charge keeps null meaning "no charge".
-    const dto = new DeliveryPartnerDto(result)
-    await fillCancellationCharges([dto], partner.id, this.partnerChargeRepository)
-    await fillFoodLeftShop([dto], this.deliveryEventRepository)
-    return dto
+    return this.answerFor(result, partner.id)
   }
 
   // Spec 0032, AC-3.
@@ -296,5 +285,15 @@ export class DeliveryPartnerRestApiController {
   ): Promise<ProductReportPartnerDto[]> {
     const reports = await this.deliveryPartnerRestApiService.listProductReports(deliveryId, partner.id)
     return reports.map((report) => new ProductReportPartnerDto(report))
+  }
+
+  // The answer of a write: the order with the facts kept outside its row. Every one reads its cancellation charge, so null
+  // always means "no charge", also for a cancel (whose charge is already written) and a repeat on a cancelled order (row 243).
+  private async answerFor(delivery: DeliveryEntity, partnerId: string): Promise<DeliveryPartnerDto> {
+    const dto = new DeliveryPartnerDto(delivery)
+    await fillCancellationCharges([dto], partnerId, this.partnerChargeRepository)
+    await fillFoodLeftShop([dto], this.deliveryEventRepository)
+    await fillWeatherFees([dto], this.deliveryQuoteRepository)
+    return dto
   }
 }

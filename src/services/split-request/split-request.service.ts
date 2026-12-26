@@ -28,6 +28,8 @@ import {
   splitLeaveFrom,
   splitLegsProblem,
 } from 'src/domains/split/split'
+import { riderPayOf } from 'src/domains/delivery-quote/rider-pay'
+import { weatherSupplementAddedEvent } from 'src/domains/weather-supplement/weather-supplement'
 import { DeliveryNotFoundException, NotFoundException } from 'src/errors'
 import { heldBoxUnitsSql } from 'src/persistence/repositories/courier.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
@@ -232,7 +234,11 @@ export class SplitRequestService {
     const legs = cleanLegs(legsSource as SplitLeg[])
 
     const delivery = await this.deliveryRepository.findByIdOrThrow(request.deliveryId)
-    const quote = await this.prisma.deliveryQuote.findUniqueOrThrow({ where: { id: delivery.deliveryQuoteId } })
+    const quote = await this.prisma.deliveryQuote.findUniqueOrThrow({
+      where: { id: delivery.deliveryQuoteId },
+      // Spec 0112: the weather, for each new leg's record.
+      include: { weatherSupplement: { select: { weather: true } } },
+    })
     const reference = orderReferenceForSplit(delivery.orderReference, delivery.deliveryQuoteId, delivery.legCount !== null)
     const siblings =
       delivery.legCount !== null && delivery.partnerId
@@ -255,8 +261,9 @@ export class SplitRequestService {
       boxUnitsLarge: await config.getBoxUnitsLarge(),
     }
     const quoteExpiresAt = new Date(now.getTime() + (await config.getQuoteExpirationMinutes()) * 60_000)
-    // Cross check 4: the rider pay of each new leg is the original quote's, the same distance.
-    const legPay = quote.baseFee + quote.distanceFee
+    // Cross check 4: the rider pay of each new leg is the original quote's, the same distance. Spec 0112 (AC-12): with
+    // the harsh weather supplement the order was priced with, so the restaurant's charge for the leg includes it.
+    const legPay = riderPayOf(quote)
     // splitLegsProblem guarantees 2 to 4 legs; the first is the one the rider keeps.
     const keptSize = legs[0]?.boxSize ?? delivery.boxSize
     // Spec 0059 (AC-9): a kept size leaves the stored units alone; only a new size takes today's units.
@@ -349,6 +356,9 @@ export class SplitRequestService {
             feePercentage: 0,
             baseFee: quote.baseFee,
             distanceFee: quote.distanceFee,
+            weatherPercent: quote.weatherPercent,
+            weatherFee: quote.weatherFee,
+            weatherSupplementId: quote.weatherSupplementId,
             currency: quote.currency,
             duration: quote.duration,
             distance: quote.distance,
@@ -415,6 +425,19 @@ export class SplitRequestService {
           },
           select: { id: true },
         })
+        // Spec 0112 (AC-14): the leg's supplement record, saved with the leg or not at all.
+        if (quote.weatherSupplement) {
+          await this.deliveryEventService.saveRecordInTransaction(
+            weatherSupplementAddedEvent(leg.id, {
+              percent: quote.weatherPercent,
+              amount: quote.weatherFee,
+              currency: delivery.currencyCode,
+              weather: quote.weatherSupplement.weather,
+            }),
+            EnumDeliveryStatus.CREATED,
+            tx
+          )
+        }
         // AC-6, cross check 13: the restaurant pays the new leg's rider pay; with no restaurant, nobody.
         if (delivery.partnerId) {
           await tx.partnerCharge.create({

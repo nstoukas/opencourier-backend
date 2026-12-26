@@ -101,7 +101,7 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
       expect(mockPrisma.delivery.findMany).toHaveBeenCalledWith(
         expect.objectContaining({
           select: expect.objectContaining({
-            delivery: { select: { distance: true, distanceUnit: true } },
+            delivery: { select: { distance: true, distanceUnit: true, weatherFee: true } },
             dropoffLocation: { select: { area: true } },
           }),
         })

@@ -5,6 +5,7 @@ import { COURIER_API_V1_PREFIX } from 'src/constants'
 import { Roles } from 'src/decorators/roles.decorator'
 import * as errors from 'src/errors'
 import { DispatchState, DispatchStopService } from 'src/services/dispatch-stop/dispatch-stop.service'
+import { WeatherSupplementNotice, WeatherSupplementService } from 'src/services/weather-supplement/weather-supplement.service'
 
 // Whether dispatch is stopped and until when, for the riders' banner (spec 0014). Reason, times and
 // the sentence to show; never who stopped it (AC-10).
@@ -12,13 +13,22 @@ import { DispatchState, DispatchStopService } from 'src/services/dispatch-stop/d
 @swagger.ApiTags('dispatch-state')
 @common.Controller(`${COURIER_API_V1_PREFIX}/dispatch-state`)
 export class DispatchStopCourierRestApiController {
-  constructor(private readonly dispatchStopService: DispatchStopService) {}
+  constructor(
+    private readonly dispatchStopService: DispatchStopService,
+    private readonly weatherSupplementService: WeatherSupplementService
+  ) {}
 
   @common.Get('')
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
-  @swagger.ApiOperation({ summary: 'The dispatch stop on now, and the next one starting soon' })
+  @swagger.ApiOperation({ summary: 'The dispatch stop on now, the next one starting soon, and the harsh weather supplement on now' })
   @Roles(EnumUserRole.COURIER)
-  async state(): Promise<DispatchState> {
-    return this.dispatchStopService.state('courier', new Date())
+  async state(): Promise<DispatchState & { weatherSupplement: WeatherSupplementNotice | null }> {
+    const now = new Date()
+    // Spec 0112: the harsh weather supplement travels with the stop, so the apps ask once. Neither affects the other.
+    const [state, weatherSupplement] = await Promise.all([
+      this.dispatchStopService.state('courier', now),
+      this.weatherSupplementService.noticeFor('courier', now),
+    ])
+    return { ...state, weatherSupplement }
   }
 }

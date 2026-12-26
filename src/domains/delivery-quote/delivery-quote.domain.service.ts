@@ -56,8 +56,16 @@ export class DeliveryQuoteDomainService {
       timeOfDay: new Date(),
     }
 
-    const { quoteRangeFrom, quoteRangeTo, feePercentage, baseFee, distanceFee } =
-      await this.deliveryCalculationService.calculateDeliveryQuoteAmount(deliveryQuoteCalculationData)
+    const {
+      quoteRangeFrom,
+      quoteRangeTo,
+      feePercentage,
+      baseFee,
+      distanceFee,
+      weatherPercent,
+      weatherFee,
+      weatherSupplementId,
+    } = await this.deliveryCalculationService.calculateDeliveryQuoteAmount(deliveryQuoteCalculationData)
     const distance = await this.deliveryCalculationService.calculateDeliveryQuoteDistance(deliveryQuoteCalculationData)
     const expiresAt = await this.deliveryCalculationService.calculateDeliveryQuoteExpiration(
       deliveryQuoteCalculationData
@@ -79,6 +87,9 @@ export class DeliveryQuoteDomainService {
       feePercentage,
       baseFee,
       distanceFee,
+      weatherPercent,
+      weatherFee,
+      weatherSupplementId,
       expiresAt,
       duration: durationMinutes,
       distance,

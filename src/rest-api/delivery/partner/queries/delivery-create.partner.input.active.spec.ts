@@ -7,6 +7,7 @@ import { DeliveryPartnerRestApiService } from '../delivery.partner.rest-api.serv
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { PartnerEntity } from 'src/domains/partner/entities/partner.entity'
 import { EnumDeliverableAction } from '@prisma/types'
@@ -534,6 +535,7 @@ describe('DeliveryCreatePartnerInput and partner create (Spec 0016 AC-2)', () =>
           { provide: DeliveryEventService, useValue: {} },
           { provide: SplitRequestRepository, useValue: {} },
           { provide: DeliveryEventRepository, useValue: { findPickedUpIds: async () => new Set() } },
+          { provide: DeliveryQuoteRepository, useValue: { findWeatherFeesForRestaurant: async () => new Map() } },
           {
             provide: PartnerChargeRepository,
             useValue: { findCancellationChargesForPartner: jest.fn().mockResolvedValue(new Map()) },

@@ -26,6 +26,7 @@ describe('DeliveryCalculationService - a split leg (spec 0047)', () => {
       {} as any,
       {} as any,
       courierCompensationService as any,
+      {} as any,
       {} as any
     )
     return { service, courierCompensationService }
@@ -40,6 +41,7 @@ describe('DeliveryCalculationService - a split leg (spec 0047)', () => {
     feePercentage: 0,
     baseFee: 200,
     distanceFee: 156,
+    weatherFee: 0,
   }
 
   it("pays the rider in full and costs the customer nothing: pay 356, total 0, fee 0, fee % 0", async () => {

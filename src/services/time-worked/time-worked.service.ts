@@ -28,6 +28,7 @@ import {
   recordsCutoff,
   TIME_WORKED_NOT_KEPT_MESSAGE,
 } from 'src/domains/time-worked/time-worked-kept'
+import { payWithoutSupplement, riderPayOf } from 'src/domains/delivery-quote/rider-pay'
 import { TimeWorkedRecords, TimeWorkedRepository } from 'src/persistence/repositories/time-worked.repository'
 
 // Spec 0040 (AC-18): the longest ranges a request may ask for.
@@ -93,6 +94,9 @@ export interface EarningsDeliveryDetail {
   breakdown: {
     baseFeeCents: number | null
     distanceFeeCents: number | null
+    // Spec 0112: null like the two above when the parts do not add up to the pay.
+    weatherPercent: number | null
+    weatherFeeCents: number | null
     deliveryPayCents: number
     tipsCents: number
     compensations: Array<{
@@ -103,6 +107,7 @@ export interface EarningsDeliveryDetail {
       waitMinutes: number | null
       createdAt: Date
       addedLater: boolean
+      weatherCents: number
     }>
     totalCents: number
   }
@@ -181,7 +186,7 @@ function minDate(a: string, b: string): string {
   return a < b ? a : b
 }
 
-function dayStart(date: string): Date {
+export function dayStart(date: string): Date {
   return dayjs.tz(date, INSTANCE_TIMEZONE).toDate()
 }
 
@@ -231,7 +236,7 @@ export function instanceDayStart(now: Date): Date {
 
 export interface FairnessDayFigures {
   workSeconds: number
-  // Linked money per hour worked today, tips left out; null under a minute of work.
+  // Linked money per hour worked today, tips and the harsh weather supplement left out; null under a minute of work.
   centsPerHour: number | null
   lastJobEndAt: Date | null
   onlineSpellStartAt: Date
@@ -537,7 +542,7 @@ export class TimeWorkedService {
     const delivered = held.some((j) => j.droppedOff)
     const deliveryPayCents = delivered ? pay.totalCompensation ?? 0 : 0
     const tipsCents = delivered ? pay.tips : 0
-    const partsAddUp = delivered && pay.baseFee + pay.distanceFee === deliveryPayCents
+    const partsAddUp = delivered && riderPayOf(pay) === deliveryPayCents
     const compensations = held
       .flatMap((j) => j.compensations)
       .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())
@@ -548,6 +553,8 @@ export class TimeWorkedService {
         waitMinutes: c.waitMinutes,
         createdAt: c.createdAt,
         addedLater: c.addedLater,
+        // Spec 0112 (AC-16): the line says "includes harsh weather" when above 0.
+        weatherCents: c.reason === EnumCourierCompensationReason.CANCELLATION ? pay.cancellationWeatherCents : 0,
       }))
 
     // The rider's holds as the server received them, for the timeline (no recordedFrom floor: a hold
@@ -575,6 +582,8 @@ export class TimeWorkedService {
       breakdown: {
         baseFeeCents: partsAddUp ? pay.baseFee : null,
         distanceFeeCents: partsAddUp ? pay.distanceFee : null,
+        weatherPercent: partsAddUp ? pay.weatherPercent : null,
+        weatherFeeCents: partsAddUp ? pay.weatherFee : null,
         deliveryPayCents,
         tipsCents,
         compensations,
@@ -628,7 +637,8 @@ export class TimeWorkedService {
 
   // Spec 0044 (AC-2, AC-3): what the fairness matcher reads about every rider today (Athens day): time
   // worked, what the co-op paid them per hour (tips left out, cross check 1: the same builder run with
-  // every delivery's tips at 0, so no second money rule), their last job's end today, and when their
+  // every delivery's tips at 0, so no second money rule; spec 0112: the harsh weather supplement left out the same
+  // way), their last job's end today, and when their
   // current Online spell began. One read for every rider, because the co-op mean needs them all. Worked
   // out fresh for each offer (decision 12.3): a rider's figures change the moment a job ends.
   async todayForFairness(now = new Date()): Promise<Map<string, FairnessDayFigures>> {
@@ -638,14 +648,22 @@ export class TimeWorkedService {
     const todayStart = dayjs.tz(today, INSTANCE_TIMEZONE).toDate()
     const range = { rangeStart: todayStart, rangeEnd: now }
     const window = { ...this.windowFor(range, now), windowEnd: now }
-    const records = await this.timeWorkedRepository.findRecords({ ...window, withAdminLabels: false })
-    const withoutTips = { ...records, deliveries: records.deliveries.map((d) => ({ ...d, tips: 0 })) }
+    const records = await this.timeWorkedRepository.findRecords({ ...window, withAdminLabels: false, withWeather: true })
+    const normalPay = {
+      ...records,
+      deliveries: records.deliveries.map((d) => ({
+        ...d,
+        tips: 0,
+        totalCompensation: payWithoutSupplement(d.totalCompensation, d.weatherFee ?? 0),
+      })),
+      compensations: records.compensations.map((c) => ({ ...c, amount: c.amount - (c.weatherCents ?? 0) })),
+    }
     const riders = new Set<string>([
       ...records.statusChanges.map((c) => c.courierId),
       ...records.acceptedDeliveries.keys(),
     ])
     for (const [courierId] of records.statusBefore) riders.add(courierId)
-    const results = this.computePerRider(withoutTips, [...riders], window, now, settings, recordedFrom)
+    const results = this.computePerRider(normalPay, [...riders], window, now, settings, recordedFrom)
 
     const figures = new Map<string, FairnessDayFigures>()
     for (const [courierId, result] of results) {

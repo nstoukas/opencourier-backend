@@ -308,6 +308,13 @@ export class DeliveryAdminDto implements Partial<DeliveryEntity> {
   @ApiProperty({ type: Number, nullable: true })
   distanceFee: number | null
 
+  // Spec 0112: the third part, the harsh weather supplement.
+  @ApiProperty({ type: Number, nullable: true })
+  weatherPercent: number | null
+
+  @ApiProperty({ type: Number, nullable: true })
+  weatherFee: number | null
+
   @ApiProperty({ type: Number, nullable: true })
   feePercentage: number | null
 
@@ -487,6 +494,8 @@ export class DeliveryAdminDto implements Partial<DeliveryEntity> {
     this.totalCompensation = data.totalCompensation
     this.baseFee = quote?.baseFee ?? null
     this.distanceFee = quote?.distanceFee ?? null
+    this.weatherPercent = quote?.weatherPercent ?? null
+    this.weatherFee = quote?.weatherFee ?? null
     this.feePercentage = data.feePercentage
     this.pickupTypes = data.pickupTypes
     this.imageType = data.imageType

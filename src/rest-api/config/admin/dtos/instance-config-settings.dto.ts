@@ -145,6 +145,10 @@ export class InstanceConfigSettingsDto {
   @ApiProperty({ type: Number })
   returnTripPayPercent: number
 
+  // Spec 0112.
+  @ApiProperty({ type: Number })
+  weatherSupplementPercent: number
+
   // Spec 0043: the box model settings.
   @ApiProperty({ type: Number })
   boxUnitsSmall: number
@@ -324,6 +328,7 @@ export class InstanceConfigSettingsDto {
     this.waitLimitMinutes = data.waitLimitMinutes
     this.splitAnswerMinutes = data.splitAnswerMinutes
     this.returnTripPayPercent = data.returnTripPayPercent
+    this.weatherSupplementPercent = data.weatherSupplementPercent
     this.boxUnitsSmall = data.boxUnitsSmall
     this.boxUnitsMedium = data.boxUnitsMedium
     this.boxUnitsLarge = data.boxUnitsLarge

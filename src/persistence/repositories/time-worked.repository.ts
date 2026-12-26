@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { ADMIN_LABEL_SELECT, AdminLabelSource, adminLabel } from 'src/domains/user/admin-label'
 import {
+  EnumCourierCompensationReason,
   EnumCourierStatus,
   EnumDeliveryEventType,
   EnumDeliveryStatus,
@@ -49,6 +50,10 @@ export interface DeliveryPayRow {
   cancelledFromStatus: EnumDeliveryStatus | null
   baseFee: number
   distanceFee: number
+  // Spec 0112: the harsh weather supplement in the delivery's pay, and how much of its cancellation pay is supplement.
+  weatherPercent: number
+  weatherFee: number
+  cancellationWeatherCents: number
   paidKm: number
   // Spec 0072: the drop off location's stored neighbourhood as it is (raw `Location.area`), or null. The service that
   // answers the reader applies the town and the language (dropoffAreaFor); no address line is ever read here.
@@ -85,6 +90,8 @@ export class TimeWorkedRepository extends EntityRepository {
     withAdminLabels: boolean
     // Spec 0042: each delivery's paid km and drop off area. Left out of the co-op totals.
     withJobDetails?: boolean
+    // Spec 0112 (AC-22): how much of each pay is harsh weather supplement. Only the matcher's figures ask.
+    withWeather?: boolean
   }): Promise<TimeWorkedRecords> {
     const { courierId, windowStart, windowEnd, rangeStart, rangeEnd } = args
 
@@ -178,9 +185,10 @@ export class TimeWorkedRepository extends EntityRepository {
               cancelledAt: true,
               cancelledFromStatus: true,
               // `delivery` is the quote's relation name on Delivery (the schema's naming).
+              ...(args.withWeather ? { delivery: { select: { weatherFee: true } } } : {}),
               ...(args.withJobDetails
                 ? {
-                    delivery: { select: { distance: true, distanceUnit: true } },
+                    delivery: { select: { distance: true, distanceUnit: true, weatherFee: true } },
                     // Spec 0072: the neighbourhood only; the street, house number and city are never selected.
                     dropoffLocation: { select: { area: true } },
                     customerErasedAt: true,
@@ -191,7 +199,7 @@ export class TimeWorkedRepository extends EntityRepository {
     const deliveries = deliveryRows.map((d) => {
       // The nested selects widen the row type only when set, so they are read through a narrow cast.
       const extra = d as {
-        delivery?: { distance: number; distanceUnit: EnumDistanceUnit }
+        delivery?: { distance: number; distanceUnit: EnumDistanceUnit; weatherFee: number }
         dropoffLocation?: { area: string | null } | null
         customerErasedAt?: Date | null
       }
@@ -204,6 +212,7 @@ export class TimeWorkedRepository extends EntityRepository {
         pickupName: d.pickupBusinessName,
         cancelledAt: d.cancelledAt,
         cancelledFromStatus: d.cancelledFromStatus,
+        ...(args.withWeather ? { weatherFee: extra.delivery?.weatherFee ?? 0 } : {}),
         ...(args.withJobDetails
           ? {
               paidKm: extra.delivery ? paidKmOf(extra.delivery) : null,
@@ -216,7 +225,7 @@ export class TimeWorkedRepository extends EntityRepository {
 
     // Every compensation for a delivery whose job is in the window, whatever its date (AC-6), and every
     // compensation written in the range (the unlinked ones, AC-7).
-    const compensations = await this.prisma.courierCompensation.findMany({
+    const compensationRows = await this.prisma.courierCompensation.findMany({
       where: {
         ...(courierId ? { courierId } : {}),
         OR: [{ deliveryId: { in: deliveryIds } }, { createdAt: { gte: rangeStart, lt: rangeEnd } }],
@@ -235,6 +244,19 @@ export class TimeWorkedRepository extends EntityRepository {
       },
     })
 
+    const cancelledPaid = args.withWeather
+      ? await this.findCancellationWeatherCents(
+          compensationRows
+            .filter((c) => c.reason === EnumCourierCompensationReason.CANCELLATION)
+            .map((c) => c.deliveryId)
+        )
+      : null
+    const compensations = compensationRows.map((c) =>
+      cancelledPaid && c.reason === EnumCourierCompensationReason.CANCELLATION
+        ? { ...c, weatherCents: cancelledPaid.get(c.deliveryId) ?? 0 }
+        : c
+    )
+
     const compensationDeliveryIds = [...new Set(compensations.map((c) => c.deliveryId))]
     const everAcceptedRows =
       compensationDeliveryIds.length === 0
@@ -251,6 +273,23 @@ export class TimeWorkedRepository extends EntityRepository {
     const everAccepted = new Set(everAcceptedRows.map((row) => `${row.courierId}:${row.deliveryId}`))
 
     return { statusChanges, statusBefore, acceptedDeliveries, events, deliveries, compensations, everAccepted }
+  }
+
+  // Spec 0112: how much of each cancelled delivery's pay is harsh weather supplement, by delivery id, from the value its
+  // pay record keeps beside its sentence. A delivery with none is left out. One such payment exists per delivery.
+  private async findCancellationWeatherCents(deliveryIds: string[]): Promise<Map<string, number>> {
+    if (deliveryIds.length === 0) return new Map()
+    const events = await this.prisma.deliveryEvent.findMany({
+      where: { deliveryId: { in: deliveryIds }, type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION },
+      select: { deliveryId: true, messageParams: true },
+    })
+    const cents = new Map<string, number>()
+    for (const event of events) {
+      // The column is Json, so its shape is checked before it is read.
+      const params = event.messageParams as { weatherCents?: unknown } | null
+      if (typeof params?.weatherCents === 'number') cents.set(event.deliveryId, params.weatherCents)
+    }
+    return cents
   }
 
   // Spec 0042 (AC-17): when this rider accepted this delivery, oldest first (empty: never held it).
@@ -276,12 +315,22 @@ export class TimeWorkedRepository extends EntityRepository {
         pickupBusinessName: true,
         cancelledAt: true,
         cancelledFromStatus: true,
-        delivery: { select: { baseFee: true, distanceFee: true, distance: true, distanceUnit: true } },
+        delivery: {
+          select: {
+            baseFee: true,
+            distanceFee: true,
+            weatherPercent: true,
+            weatherFee: true,
+            distance: true,
+            distanceUnit: true,
+          },
+        },
         dropoffLocation: { select: { area: true } },
         customerErasedAt: true,
       },
     })
     if (!row) return null
+    const cancellationWeather = await this.findCancellationWeatherCents([deliveryId])
     return {
       id: row.id,
       status: row.status,
@@ -293,6 +342,9 @@ export class TimeWorkedRepository extends EntityRepository {
       cancelledFromStatus: row.cancelledFromStatus,
       baseFee: row.delivery.baseFee,
       distanceFee: row.delivery.distanceFee,
+      weatherPercent: row.delivery.weatherPercent,
+      weatherFee: row.delivery.weatherFee,
+      cancellationWeatherCents: cancellationWeather.get(deliveryId) ?? 0,
       paidKm: paidKmOf(row.delivery),
       dropoffArea: row.dropoffLocation?.area ?? null,
       customerErasedAt: row.customerErasedAt,

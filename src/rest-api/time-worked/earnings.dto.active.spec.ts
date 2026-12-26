@@ -46,6 +46,8 @@ function makeDeliveryDetail(jobs: EarningsDeliveryDetail['jobs']): EarningsDeliv
     breakdown: {
       baseFeeCents: null,
       distanceFeeCents: null,
+      weatherPercent: null,
+      weatherFeeCents: null,
       deliveryPayCents: 0,
       tipsCents: 0,
       compensations: [],

@@ -9,6 +9,7 @@ import { UserAdminRestApiModule } from './user/admin/user.admin.rest-api.module'
 import { PartnerAdminRestApiModule } from './partner/admin/partner.admin.rest-api.module'
 import { ProductReportAdminRestApiModule } from './product-report/admin/product-report.admin.rest-api.module'
 import { DispatchStopAdminRestApiModule } from './dispatch-stop/admin/dispatch-stop.admin.rest-api.module'
+import { WeatherSupplementAdminRestApiModule } from './weather-supplement/admin/weather-supplement.admin.rest-api.module'
 import { ShiftSlotAdminRestApiModule } from './shift-slot/admin/shift-slot.admin.rest-api.module'
 import { ShiftDateAdminRestApiModule } from './shift-date/admin/shift-date.admin.rest-api.module'
 import { ShiftOfflineAdminRestApiModule } from './shift-offline/admin/shift-offline.admin.rest-api.module'
@@ -46,6 +47,8 @@ import { AddressSearchAdminRestApiModule } from './address-search/admin/address-
     ProductReportAdminRestApiModule,
     // Stopping dispatch for heat or a storm (spec 0014).
     DispatchStopAdminRestApiModule,
+    // The harsh weather supplement (spec 0112).
+    WeatherSupplementAdminRestApiModule,
     ShiftSlotAdminRestApiModule,
     ShiftDateAdminRestApiModule,
     ShiftOfflineAdminRestApiModule,

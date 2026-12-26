@@ -6,6 +6,8 @@ import { DeliveryRemovalRequest, SplitRequest } from '@prisma/types'
 export type InProgressDeliveryCourier = DeliveryEntity & {
   pickupLocation: LocationEntity
   dropoffLocation: LocationEntity
+  // Spec 0112: read with the order's quote.
+  weatherFee?: number
   // Spec 0053 (AC-3): author free notes for each stop.
   dropoffLocationNotes: AddressNoteForCourier[]
   pickupLocationNotes: AddressNoteForCourier[]

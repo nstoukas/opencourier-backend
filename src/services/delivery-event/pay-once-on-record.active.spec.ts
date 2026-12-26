@@ -1262,7 +1262,7 @@ describe('Spec 0068: Pay once on record (AC-1, AC-2, AC-3, AC-7, AC-8)', () => {
       expect(stopErrorSpy).toHaveBeenCalledTimes(1)
       expect(stopErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining(
-          `DISPATCH_STOP_PAYOUT_FAILED {"deliveryId":"${deliveryId}","droppedCourierId":"${riderA}","totalCompensation":650,"currencyCode":"EUR"}`
+          `DISPATCH_STOP_PAYOUT_FAILED {"deliveryId":"${deliveryId}","droppedCourierId":"${riderA}","totalCompensation":650,"weatherFee":null,"currencyCode":"EUR"}`
         )
       )
       expect(stopWarnSpy.mock.invocationCallOrder[0]!).toBeLessThan(stopErrorSpy.mock.invocationCallOrder[0]!)
@@ -1308,7 +1308,7 @@ describe('Spec 0068: Pay once on record (AC-1, AC-2, AC-3, AC-7, AC-8)', () => {
       expect(eventErrorSpy).toHaveBeenCalledWith(expect.stringContaining('returning it without the payout'))
       expect(stopErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining(
-          `DISPATCH_STOP_PAYOUT_FAILED {"deliveryId":"${deliveryId}","droppedCourierId":"${riderA}","totalCompensation":650,"currencyCode":"EUR"}`
+          `DISPATCH_STOP_PAYOUT_FAILED {"deliveryId":"${deliveryId}","droppedCourierId":"${riderA}","totalCompensation":650,"weatherFee":0,"currencyCode":"EUR"}`
         )
       )
     })
@@ -1337,7 +1337,7 @@ describe('Spec 0068: Pay once on record (AC-1, AC-2, AC-3, AC-7, AC-8)', () => {
       expect(eventErrorSpy).toHaveBeenCalledWith(expect.stringContaining('returning it without the payout'))
       expect(stopErrorSpy).toHaveBeenCalledWith(
         expect.stringContaining(
-          `DISPATCH_STOP_PAYOUT_FAILED {"deliveryId":"${deliveryId}","droppedCourierId":"${riderA}","totalCompensation":650,"currencyCode":"EUR"}`
+          `DISPATCH_STOP_PAYOUT_FAILED {"deliveryId":"${deliveryId}","droppedCourierId":"${riderA}","totalCompensation":650,"weatherFee":0,"currencyCode":"EUR"}`
         )
       )
     })

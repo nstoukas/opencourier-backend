@@ -16,7 +16,7 @@ describe('SimpleCourierCompensationService', () => {
 
   const sampleCourier = { id: 'courier-1' }
   const sampleDelivery = { id: 'delivery-1', deliveryQuoteId: 'quote-1' }
-  const sampleQuote = { id: 'quote-1', baseFee: 200, distanceFee: 107 }
+  const sampleQuote = { id: 'quote-1', baseFee: 200, distanceFee: 107, weatherFee: 0 }
 
   beforeEach(() => {
     courierRepository = {
@@ -40,7 +40,7 @@ describe('SimpleCourierCompensationService', () => {
 
   // AC-3: Pays quote.baseFee + quote.distanceFee
   it('returns rider pay as quote.baseFee + quote.distanceFee', async () => {
-    deliveryQuoteRepository.findById.mockResolvedValue({ id: 'quote-1', baseFee: 200, distanceFee: 107 } as any)
+    deliveryQuoteRepository.findById.mockResolvedValue({ id: 'quote-1', baseFee: 200, distanceFee: 107, weatherFee: 0 } as any)
 
     const compensation = await service.calculateCourierCompensationForDelivery(sampleInput)
 
@@ -49,7 +49,7 @@ describe('SimpleCourierCompensationService', () => {
 
   // AC-5: No floor: a 0.14 km trip pays 200 + 21 = 221, not 250
   it('pays 221 (200 base + 21 distance) for a 0.14 km trip without applying a floor of 250', async () => {
-    deliveryQuoteRepository.findById.mockResolvedValue({ id: 'quote-1', baseFee: 200, distanceFee: 21 } as any)
+    deliveryQuoteRepository.findById.mockResolvedValue({ id: 'quote-1', baseFee: 200, distanceFee: 21, weatherFee: 0 } as any)
 
     const compensation = await service.calculateCourierCompensationForDelivery(sampleInput)
 
@@ -58,7 +58,7 @@ describe('SimpleCourierCompensationService', () => {
 
   // AC-3 zero case: base 0 and distance 0 returns 0
   it('returns 0 when both baseFee and distanceFee are 0', async () => {
-    deliveryQuoteRepository.findById.mockResolvedValue({ id: 'quote-1', baseFee: 0, distanceFee: 0 } as any)
+    deliveryQuoteRepository.findById.mockResolvedValue({ id: 'quote-1', baseFee: 0, distanceFee: 0, weatherFee: 0 } as any)
 
     const compensation = await service.calculateCourierCompensationForDelivery(sampleInput)
 

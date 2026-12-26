@@ -8,6 +8,7 @@ import { HttpExceptionFilter } from 'src/filters/HttpExceptions.filter'
 import { el } from 'src/localization/el'
 import { en } from 'src/localization/en'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
 import { SplitRequestRepository } from 'src/persistence/repositories/split-request.repository'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
@@ -130,6 +131,7 @@ describe('Row 384: the customer phone on a new order', () => {
         { provide: SplitRequestRepository, useValue: {} },
         { provide: PartnerChargeRepository, useValue: { findCancellationChargesForPartner: async () => new Map() } },
         { provide: DeliveryEventRepository, useValue: { findPickedUpIds: async () => new Set() } },
+        { provide: DeliveryQuoteRepository, useValue: { findWeatherFeesForRestaurant: async () => new Map() } },
       ],
     }).compile()
 
