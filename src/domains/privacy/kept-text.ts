@@ -7,7 +7,7 @@ import { foldSearchText } from 'src/rest-api/common/search-fold'
 // no rule can see that. So while the database still knows its customers, this text is searched for them, and a text that
 // names one is replaced in the copy by a code. Pure functions, no database.
 // Spec 0113 adds what an admin types: the note of a shift's date and the labels of the removal reasons, with their copies
-// in the histories.
+// in the histories. The policies' names and the chat replies, deeper in the settings, are in kept-settings.ts (spec 0114).
 
 // One kept text to search. `param` reads one value of a Json column instead of the whole column.
 export interface KeptText {

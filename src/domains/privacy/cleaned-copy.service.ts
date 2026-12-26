@@ -18,6 +18,15 @@ import {
   tablesUnder,
 } from './cleaned-copy'
 import {
+  CleanedSetting,
+  cleanSetting,
+  CODE_SETTINGS,
+  POLICY_CODE_COLUMNS,
+  policyCodesToReplace,
+  StoredSetting,
+  TEXT_SETTINGS,
+} from './kept-settings'
+import {
   CUSTOMER_SOURCES,
   KEPT_TYPED_TEXT,
   KeptText,
@@ -32,8 +41,9 @@ import { PERSONAL_DATA_REGISTER } from './personal-data-register'
 const CLEAN_COPY_SUFFIX = '_cleancopy'
 
 // Kept whole on purpose, so the email and mobile scans leave them: the co-op's own settings and notices hold the co-op's own
-// address, and PostGIS's table of map projections is not data. The notes and labels inside SettingChange are not left: the
-// kept text rule (KEPT_TYPED_TEXT) searches them, replaces them and searches again (spec 0113).
+// address, and PostGIS's table of map projections is not data. Some texts inside the settings are searched by other rules,
+// which replace them and search again: the notes and labels in SettingChange (KEPT_TYPED_TEXT, spec 0113), and in both
+// Config and SettingChange the payout policies' names and codes and the chat replies (kept-settings.ts, spec 0114).
 const SCAN_SKIPPED = new Set(['Config', 'SettingChange', 'PrivacyNoticeVersion', 'spatial_ref_sys'])
 
 const TEXT_TYPES = new Set(['text', 'character varying', 'jsonb', 'json', 'ARRAY'])
@@ -58,6 +68,18 @@ const OTHER_TYPES = new Set([
 // Columns the statements name themselves, so a backup without them can't be cleaned.
 const NEEDED_COLUMNS = ['Location.isAreaOnly', 'Courier.deactivatedAt', 'DeliveryEvent.messageCode']
 
+// The settings as they are now, then their history.
+const SETTING_TABLES: readonly StoredSetting['table'][] = ['Config', 'SettingChange']
+
+// What the report says of the texts and of the policy codes in the settings.
+const SETTING_WORDS = {
+  texts: { replaced: 'texts replaced by a code', left: "a customer's name, a phone or an email" },
+  codes: {
+    replaced: 'policy codes replaced',
+    left: "a policy code with a customer's name, a phone or an email",
+  },
+}
+
 const EVENT_BATCH = 1000
 const KEPT_TEXT_BATCH = 1000
 
@@ -67,7 +89,7 @@ export class CleanedCopyRefused extends Error {}
 export interface CleanedCopyReport {
   // What each step changed, by name, in rows.
   changed: { step: string; rows: number }[]
-  // What the check found left, by column, in rows; for a kept text, in different texts. Empty means the copy is clean.
+  // What the check found left, by column, in rows; for a kept text or a policy code, in different ones. Empty means the copy is clean.
   left: { what: string; rows: number }[]
 }
 
@@ -114,22 +136,58 @@ export class CleanedCopyService {
   // one in an order reference any more. Every text that names a customer becomes a code (textCode), then the search is
   // made again, as part of the copy's own check.
   private async replaceCustomerText(columns: Map<string, ColumnInfo>): Promise<CleanedCopyReport> {
-    const has = (table: string, ...names: (string | undefined)[]) =>
-      names.every((name) => name === undefined || columns.has(`${table}.${name}`))
-    const sources = CUSTOMER_SOURCES.filter(({ table, name, phone }) => has(table, name, phone))
+    const sources = CUSTOMER_SOURCES.filter(({ table, name, phone }) => hasColumns(columns, table, name, phone))
     const known = knownCustomers(await this.repository.findCustomers(sources))
     const restaurants = new Set(await this.repository.findRestaurantNames())
     const report: CleanedCopyReport = { changed: [], left: [] }
-    for (const kept of KEPT_TYPED_TEXT.filter(({ table, column }) => has(table, column))) {
-      const name = [kept.table, kept.column, kept.param].filter(Boolean).join('.')
+    for (const kept of KEPT_TYPED_TEXT.filter(({ table, column }) => hasColumns(columns, table, column))) {
+      const name = placeOf(kept)
       let rows = 0
       const stays = kept.restaurantNamesStay ? restaurants : new Set<string>()
-      for (const text of await this.textsNamingACustomer(kept, known, stays)) rows += await this.replaceText(kept, text)
+      for (const text of await this.textsNamingACustomer(kept, known, stays)) {
+        rows += await this.replaceText(kept, text, textCode(text))
+      }
       report.changed.push({ step: `${name}: texts replaced by a code`, rows })
       const left = (await this.textsNamingACustomer(kept, known, stays)).size
       if (left > 0) report.left.push({ what: `${name}: a customer's name, a phone or an email`, rows: left })
     }
-    return report
+    const settings = await this.replaceInSettings(columns, known)
+    return { changed: [...report.changed, ...settings.changed], left: [...report.left, ...settings.left] }
+  }
+
+  // Spec 0114: the policies' names and the chat replies in the settings and their history, and the policies' codes there
+  // and on the orders, requests, payments and events. The settings are written last: they hold the names that prove a code
+  // was built from an email, so a run that stops halfway can be started again.
+  private async replaceInSettings(columns: Map<string, ColumnInfo>, known: KnownCustomers): Promise<CleanedCopyReport> {
+    const places = POLICY_CODE_COLUMNS.filter(({ table, column }) => hasColumns(columns, table, column))
+    const before = await this.repository.findSettings()
+    const codes = policyCodesToReplace(before, [...(await this.policyCodesIn(places)).values()].flat(), known)
+
+    const rowsByPlace = new Map<string, number>()
+    for (const place of places) {
+      let rows = 0
+      for (const [code, newCode] of codes) rows += await this.replaceText(place, code, newCode)
+      rowsByPlace.set(placeOf(place), rows)
+    }
+    const cleaned = before.map((setting) => cleanSetting(setting, known, codes)).filter(isChanged)
+    if (cleaned.length > 0) await this.repository.replaceSettings(cleaned.map(({ setting }) => setting))
+
+    // The second search. The first list of codes is asked for as well: once its name is replaced, nothing else could tell
+    // that a code was built from an email.
+    const after = await this.repository.findSettings()
+    const codesAfter = await this.policyCodesIn(places)
+    const badCodes = new Map([...codes, ...policyCodesToReplace(after, [...codesAfter.values()].flat(), known)])
+    const stillThere = after.map((setting) => cleanSetting(setting, known, badCodes)).filter(isChanged)
+    return settingsReport(cleaned, rowsByPlace, stillThere, (place) =>
+      (codesAfter.get(place) ?? []).filter((code) => badCodes.has(code))
+    )
+  }
+
+  // The different policy codes in each of these places, by the place's name.
+  private async policyCodesIn(places: readonly KeptText[]): Promise<Map<string, string[]>> {
+    const codes = new Map<string, string[]>()
+    for (const place of places) codes.set(placeOf(place), await this.repository.findDifferentTexts(place))
+    return codes
   }
 
   // The different texts of one column that name a customer, but for those in `stays`. Never logged.
@@ -149,8 +207,7 @@ export class CleanedCopyService {
   }
 
   // By text, not by row: a leg whose own customer was erased earlier still shares its order's reference.
-  private async replaceText(kept: KeptText, text: string): Promise<number> {
-    const code = textCode(text)
+  private async replaceText(kept: KeptText, text: string, code: string): Promise<number> {
     // Only an event repeats its values in a sentence, which must then be written again.
     if (kept.table !== 'DeliveryEvent' || !kept.param) return this.repository.replaceKeptText(kept, text, code)
     const events = await this.repository.findEventsHolding(kept.param, text)
@@ -233,6 +290,52 @@ export class CleanedCopyService {
     }
     return left
   }
+}
+
+// The lines about the settings and the policy codes, always all twenty and in this order (spec 0114). A row counts once in
+// a line, also when both its old and its new value changed.
+function settingsReport(
+  cleaned: readonly CleanedSetting[],
+  codeRowsByPlace: ReadonlyMap<string, number>,
+  stillThere: readonly CleanedSetting[],
+  codesLeftIn: (place: string) => string[]
+): CleanedCopyReport {
+  const report: CleanedCopyReport = { changed: [], left: [] }
+  const add = (place: string, kind: keyof typeof SETTING_WORDS, rows: number, left: number) => {
+    const words = SETTING_WORDS[kind]
+    report.changed.push({ step: `${place}: ${words.replaced}`, rows })
+    if (left > 0) report.left.push({ what: `${place}: ${words.left}`, rows: left })
+  }
+  const addSettings = (kind: keyof typeof SETTING_WORDS, keys: readonly string[]) => {
+    for (const table of SETTING_TABLES) {
+      for (const key of keys) {
+        const here = ({ setting }: CleanedSetting) => setting.table === table && setting.key === key
+        const rows = new Set(cleaned.filter((one) => here(one) && one[kind].size > 0).map(({ setting }) => setting.id))
+        const left = new Set(stillThere.filter(here).flatMap((one) => [...one[kind]]))
+        add(`${table}.${key}`, kind, rows.size, left.size)
+      }
+    }
+  }
+  addSettings('texts', TEXT_SETTINGS)
+  addSettings('codes', CODE_SETTINGS)
+  for (const place of POLICY_CODE_COLUMNS.map(placeOf)) {
+    add(place, 'codes', codeRowsByPlace.get(place) ?? 0, codesLeftIn(place).length)
+  }
+  return report
+}
+
+function isChanged({ texts, codes }: CleanedSetting): boolean {
+  return texts.size > 0 || codes.size > 0
+}
+
+// How the report names a kept text: its table, its column, and the value inside it.
+function placeOf({ table, column, param }: KeptText): string {
+  return [table, column, param].filter(Boolean).join('.')
+}
+
+// Does this database have all of them? An older backup may lack a new column.
+function hasColumns(columns: Map<string, ColumnInfo>, table: string, ...names: (string | undefined)[]): boolean {
+  return names.every((name) => name === undefined || columns.has(`${table}.${name}`))
 }
 
 // What a check is called, and how many rows it finds still holding something. Null means a fold this code does not

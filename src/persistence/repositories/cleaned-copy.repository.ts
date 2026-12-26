@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common'
 import { DeliveryEvent, Prisma } from '@prisma/types'
 import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS, WHO_CANCELLED_CODES } from 'src/domains/privacy/cleaned-copy'
+import { SEARCHED_SETTINGS, StoredSetting } from 'src/domains/privacy/kept-settings'
 import {
   CUSTOMER_SOURCES,
   CustomerRow,
@@ -126,7 +127,49 @@ export class CleanedCopyRepository extends EntityRepository {
     `
   }
 
+  // Every different text one column, or one value inside it, holds.
+  async findDifferentTexts({ table, column, param }: KeptText): Promise<string[]> {
+    const text = param ? Prisma.sql`${ident(column)}->>${param}` : ident(column)
+    const rows = await this.prisma.$queryRaw<{ text: string }[]>`
+      SELECT DISTINCT ${text} AS "text" FROM ${ident(table)} WHERE COALESCE(${text}, '') <> ''
+    `
+    return rows.map((row) => row.text)
+  }
+
+  // The settings whose texts and policy codes are searched (spec 0114): as they are now, and every old and new value in
+  // their history. Few rows, so all at once. A value that was never there (a first save has no old one) is left out.
+  async findSettings(): Promise<StoredSetting[]> {
+    const keys = Prisma.join([...SEARCHED_SETTINGS])
+    const now = await this.prisma.$queryRaw<{ key: string; value: string }[]>`
+      SELECT "key", "value" FROM "Config" WHERE "key" IN (${keys}) ORDER BY "key"
+    `
+    const history = await this.prisma.$queryRaw<{ id: string; key: string; oldValue: unknown; newValue: unknown }[]>`
+      SELECT "id", "key", "oldValue", "newValue" FROM "SettingChange" WHERE "key" IN (${keys}) ORDER BY "id"
+    `
+    return [
+      ...now.map(({ key, value }): StoredSetting => ({ table: 'Config', id: key, key, column: 'value', value })),
+      ...history.flatMap(({ id, key, oldValue, newValue }): StoredSetting[] => [
+        { table: 'SettingChange', id, key, column: 'oldValue', value: oldValue },
+        { table: 'SettingChange', id, key, column: 'newValue', value: newValue },
+      ]),
+    ].filter(({ value }) => value !== null)
+  }
+
   // ---- The writes ----
+
+  // All of them or none ($transaction): the names among them prove which policy codes were built from an email, so half
+  // of them saved would leave a code nobody can recognise.
+  async replaceSettings(settings: readonly StoredSetting[]): Promise<void> {
+    await this.prisma.$transaction(
+      settings.map(({ table, id, column, value }) =>
+        table === 'Config'
+          ? this.prisma.$executeRaw`UPDATE "Config" SET "value" = ${value} WHERE "key" = ${id}`
+          : this.prisma.$executeRaw`
+              UPDATE "SettingChange" SET ${ident(column)} = ${JSON.stringify(value)}::jsonb WHERE "id" = ${id}
+            `
+      )
+    )
+  }
 
   // Every row holding exactly this text gets the same code. With a `param`, only that value inside the Json column changes:
   // `jsonb_set` is Postgres's function for it. It takes only `jsonb`, so a `json` column (ShiftSlotChange's) is read as
