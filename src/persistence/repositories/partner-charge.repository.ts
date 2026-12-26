@@ -149,6 +149,16 @@ export class PartnerChargeRepository extends EntityRepository {
     }
   }
 
+  // Row 417: whether the restaurant's charge for this leg, written at the split, still counts (not waived). False for a
+  // delivery that no split made.
+  async splitLegChargeCounts(deliveryId: string): Promise<boolean> {
+    const charge = await this.prisma.partnerCharge.findUnique({
+      where: { splitLegOf: deliveryId },
+      select: { waivedAt: true },
+    })
+    return charge !== null && charge.waivedAt === null
+  }
+
   // Spec 0047 (cross check 5): a new leg's charge is taken back when the leg ends without ever being
   // accepted, unless it was already billed: then it stays, and `kept` names it so the caller can log it
   // (an admin undoes the bill to take it back, spec 0036). `removed` is the row taken back, or null.

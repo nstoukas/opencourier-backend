@@ -4066,7 +4066,7 @@ export class DeliveryEventService {
   // the approve, written once (unique removalOf), only on a delivery with a partner, and never a
   // delivery fee. Throws on a failure, for settleRemoval or the sweep to retry; settledAt stays null.
   private async finishRemovalSettlement(delivery: DeliveryEntity, request: DeliveryRemovalRequest): Promise<void> {
-    if (request.chargedToRestaurant && delivery.partnerId) {
+    if (request.chargedToRestaurant && delivery.partnerId && !(await this.legAlreadyCharged(delivery, request))) {
       const amount = request.payAmount ?? 0
       await this.partnerChargeRepository.createRemovalChargeOnce({
         partnerId: delivery.partnerId,
@@ -4098,6 +4098,13 @@ export class DeliveryEventService {
       }
     }
     await this.removalRequestRepository.markSettled(request.id)
+  }
+
+  // Row 417: a leg made by a split was charged one rider's whole pay at the split. A removal after pickup ends the leg, so
+  // that rider is the only one it pays, and a removal charge would bill the same pay twice. A removal before pickup sends
+  // the leg on to another rider, who is paid too, so there the charge stands.
+  private async legAlreadyCharged(delivery: DeliveryEntity, request: DeliveryRemovalRequest): Promise<boolean> {
+    return request.afterPickup && (await this.partnerChargeRepository.splitLegChargeCounts(delivery.id))
   }
 
   // Spec 0035 (AC-16, AC-18). Pays the trip back to the restaurant when a rider recorded RETURNED on
