@@ -419,4 +419,127 @@ describe('charge-correction pure rules (Spec 0110, AC-1, AC-2, AC-3, AC-6, AC-7)
       expect(putBackRefusal(oldCancelCharge, EnumCancelledBy.CUSTOMER, NOW)).toBe('CHARGE_PUT_BACK_TOO_LATE')
     })
   })
+
+  describe('Spec 0112: harsh weather supplement left out of ADDED cancellation charge', () => {
+    it.each([EnumCancelledBy.CUSTOMER, EnumCancelledBy.COOP, null])(
+      'from %s to RESTAURANT with price 650 and weatherFee 100 -> ADDED with amount 550',
+      (from) => {
+        const order = makeOrder({
+          cancelledBy: from,
+          totalCost: 650,
+          weatherFee: 100,
+          currencyCode: 'EUR',
+        })
+
+        expect(planCorrection(order, null, EnumCancelledBy.RESTAURANT, NOW)).toEqual({
+          chargeEffect: 'ADDED',
+          amount: 550,
+          currencyCode: 'EUR',
+          chargeId: null,
+          refusal: null,
+        })
+      }
+    )
+
+    it('matches the review worked example: price 628 with 97 supplement gives a charge of 531', () => {
+      const order = makeOrder({
+        cancelledBy: EnumCancelledBy.CUSTOMER,
+        totalCost: 628,
+        weatherFee: 97,
+        currencyCode: 'EUR',
+      })
+
+      expect(planCorrection(order, null, EnumCancelledBy.RESTAURANT, NOW)).toEqual({
+        chargeEffect: 'ADDED',
+        amount: 531,
+        currencyCode: 'EUR',
+        chargeId: null,
+        refusal: null,
+      })
+    })
+
+    it.each([
+      ['weatherFee omitted (undefined)', 650, undefined, 650],
+      ['weatherFee is 0', 650, 0, 650],
+      ['weatherFee equals totalCost (never negative)', 100, 100, 0],
+      ['weatherFee greater than totalCost (clamped at 0)', 80, 100, 0],
+      ['null totalCost with a weatherFee (clamped at 0)', null, 100, 0],
+      ['null totalCost with omitted weatherFee', null, undefined, 0],
+    ])('edge cases for ADDED amount: %s (totalCost=%s, weatherFee=%s -> %s)', (_label, totalCost, weatherFee, expectedAmount) => {
+      const order = makeOrder({
+        cancelledBy: EnumCancelledBy.CUSTOMER,
+        totalCost,
+        ...(weatherFee === undefined ? {} : { weatherFee }),
+        currencyCode: 'EUR',
+      })
+
+      expect(planCorrection(order, null, EnumCancelledBy.RESTAURANT, NOW)).toEqual({
+        chargeEffect: 'ADDED',
+        amount: expectedAmount,
+        currencyCode: 'EUR',
+        chargeId: null,
+        refusal: null,
+      })
+    })
+
+    it('WAIVED keeps the charge own amount (650), not totalCost minus weatherFee', () => {
+      const order = makeOrder({
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        totalCost: 650,
+        weatherFee: 100,
+        currencyCode: 'EUR',
+      })
+      const charge = makeCharge({ id: 'ch-ws-1', amount: 650, currencyCode: 'EUR' })
+
+      expect(planCorrection(order, charge, EnumCancelledBy.CUSTOMER, NOW)).toEqual({
+        chargeEffect: 'WAIVED',
+        amount: 650,
+        currencyCode: 'EUR',
+        chargeId: 'ch-ws-1',
+        refusal: null,
+      })
+    })
+
+    it('PUT_BACK keeps the charge own amount (650), not totalCost minus weatherFee', () => {
+      const order = makeOrder({
+        cancelledBy: EnumCancelledBy.CUSTOMER,
+        totalCost: 650,
+        weatherFee: 100,
+        currencyCode: 'EUR',
+      })
+      const charge = makeCharge({
+        id: 'ch-ws-2',
+        amount: 650,
+        currencyCode: 'EUR',
+        waivedAt: daysBefore(2),
+        waivedCause: EnumChargeWaivedCause.CORRECTION,
+      })
+
+      expect(planCorrection(order, charge, EnumCancelledBy.RESTAURANT, NOW)).toEqual({
+        chargeEffect: 'PUT_BACK',
+        amount: 650,
+        currencyCode: 'EUR',
+        chargeId: 'ch-ws-2',
+        refusal: null,
+      })
+    })
+
+    it('still reports the supplement-free amount (550) when refused for being past 30 days', () => {
+      const order = makeOrder({
+        cancelledBy: EnumCancelledBy.CUSTOMER,
+        cancelledAt: msBefore(THIRTY_DAYS_MS + 1000),
+        totalCost: 650,
+        weatherFee: 100,
+        currencyCode: 'EUR',
+      })
+
+      expect(planCorrection(order, null, EnumCancelledBy.RESTAURANT, NOW)).toEqual({
+        chargeEffect: 'ADDED',
+        amount: 550,
+        currencyCode: 'EUR',
+        chargeId: null,
+        refusal: 'CORRECTION_TOO_LATE',
+      })
+    })
+  })
 })

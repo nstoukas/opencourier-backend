@@ -7,6 +7,7 @@ import {
   EnumDeliveryEventType,
   EnumDeliveryStatus,
   EnumEventActor,
+  EnumHarshWeather,
   EnumPartnerChargeReason,
   EnumRemovalRequestStatus,
 } from '@prisma/types'
@@ -16,6 +17,7 @@ import { CaseTextErasureRepository } from 'src/persistence/repositories/case-tex
 import { CourierCompensationRepository } from 'src/persistence/repositories/courier-compensation.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { PartnerBillingRepository } from 'src/persistence/repositories/partner-billing.repository'
 import {
@@ -30,10 +32,12 @@ import {
   addCompensation,
   addDelivery,
   addEvent,
+  addQuote,
   addRemovalRequest,
   addRestaurant,
   addRider,
   addUser,
+  addWeatherSupplement,
   daysAgo,
 } from 'src/persistence/test-rows.spec'
 import { runAsAdmin } from 'src/services/acting-admin/acting-admin'
@@ -93,6 +97,7 @@ describe('Spec 0110 charge correction & waiver on real Postgres', () => {
   function buildServices() {
     const { prisma } = database
     const deliveryRepository = new DeliveryRepository(prisma)
+    const deliveryQuoteRepository = new DeliveryQuoteRepository(prisma)
     const deliveryEventRepository = new DeliveryEventRepository(prisma)
     const courierRepository = new CourierRepository(prisma)
     const courierCompensationRepository = new CourierCompensationRepository(prisma)
@@ -135,12 +140,14 @@ describe('Spec 0110 charge correction & waiver on real Postgres', () => {
       partnerChargeRepository,
       removalRequestRepository,
       deliveryEventService,
-      partnerBillingService
+      partnerBillingService,
+      deliveryQuoteRepository
     )
 
     return {
       prisma,
       deliveryRepository,
+      deliveryQuoteRepository,
       deliveryEventRepository,
       courierCompensationRepository,
       partnerChargeRepository,
@@ -1676,6 +1683,254 @@ describe('Spec 0110 charge correction & waiver on real Postgres', () => {
       expect(resCounting.kept).toBeNull()
       expect(resCounting.removed?.waivedAt).toBeNull()
       expect(await prisma.partnerCharge.count({ where: { splitLegOf: legCounting.id } })).toBe(0)
+    })
+  })
+
+  describe('Spec 0112 on real Postgres: harsh weather supplement in cancellation corrections', () => {
+    it('CUSTOMER -> RESTAURANT reads the real quote and leaves the 100 supplement out of the added charge (650 -> 550), while leaving rider pay untouched', async () => {
+      const { prisma, chargeCorrectionService } = buildServices()
+      const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+      const rider = await addRider(prisma)
+
+      // Spec worked example: base 200 + distance 300 = 500, 20% weather supplement = 100, co-op fee 50, price 650.
+      const supplement = await addWeatherSupplement(prisma, {
+        weather: EnumHarshWeather.RAIN,
+        percent: 20,
+      })
+      const quote = await addQuote(prisma, {
+        baseFee: 200,
+        distanceFee: 300,
+        weatherPercent: 20,
+        weatherFee: 100,
+        weatherSupplementId: supplement.id,
+        quoteRangeFrom: 650,
+        quoteRangeTo: 650,
+      })
+      const delivery = await addDelivery(prisma, {
+        deliveryQuoteId: quote.id,
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.CUSTOMER,
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+        // Relative to the server clock so this test never expires as calendar dates advance.
+        cancelledAt: new Date(Date.now() - 5 * 24 * 60 * 60 * 1000),
+        courierId: rider.id,
+        totalCompensation: 600,
+        totalCost: 650,
+        currencyCode: 'EUR',
+      })
+      // When the customer cancelled, the rider received normal pay only (500, no supplement).
+      const compBefore = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        amount: 500,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.CANCELLATION,
+        cancellationOf: delivery.id,
+      })
+
+      // 1. Preview shows 550 (650 minus the 100 supplement read from the real DeliveryQuote row).
+      const preview = await chargeCorrectionService.previewCorrection(delivery.id)
+      const restaurantChoice = preview.choices.find((c) => c.cancelledBy === EnumCancelledBy.RESTAURANT)
+      expect(restaurantChoice).toEqual({
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        chargeEffect: 'ADDED',
+        amount: 550,
+        currencyCode: 'EUR',
+        refusal: null,
+      })
+
+      // 2. Applying the correction writes a PartnerCharge of 550 and an event naming 550.
+      const result = await runAsAdmin(admin.id, () =>
+        chargeCorrectionService.correct(
+          delivery.id,
+          {
+            from: EnumCancelledBy.CUSTOMER,
+            to: EnumCancelledBy.RESTAURANT,
+            chargeEffect: 'ADDED',
+            reason: 'Restaurant cancelled after pickup',
+          },
+          admin
+        )
+      )
+      expect(result).toEqual({ cancelledBy: EnumCancelledBy.RESTAURANT, chargeEffect: 'ADDED' })
+
+      const charges = await prisma.partnerCharge.findMany({ where: { deliveryId: delivery.id } })
+      expect(charges).toHaveLength(1)
+      expect(charges[0]).toMatchObject({
+        partnerId: delivery.partnerId,
+        deliveryId: delivery.id,
+        cancellationOf: delivery.id,
+        amount: 550,
+        currencyCode: 'EUR',
+        reason: EnumPartnerChargeReason.CANCELLATION,
+        waivedAt: null,
+      })
+
+      const events = await prisma.deliveryEvent.findMany({ where: { deliveryId: delivery.id } })
+      expect(events).toHaveLength(1)
+      expect(events[0]).toMatchObject({
+        type: EnumDeliveryEventType.CANCELLATION_CORRECTED,
+        actor: EnumEventActor.ADMIN,
+        adminUserId: admin.id,
+        oldStatus: null,
+        newStatus: null,
+        messageCode: 'CANCELLATION_CORRECTED_CHARGE_ADDED',
+        messageParams: {
+          from: 'CUSTOMER',
+          to: 'RESTAURANT',
+          amount: 550,
+          currency: 'EUR',
+          chargeId: charges[0]!.id,
+          note: 'Restaurant cancelled after pickup',
+        },
+      })
+      expect(events[0]!.message).toContain('550 EUR (cents)')
+
+      // 3. Rider pay is never touched by a correction.
+      const compsAfter = await prisma.courierCompensation.findMany({ where: { deliveryId: delivery.id } })
+      expect(compsAfter).toEqual([compBefore])
+    })
+
+    it('WAIVED and PUT_BACK on a real harsh weather quote keep the charge own amount (650) and leave rider pay untouched', async () => {
+      const { prisma, chargeCorrectionService } = buildServices()
+      const admin = await addAdminUser('nikos@coop.gr', 'Nikos')
+      const rider = await addRider(prisma)
+
+      const supplement = await addWeatherSupplement(prisma, {
+        weather: EnumHarshWeather.WIND,
+        percent: 20,
+      })
+      const quote = await addQuote(prisma, {
+        baseFee: 200,
+        distanceFee: 300,
+        weatherPercent: 20,
+        weatherFee: 100,
+        weatherSupplementId: supplement.id,
+        quoteRangeFrom: 650,
+        quoteRangeTo: 650,
+      })
+      const delivery = await addDelivery(prisma, {
+        deliveryQuoteId: quote.id,
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        cancelledFromStatus: EnumDeliveryStatus.ACCEPTED,
+        cancelledAt: new Date(Date.now() - 3 * 24 * 60 * 60 * 1000),
+        courierId: rider.id,
+        totalCompensation: 600,
+        totalCost: 650,
+        currencyCode: 'EUR',
+      })
+      // Restaurant originally cancelled, so charge was the full 650 and rider got 600.
+      const charge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: delivery.partnerId!,
+          deliveryId: delivery.id,
+          cancellationOf: delivery.id,
+          amount: 650,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.CANCELLATION,
+        },
+      })
+      const compBefore = await addCompensation(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        amount: 600,
+        currencyCode: 'EUR',
+        reason: EnumCourierCompensationReason.CANCELLATION,
+        cancellationOf: delivery.id,
+      })
+
+      // 1. RESTAURANT -> CUSTOMER waives the 650 charge (not 550).
+      const previewWaive = await chargeCorrectionService.previewCorrection(delivery.id)
+      expect(previewWaive.choices.find((c) => c.cancelledBy === EnumCancelledBy.CUSTOMER)).toEqual({
+        cancelledBy: EnumCancelledBy.CUSTOMER,
+        chargeEffect: 'WAIVED',
+        amount: 650,
+        currencyCode: 'EUR',
+        refusal: null,
+      })
+      await runAsAdmin(admin.id, () =>
+        chargeCorrectionService.correct(
+          delivery.id,
+          { from: EnumCancelledBy.RESTAURANT, to: EnumCancelledBy.CUSTOMER, chargeEffect: 'WAIVED', reason: 'Customer' },
+          admin
+        )
+      )
+
+      // 2. CUSTOMER -> RESTAURANT puts back the same 650 charge (not 550).
+      const previewPutBack = await chargeCorrectionService.previewCorrection(delivery.id)
+      expect(previewPutBack.choices.find((c) => c.cancelledBy === EnumCancelledBy.RESTAURANT)).toEqual({
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        chargeEffect: 'PUT_BACK',
+        amount: 650,
+        currencyCode: 'EUR',
+        refusal: null,
+      })
+      await runAsAdmin(admin.id, () =>
+        chargeCorrectionService.correct(
+          delivery.id,
+          { from: EnumCancelledBy.CUSTOMER, to: EnumCancelledBy.RESTAURANT, chargeEffect: 'PUT_BACK', reason: 'Back' },
+          admin
+        )
+      )
+
+      const storedCharge = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(storedCharge.amount).toBe(650)
+      expect(storedCharge.waivedAt).toBeNull()
+
+      const events = await prisma.deliveryEvent.findMany({
+        where: { deliveryId: delivery.id },
+        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+      })
+      expect(events).toHaveLength(2)
+      expect(events[0]).toMatchObject({
+        messageCode: 'CANCELLATION_CORRECTED_CHARGE_WAIVED',
+        messageParams: expect.objectContaining({ amount: 650, chargeId: charge.id }),
+      })
+      expect(events[1]).toMatchObject({
+        messageCode: 'CANCELLATION_CORRECTED_CHARGE_PUT_BACK',
+        messageParams: expect.objectContaining({ amount: 650, chargeId: charge.id }),
+      })
+
+      // Rider pay is still 600, byte-for-byte identical.
+      const compsAfter = await prisma.courierCompensation.findMany({ where: { deliveryId: delivery.id } })
+      expect(compsAfter).toEqual([compBefore])
+    })
+
+    it('order with no harsh weather supplement (weatherFee 0) charges full totalCost (550)', async () => {
+      const { prisma, chargeCorrectionService } = buildServices()
+      const admin = await addAdminUser()
+      const quote = await addQuote(prisma, {
+        baseFee: 200,
+        distanceFee: 300,
+        weatherPercent: 0,
+        weatherFee: 0,
+        weatherSupplementId: null,
+        quoteRangeFrom: 550,
+        quoteRangeTo: 550,
+      })
+      const delivery = await addDelivery(prisma, {
+        deliveryQuoteId: quote.id,
+        status: EnumDeliveryStatus.CANCELED,
+        cancelledBy: EnumCancelledBy.COOP,
+        cancelledFromStatus: EnumDeliveryStatus.ACCEPTED,
+        cancelledAt: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000),
+        totalCost: 550,
+        currencyCode: 'EUR',
+      })
+
+      const preview = await chargeCorrectionService.previewCorrection(delivery.id)
+      expect(preview.choices.find((c) => c.cancelledBy === EnumCancelledBy.RESTAURANT)?.amount).toBe(550)
+
+      await chargeCorrectionService.correct(
+        delivery.id,
+        { from: EnumCancelledBy.COOP, to: EnumCancelledBy.RESTAURANT, chargeEffect: 'ADDED', reason: 'Kitchen closed' },
+        admin
+      )
+
+      const charges = await prisma.partnerCharge.findMany({ where: { deliveryId: delivery.id } })
+      expect(charges).toHaveLength(1)
+      expect(charges[0]!.amount).toBe(550)
     })
   })
 })
