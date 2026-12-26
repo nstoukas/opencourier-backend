@@ -171,6 +171,8 @@ export class PartnerChargeRepository extends EntityRepository {
   ): Promise<{ removed: PartnerCharge | null; kept: PartnerCharge | null }> {
     // Two tries: an admin can waive the charge or put it back between the read and the delete (spec 0110), and the
     // caller records an event only for one that counted, so the row must go exactly as it was read.
+    // The second read sees what that admin saved because Postgres's default level, READ COMMITTED, looks afresh at each
+    // statement; at a stricter level the second try would not help.
     for (let attempt = 1; ; attempt++) {
       // `_count` brings the number of its bill lines in the same read, so nothing can change between the two.
       const charge = await tx.partnerCharge.findUnique({
