@@ -135,9 +135,17 @@ export const SPEC_0115_NOT_FOUND = [
   '694\u2212123\u22124567',
 ]
 
-// Spec 0115 (AC-1, AC-2): the 4-2-2-2 date rule at its edges.
+// Spec 0115 (AC-1, AC-2): the 4-2-2-2 date rule at its edges and in each order alone.
 export const DATE_RULE_FOUND = ['6941-32-12-45', '6941-31-13-26']
-export const DATE_RULE_NOT_FOUND = ['6941-31-12-26', '6941-26-12-31']
+// Years 00 and 45 cannot be a day of a month, so the last four only read as a date in one order (day-first or year-first).
+export const DATE_RULE_NOT_FOUND = [
+  '6941-31-12-26',
+  '6941-26-12-31',
+  '6912-18-12-45',
+  '6912 18-12-00',
+  '6912-45-12-18',
+  '6912 00-12-18',
+]
 
 // Spec 0115 (AC-7): short pieces repeated 100,000 times to verify neither JavaScript nor Postgres slows down.
 // The first two repeat into a valid ten-digit match immediately; the last two never match and scan the whole text.

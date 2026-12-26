@@ -179,9 +179,12 @@ describe('A Greek mobile, nobody known (clause C4, spec 0115)', () => {
     expect(namesACustomer(text, null, nobodyKnown)).toBe(true)
   })
 
-  test.each(COUNTRY_CODE_PREFIXES)('with the prefix "%s" it is found, in each of the seven previous ways (AC-3)', (prefix) => {
-    for (const way of WAYS) expect(namesACustomer(`${prefix}${way}`, null, nobodyKnown)).toBe(true)
-  })
+  test.each(COUNTRY_CODE_PREFIXES)(
+    'with the prefix "%s" it is found, in each of the seven previous ways (AC-3)',
+    (prefix) => {
+      for (const way of WAYS) expect(namesACustomer(`${prefix}${way}`, null, nobodyKnown)).toBe(true)
+    }
+  )
 
   test('every text the shared list expects to be found is found (AC-3, AC-4)', () => {
     const pattern = new RegExp(GREEK_MOBILE_PATTERN)
@@ -248,8 +251,8 @@ describe('A Greek mobile, nobody known (clause C4, spec 0115)', () => {
     expect(namesACustomer(`Order ${text} please`, null, nobodyKnown)).toBe(false)
   })
 
-  // Spec 0115 (AC-1, AC-2): the 4-2-2-2 date rule at its day and month edges.
-  test('the 4-2-2-2 date rule keeps real dates (day 31, month 12) and finds impossible ones (day 32, month 13)', () => {
+  // Spec 0115 (AC-1, AC-2): the 4-2-2-2 date rule in both orders (day-month-year and year-month-day) and at its edges.
+  test('the 4-2-2-2 date rule keeps real dates in either order (any year) and finds day 32 or month 13', () => {
     for (const text of DATE_RULE_NOT_FOUND) {
       expect(namesACustomer(text, null, nobodyKnown)).toBe(false)
       expect(namesACustomer(`Order ${text} please`, null, nobodyKnown)).toBe(false)
