@@ -1,3 +1,4 @@
+import { EnumHarshWeather } from '@prisma/types'
 import { EnumAddOnMoment, EnumTwoOrderPolicy } from 'src/shared-types/stacking'
 import {
   EnumCourierCompensationCalculationType,
@@ -622,6 +623,88 @@ describe('WorkRulesService (spec 0038, AC-11, AC-13)', () => {
       expect(formatted).not.toBe('chosen by hand')
       expect(formatted).not.toContain('by hand')
       expect(formatted).not.toContain('Dispatch chooses')
+    })
+  })
+
+  describe('Spec 0112 (AC-7, AC-18, AC-21): harsh weather rules sentence and periods', () => {
+    const start1 = new Date('2026-12-20T10:00:00.000Z')
+    const end1 = new Date('2026-12-20T14:00:00.000Z')
+    const start2 = new Date('2026-12-26T08:00:00.000Z')
+
+    const makeWeatherRepo = (rows: any[]) => ({
+      findSince: jest.fn().mockResolvedValue(rows),
+    })
+
+    it('omits the harsh weather pay sentence when weatherSupplementPercent is 0, but still lists past periods with no admin names', async () => {
+      jest.useFakeTimers()
+      jest.setSystemTime(new Date('2026-12-26T10:00:00.000Z'))
+      try {
+        const repo = makeWeatherRepo([
+          {
+            id: 'ws-open',
+            weather: EnumHarshWeather.RAIN,
+            percent: 20,
+            startsAt: start2,
+            endsAt: null,
+            endedAt: null,
+            startedByUserId: 'secret-admin-id',
+            endedByUserId: null,
+          },
+          {
+            id: 'ws-past',
+            weather: EnumHarshWeather.WIND,
+            percent: 15,
+            startsAt: start1,
+            endsAt: new Date('2026-12-20T16:00:00.000Z'),
+            endedAt: end1,
+            startedByUserId: 'secret-admin-1',
+            endedByUserId: 'secret-admin-2',
+          },
+        ])
+        const svc = new WorkRulesService(
+          mockConfigDomainService,
+          mockRemovalRequestRepository,
+          mockSettingChangeRepository,
+          repo as any
+        )
+
+        const result = await svc.howItWorks('en')
+
+        // Percentage is 0 -> no harsh weather sentence in pay.
+        expect(result.pay.some((line) => line.includes('harsh weather'))).toBe(false)
+
+        // Periods are ALWAYS listed, with `to` null while on and real end when off, and NO admin ids/names.
+        expect(result.weatherPeriods).toEqual([
+          { from: start2, to: null, weather: EnumHarshWeather.RAIN, percent: 20 },
+          { from: start1, to: end1, weather: EnumHarshWeather.WIND, percent: 15 },
+        ])
+        const serialized = JSON.stringify(result.weatherPeriods)
+        expect(serialized).not.toContain('secret-admin')
+        expect(serialized).not.toContain('ws-open')
+        expect(serialized).not.toContain('ws-past')
+      } finally {
+        jest.useRealTimers()
+      }
+    })
+
+    it('includes the harsh weather sentence in English and Greek when weatherSupplementPercent > 0, using the current setting %', async () => {
+      ;(mockConfigDomainService.instanceConfig.getInstanceConfigSettings as jest.Mock).mockResolvedValue({
+        ...baseSettings,
+        weatherSupplementPercent: 25,
+      })
+      const repo = makeWeatherRepo([])
+      const svc = new WorkRulesService(
+        mockConfigDomainService,
+        mockRemovalRequestRepository,
+        mockSettingChangeRepository,
+        repo as any
+      )
+
+      const enResult = await svc.howItWorks('en')
+      const elResult = await svc.howItWorks('el')
+
+      expect(enResult.pay.some((line) => line.includes('In harsh weather') && line.includes('25%'))).toBe(true)
+      expect(elResult.pay.some((line) => line.includes('Σε κακοκαιρία') && line.includes('25%'))).toBe(true)
     })
   })
 })

@@ -1,11 +1,13 @@
 import { ConfigService } from '@nestjs/config'
 import {
   DispatchStop,
+  EnumCourierCompensationReason,
   EnumDeliveryEventSource,
   EnumDeliveryEventType,
   EnumDeliveryStatus,
   EnumDispatchStopReason,
   EnumEventActor,
+  EnumQuoteSource,
 } from '@prisma/types'
 import { DeliveryEventService } from './delivery-event.service'
 import { WebsocketDispatcher } from '../websocket/models/WebsocketDispatcher'
@@ -645,6 +647,82 @@ describe('DeliveryEventService - Dispatch Stop (Spec 0014, AC-4, AC-5)', () => {
       expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenNthCalledWith(1, 'del-wait-1')
       expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenNthCalledWith(2, 'del-wait-2')
       expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenNthCalledWith(3, 'del-wait-3')
+    })
+  })
+
+  describe('Spec 0112 (AC-11): dispatch stop payout leaves out harsh weather supplement', () => {
+    test('returnToWaitingForDispatchStop pays the dropped rider normal pay (580 - 97 = 483), not the supplement', async () => {
+      const mockCourierCompensationRepository = {
+        create: jest.fn().mockResolvedValue({ id: 'comp-stop-1', amount: 483 }),
+      }
+      const mockDeliveryQuoteRepository = {
+        findByIdOrThrow: jest.fn().mockResolvedValue({
+          id: 'quote-ws-1',
+          weatherFee: 97,
+          source: EnumQuoteSource.PARTNER,
+        }),
+      }
+      const stopService = new DeliveryEventService(
+        mockConfigService,
+        mockWebsocketDispatcher,
+        mockCourierRepository,
+        mockDeliveryRepository,
+        mockDeliveryEventRepository,
+        mockTaskScheduler,
+        mockTaskBusService,
+        mockPartnerWebhookService,
+        mockDeliveryMatchingService,
+        mockDeliveryCalculationService,
+        mockBullMQService,
+        mockConfigDomainService,
+        mockCacheService,
+        mockOfferPushService,
+        mockDispatchStopRepository,
+        { getRoute: jest.fn() } as any,
+        mockCourierCompensationRepository as any,
+        {} as any,
+        { closeOpenForDelivery: jest.fn().mockResolvedValue(undefined) } as any,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mockDeliveryQuoteRepository as any
+      )
+
+      const heldDelivery = {
+        id: 'del-stop-ws',
+        status: EnumDeliveryStatus.ACCEPTED,
+        courierId: 'courier-dropped',
+        partnerId: 'partner-1',
+        deliveryQuoteId: 'quote-ws-1',
+        totalCompensation: 580,
+        currencyCode: 'EUR',
+      }
+      mockDeliveryRepository.findById.mockResolvedValue(heldDelivery)
+
+      const result = await stopService.returnToWaitingForDispatchStop(
+        'del-stop-ws',
+        'courier-dropped',
+        EnumEventActor.ADMIN,
+        eventText('DISPATCH_STOP_RETURNED', { reason: EnumDispatchStopReason.STORM }),
+        {
+          menu: { FULL_COMPENSATION: 100 },
+          defaultPolicy: 'FULL_COMPENSATION',
+          message: 'Paid for a dispatch stop',
+        }
+      )
+
+      expect(result).toMatchObject({ returned: true })
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          courierId: 'courier-dropped',
+          deliveryId: 'del-stop-ws',
+          reason: EnumCourierCompensationReason.DISPATCH_STOP,
+          amount: 483,
+          policy: 'FULL_COMPENSATION',
+        }),
+        fakeTx
+      )
     })
   })
 })

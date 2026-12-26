@@ -7,8 +7,9 @@ import {
   EnumDeliveryStatus,
   EnumEventActor,
   EnumPartnerChargeReason,
+  EnumQuoteSource,
 } from '@prisma/types'
-import { DeliveryEventService, unchangedStatusOutcome } from './delivery-event.service'
+import { DeliveryEventService, WEATHER_EVENT_TYPES, unchangedStatusOutcome } from './delivery-event.service'
 import { WebsocketDispatcher } from '../websocket/models/WebsocketDispatcher'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
@@ -1341,5 +1342,213 @@ describe('DeliveryEventService - Cancellation & Payout (Spec 0015)', () => {
         expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
       }
     )
+  })
+
+  describe('Spec 0112: Harsh weather supplement on cancellations, return trips and refused event (AC-11, AC-14)', () => {
+    let mockDeliveryQuoteRepository: any
+    let weatherService: DeliveryEventService
+
+    beforeEach(() => {
+      mockDeliveryQuoteRepository = {
+        findByIdOrThrow: jest.fn().mockResolvedValue({
+          id: 'quote-ws-1',
+          weatherFee: 97,
+          distanceFee: 283,
+          source: EnumQuoteSource.PARTNER,
+        }),
+      }
+      mockConfigDomainService.instanceConfig.getReturnTripPayPercent = jest.fn().mockResolvedValue(100)
+      ;(mockCourierCompensationRepository as any).findReturnTripAward = jest.fn().mockResolvedValue(null)
+      weatherService = new DeliveryEventService(
+        mockConfigService,
+        mockWebsocketDispatcher,
+        mockCourierRepository,
+        mockDeliveryRepository,
+        mockDeliveryEventRepository,
+        mockTaskScheduler,
+        mockTaskBusService,
+        mockPartnerWebhookService,
+        mockDeliveryMatchingService,
+        mockDeliveryCalculationService,
+        mockBullMQService,
+        mockConfigDomainService,
+        mockCacheService,
+        mockOfferPushService,
+        mockDispatchStopRepository,
+        { getRoute: jest.fn() } as any,
+        mockCourierCompensationRepository,
+        mockPartnerChargeRepository,
+        {
+          closeOpenForDelivery: jest.fn().mockResolvedValue(undefined),
+          findApprovedAfterPickup: jest.fn().mockResolvedValue(null),
+        } as any,
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        mockDeliveryQuoteRepository
+      )
+    })
+
+    const cancelledOrder = (overrides: Partial<any> = {}) =>
+      makeDelivery({
+        status: EnumDeliveryStatus.CANCELED,
+        deliveryQuoteId: 'quote-ws-1',
+        totalCompensation: 580, // 200 + 283 + 97
+        totalCost: 628, // 580 + 48
+        cancelledFromStatus: EnumDeliveryStatus.ACCEPTED,
+        cancelledAt: new Date('2026-12-26T12:00:00.000Z'),
+        cancellationPayoutPolicy: 'FULL_COMPENSATION',
+        ...overrides,
+      })
+
+    it('restaurant cancels normal order: rider gets 580 (with supplement) and event carries weatherCents 97; restaurant charged 628 (AC-11)', async () => {
+      const delivery = cancelledOrder({ cancelledBy: EnumCancelledBy.RESTAURANT })
+      mockDeliveryRepository.findById.mockResolvedValueOnce(delivery)
+
+      await weatherService.settleCancellation(deliveryId)
+
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 580, reason: EnumCourierCompensationReason.CANCELLATION }),
+        fakeTx
+      )
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
+          messageParams: expect.objectContaining({ amount: 580, weatherCents: 97 }),
+        }),
+        fakeTx
+      )
+      expect(mockPartnerChargeRepository.createOnce).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 628, reason: EnumPartnerChargeReason.CANCELLATION })
+      )
+    })
+
+    it.each([EnumCancelledBy.CUSTOMER, EnumCancelledBy.COOP])(
+      '%s cancels normal order: rider gets normal pay 483 and event carries no weatherCents (AC-11)',
+      async (cancelledBy) => {
+        const delivery = cancelledOrder({ cancelledBy })
+        mockDeliveryRepository.findById.mockResolvedValueOnce(delivery)
+
+        await weatherService.settleCancellation(deliveryId)
+
+        expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: 483, reason: EnumCourierCompensationReason.CANCELLATION }),
+          fakeTx
+        )
+        const paidEvent = mockDeliveryEventRepository.create.mock.calls.find(
+          (call) => call[0].type === EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION
+        )?.[0]
+        expect(paidEvent).toBeDefined()
+        expect((paidEvent!.messageParams as any)?.weatherCents).toBeUndefined()
+      }
+    )
+
+    it('order with no restaurant (partnerId null): rider gets normal pay 483 even when cancelledBy RESTAURANT (AC-11)', async () => {
+      const delivery = cancelledOrder({ partnerId: null, cancelledBy: EnumCancelledBy.RESTAURANT })
+      mockDeliveryRepository.findById.mockResolvedValueOnce(delivery)
+
+      await weatherService.settleCancellation(deliveryId)
+
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 483 }),
+        fakeTx
+      )
+    })
+
+    it.each([EnumCancelledBy.RESTAURANT, EnumCancelledBy.CUSTOMER, EnumCancelledBy.COOP])(
+      'SPLIT leg cancelled by %s: rider gets 580 (with supplement) and event carries weatherCents 97 in all three (AC-11)',
+      async (cancelledBy) => {
+        mockDeliveryQuoteRepository.findByIdOrThrow.mockResolvedValue({
+          id: 'quote-split-1',
+          weatherFee: 97,
+          source: EnumQuoteSource.SPLIT,
+        })
+        const delivery = cancelledOrder({ deliveryQuoteId: 'quote-split-1', cancelledBy })
+        mockDeliveryRepository.findById.mockResolvedValueOnce(delivery)
+
+        await weatherService.settleCancellation(deliveryId)
+
+        expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({ amount: 580 }),
+          fakeTx
+        )
+        expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+          expect.objectContaining({
+            type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
+            messageParams: expect.objectContaining({ amount: 580, weatherCents: 97 }),
+          }),
+          fakeTx
+        )
+      }
+    )
+
+    it('under a 50% cancellation policy, weatherCents is paid minus normal-pay share (290 - 242 = 48)', async () => {
+      const delivery = cancelledOrder({
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        cancellationPayoutPolicy: 'HALF_COMPENSATION',
+      })
+      mockDeliveryRepository.findById.mockResolvedValueOnce(delivery)
+
+      await weatherService.settleCancellation(deliveryId)
+
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({ amount: 290 }),
+        fakeTx
+      )
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION,
+          messageParams: expect.objectContaining({ amount: 290, weatherCents: 48 }),
+        }),
+        fakeTx
+      )
+    })
+
+    it('return trip on an order with a 20% supplement pays the same share of distanceFee as without (283, AC-11)', async () => {
+      const delivery = cancelledOrder({
+        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+        foodOutcome: 'RETURNED',
+        foodOutcomeAt: new Date('2026-12-26T12:15:00.000Z'),
+      })
+      ;(mockDeliveryRepository as any).findByIdOrThrowWithQuote = jest.fn().mockResolvedValueOnce({
+        delivery,
+        quote: { baseFee: 200, distanceFee: 283, weatherPercent: 20, weatherFee: 97 },
+      })
+      // Quote has weatherFee 97, but return trip pays 100% of distanceFee (283), never touching weatherFee.
+      await weatherService.settleReturnTrip(deliveryId)
+
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          reason: EnumCourierCompensationReason.RETURN_TRIP,
+          amount: 283,
+        }),
+        fakeTx
+      )
+    })
+
+    it('processDeliveryEvent refuses WEATHER_SUPPLEMENT_ADDED on the admin event route and saves a failed row (AC-14)', async () => {
+      expect(WEATHER_EVENT_TYPES).toContain(EnumDeliveryEventType.WEATHER_SUPPLEMENT_ADDED)
+      const delivery = makeDelivery({ status: EnumDeliveryStatus.CREATED })
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValueOnce(delivery)
+
+      await weatherService.processDeliveryEvent({
+        deliveryId,
+        type: EnumDeliveryEventType.WEATHER_SUPPLEMENT_ADDED,
+        actor: EnumEventActor.ADMIN,
+        source: EnumDeliveryEventSource.OPENCOURIER,
+      } as any)
+
+      expect(mockDeliveryEventRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId,
+          type: EnumDeliveryEventType.WEATHER_SUPPLEMENT_ADDED,
+          transitionSuccessful: false,
+          message: expect.stringContaining('WEATHER_SUPPLEMENT_ADDED is recorded with the order itself only'),
+        })
+      )
+      expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
+    })
   })
 })

@@ -304,6 +304,9 @@ describe('SplitRequestService (spec 0047)', () => {
       recordBoxEvent: jest.fn(async (event: any) => {
         order.push(`event:${event.type}`)
       }),
+      saveRecordInTransaction: jest.fn(async (event: any, _status: any, _tx: any) => {
+        order.push(`tx:event:${event.type}`)
+      }),
       // Row 11 review: what the closing write stores as "the wait is owed". Owed by default (the close time).
       splitWaitOwedAt: jest.fn(async (_flaggedAt: Date, endedAt: Date): Promise<Date | null> => endedAt),
       // The wait is settled from the stored request, by its id. `settled` keeps the row as it was stored at
@@ -2226,6 +2229,108 @@ describe('SplitRequestService (spec 0047)', () => {
       const { service, deliveryEventService } = sweepSetup([], null, null)
       await expect(service.startUnstartedLegs(now)).resolves.toBe(0)
       expect(deliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+    })
+  })
+
+  // ---------------------------------------------------------------------------------------------
+  describe('Spec 0112 (AC-12, AC-14): harsh weather supplement on a split leg', () => {
+    it('copies weatherPercent, weatherFee and weatherSupplementId to the leg quote, includes supplement in restaurant charge, keeps leg price 0, and writes WEATHER_SUPPLEMENT_ADDED inside the transaction', async () => {
+      const quoteWithWeather = baseQuote({
+        baseFee: 200,
+        distanceFee: 283,
+        weatherPercent: 20,
+        weatherFee: 97,
+        weatherSupplementId: 'ws-rain-1',
+        weatherSupplement: { weather: 'RAIN' },
+      })
+      const { service, deliveryEventService, tables, newLegs, order } = setup({
+        splitRequest: [openRequest()],
+        delivery: [baseDelivery({ totalCompensation: 580 })],
+        deliveryQuote: [quoteWithWeather],
+      })
+
+      await service.confirm(ADMIN, 'split-open-1', undefined, minutesAfterFlag(3))
+
+      const createdLegs = newLegs()
+      expect(createdLegs).toHaveLength(1)
+      const leg = createdLegs[0]!
+
+      // Leg quote copies percentage, amount and period, with customer price 0 and fee 0.
+      const legQuote = tables().deliveryQuote.find((q) => q.id === leg.deliveryQuoteId)!
+      expect(legQuote).toMatchObject({
+        source: EnumQuoteSource.SPLIT,
+        quote: 0,
+        quoteRangeFrom: 0,
+        quoteRangeTo: 0,
+        feePercentage: 0,
+        baseFee: 200,
+        distanceFee: 283,
+        weatherPercent: 20,
+        weatherFee: 97,
+        weatherSupplementId: 'ws-rain-1',
+      })
+
+      // Restaurant charge includes the supplement (200 + 283 + 97 = 580).
+      expect(tables().partnerCharge).toHaveLength(1)
+      expect(tables().partnerCharge[0]).toMatchObject({
+        partnerId: PARTNER_ID,
+        deliveryId: leg.id,
+        amount: 580,
+        reason: EnumPartnerChargeReason.SPLIT_LEG,
+      })
+
+      // WEATHER_SUPPLEMENT_ADDED event saved inside the transaction with the weather of the original period.
+      expect(deliveryEventService.saveRecordInTransaction).toHaveBeenCalledTimes(1)
+      const [event, status] = deliveryEventService.saveRecordInTransaction.mock.calls[0]!
+      expect(status).toBe(EnumDeliveryStatus.CREATED)
+      expect(event).toMatchObject({
+        deliveryId: leg.id,
+        type: EnumDeliveryEventType.WEATHER_SUPPLEMENT_ADDED,
+        actor: EnumEventActor.SYSTEM,
+        messageCode: 'WEATHER_SUPPLEMENT_ADDED',
+        messageParams: { percent: 20, amount: 97, currency: 'EUR', weather: 'RAIN' },
+      })
+      expect(order.indexOf('tx:event:WEATHER_SUPPLEMENT_ADDED')).toBeGreaterThan(order.indexOf('transaction:begin'))
+      expect(order.indexOf('tx:event:WEATHER_SUPPLEMENT_ADDED')).toBeLessThan(order.indexOf('transaction:commit'))
+    })
+
+    it('rolls back the split leg and its charge when saving WEATHER_SUPPLEMENT_ADDED fails (AC-14)', async () => {
+      const quoteWithWeather = baseQuote({
+        baseFee: 200,
+        distanceFee: 283,
+        weatherPercent: 20,
+        weatherFee: 97,
+        weatherSupplementId: 'ws-rain-1',
+        weatherSupplement: { weather: 'RAIN' },
+      })
+      const { service, deliveryEventService, tables, newLegs } = setup({
+        splitRequest: [openRequest()],
+        delivery: [baseDelivery({ totalCompensation: 580 })],
+        deliveryQuote: [quoteWithWeather],
+      })
+      deliveryEventService.saveRecordInTransaction.mockRejectedValueOnce(new Error('event table down'))
+
+      await expect(service.confirm(ADMIN, 'split-open-1', undefined, minutesAfterFlag(3))).rejects.toThrow(
+        'event table down'
+      )
+
+      // Transaction rolled back: no new leg, no leg quote, no partner charge, split request still OPEN.
+      expect(newLegs()).toHaveLength(0)
+      expect(tables().deliveryQuote).toHaveLength(1)
+      expect(tables().partnerCharge).toHaveLength(0)
+      expect(tables().splitRequest[0]?.status).toBe(EnumSplitRequestStatus.OPEN)
+    })
+
+    it('writes no WEATHER_SUPPLEMENT_ADDED event when the original quote had no supplement', async () => {
+      const { service, deliveryEventService } = setup({
+        splitRequest: [openRequest()],
+        delivery: [baseDelivery()],
+        deliveryQuote: [baseQuote({ weatherPercent: 0, weatherFee: 0, weatherSupplementId: null, weatherSupplement: null })],
+      })
+
+      await service.confirm(ADMIN, 'split-open-1', undefined, minutesAfterFlag(3))
+
+      expect(deliveryEventService.saveRecordInTransaction).not.toHaveBeenCalled()
     })
   })
 })

@@ -419,4 +419,24 @@ describe('OfferCardPayload - Spec 0003 AC-10 Allow List & Customer Privacy', () 
       expect(Object.keys(record)).toEqual([...OFFER_ENDED_PUSH_KEYS])
     })
   })
+
+  describe('Spec 0112 (AC-15): payWeather in offer push payload', () => {
+    test('sends payWeather as cents string when quote.weatherFee > 0, and empty string when 0 or quote is null', () => {
+      const withWeather = createValidSource()
+      withWeather.delivery.totalCompensation = 580
+      withWeather.quote = { distance: 2, distanceUnit: EnumDistanceUnit.KILOMETERS, weatherFee: 97 }
+
+      const p1 = buildOfferCardPayload(withWeather, defaultOptions)
+      expect(p1.payTotal).toBe('580')
+      expect(p1.payWeather).toBe('97')
+
+      const zeroWeather = createValidSource()
+      zeroWeather.quote = { distance: 2, distanceUnit: EnumDistanceUnit.KILOMETERS, weatherFee: 0 }
+      expect(buildOfferCardPayload(zeroWeather, defaultOptions).payWeather).toBe('')
+
+      const noQuote = createValidSource()
+      noQuote.quote = null
+      expect(buildOfferCardPayload(noQuote, defaultOptions).payWeather).toBe('')
+    })
+  })
 })

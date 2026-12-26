@@ -190,4 +190,33 @@ describe('DeliveryAdminDto (AC-7, AC-13)', () => {
       expect(serialized.charges).toEqual([])
     })
   })
+
+  describe('Harsh weather supplement fields (Spec 0112, AC-20)', () => {
+    it('carries weatherPercent and weatherFee from the quote, 0 when quote has none, and null without a quote', () => {
+      const quoteWithWeather = new DeliveryQuoteEntity({
+        ...sampleQuote,
+        weatherPercent: 20,
+        weatherFee: 97,
+        weatherSupplementId: 'ws-1',
+      } as any)
+
+      const withQuote = new DeliveryAdminDto(sampleDelivery, quoteWithWeather)
+      expect(withQuote.weatherPercent).toBe(20)
+      expect(withQuote.weatherFee).toBe(97)
+
+      const zeroQuote = new DeliveryQuoteEntity({
+        ...sampleQuote,
+        weatherPercent: 0,
+        weatherFee: 0,
+        weatherSupplementId: null,
+      } as any)
+      const withZeroQuote = new DeliveryAdminDto(sampleDelivery, zeroQuote)
+      expect(withZeroQuote.weatherPercent).toBe(0)
+      expect(withZeroQuote.weatherFee).toBe(0)
+
+      const withoutQuote = new DeliveryAdminDto(sampleDelivery)
+      expect(withoutQuote.weatherPercent).toBeNull()
+      expect(withoutQuote.weatherFee).toBeNull()
+    })
+  })
 })

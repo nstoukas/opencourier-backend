@@ -87,4 +87,32 @@ describe('Dispatch Stop Controllers - Roles and Endpoints (Spec 0014, AC-10)', (
       expect(mockDispatchStopService.state).toHaveBeenCalledWith('partner', expect.any(Date))
     })
   })
+
+  describe('Spec 0112 (AC-7, AC-8, AC-17, AC-19): weatherSupplement on both dispatch-state endpoints', () => {
+    const notice = {
+      weather: 'RAIN',
+      percent: 20,
+      startsAt: new Date('2026-12-26T10:00:00.000Z'),
+      endsAt: new Date('2026-12-26T15:00:00.000Z'),
+      message: 'Harsh weather: +20% on new orders, until 17:00',
+      messageCode: 'WEATHER_SUPPLEMENT_RIDER',
+      messageParams: { weather: 'RAIN', percent: 20, endsAt: '2026-12-26T15:00:00.000Z' },
+    }
+
+    test('courier and partner dispatch-state carry weatherSupplement alongside stop state (both can be on together)', async () => {
+      mockDispatchStopService.state.mockResolvedValue({ current: { reason: 'HEAT' }, next: null })
+      const supplementSvc = { noticeFor: jest.fn().mockResolvedValue(notice) }
+
+      const courier = new DispatchStopCourierRestApiController(mockDispatchStopService, supplementSvc as any)
+      const partner = new DispatchStopPartnerRestApiController(mockDispatchStopService, supplementSvc as any)
+
+      const courierState = await courier.state()
+      expect(courierState).toEqual({ current: { reason: 'HEAT' }, next: null, weatherSupplement: notice })
+      expect(supplementSvc.noticeFor).toHaveBeenCalledWith('courier', expect.any(Date))
+
+      const partnerState = await partner.state()
+      expect(partnerState).toEqual({ current: { reason: 'HEAT' }, next: null, weatherSupplement: notice })
+      expect(supplementSvc.noticeFor).toHaveBeenCalledWith('partner', expect.any(Date))
+    })
+  })
 })

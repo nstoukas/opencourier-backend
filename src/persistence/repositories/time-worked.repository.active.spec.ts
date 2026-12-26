@@ -453,4 +453,108 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
       expect(records.statusChanges[0]).not.toHaveProperty('adminLabel')
     })
   })
+
+  describe('Spec 0112 (AC-16, AC-22): reading harsh weather supplement for matcher and Earnings', () => {
+    const windowStart = new Date('2026-12-26T00:00:00Z')
+    const windowEnd = new Date('2026-12-26T23:59:59Z')
+
+    test('findRecords with withWeather true reads quote weatherFee and cancellation weatherCents from COURIER_PAID_FOR_CANCELLATION events (AC-22)', async () => {
+      mockPrisma.deliveryEvent.findMany.mockImplementation(({ where }: any) => {
+        if (where?.type === EnumDeliveryEventType.ACCEPTED) {
+          return Promise.resolve([{ deliveryId: 'del-ws', courierId: 'c-1' }])
+        }
+        if (where?.type === EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION) {
+          return Promise.resolve([{ deliveryId: 'del-cancel', messageParams: { amount: 580, weatherCents: 97 } }])
+        }
+        return Promise.resolve([])
+      })
+      mockPrisma.delivery.findMany.mockResolvedValue([
+        {
+          id: 'del-ws',
+          status: EnumDeliveryStatus.DROPPED_OFF,
+          courierId: 'c-1',
+          totalCompensation: 580,
+          tips: 0,
+          pickupBusinessName: 'Volos Kitchen',
+          cancelledAt: null,
+          cancelledFromStatus: null,
+          delivery: { weatherFee: 97 },
+        },
+      ])
+      mockPrisma.courierCompensation.findMany.mockResolvedValue([
+        {
+          id: 'comp-c1',
+          courierId: 'c-1',
+          deliveryId: 'del-cancel',
+          amount: 580,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.CANCELLATION,
+          waitMinutes: null,
+          createdAt: windowStart,
+          settledAt: null,
+        },
+        {
+          id: 'comp-w1',
+          courierId: 'c-1',
+          deliveryId: 'del-ws',
+          amount: 100,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.WAITING,
+          waitMinutes: 10,
+          createdAt: windowStart,
+          settledAt: null,
+        },
+      ])
+
+      const records = await repository.findRecords({
+        windowStart,
+        windowEnd,
+        rangeStart: windowStart,
+        rangeEnd: windowEnd,
+        withAdminLabels: false,
+        withWeather: true,
+      })
+
+      expect(records.deliveries[0]?.weatherFee).toBe(97)
+      expect(records.compensations.find((c) => c.id === 'comp-c1')?.weatherCents).toBe(97)
+      // Non-cancellation compensations never hold a weather supplement.
+      expect(records.compensations.find((c) => c.id === 'comp-w1')?.weatherCents).toBeUndefined()
+    })
+
+    test('findDeliveryPay returns weatherPercent, weatherFee and cancellationWeatherCents (AC-16)', async () => {
+      mockPrisma.delivery.findUnique.mockResolvedValue({
+        id: 'del-pay-ws',
+        status: EnumDeliveryStatus.CANCELED,
+        courierId: 'c-1',
+        totalCompensation: 580,
+        tips: 0,
+        pickupBusinessName: 'Volos Kitchen',
+        cancelledAt: windowStart,
+        cancelledFromStatus: EnumDeliveryStatus.ACCEPTED,
+        delivery: {
+          baseFee: 200,
+          distanceFee: 283,
+          weatherPercent: 20,
+          weatherFee: 97,
+          distance: 2,
+          distanceUnit: EnumDistanceUnit.KILOMETERS,
+        },
+        dropoffLocation: { area: 'Κέντρο' },
+        customerErasedAt: null,
+      })
+      mockPrisma.deliveryEvent.findMany.mockResolvedValue([
+        { deliveryId: 'del-pay-ws', messageParams: { amount: 580, weatherCents: 97 } },
+      ])
+
+      const pay = await repository.findDeliveryPay('del-pay-ws')
+
+      expect(pay).toMatchObject({
+        baseFee: 200,
+        distanceFee: 283,
+        weatherPercent: 20,
+        weatherFee: 97,
+        cancellationWeatherCents: 97,
+      })
+    })
+  })
 })

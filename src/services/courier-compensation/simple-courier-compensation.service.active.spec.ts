@@ -47,6 +47,20 @@ describe('SimpleCourierCompensationService', () => {
     expect(compensation).toBe(307)
   })
 
+  // Spec 0112 (AC-9, AC-10): rider pay includes the quote's stored weatherFee (200 + 283 + 97 = 580)
+  it('pays quote.baseFee + quote.distanceFee + quote.weatherFee from the stored quote (spec 0112, AC-9, AC-10)', async () => {
+    deliveryQuoteRepository.findById.mockResolvedValue({
+      id: 'quote-1',
+      baseFee: 200,
+      distanceFee: 283,
+      weatherFee: 97,
+    } as any)
+
+    const compensation = await service.calculateCourierCompensationForDelivery(sampleInput)
+
+    expect(compensation).toBe(580)
+  })
+
   // AC-5: No floor: a 0.14 km trip pays 200 + 21 = 221, not 250
   it('pays 221 (200 base + 21 distance) for a 0.14 km trip without applying a floor of 250', async () => {
     deliveryQuoteRepository.findById.mockResolvedValue({ id: 'quote-1', baseFee: 200, distanceFee: 21, weatherFee: 0 } as any)

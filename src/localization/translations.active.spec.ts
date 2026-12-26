@@ -7,6 +7,7 @@ import {
   EnumDeliveryIssueReason,
   EnumDeliveryStatus,
   EnumDispatchStopReason,
+  EnumHarshWeather,
   EnumProductReportKind,
   EnumProductReportSource,
   EnumReviewOutcome,
@@ -37,6 +38,7 @@ import { ADMIN_DISPLAY_NAME_LENGTH_MESSAGE, ADMIN_DISPLAY_NAME_MISSING_MESSAGE }
 import { DeliveryOlderThanHistoryException } from 'src/errors'
 import { olderThanHistoryMessage, refuseIfNotVisibleToPartner } from 'src/rest-api/delivery/partner/partner-history'
 import { RESTAURANT_ERASED_SENTENCE, RESTAURANT_NEEDS_EMAIL_SENTENCE } from 'src/domains/partner/partner-availability'
+import { WEATHER_SUPPLEMENT_SENTENCES } from 'src/domains/weather-supplement/weather-supplement'
 import { el } from './el'
 import { en } from './en'
 import { codeForSentence, ERROR_SENTENCE_CODES } from './error-sentences'
@@ -145,6 +147,7 @@ describe('Server translations (spec 0054, AC-8)', () => {
     ['productReportSource', Object.values(EnumProductReportSource)],
     ['deliveryIssueReason', Object.values(EnumDeliveryIssueReason)],
     ['deliveryStatus', Object.values(EnumDeliveryStatus)],
+    ['harshWeather', Object.values(EnumHarshWeather)],
   ] as const)('every enum value for %s has a non-empty translation in both languages', (group, values) => {
     for (const val of values) {
       const enVal = (en.server.enum as Record<string, Record<string, string>>)[group]?.[val]
@@ -904,5 +907,49 @@ describe('Server translations (spec 0054, AC-8)', () => {
     expect(greek.trim().length).toBeGreaterThan(0)
     expect(greek).not.toBe(RESTAURANT_NEEDS_EMAIL_SENTENCE)
     expect(greek).toMatch(/[\u0370-\u03FF\u1F00-\u1FFF]{3,}/)
+  })
+
+  // Spec 0112 (AC-21): every harsh weather refusal, notice and event sentence exists in English and Greek.
+  test('harsh weather supplement sentences have error codes and non-empty English and Greek wording (spec 0112, AC-21)', () => {
+    for (const sentence of Object.values(WEATHER_SUPPLEMENT_SENTENCES)) {
+      const code = codeForSentence(sentence)
+      expect(code).toBeDefined()
+      expect((en.server.error as Record<string, string>)[code!]).toBe(sentence)
+      const greek = (el.server.error as Record<string, string>)[code!]
+      expect(typeof greek).toBe('string')
+      expect(greek!.trim().length).toBeGreaterThan(0)
+      expect(greek).toMatch(/[\u0370-\u03FF\u1F00-\u1FFF]{3,}/)
+    }
+
+    const params = { weather: EnumHarshWeather.RAIN, percent: 20, endsAt: '2026-12-26T15:00:00.000Z' }
+    for (const key of [
+      'WEATHER_SUPPLEMENT_RIDER',
+      'WEATHER_SUPPLEMENT_RIDER_OPEN',
+      'WEATHER_SUPPLEMENT_RESTAURANT',
+      'WEATHER_SUPPLEMENT_RESTAURANT_OPEN',
+      'WEATHER_SUPPLEMENT_RESTAURANT_OTHER',
+      'WEATHER_SUPPLEMENT_RESTAURANT_OTHER_OPEN',
+    ]) {
+      const enText = translate('en', `server.notice.${key}`, params)
+      const elText = translate('el', `server.notice.${key}`, params)
+      expect(enText).not.toContain('{{')
+      expect(elText).not.toContain('{{')
+      expect(elText).toMatch(/[\u0370-\u03FF\u1F00-\u1FFF]{3,}/)
+    }
+
+    const evEn = renderEventMessage('en', 'WEATHER_SUPPLEMENT_ADDED', {
+      percent: 20,
+      amount: 100,
+      currency: 'EUR',
+      weather: EnumHarshWeather.RAIN,
+    })
+    const evEl = renderEventMessage('el', 'WEATHER_SUPPLEMENT_ADDED', {
+      percent: 20,
+      amount: 100,
+      currency: 'EUR',
+      weather: EnumHarshWeather.RAIN,
+    })
+    expect(evEn).toBe('Harsh weather supplement: 20%, €1.00 (rain)')
+    expect(evEl).toBe('Προσαύξηση κακοκαιρίας: 20%, 1,00\u00a0€ (βροχή)')
   })
 })

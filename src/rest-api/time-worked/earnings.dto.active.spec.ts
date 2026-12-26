@@ -1,4 +1,4 @@
-import { EnumDeliveryEventType } from '@prisma/types'
+import { EnumCourierCompensationReason, EnumDeliveryEventType } from '@prisma/types'
 import { EnumJobEndLabel, WorkedJob } from 'src/domains/time-worked/worked-shifts'
 import { EarningsDeliveryDetail, EarningsView } from 'src/services/time-worked/time-worked.service'
 import { toEarningsDeliveryDto, toEarningsJobDto, toEarningsMonthDto, toEarningsViewAdminDto } from './earnings.dto'
@@ -204,6 +204,36 @@ describe('earnings.dto mappers: endForApps and backToWaiting (row 299, spec 0042
         },
       ])
       expect(JSON.stringify(dto)).not.toContain('BACK_TO_WAITING')
+    })
+
+    test('copies weatherPercent, weatherFeeCents and cancellation compensation weatherCents (spec 0112, AC-16)', () => {
+      const detail = makeDeliveryDetail([])
+      detail.breakdown = {
+        baseFeeCents: 200,
+        distanceFeeCents: 283,
+        weatherPercent: 20,
+        weatherFeeCents: 97,
+        deliveryPayCents: 580,
+        tipsCents: 0,
+        compensations: [
+          {
+            reason: EnumCourierCompensationReason.CANCELLATION,
+            amountCents: 580,
+            settledAmountCents: null,
+            waitMinutes: null,
+            createdAt: new Date('2026-12-26T10:00:00Z'),
+            addedLater: false,
+            weatherCents: 97,
+          },
+        ],
+        totalCents: 1160,
+      }
+
+      const dto = toEarningsDeliveryDto(detail)
+
+      expect(dto.breakdown.weatherPercent).toBe(20)
+      expect(dto.breakdown.weatherFeeCents).toBe(97)
+      expect(dto.breakdown.compensations[0]?.weatherCents).toBe(97)
     })
   })
 })

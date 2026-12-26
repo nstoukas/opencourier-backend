@@ -413,6 +413,25 @@ export function addDispatchStop(prisma: PrismaService, fields: Partial<Prisma.Di
   })
 }
 
+export function addWeatherSupplement(
+  prisma: PrismaService,
+  fields: Partial<Prisma.WeatherSupplementUncheckedCreateInput> = {}
+) {
+  return prisma.weatherSupplement.create({
+    data: { weather: 'RAIN', percent: 20, startsAt: NOW, startedByUserId: 'test-admin', ...fields },
+  })
+}
+
+export async function addWeatherSupplementEndChange(
+  prisma: PrismaService,
+  fields: Partial<Prisma.WeatherSupplementEndChangeUncheckedCreateInput> = {}
+) {
+  const weatherSupplementId = fields.weatherSupplementId ?? (await addWeatherSupplement(prisma)).id
+  return prisma.weatherSupplementEndChange.create({
+    data: { changedByUserId: 'test-admin', createdAt: NOW, ...fields, weatherSupplementId },
+  })
+}
+
 // A customer's open request about their data. For a rider or a restaurant the test sets `subjectKind` and names them.
 export function addDataRequest(prisma: PrismaService, fields: Partial<Prisma.DataRequestUncheckedCreateInput> = {}) {
   return prisma.dataRequest.create({

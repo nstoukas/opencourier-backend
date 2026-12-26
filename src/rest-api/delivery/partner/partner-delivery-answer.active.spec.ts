@@ -1,7 +1,17 @@
-import { EnumCancelledBy, EnumDeliveryEventType, EnumDeliveryStatus, EnumPartnerChargeReason } from '@prisma/types'
+import {
+  EnumCancelledBy,
+  EnumDeliveryEventType,
+  EnumDeliveryStatus,
+  EnumDistanceUnit,
+  EnumPartnerChargeReason,
+  EnumQuoteSource,
+} from '@prisma/types'
+import { DeliveryQuoteEntity } from 'src/domains/delivery-quote/entities/delivery-quote.entity'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
+import { DeliveryQuoteRepository } from 'src/persistence/repositories/delivery-quote.repository'
 import { PartnerChargeRepository } from 'src/persistence/repositories/partner-charge.repository'
+import { DeliveryQuotePartnerDto } from 'src/rest-api/delivery-quote/partner/dtos/delivery-quote.partner.dto'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { partnerDeliveryAnswer } from './partner-delivery-answer'
 
@@ -163,5 +173,66 @@ describe('partnerDeliveryAnswer: waivedCharge and privacy (Spec 0110, AC-16)', (
       reason: EnumPartnerChargeReason.CANCELLATION,
     })
     expect(answer.waivedCharge).toBeNull()
+  })
+})
+
+describe('Spec 0112 (AC-19): restaurant quote and order answers carry weatherFee (0 for SPLIT legs)', () => {
+  test('partnerDeliveryAnswer fills weatherFee for normal quotes and leaves SPLIT leg quotes at 0', async () => {
+    const quotes = [
+      { id: 'q-normal', weatherFee: 97, source: EnumQuoteSource.PARTNER },
+      { id: 'q-split', weatherFee: 97, source: EnumQuoteSource.SPLIT },
+    ]
+    const prisma = {
+      deliveryQuote: {
+        findMany: jest.fn(async ({ where }: any) =>
+          quotes.filter(
+            (q) =>
+              where.id.in.includes(q.id) &&
+              q.weatherFee > (where.weatherFee?.gt ?? -1) &&
+              q.source !== where.source?.not
+          )
+        ),
+      },
+    }
+    const quoteRepo = new DeliveryQuoteRepository(prisma as unknown as PrismaService)
+
+    const normalOrder = {
+      delivery: { id: 'del-n', deliveryQuoteId: 'q-normal', courierId: null, status: EnumDeliveryStatus.CREATED } as any,
+      courierWithSettings: null,
+    }
+    const splitOrder = {
+      delivery: { id: 'del-s', deliveryQuoteId: 'q-split', courierId: null, status: EnumDeliveryStatus.CREATED } as any,
+      courierWithSettings: null,
+    }
+
+    const normalAnswer = await partnerDeliveryAnswer(normalOrder as never, 'partner-1', undefined, undefined, undefined, quoteRepo)
+    const splitAnswer = await partnerDeliveryAnswer(splitOrder as never, 'partner-1', undefined, undefined, undefined, quoteRepo)
+
+    expect(normalAnswer.weatherFee).toBe(97)
+    expect(splitAnswer.weatherFee).toBe(0)
+  })
+
+  test('DeliveryQuotePartnerDto carries weatherPercent and weatherFee without leaking weatherSupplementId', () => {
+    const quote = new DeliveryQuoteEntity({
+      id: 'q-1',
+      quoteRangeFrom: 628,
+      quoteRangeTo: 628,
+      baseFee: 200,
+      distanceFee: 283,
+      weatherPercent: 20,
+      weatherFee: 97,
+      weatherSupplementId: 'ws-1',
+      currency: 'EUR',
+      duration: 10,
+      distance: 1.9,
+      distanceUnit: EnumDistanceUnit.KILOMETERS,
+      expiresAt: new Date('2026-12-26T12:15:00Z'),
+      createdAt: new Date('2026-12-26T12:00:00Z'),
+    } as any)
+
+    const dto = new DeliveryQuotePartnerDto(quote)
+    expect(dto.weatherPercent).toBe(20)
+    expect(dto.weatherFee).toBe(97)
+    expect(dto).not.toHaveProperty('weatherSupplementId')
   })
 })

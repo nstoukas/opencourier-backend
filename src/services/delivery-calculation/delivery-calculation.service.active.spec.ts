@@ -18,6 +18,7 @@ describe('DeliveryCalculationService', () => {
   let quoteCalculationService: jest.Mocked<QuoteCalculationService>
   let courierCompensationService: jest.Mocked<CourierCompensationService>
   let deliveryDurationCalculationModule: jest.Mocked<DeliveryDurationCalculationService>
+  let weatherSupplementRepository: { findOn: jest.Mock }
 
   const sampleInput: IDeliveryCalculationsInput = {
     pickupLocation: { latitude: 39.36, longitude: 22.94 },
@@ -57,6 +58,10 @@ describe('DeliveryCalculationService', () => {
       calculateDeliveryDuration: jest.fn(),
     } as any
 
+    weatherSupplementRepository = {
+      findOn: jest.fn().mockResolvedValue(null),
+    }
+
     service = new DeliveryCalculationService(
       configDomainService,
       deliveryRepository,
@@ -65,8 +70,8 @@ describe('DeliveryCalculationService', () => {
       quoteCalculationService,
       courierCompensationService,
       deliveryDurationCalculationModule,
-      // Spec 0112: the harsh weather supplement is off.
-      { findOn: jest.fn().mockResolvedValue(null) } as any
+      // Spec 0112: the harsh weather supplement is off by default.
+      weatherSupplementRepository as any
     )
   })
 
@@ -253,6 +258,111 @@ describe('DeliveryCalculationService', () => {
       expect(quoteResult.feePercentage).toBe(40)
       expect(quoteResult.quoteRangeFrom).toBe(420) // 300 + round(300 * 0.40) = 300 + 120 = 420
       expect(quoteResult.quoteRangeTo).toBe(420)
+    })
+  })
+
+  describe('Spec 0112: Harsh weather supplement pricing (AC-3, AC-9, AC-10, AC-13)', () => {
+    it('worked example: 200 + 283 at 20% gives supplement 97, rider pay 580, co-op fee 48 (on 483 only), customer total 628', async () => {
+      quoteCalculationService.calculateDeliveryQuote.mockResolvedValue({
+        baseFee: 200,
+        distanceFee: 283,
+        quoteRangeFrom: 483,
+        quoteRangeTo: 483,
+      })
+      ;(configDomainService.instanceConfig.getFeePercentageAmount as jest.Mock).mockResolvedValue(10)
+      weatherSupplementRepository.findOn.mockResolvedValue({ id: 'ws-rain-1', percent: 20 })
+
+      const result = await service.calculateDeliveryQuoteAmount(sampleInput)
+
+      expect(result.baseFee).toBe(200)
+      expect(result.distanceFee).toBe(283)
+      expect(result.weatherPercent).toBe(20)
+      expect(result.weatherFee).toBe(97)
+      expect(result.weatherSupplementId).toBe('ws-rain-1')
+      // Co-op fee is 10% of 483 = 48 (not 10% of 580 = 58); total = 580 + 48 = 628.
+      expect(result.quoteRangeFrom).toBe(628)
+      expect(result.quoteRangeTo).toBe(628)
+      expect(result.feePercentage).toBe(10)
+    })
+
+    it('spec worked example: 200 + 300 at 20% gives supplement 100, fee 50, total 650; off gives supplement 0, total 550', async () => {
+      quoteCalculationService.calculateDeliveryQuote.mockResolvedValue({
+        baseFee: 200,
+        distanceFee: 300,
+        quoteRangeFrom: 500,
+        quoteRangeTo: 500,
+      })
+      ;(configDomainService.instanceConfig.getFeePercentageAmount as jest.Mock).mockResolvedValue(10)
+
+      weatherSupplementRepository.findOn.mockResolvedValueOnce({ id: 'ws-1', percent: 20 })
+      const on = await service.calculateDeliveryQuoteAmount(sampleInput)
+      expect(on).toMatchObject({ weatherPercent: 20, weatherFee: 100, weatherSupplementId: 'ws-1', quoteRangeFrom: 650 })
+
+      weatherSupplementRepository.findOn.mockResolvedValueOnce(null)
+      const off = await service.calculateDeliveryQuoteAmount(sampleInput)
+      expect(off).toMatchObject({ weatherPercent: 0, weatherFee: 0, weatherSupplementId: null, quoteRangeFrom: 550 })
+    })
+
+    it('rounds awkward cents half-up (385 at 15% -> 58; 350 at 15% -> 53)', async () => {
+      ;(configDomainService.instanceConfig.getFeePercentageAmount as jest.Mock).mockResolvedValue(10)
+      weatherSupplementRepository.findOn.mockResolvedValue({ id: 'ws-1', percent: 15 })
+
+      quoteCalculationService.calculateDeliveryQuote.mockResolvedValueOnce({
+        baseFee: 200,
+        distanceFee: 185,
+        quoteRangeFrom: 385,
+        quoteRangeTo: 385,
+      })
+      expect((await service.calculateDeliveryQuoteAmount(sampleInput)).weatherFee).toBe(58)
+
+      quoteCalculationService.calculateDeliveryQuote.mockResolvedValueOnce({
+        baseFee: 200,
+        distanceFee: 150,
+        quoteRangeFrom: 350,
+        quoteRangeTo: 350,
+      })
+      expect((await service.calculateDeliveryQuoteAmount(sampleInput)).weatherFee).toBe(53)
+    })
+
+    it('keeps what the quote decided after the supplement is switched off or its percentage changes (AC-10)', async () => {
+      // Supplement is now OFF when the delivery is matched/re-offered.
+      weatherSupplementRepository.findOn.mockResolvedValue(null)
+      deliveryRepository.findById.mockResolvedValue({
+        id: 'del-weather',
+        matchedCourierId: 'courier-1',
+        deliveryQuoteId: 'quote-weather',
+      } as any)
+      courierCompensationService.calculateCourierCompensationForDelivery.mockResolvedValue(580)
+      deliveryQuoteRepository.findById.mockResolvedValue({
+        id: 'quote-weather',
+        baseFee: 200,
+        distanceFee: 283,
+        weatherPercent: 20,
+        weatherFee: 97,
+        quoteRangeFrom: 628,
+        quoteRangeTo: 628,
+        feePercentage: 10,
+      } as any)
+
+      const matched = await service.calculateDeliveryAmountsForMatchedCourier({ deliveryId: 'del-weather' })
+
+      expect(matched.totalCompensation).toBe(580)
+      expect(matched.totalCost).toBe(628)
+      // Co-op fee = 628 - riderPayOf(200, 283, 97) = 48.
+      expect(matched.fee).toBe(48)
+      expect(matched.feePercentage).toBe(10)
+    })
+
+    it('never quietly prices an order when reading the harsh weather supplement fails', async () => {
+      quoteCalculationService.calculateDeliveryQuote.mockResolvedValue({
+        baseFee: 200,
+        distanceFee: 283,
+        quoteRangeFrom: 483,
+        quoteRangeTo: 483,
+      })
+      weatherSupplementRepository.findOn.mockRejectedValueOnce(new Error('DB connection lost'))
+
+      await expect(service.calculateDeliveryQuoteAmount(sampleInput)).rejects.toThrow('DB connection lost')
     })
   })
 })

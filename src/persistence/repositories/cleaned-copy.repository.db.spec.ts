@@ -58,6 +58,8 @@ import {
   addStripePaymentData,
   addTransfer,
   addUser,
+  addWeatherSupplement,
+  addWeatherSupplementEndChange,
   daysAgo,
   minutesAgo,
   NOW,
@@ -457,6 +459,24 @@ async function seedDatabase(prisma: PrismaService) {
     doorbell: plant('plant-sc-doorbell'),
   })
 
+  // Spec 0112: a harsh weather period and an end-time change, with every column populated so cleaned-copy verifies them.
+  const weatherSupplement = await addWeatherSupplement(prisma, {
+    weather: 'RAIN',
+    percent: 20,
+    startsAt: daysAgo(3),
+    endsAt: daysAgo(2),
+    startedByUserId: adminUser.id,
+    endedAt: daysAgo(2),
+    endedByUserId: adminUser.id,
+  })
+  await addWeatherSupplementEndChange(prisma, {
+    weatherSupplementId: weatherSupplement.id,
+    oldEndsAt: daysAgo(2),
+    newEndsAt: daysAgo(1),
+    changedByUserId: adminUser.id,
+    createdAt: daysAgo(3),
+  })
+
   // Quotes: dirtyQuote links quotePickupLocation (protects it via DeliveryQuote.pickupLocationId) and customerLocation.
   const dirtyQuote = await addQuote(prisma, {
     partnerId: partner.id,
@@ -464,6 +484,9 @@ async function seedDatabase(prisma: PrismaService) {
     dropoffLocationId: customerLocation.id,
     quote: 495,
     feePercentage: 10,
+    weatherPercent: 20,
+    weatherFee: 70,
+    weatherSupplementId: weatherSupplement.id,
     expiresAt: daysAgo(1),
     pickupReadyAt: daysAgo(2),
     pickupDeadlineAt: daysAgo(2),

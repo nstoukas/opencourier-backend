@@ -8,6 +8,7 @@ import {
   EnumDeliveryEventType,
   EnumDeliveryStatus,
   EnumEventActor,
+  EnumQuoteSource,
   EnumRemovalRequestStatus,
 } from '@prisma/types'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
@@ -1521,6 +1522,98 @@ describe('RemovalRequestService - Approve & Sweep (Spec 0035 AC-8, AC-10, AC-13)
       expect(mockDeliveryEventService.settleRemoval).not.toHaveBeenCalled()
       expect(mockDeliveryEventService.finishRemovalBeforePickup).not.toHaveBeenCalled()
       errorSpy.mockRestore()
+    })
+  })
+
+  describe('Spec 0112 (AC-11): removal payout excludes supplement unless after-pickup SPLIT leg', () => {
+    let mockDeliveryQuoteRepository: any
+    let weatherService: RemovalRequestService
+
+    beforeEach(() => {
+      mockDeliveryQuoteRepository = {
+        findByIdOrThrow: jest.fn().mockResolvedValue({
+          id: 'quote-ws-1',
+          weatherFee: 97,
+          source: EnumQuoteSource.PARTNER,
+        }),
+      }
+      weatherService = new RemovalRequestService(
+        mockRemovalRequestRepository,
+        mockDeliveryRepository,
+        mockDeliveryEventRepository,
+        mockDeliveryEventService,
+        mockConfigDomainService,
+        mockDeliveryQuoteRepository
+      )
+    })
+
+    test('before pickup on an order with supplement (580, weatherFee 97): dropped rider gets normal pay 483', async () => {
+      const delivery = makeDelivery({
+        status: EnumDeliveryStatus.ACCEPTED,
+        deliveryQuoteId: 'quote-ws-1',
+        totalCompensation: 580,
+      })
+      mockDeliveryRepository.findById.mockResolvedValue(delivery)
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(delivery)
+
+      await weatherService.approve(requestId, adminUserId, false)
+
+      expect(mockRemovalRequestRepository.updateIfOpen).toHaveBeenCalledWith(
+        requestId,
+        expect.objectContaining({
+          status: EnumRemovalRequestStatus.APPROVED,
+          payAmount: 483,
+          afterPickup: false,
+        })
+      )
+    })
+
+    test('after pickup on a normal order with supplement (co-op cancel): rider gets normal pay 483', async () => {
+      const delivery = makeDelivery({
+        status: EnumDeliveryStatus.PICKED_UP,
+        deliveryQuoteId: 'quote-ws-1',
+        totalCompensation: 580,
+      })
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(delivery)
+      // approveAfterPickup re-reads delivery via findById after processDeliveryEvent(CANCELED) to confirm CANCELED.
+      mockDeliveryRepository.findById.mockResolvedValue({ ...delivery, status: EnumDeliveryStatus.CANCELED } as any)
+
+      await weatherService.approve(requestId, adminUserId, true)
+
+      expect(mockRemovalRequestRepository.updateIfOpen).toHaveBeenCalledWith(
+        requestId,
+        expect.objectContaining({
+          status: EnumRemovalRequestStatus.APPROVED,
+          payAmount: 483,
+          afterPickup: true,
+        })
+      )
+    })
+
+    test('after pickup on a SPLIT leg with supplement: rider gets full pay 580 (with supplement)', async () => {
+      mockDeliveryQuoteRepository.findByIdOrThrow.mockResolvedValueOnce({
+        id: 'quote-split-1',
+        weatherFee: 97,
+        source: EnumQuoteSource.SPLIT,
+      })
+      const delivery = makeDelivery({
+        status: EnumDeliveryStatus.PICKED_UP,
+        deliveryQuoteId: 'quote-split-1',
+        totalCompensation: 580,
+      })
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue(delivery)
+      mockDeliveryRepository.findById.mockResolvedValue({ ...delivery, status: EnumDeliveryStatus.CANCELED } as any)
+
+      await weatherService.approve(requestId, adminUserId, true)
+
+      expect(mockRemovalRequestRepository.updateIfOpen).toHaveBeenCalledWith(
+        requestId,
+        expect.objectContaining({
+          status: EnumRemovalRequestStatus.APPROVED,
+          payAmount: 580,
+          afterPickup: true,
+        })
+      )
     })
   })
 })

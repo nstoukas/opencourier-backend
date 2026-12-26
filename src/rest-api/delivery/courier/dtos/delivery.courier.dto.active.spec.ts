@@ -1,6 +1,7 @@
 import { EnumDeliveryStatus } from '@prisma/types'
 import { OFFER_EXPIRY_GRACE_SECONDS } from 'src/constants'
 import { DeliveryEntity } from 'src/domains/delivery/entities/delivery.entity'
+import { DeliveryWithLocationsEntity } from 'src/domains/delivery/entities/delivery-with-locations.entity'
 import { DeliveryCourierDto } from './delivery.courier.dto'
 import { InProgressDeliveryCourierDto } from './in-progress-delivery.courier.dto'
 import { NewDeliveryCourierDto } from './new-delivery.courier.dto'
@@ -1412,6 +1413,20 @@ describe('DeliveryCourierDto - Customer Phone Number Privacy (Row 33, Decision 3
       )
       expect(dto.pickupLocationFormattedAddress).toBe(line)
       expect(dto.dropoffLocationFormattedAddress).toBe(line)
+    })
+  })
+
+  describe('Spec 0112 (AC-15): weatherFee on DeliveryCourierDto', () => {
+    test('carries weatherFee from DeliveryWithLocationsEntity (97 when set, 0 when quote has none or is absent)', () => {
+      const base = createMockDelivery(EnumDeliveryStatus.ASSIGNING_COURIER) as any
+      const withWeatherEntity = new DeliveryWithLocationsEntity({ ...base, delivery: { weatherFee: 97 } })
+      expect(new DeliveryCourierDto(withWeatherEntity).weatherFee).toBe(97)
+
+      const zeroWeatherEntity = new DeliveryWithLocationsEntity({ ...base, delivery: { weatherFee: 0 } })
+      expect(new DeliveryCourierDto(zeroWeatherEntity).weatherFee).toBe(0)
+
+      const noQuoteEntity = new DeliveryWithLocationsEntity({ ...base, delivery: null })
+      expect(new DeliveryCourierDto(noQuoteEntity).weatherFee).toBe(0)
     })
   })
 })

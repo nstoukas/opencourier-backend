@@ -7,6 +7,8 @@ import {
   EnumEventActor,
   EnumCourierCompensationReason,
   EnumCancelledBy,
+  EnumHarshWeather,
+  EnumQuoteSource,
   Prisma,
 } from '@prisma/types'
 import { DeliveryDomainService, arrivalHow } from './delivery.domain.service'
@@ -50,6 +52,7 @@ describe('DeliveryDomainService', () => {
       create: jest.fn(),
       findPartnerCharge: jest.fn(),
       findPaymentsAndCharges: jest.fn(),
+      inTransaction: jest.fn(async (work: any) => work({ _tx: true })),
     } as unknown as jest.Mocked<DeliveryRepository>
 
     mockEventEmitter = {
@@ -86,6 +89,7 @@ describe('DeliveryDomainService', () => {
       occurredAtForCourierTap: jest.fn(),
       hasSuccessfulReassignedWithMessage: jest.fn().mockResolvedValue(true),
       recordBoxEvent: jest.fn().mockResolvedValue(undefined),
+      saveRecordInTransaction: jest.fn().mockResolvedValue(undefined),
       writeWithEvent: jest.fn().mockResolvedValue(true),
       followUpDecline: jest.fn().mockResolvedValue(undefined),
     } as unknown as jest.Mocked<DeliveryEventService>
@@ -2528,6 +2532,183 @@ describe('DeliveryDomainService', () => {
         expect((mockDeliveryRepository as any).findWaitCharges).toHaveBeenCalledWith('del-1')
         expect(result).toBe(mockCharges)
       })
+    })
+  })
+
+  describe('Spec 0112: createWithSupplementRecord (AC-14) and reassignDelivery payout (AC-11)', () => {
+    let mockDeliveryQuoteRepository: any
+    let weatherService: DeliveryDomainService
+
+    const createInput = {
+      partnerId: 'partner-1',
+      deliveryQuoteId: 'quote-weather-1',
+      pickupLocationId: 'loc-p',
+      dropoffLocationId: 'loc-d',
+      pickupName: 'Volos Kitchen',
+      pickupPhoneNumber: '+302421000000',
+      pickupBusinessName: 'Volos Kitchen',
+      dropoffName: 'Maria',
+      dropoffPhoneNumber: '+306900000000',
+      currencyCode: 'EUR',
+      boxSize: 'MEDIUM' as const,
+      pickupReadyAt: new Date('2026-12-26T12:00:00.000Z'),
+    }
+
+    beforeEach(() => {
+      mockDeliveryQuoteRepository = {
+        findWeatherSupplement: jest.fn().mockResolvedValue(null),
+        findByIdOrThrow: jest.fn().mockResolvedValue({
+          id: 'quote-weather-1',
+          weatherFee: 97,
+          source: EnumQuoteSource.PARTNER,
+        }),
+      }
+      weatherService = new DeliveryDomainService(
+        mockDeliveryRepository,
+        mockEventEmitter,
+        mockCacheService,
+        mockDeliveryEventService,
+        mockCourierRepository,
+        mockCourierCompensationRepository,
+        mockConfigDomainService,
+        { findById: jest.fn().mockResolvedValue(null) } as any,
+        undefined,
+        undefined,
+        mockDeliveryQuoteRepository
+      )
+    })
+
+    test('saves the order and WEATHER_SUPPLEMENT_ADDED in one transaction when the quote has a supplement (AC-14)', async () => {
+      const txToken = { txId: 'tx-weather-1' }
+      ;(mockDeliveryRepository as any).inTransaction.mockImplementationOnce(async (work: any) => work(txToken))
+      mockDeliveryQuoteRepository.findWeatherSupplement.mockResolvedValueOnce({
+        percent: 20,
+        amount: 97,
+        weather: EnumHarshWeather.RAIN,
+      })
+      mockDeliveryRepository.create.mockResolvedValueOnce({
+        id: 'del-ws-1',
+        status: EnumDeliveryStatus.CREATED,
+        currencyCode: 'EUR',
+      } as any)
+
+      const created = await weatherService.create(createInput as any)
+
+      expect(created.id).toBe('del-ws-1')
+      expect((mockDeliveryRepository as any).inTransaction).toHaveBeenCalledTimes(1)
+      expect(mockDeliveryRepository.create).toHaveBeenCalledWith(expect.any(Object), txToken)
+      expect((mockDeliveryEventService as any).saveRecordInTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId: 'del-ws-1',
+          type: EnumDeliveryEventType.WEATHER_SUPPLEMENT_ADDED,
+          actor: EnumEventActor.SYSTEM,
+          source: EnumDeliveryEventSource.OPENCOURIER,
+          messageCode: 'WEATHER_SUPPLEMENT_ADDED',
+          messageParams: { percent: 20, amount: 97, currency: 'EUR', weather: EnumHarshWeather.RAIN },
+        }),
+        EnumDeliveryStatus.CREATED,
+        txToken
+      )
+    })
+
+    test('when saving WEATHER_SUPPLEMENT_ADDED fails inside the transaction, the error propagates and CREATED is never processed (AC-14)', async () => {
+      // Simulate rollback: inTransaction runs the callback and discards saved rows when it throws.
+      let savedOrders: any[] = []
+      ;(mockDeliveryRepository as any).inTransaction.mockImplementationOnce(async (work: any) => {
+        const snapshot = [...savedOrders]
+        try {
+          return await work({ txId: 'tx-fail' })
+        } catch (error) {
+          savedOrders = snapshot
+          throw error
+        }
+      })
+      mockDeliveryQuoteRepository.findWeatherSupplement.mockResolvedValueOnce({
+        percent: 20,
+        amount: 97,
+        weather: EnumHarshWeather.WIND,
+      })
+      mockDeliveryRepository.create.mockImplementationOnce(async (row: any) => {
+        const order = { id: 'del-rollback-1', status: EnumDeliveryStatus.CREATED, currencyCode: 'EUR', ...row }
+        savedOrders.push(order)
+        return order as any
+      })
+      ;(mockDeliveryEventService as any).saveRecordInTransaction.mockRejectedValueOnce(new Error('event write failed'))
+
+      await expect(weatherService.create(createInput as any)).rejects.toThrow('event write failed')
+
+      expect(savedOrders).toHaveLength(0)
+      expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+    })
+
+    test('writes WEATHER_SUPPLEMENT_ADDED even when the supplement rounds to 0 cents on a tiny order (percent > 0)', async () => {
+      mockDeliveryQuoteRepository.findWeatherSupplement.mockResolvedValueOnce({
+        percent: 1,
+        amount: 0,
+        weather: EnumHarshWeather.HEAT,
+      })
+      mockDeliveryRepository.create.mockResolvedValueOnce({
+        id: 'del-tiny-1',
+        status: EnumDeliveryStatus.CREATED,
+        currencyCode: 'EUR',
+      } as any)
+
+      await weatherService.create(createInput as any)
+
+      expect((mockDeliveryEventService as any).saveRecordInTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          deliveryId: 'del-tiny-1',
+          type: EnumDeliveryEventType.WEATHER_SUPPLEMENT_ADDED,
+          messageParams: { percent: 1, amount: 0, currency: 'EUR', weather: EnumHarshWeather.HEAT },
+        }),
+        EnumDeliveryStatus.CREATED,
+        expect.anything()
+      )
+    })
+
+    test('saves no WEATHER_SUPPLEMENT_ADDED event when the quote has no supplement (0%)', async () => {
+      mockDeliveryQuoteRepository.findWeatherSupplement.mockResolvedValueOnce(null)
+      mockDeliveryRepository.create.mockResolvedValueOnce({
+        id: 'del-no-ws',
+        status: EnumDeliveryStatus.CREATED,
+        currencyCode: 'EUR',
+      } as any)
+
+      await weatherService.create(createInput as any)
+
+      expect((mockDeliveryRepository as any).inTransaction).not.toHaveBeenCalled()
+      expect((mockDeliveryEventService as any).saveRecordInTransaction).not.toHaveBeenCalled()
+    })
+
+    test('reassignDelivery pays the dropped rider normal pay (580 - 97 = 483), leaving out the supplement (AC-11)', async () => {
+      mockDeliveryRepository.findByIdOrThrow.mockResolvedValue({
+        id: 'del-reassign-ws',
+        status: EnumDeliveryStatus.ACCEPTED,
+        courierId: 'courier-dropped',
+        partnerId: 'partner-1',
+        deliveryQuoteId: 'quote-weather-1',
+        totalCompensation: 580,
+        currencyCode: 'EUR',
+        boxUnits: 50,
+      } as any)
+      mockDeliveryQuoteRepository.findByIdOrThrow.mockResolvedValueOnce({
+        id: 'quote-weather-1',
+        weatherFee: 97,
+        source: EnumQuoteSource.PARTNER,
+      })
+
+      await weatherService.reassignDelivery('del-reassign-ws', 'courier-new', 'FULL_COMPENSATION')
+
+      // Dropped rider gets normal pay (483), never the supplement (97).
+      expect(mockCourierCompensationRepository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          courierId: 'courier-dropped',
+          deliveryId: 'del-reassign-ws',
+          reason: EnumCourierCompensationReason.REASSIGNMENT,
+          amount: 483,
+          policy: 'FULL_COMPENSATION',
+        })
+      )
     })
   })
 })

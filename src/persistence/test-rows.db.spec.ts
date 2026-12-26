@@ -75,6 +75,8 @@ describe('the row makers', () => {
     addTransfer: 'Transfer',
     addStripePaymentData: 'StripePaymentData',
     addDispatchStop: 'DispatchStop',
+    addWeatherSupplement: 'WeatherSupplement',
+    addWeatherSupplementEndChange: 'WeatherSupplementEndChange',
     addDataRequest: 'DataRequest',
   }
 

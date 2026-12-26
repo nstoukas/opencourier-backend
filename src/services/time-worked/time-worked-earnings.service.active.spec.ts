@@ -1802,4 +1802,345 @@ describe('TimeWorkedService - Earnings & Merged History (spec 0042 AC-9, AC-10, 
       expect(jobMinutes({ acceptedAt, endedAt: null }, now)).toBe(20)
     })
   })
+
+  describe('Spec 0112: Earnings breakdown lines (AC-16) and matcher figures leaving out supplement (AC-22)', () => {
+    const NOW = new Date('2026-12-26T12:00:00Z') // 14:00 Athens
+
+    test('AC-16: delivered job breakdown carries baseFee, distanceFee, weatherPercent and weatherFeeCents adding up to total', async () => {
+      const acceptedAt = new Date('2026-12-26T10:00:00Z')
+      const deliveredAt = new Date('2026-12-26T10:20:00Z')
+      mockTimeWorkedRepository.findAcceptTimes.mockResolvedValue([acceptedAt])
+      mockTimeWorkedRepository.findRecords.mockResolvedValue({
+        statusChanges: [
+          {
+            id: 'sc-1',
+            courierId,
+            createdAt: new Date('2026-12-26T09:00:00Z'),
+            fromStatus: EnumCourierStatus.OFFLINE,
+            toStatus: EnumCourierStatus.ONLINE,
+            cause: EnumCourierStatusChangeCause.RIDER,
+            adminUserId: null,
+          },
+        ],
+        statusBefore: new Map(),
+        acceptedDeliveries: new Map([[courierId, new Set(['del-ws-1'])]]),
+        events: [
+          {
+            id: 'e1',
+            deliveryId: 'del-ws-1',
+            type: EnumDeliveryEventType.ACCEPTED,
+            oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+            courierId,
+            occurredAt: acceptedAt,
+            createdAt: acceptedAt,
+          },
+          {
+            id: 'e2',
+            deliveryId: 'del-ws-1',
+            type: EnumDeliveryEventType.DROPPED_OFF,
+            oldStatus: EnumDeliveryStatus.PICKED_UP,
+            courierId,
+            occurredAt: deliveredAt,
+            createdAt: deliveredAt,
+          },
+        ],
+        deliveries: [
+          {
+            id: 'del-ws-1',
+            status: EnumDeliveryStatus.DROPPED_OFF,
+            courierId,
+            totalCompensation: 580,
+            tips: 100,
+            pickupName: 'Volos Kitchen',
+            cancelledAt: null,
+            cancelledFromStatus: null,
+          },
+        ],
+        compensations: [],
+        everAccepted: new Set([`${courierId}:del-ws-1`]),
+      })
+      mockTimeWorkedRepository.findDeliveryPay.mockResolvedValue({
+        id: 'del-ws-1',
+        status: EnumDeliveryStatus.DROPPED_OFF,
+        courierId,
+        totalCompensation: 580,
+        tips: 100,
+        pickupName: 'Volos Kitchen',
+        cancelledAt: null,
+        cancelledFromStatus: null,
+        baseFee: 200,
+        distanceFee: 283,
+        weatherPercent: 20,
+        weatherFee: 97,
+        cancellationWeatherCents: 0,
+        paidKm: 1.9,
+        dropoffArea: 'Κέντρο',
+        customerErasedAt: null,
+      })
+
+      const detail = await service.deliveryDetail(courierId, 'del-ws-1', 'en', NOW)
+
+      expect(detail.breakdown).toMatchObject({
+        baseFeeCents: 200,
+        distanceFeeCents: 283,
+        weatherPercent: 20,
+        weatherFeeCents: 97,
+        deliveryPayCents: 580,
+        tipsCents: 100,
+        totalCents: 680,
+      })
+      expect(
+        detail.breakdown.baseFeeCents! +
+          detail.breakdown.distanceFeeCents! +
+          detail.breakdown.weatherFeeCents! +
+          detail.breakdown.tipsCents
+      ).toBe(detail.breakdown.totalCents)
+    })
+
+    test('AC-16: falls back to one Delivery pay line (all four parts null) when riderPayOf does not equal deliveryPayCents', async () => {
+      const acceptedAt = new Date('2026-12-26T10:00:00Z')
+      const deliveredAt = new Date('2026-12-26T10:20:00Z')
+      mockTimeWorkedRepository.findAcceptTimes.mockResolvedValue([acceptedAt])
+      mockTimeWorkedRepository.findRecords.mockResolvedValue({
+        statusChanges: [],
+        statusBefore: new Map(),
+        acceptedDeliveries: new Map([[courierId, new Set(['del-mismatch'])]]),
+        events: [
+          {
+            id: 'e1',
+            deliveryId: 'del-mismatch',
+            type: EnumDeliveryEventType.ACCEPTED,
+            oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+            courierId,
+            occurredAt: acceptedAt,
+            createdAt: acceptedAt,
+          },
+          {
+            id: 'e2',
+            deliveryId: 'del-mismatch',
+            type: EnumDeliveryEventType.DROPPED_OFF,
+            oldStatus: EnumDeliveryStatus.PICKED_UP,
+            courierId,
+            occurredAt: deliveredAt,
+            createdAt: deliveredAt,
+          },
+        ],
+        deliveries: [
+          {
+            id: 'del-mismatch',
+            status: EnumDeliveryStatus.DROPPED_OFF,
+            courierId,
+            totalCompensation: 999, // Does not match 200 + 283 + 97 = 580
+            tips: 0,
+            pickupName: 'Volos Kitchen',
+            cancelledAt: null,
+            cancelledFromStatus: null,
+          },
+        ],
+        compensations: [],
+        everAccepted: new Set([`${courierId}:del-mismatch`]),
+      })
+      mockTimeWorkedRepository.findDeliveryPay.mockResolvedValue({
+        id: 'del-mismatch',
+        status: EnumDeliveryStatus.DROPPED_OFF,
+        courierId,
+        totalCompensation: 999,
+        tips: 0,
+        pickupName: 'Volos Kitchen',
+        cancelledAt: null,
+        cancelledFromStatus: null,
+        baseFee: 200,
+        distanceFee: 283,
+        weatherPercent: 20,
+        weatherFee: 97,
+        cancellationWeatherCents: 0,
+        paidKm: 1.9,
+        dropoffArea: 'Κέντρο',
+        customerErasedAt: null,
+      })
+
+      const detail = await service.deliveryDetail(courierId, 'del-mismatch', 'en', NOW)
+
+      expect(detail.breakdown.baseFeeCents).toBeNull()
+      expect(detail.breakdown.distanceFeeCents).toBeNull()
+      expect(detail.breakdown.weatherPercent).toBeNull()
+      expect(detail.breakdown.weatherFeeCents).toBeNull()
+      expect(detail.breakdown.deliveryPayCents).toBe(999)
+    })
+
+    test('AC-16: cancellation pay stays one compensation line with weatherCents set (0 for other compensation reasons)', async () => {
+      const acceptedAt = new Date('2026-12-26T10:00:00Z')
+      const cancelledAt = new Date('2026-12-26T10:15:00Z')
+      mockTimeWorkedRepository.findAcceptTimes.mockResolvedValue([acceptedAt])
+      mockTimeWorkedRepository.findRecords.mockResolvedValue({
+        statusChanges: [],
+        statusBefore: new Map(),
+        acceptedDeliveries: new Map([[courierId, new Set(['del-cancel-ws'])]]),
+        events: [
+          {
+            id: 'e1',
+            deliveryId: 'del-cancel-ws',
+            type: EnumDeliveryEventType.ACCEPTED,
+            oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER,
+            courierId,
+            occurredAt: acceptedAt,
+            createdAt: acceptedAt,
+          },
+          {
+            id: 'e2',
+            deliveryId: 'del-cancel-ws',
+            type: EnumDeliveryEventType.CANCELED,
+            oldStatus: EnumDeliveryStatus.ACCEPTED,
+            courierId,
+            occurredAt: cancelledAt,
+            createdAt: cancelledAt,
+          },
+        ],
+        deliveries: [
+          {
+            id: 'del-cancel-ws',
+            status: EnumDeliveryStatus.CANCELED,
+            courierId,
+            totalCompensation: 580,
+            tips: 0,
+            pickupName: 'Volos Kitchen',
+            cancelledAt,
+            cancelledFromStatus: EnumDeliveryStatus.ACCEPTED,
+          },
+        ],
+        compensations: [
+          {
+            id: 'comp-c',
+            courierId,
+            deliveryId: 'del-cancel-ws',
+            amount: 580,
+            currencyCode: 'EUR',
+            reason: EnumCourierCompensationReason.CANCELLATION,
+            waitMinutes: null,
+            createdAt: cancelledAt,
+            settledAt: null,
+          },
+          {
+            id: 'comp-r',
+            courierId,
+            deliveryId: 'del-cancel-ws',
+            amount: 283,
+            currencyCode: 'EUR',
+            reason: EnumCourierCompensationReason.RETURN_TRIP,
+            waitMinutes: null,
+            createdAt: new Date(cancelledAt.getTime() + 60_000),
+            settledAt: null,
+          },
+        ],
+        everAccepted: new Set([`${courierId}:del-cancel-ws`]),
+      })
+      mockTimeWorkedRepository.findDeliveryPay.mockResolvedValue({
+        id: 'del-cancel-ws',
+        status: EnumDeliveryStatus.CANCELED,
+        courierId,
+        totalCompensation: 580,
+        tips: 0,
+        pickupName: 'Volos Kitchen',
+        cancelledAt,
+        cancelledFromStatus: EnumDeliveryStatus.ACCEPTED,
+        baseFee: 200,
+        distanceFee: 283,
+        weatherPercent: 20,
+        weatherFee: 97,
+        cancellationWeatherCents: 97,
+        paidKm: 1.9,
+        dropoffArea: 'Κέντρο',
+        customerErasedAt: null,
+      })
+
+      const detail = await service.deliveryDetail(courierId, 'del-cancel-ws', 'en', NOW)
+
+      expect(detail.breakdown.compensations).toHaveLength(2)
+      expect(detail.breakdown.compensations[0]).toMatchObject({
+        reason: EnumCourierCompensationReason.CANCELLATION,
+        amountCents: 580,
+        weatherCents: 97,
+      })
+      expect(detail.breakdown.compensations[1]).toMatchObject({
+        reason: EnumCourierCompensationReason.RETURN_TRIP,
+        amountCents: 283,
+        weatherCents: 0,
+      })
+      expect(detail.breakdown.totalCents).toBe(863)
+    })
+
+    test('AC-22: todayForFairness leaves out harsh weather supplement in delivered pay AND cancellation pay, so two riders with the same normal pay are equal', async () => {
+      const onlineAt = new Date('2026-12-26T10:00:00Z') // 2 hours before NOW
+      const accept1 = new Date('2026-12-26T10:10:00Z')
+      const end1 = new Date('2026-12-26T10:30:00Z')
+      const accept2 = new Date('2026-12-26T10:40:00Z')
+      const end2 = new Date('2026-12-26T10:50:00Z')
+
+      // Rider A worked in harsh weather: delivered 580 (97 supplement) + restaurant-cancelled 580 (97 supplement) = 1160 actual, 966 normal.
+      // Rider B worked in normal weather: delivered 483 (0 supplement) + cancelled 483 (0 supplement) = 966 actual, 966 normal.
+      mockTimeWorkedRepository.findRecords.mockResolvedValue({
+        statusChanges: [
+          {
+            id: 'sc-a',
+            courierId: 'rider-a',
+            createdAt: onlineAt,
+            fromStatus: EnumCourierStatus.OFFLINE,
+            toStatus: EnumCourierStatus.ONLINE,
+            cause: EnumCourierStatusChangeCause.RIDER,
+            adminUserId: null,
+          },
+          {
+            id: 'sc-b',
+            courierId: 'rider-b',
+            createdAt: onlineAt,
+            fromStatus: EnumCourierStatus.OFFLINE,
+            toStatus: EnumCourierStatus.ONLINE,
+            cause: EnumCourierStatusChangeCause.RIDER,
+            adminUserId: null,
+          },
+        ],
+        statusBefore: new Map(),
+        acceptedDeliveries: new Map([
+          ['rider-a', new Set(['del-a-done', 'del-a-cancel'])],
+          ['rider-b', new Set(['del-b-done', 'del-b-cancel'])],
+        ]),
+        events: [
+          { id: 'ea1', deliveryId: 'del-a-done', type: EnumDeliveryEventType.ACCEPTED, oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER, courierId: 'rider-a', occurredAt: accept1, createdAt: accept1 },
+          { id: 'ea2', deliveryId: 'del-a-done', type: EnumDeliveryEventType.DROPPED_OFF, oldStatus: EnumDeliveryStatus.PICKED_UP, courierId: 'rider-a', occurredAt: end1, createdAt: end1 },
+          { id: 'ea3', deliveryId: 'del-a-cancel', type: EnumDeliveryEventType.ACCEPTED, oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER, courierId: 'rider-a', occurredAt: accept2, createdAt: accept2 },
+          { id: 'ea4', deliveryId: 'del-a-cancel', type: EnumDeliveryEventType.CANCELED, oldStatus: EnumDeliveryStatus.ACCEPTED, courierId: 'rider-a', occurredAt: end2, createdAt: end2 },
+          { id: 'eb1', deliveryId: 'del-b-done', type: EnumDeliveryEventType.ACCEPTED, oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER, courierId: 'rider-b', occurredAt: accept1, createdAt: accept1 },
+          { id: 'eb2', deliveryId: 'del-b-done', type: EnumDeliveryEventType.DROPPED_OFF, oldStatus: EnumDeliveryStatus.PICKED_UP, courierId: 'rider-b', occurredAt: end1, createdAt: end1 },
+          { id: 'eb3', deliveryId: 'del-b-cancel', type: EnumDeliveryEventType.ACCEPTED, oldStatus: EnumDeliveryStatus.ASSIGNING_COURIER, courierId: 'rider-b', occurredAt: accept2, createdAt: accept2 },
+          { id: 'eb4', deliveryId: 'del-b-cancel', type: EnumDeliveryEventType.CANCELED, oldStatus: EnumDeliveryStatus.ACCEPTED, courierId: 'rider-b', occurredAt: end2, createdAt: end2 },
+        ],
+        deliveries: [
+          { id: 'del-a-done', status: EnumDeliveryStatus.DROPPED_OFF, courierId: 'rider-a', totalCompensation: 580, weatherFee: 97, tips: 50, pickupName: 'K', cancelledAt: null, cancelledFromStatus: null },
+          { id: 'del-a-cancel', status: EnumDeliveryStatus.CANCELED, courierId: 'rider-a', totalCompensation: 580, weatherFee: 97, tips: 0, pickupName: 'K', cancelledAt: end2, cancelledFromStatus: EnumDeliveryStatus.ACCEPTED },
+          { id: 'del-b-done', status: EnumDeliveryStatus.DROPPED_OFF, courierId: 'rider-b', totalCompensation: 483, weatherFee: 0, tips: 0, pickupName: 'K', cancelledAt: null, cancelledFromStatus: null },
+          { id: 'del-b-cancel', status: EnumDeliveryStatus.CANCELED, courierId: 'rider-b', totalCompensation: 483, weatherFee: 0, tips: 0, pickupName: 'K', cancelledAt: end2, cancelledFromStatus: EnumDeliveryStatus.ACCEPTED },
+        ],
+        compensations: [
+          { id: 'ca', courierId: 'rider-a', deliveryId: 'del-a-cancel', amount: 580, weatherCents: 97, currencyCode: 'EUR', reason: EnumCourierCompensationReason.CANCELLATION, waitMinutes: null, createdAt: end2, settledAt: null },
+          { id: 'cb', courierId: 'rider-b', deliveryId: 'del-b-cancel', amount: 483, weatherCents: 0, currencyCode: 'EUR', reason: EnumCourierCompensationReason.CANCELLATION, waitMinutes: null, createdAt: end2, settledAt: null },
+        ],
+        everAccepted: new Set(['rider-a:del-a-done', 'rider-a:del-a-cancel', 'rider-b:del-b-done', 'rider-b:del-b-cancel']),
+      })
+
+      const figures = await service.todayForFairness(NOW)
+
+      expect(mockTimeWorkedRepository.findRecords).toHaveBeenCalledWith(expect.objectContaining({ withWeather: true }))
+      const riderA = figures.get('rider-a')!
+      const riderB = figures.get('rider-b')!
+      // Both earned 966 cents of normal pay in 2 hours -> 483 cents/hour each!
+      expect(riderA.centsPerHour).toBe(483)
+      expect(riderB.centsPerHour).toBe(483)
+      expect(riderA.centsPerHour).toBe(riderB.centsPerHour)
+
+      // Meanwhile, rider A's own earnings still show the full pay with the supplement (1160 + 50 tips = 1210)!
+      const riderAEarnings = await service.riderMonth('rider-a', '2026-12', 'en', NOW)
+      const dayA = riderAEarnings.days.find((d) => d.date === '2026-12-26')!
+      expect(dayA.moneyCents).toBe(1210)
+    })
+  })
 })
