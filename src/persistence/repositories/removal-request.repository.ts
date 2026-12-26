@@ -205,6 +205,14 @@ export class RemovalRequestRepository extends EntityRepository {
     })
   }
 
+  // Row 417: whether a rider was taken off this order before pickup for a reason the restaurant is charged for.
+  async wasChargedBeforePickup(deliveryId: string): Promise<boolean> {
+    const count = await this.prisma.deliveryRemovalRequest.count({
+      where: { deliveryId, status: EnumRemovalRequestStatus.APPROVED, chargedToRestaurant: true, afterPickup: false },
+    })
+    return count > 0
+  }
+
   // Spec 0110 (AC-4): whether this order was cancelled by an approved removal after pickup, whichever rider asked.
   async wasCancelledByRemoval(deliveryId: string): Promise<boolean> {
     const count = await this.prisma.deliveryRemovalRequest.count({

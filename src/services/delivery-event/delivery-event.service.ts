@@ -3865,15 +3865,29 @@ export class DeliveryEventService {
     await this.settleSplitWait(open.id)
   }
 
+  // Row 417: a leg that ends while no rider has it, after a rider was taken off it before pickup for a reason the restaurant
+  // is charged for. That charge covers the one rider who is paid, so the split's charge would cover nobody.
+  private async splitChargeCoversNobody(deliveryId: string): Promise<boolean> {
+    const delivery = await this.deliveryRepository.findById(deliveryId)
+    if (!delivery || delivery.courierId) return false
+    return this.removalRequestRepository.wasChargedBeforePickup(deliveryId)
+  }
+
   // Spec 0047 (cross check 5): a leg made by a split that ends without ever being accepted takes back its
-  // restaurant charge (unless already billed), with an event. Guarded by the caller.
-  private async voidSplitLegChargeIfNeverAccepted(deliveryId: string, status: EnumDeliveryStatus): Promise<void> {
-    if (await this.deliveryEventRepository.hasSuccessfulEvent(deliveryId, EnumDeliveryEventType.ACCEPTED)) return
+  // restaurant charge (unless already billed), with an event. Row 417: also when that charge covers no rider.
+  // Guarded by the caller.
+  private async voidSplitLegChargeIfNotNeeded(deliveryId: string, status: EnumDeliveryStatus): Promise<void> {
+    if (
+      (await this.deliveryEventRepository.hasSuccessfulEvent(deliveryId, EnumDeliveryEventType.ACCEPTED)) &&
+      !(await this.splitChargeCoversNobody(deliveryId))
+    ) {
+      return
+    }
     const { removed: voided, kept } = await this.partnerChargeRepository.deleteUnbilledSplitLegCharge(deliveryId)
     if (kept) {
       // Nothing changed, so no event: the charge is on a bill already, and an admin undoes that bill to take
       // it back (row 11 review).
-      this.logger.warn(`Split leg ${deliveryId} ended never accepted, but its charge ${kept.id} is already billed and stays`)
+      this.logger.warn(`Split leg ${deliveryId} ended with no rider to pay from it, but its charge ${kept.id} is already billed and stays`)
     }
     // Spec 0110 (AC-18): a waived one was taken back already, and the trail says so.
     if (!voided || voided.waivedAt) return
@@ -4971,13 +4985,13 @@ export class DeliveryEventService {
           )
         }
       }
-      // Spec 0047 (cross check 5): a split leg that ended without a rider ever taking it.
+      // Spec 0047 (cross check 5): a split leg that ended without a rider ever taking it (row 417: or with none left to pay).
       if (
         outcome.oldStatus !== outcome.newStatus &&
         (outcome.newStatus === EnumDeliveryStatus.CANCELED || outcome.newStatus === EnumDeliveryStatus.FAILED)
       ) {
         try {
-          await this.voidSplitLegChargeIfNeverAccepted(deliveryEvent.deliveryId, outcome.newStatus)
+          await this.voidSplitLegChargeIfNotNeeded(deliveryEvent.deliveryId, outcome.newStatus)
         } catch (error) {
           this.logger.error(
             `Could not take back the split charge of delivery ${deliveryEvent.deliveryId}: ${errorSummaryForLog(error)}`

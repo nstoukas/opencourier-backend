@@ -154,7 +154,7 @@ export const el: Translations = {
       PARTNER_CHARGED_FOR_SPLIT:
         'Χρέωση καταστήματος {{amount, money}}, η αμοιβή του διανομέα αυτού του σκέλους, για τον διαχωρισμό {{splitId}}',
       SPLIT_LEG_CHARGE_VOIDED:
-        'Η χρέωση του καταστήματος για το σκέλος, {{amount, money}}, ακυρώθηκε: κανένας διανομέας δεν πήρε αυτό το σκέλος',
+        'Η χρέωση του καταστήματος για το σκέλος, {{amount, money}}, ακυρώθηκε: δεν έμεινε διανομέας σε αυτό το σκέλος',
       COURIER_PAID_FOR_SPLIT_WAIT:
         'Ο διανομέας {{courierId}} πληρώθηκε {{amount, money}}: αναμονή {{minutes}} λεπτών όσο ο συντονισμός χώριζε την παραγγελία, με {{centsPerMinute, money}} το λεπτό· διαχωρισμός {{splitId}}',
 

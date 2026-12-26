@@ -147,7 +147,7 @@ export const en = {
       PARTNER_CHARGED_FOR_SPLIT:
         "Restaurant charged {{amount}} {{currency}} (cents), this leg's rider pay, for split {{splitId}}",
       SPLIT_LEG_CHARGE_VOIDED:
-        "Restaurant's split leg charge of {{amount}} {{currency}} (cents) taken back: no rider ever took this leg",
+        "Restaurant's split leg charge of {{amount}} {{currency}} (cents) taken back: no rider is left on this leg",
       COURIER_PAID_FOR_SPLIT_WAIT:
         'Courier {{courierId}} paid {{amount}} {{currency}} (cents): Waited {{minutes}} min while dispatch split the order, at {{centsPerMinute}} cents a minute; split {{splitId}}',
 
