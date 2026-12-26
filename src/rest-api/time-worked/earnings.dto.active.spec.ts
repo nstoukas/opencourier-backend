@@ -206,7 +206,7 @@ describe('earnings.dto mappers: endForApps and backToWaiting (row 299, spec 0042
       expect(JSON.stringify(dto)).not.toContain('BACK_TO_WAITING')
     })
 
-    test('copies weatherPercent, weatherFeeCents and cancellation compensation weatherCents (spec 0112, AC-16)', () => {
+    test('copies weatherPercent, weatherFeeCents, cancellation weatherCents and withoutWeather (spec 0112, AC-16, row 419)', () => {
       const detail = makeDeliveryDetail([])
       detail.breakdown = {
         baseFeeCents: 200,
@@ -224,9 +224,30 @@ describe('earnings.dto mappers: endForApps and backToWaiting (row 299, spec 0042
             createdAt: new Date('2026-12-26T10:00:00Z'),
             addedLater: false,
             weatherCents: 97,
+            withoutWeather: false,
+          },
+          {
+            reason: EnumCourierCompensationReason.CANCELLATION,
+            amountCents: 483,
+            settledAmountCents: null,
+            waitMinutes: null,
+            createdAt: new Date('2026-12-26T10:05:00Z'),
+            addedLater: false,
+            weatherCents: 0,
+            withoutWeather: true,
+          },
+          {
+            reason: EnumCourierCompensationReason.WAITING,
+            amountCents: 100,
+            settledAmountCents: null,
+            waitMinutes: 10,
+            createdAt: new Date('2026-12-26T10:06:00Z'),
+            addedLater: false,
+            weatherCents: 0,
+            withoutWeather: false,
           },
         ],
-        totalCents: 1160,
+        totalCents: 1743,
       }
 
       const dto = toEarningsDeliveryDto(detail)
@@ -234,6 +255,10 @@ describe('earnings.dto mappers: endForApps and backToWaiting (row 299, spec 0042
       expect(dto.breakdown.weatherPercent).toBe(20)
       expect(dto.breakdown.weatherFeeCents).toBe(97)
       expect(dto.breakdown.compensations[0]?.weatherCents).toBe(97)
+      expect(dto.breakdown.compensations[0]?.withoutWeather).toBe(false)
+      expect(dto.breakdown.compensations[1]?.weatherCents).toBe(0)
+      expect(dto.breakdown.compensations[1]?.withoutWeather).toBe(true)
+      expect(dto.breakdown.compensations[2]?.withoutWeather).toBe(false)
     })
   })
 })

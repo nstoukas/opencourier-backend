@@ -198,13 +198,15 @@ describe('Earnings Privacy (spec 0042 AC-11, AC-12)', () => {
         deliveryPayCents: 650,
         tipsCents: 50,
         compensations: [
-          { settledAmountCents: null,
+          {
+            settledAmountCents: null,
             reason: EnumCourierCompensationReason.WAITING,
             amountCents: 100,
             waitMinutes: 10,
             createdAt: new Date('2026-11-20T10:30:00Z'),
             addedLater: true,
             weatherCents: 0,
+            withoutWeather: false,
           },
         ],
         totalCents: 800,

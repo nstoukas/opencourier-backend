@@ -185,6 +185,7 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
         pickupBusinessName: 'Taverna',
         delivery: { baseFee: 200, distanceFee: 300, distance: 2, distanceUnit: EnumDistanceUnit.KILOMETERS },
         dropoffLocation: null,
+        deliveryEvent: [],
         ...cancel,
       }
       // Return only the two columns that were selected, as Prisma does.
@@ -310,6 +311,7 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
           houseNumber: '20',
           city: 'Δήμος Βόλου',
         },
+        deliveryEvent: [],
       })
 
       const pay = await repository.findDeliveryPay('del-pay-1')
@@ -350,6 +352,7 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
           houseNumber: '20',
           city: 'Δήμος Βόλου',
         },
+        deliveryEvent: [],
       })
       const unnamed = await repository.findDeliveryPay('del-pay-2')
       expect(unnamed!.dropoffArea).toBeNull()
@@ -521,7 +524,8 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
       expect(records.compensations.find((c) => c.id === 'comp-w1')?.weatherCents).toBeUndefined()
     })
 
-    test('findDeliveryPay returns weatherPercent, weatherFee and cancellationWeatherCents (AC-16)', async () => {
+    test('findDeliveryPay returns weatherPercent, weatherFee, cancellationWeatherCents and cancellationPaidRecords (AC-16, row 419)', async () => {
+      const paidRecord = { messageParams: { amount: 580, weatherCents: 97 } }
       mockPrisma.delivery.findUnique.mockResolvedValue({
         id: 'del-pay-ws',
         status: EnumDeliveryStatus.CANCELED,
@@ -541,20 +545,135 @@ describe('TimeWorkedRepository (spec 0042 AC-3, AC-12)', () => {
         },
         dropoffLocation: { area: 'Κέντρο' },
         customerErasedAt: null,
+        deliveryEvent: [paidRecord],
       })
-      mockPrisma.deliveryEvent.findMany.mockResolvedValue([
-        { deliveryId: 'del-pay-ws', messageParams: { amount: 580, weatherCents: 97 } },
-      ])
 
       const pay = await repository.findDeliveryPay('del-pay-ws')
 
+      expect(mockPrisma.delivery.findUnique).toHaveBeenCalledWith({
+        where: { id: 'del-pay-ws' },
+        select: expect.objectContaining({
+          deliveryEvent: {
+            where: { type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION },
+            select: { messageParams: true },
+          },
+        }),
+      })
       expect(pay).toMatchObject({
         baseFee: 200,
         distanceFee: 283,
         weatherPercent: 20,
         weatherFee: 97,
         cancellationWeatherCents: 97,
+        cancellationPaidRecords: [paidRecord],
       })
+    })
+
+    test('findDeliveryPay keeps a 0-supplement pay record in cancellationPaidRecords while setting cancellationWeatherCents to 0 (row 419)', async () => {
+      const zeroRecord = { messageParams: { amount: 483, weatherCents: 0 } }
+      mockPrisma.delivery.findUnique.mockResolvedValue({
+        id: 'del-pay-zero-ws',
+        status: EnumDeliveryStatus.CANCELED,
+        courierId: 'c-1',
+        totalCompensation: 580,
+        tips: 0,
+        pickupBusinessName: 'Volos Kitchen',
+        cancelledAt: windowStart,
+        cancelledFromStatus: EnumDeliveryStatus.ACCEPTED,
+        delivery: {
+          baseFee: 200,
+          distanceFee: 283,
+          weatherPercent: 20,
+          weatherFee: 97,
+          distance: 2,
+          distanceUnit: EnumDistanceUnit.KILOMETERS,
+        },
+        dropoffLocation: { area: 'Κέντρο' },
+        customerErasedAt: null,
+        deliveryEvent: [zeroRecord],
+      })
+
+      const pay = await repository.findDeliveryPay('del-pay-zero-ws')
+
+      expect(pay).toMatchObject({
+        weatherFee: 97,
+        cancellationWeatherCents: 0,
+        cancellationPaidRecords: [zeroRecord],
+      })
+    })
+
+    test('findRecords with withWeather true ignores 0 or non-object weatherCents in COURIER_PAID_FOR_CANCELLATION events (row 419)', async () => {
+      mockPrisma.deliveryEvent.findMany.mockImplementation(({ where }: any) => {
+        if (where?.type === EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION) {
+          return Promise.resolve([
+            { deliveryId: 'del-paid-with', messageParams: { amount: 580, weatherCents: 97 } },
+            { deliveryId: 'del-paid-zero', messageParams: { amount: 483, weatherCents: 0 } },
+            { deliveryId: 'del-paid-null', messageParams: null },
+            { deliveryId: 'del-paid-text', messageParams: 'not-an-object' },
+          ])
+        }
+        return Promise.resolve([])
+      })
+      mockPrisma.courierCompensation.findMany.mockResolvedValue([
+        {
+          id: 'c-with',
+          courierId: 'c-1',
+          deliveryId: 'del-paid-with',
+          amount: 580,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.CANCELLATION,
+          waitMinutes: null,
+          createdAt: windowStart,
+          settledAt: null,
+        },
+        {
+          id: 'c-zero',
+          courierId: 'c-1',
+          deliveryId: 'del-paid-zero',
+          amount: 483,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.CANCELLATION,
+          waitMinutes: null,
+          createdAt: windowStart,
+          settledAt: null,
+        },
+        {
+          id: 'c-null',
+          courierId: 'c-1',
+          deliveryId: 'del-paid-null',
+          amount: 483,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.CANCELLATION,
+          waitMinutes: null,
+          createdAt: windowStart,
+          settledAt: null,
+        },
+        {
+          id: 'c-text',
+          courierId: 'c-1',
+          deliveryId: 'del-paid-text',
+          amount: 483,
+          currencyCode: 'EUR',
+          reason: EnumCourierCompensationReason.CANCELLATION,
+          waitMinutes: null,
+          createdAt: windowStart,
+          settledAt: null,
+        },
+      ])
+
+      const records = await repository.findRecords({
+        windowStart,
+        windowEnd,
+        rangeStart: windowStart,
+        rangeEnd: windowEnd,
+        withAdminLabels: false,
+        withWeather: true,
+      })
+
+      expect(records.compensations.find((c) => c.id === 'c-with')?.weatherCents).toBe(97)
+      expect(records.compensations.find((c) => c.id === 'c-zero')?.weatherCents).toBe(0)
+      expect(records.compensations.find((c) => c.id === 'c-null')?.weatherCents).toBe(0)
+      expect(records.compensations.find((c) => c.id === 'c-text')?.weatherCents).toBe(0)
     })
   })
 })

@@ -97,6 +97,7 @@ describe('An erased delivery in the answers (spec 0078, AC-5)', () => {
       delivery: { baseFee: 200, distanceFee: 150, weatherPercent: 0, weatherFee: 0, distance: 2.4, distanceUnit: EnumDistanceUnit.KILOMETERS },
       dropoffLocation: { area: 'Άγιος Κωνσταντίνος' },
       customerErasedAt: erased ? ERASED_AT : null,
+      deliveryEvent: [],
     })
     const read = (erased: boolean) => {
       // Answers only the columns the read asks for, as the database does.

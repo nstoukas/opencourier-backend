@@ -3,11 +3,13 @@ import * as path from 'path'
 import * as ts from 'typescript'
 import { EnumCancelledBy, EnumQuoteSource } from '@prisma/types'
 import {
+  cancellationLeftOutSupplement,
   cancellationPayBase,
   normalPayOf,
   payWithoutSupplement,
   riderPayOf,
   supplementOfOrder,
+  weatherCentsOf,
   weatherFeeFor,
 } from './rider-pay'
 
@@ -120,6 +122,70 @@ describe('rider-pay helpers (spec 0112, AC-9, AC-11, AC-13)', () => {
 
       repo.findByIdOrThrow.mockRejectedValueOnce(new Error('DB down'))
       await expect(supplementOfOrder(repo, 'quote-missing')).rejects.toThrow('DB down')
+    })
+  })
+
+  describe('weatherCentsOf and cancellationLeftOutSupplement (row 419, spec 0112 AC-16)', () => {
+    test('weatherCentsOf reads a numeric weatherCents and reads missing, null or non-object messageParams as 0', () => {
+      expect(weatherCentsOf({ messageParams: { amount: 600, weatherCents: 100 } })).toBe(100)
+      expect(weatherCentsOf({ messageParams: { amount: 500, weatherCents: 0 } })).toBe(0)
+      expect(weatherCentsOf({ messageParams: { amount: 500 } })).toBe(0)
+      expect(weatherCentsOf({ messageParams: null })).toBe(0)
+      expect(weatherCentsOf({ messageParams: undefined })).toBe(0)
+      expect(weatherCentsOf({ messageParams: 'not-an-object' })).toBe(0)
+      expect(weatherCentsOf({ messageParams: 100 })).toBe(0)
+      expect(weatherCentsOf({ messageParams: true })).toBe(0)
+      expect(weatherCentsOf({ messageParams: [100] })).toBe(0)
+      expect(weatherCentsOf({ messageParams: { weatherCents: '100' } })).toBe(0)
+      expect(weatherCentsOf({ messageParams: { weatherCents: null } })).toBe(0)
+    })
+
+    test('cancellationLeftOutSupplement is true when paid > 0, weatherFee > 0, and a pay record exists showing 0 supplement', () => {
+      expect(cancellationLeftOutSupplement(500, 100, [{ messageParams: { amount: 500, weatherCents: 0 } }])).toBe(true)
+      expect(cancellationLeftOutSupplement(500, 100, [{ messageParams: { amount: 500 } }])).toBe(true)
+      expect(
+        cancellationLeftOutSupplement(500, 100, [
+          { messageParams: { weatherCents: 0 } },
+          { messageParams: { amount: 500 } },
+        ])
+      ).toBe(true)
+    })
+
+    test.each([
+      ['null', null],
+      ['undefined', undefined],
+      ['a string', 'raw'],
+      ['a number', 100],
+      ['a boolean', true],
+      ['an array', [100]],
+    ])('cancellationLeftOutSupplement reads messageParams %s as 0 supplement', (_label, messageParams) => {
+      expect(cancellationLeftOutSupplement(500, 100, [{ messageParams }])).toBe(true)
+    })
+
+    test('cancellationLeftOutSupplement is false when amount is 0 or negative', () => {
+      expect(cancellationLeftOutSupplement(0, 100, [{ messageParams: { weatherCents: 0 } }])).toBe(false)
+      expect(cancellationLeftOutSupplement(-10, 100, [{ messageParams: { weatherCents: 0 } }])).toBe(false)
+    })
+
+    test('cancellationLeftOutSupplement is false when weatherFee is 0 or negative', () => {
+      expect(cancellationLeftOutSupplement(500, 0, [{ messageParams: { weatherCents: 0 } }])).toBe(false)
+      expect(cancellationLeftOutSupplement(500, -50, [{ messageParams: { weatherCents: 0 } }])).toBe(false)
+    })
+
+    test('cancellationLeftOutSupplement is false when no pay record exists yet', () => {
+      expect(cancellationLeftOutSupplement(500, 100, [])).toBe(false)
+    })
+
+    test('cancellationLeftOutSupplement is false when any pay record shows weatherCents above 0', () => {
+      expect(cancellationLeftOutSupplement(600, 100, [{ messageParams: { amount: 600, weatherCents: 100 } }])).toBe(
+        false
+      )
+      expect(
+        cancellationLeftOutSupplement(600, 100, [
+          { messageParams: { weatherCents: 0 } },
+          { messageParams: { weatherCents: 1 } },
+        ])
+      ).toBe(false)
     })
   })
 

@@ -48,6 +48,8 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
     courierCompensations: [{ amount: 450, reason: 'CANCELLATION', splitWaitOf: null }],
     splitRequests: [],
     removalRequests: [],
+    delivery: { weatherFee: 0 },
+    deliveryEvent: [],
   }
 
   beforeEach(() => {
@@ -138,6 +140,7 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
         'foodOutcome',
         'leftSplit',
         'splitWaitPayAmount',
+        'payWithoutWeather',
       ].sort()
 
       expect(Object.keys(dto).sort()).toEqual(expectedAllowListKeys)
@@ -414,6 +417,129 @@ describe('CancelledJobsCourierService (Spec 0015 AC-7, AC-8, AC-11, AC-12)', () 
       const dto = await answer({ courierCompensations: [award], splitRequests: [] })
 
       expect(dto).toMatchObject({ leftSplit: false, payAmount: 450, splitWaitPayAmount: 0 })
+    })
+  })
+
+  describe('payWithoutWeather (row 419, spec 0112 AC-16)', () => {
+    const answer = async (row: Record<string, unknown>) => {
+      mockDeliveryRepository.findCancelledJobsForCourier.mockResolvedValueOnce([
+        { ...sampleCancelledRow, ...row } as any,
+      ])
+      return (await service.getMyCancelledJobs(courierId))[0]!
+    }
+
+    it.each([EnumCancelledBy.CUSTOMER, EnumCancelledBy.COOP])(
+      'is true for a %s cancel of an order with the supplement paid without it, keeping the pay amount unchanged',
+      async (cancelledBy) => {
+        const dto = await answer({
+          cancelledBy,
+          delivery: { weatherFee: 100 },
+          courierCompensations: [{ amount: 500, reason: 'CANCELLATION', splitWaitOf: null }],
+          deliveryEvent: [{ messageParams: { amount: 500, weatherCents: 0 } }],
+        })
+
+        expect(dto.payWithoutWeather).toBe(true)
+        expect(dto.payAmount).toBe(500)
+      }
+    )
+
+    it('is false for a restaurant cancel paid with the supplement, keeping the pay amount unchanged', async () => {
+      const dto = await answer({
+        cancelledBy: EnumCancelledBy.RESTAURANT,
+        delivery: { weatherFee: 100 },
+        courierCompensations: [{ amount: 600, reason: 'CANCELLATION', splitWaitOf: null }],
+        deliveryEvent: [{ messageParams: { amount: 600, weatherCents: 100 } }],
+      })
+
+      expect(dto.payWithoutWeather).toBe(false)
+      expect(dto.payAmount).toBe(600)
+    })
+
+    it('is false while pay is still being recorded (payAmount null), even if the order had the supplement', async () => {
+      const dto = await answer({
+        cancelledBy: EnumCancelledBy.CUSTOMER,
+        delivery: { weatherFee: 100 },
+        courierCompensations: [],
+        removalRequests: [],
+        deliveryEvent: [{ messageParams: { amount: 500, weatherCents: 0 } }],
+      })
+
+      expect(dto.payAmount).toBeNull()
+      expect(dto.payWithoutWeather).toBe(false)
+    })
+
+    it('is false while the pay record is missing (deliveryEvent empty), even when payAmount is written', async () => {
+      const dto = await answer({
+        cancelledBy: EnumCancelledBy.CUSTOMER,
+        delivery: { weatherFee: 100 },
+        courierCompensations: [{ amount: 500, reason: 'CANCELLATION', splitWaitOf: null }],
+        deliveryEvent: [],
+      })
+
+      expect(dto.payAmount).toBe(500)
+      expect(dto.payWithoutWeather).toBe(false)
+    })
+
+    it('is false for an unpaid removal (payAmount 0), even when the order had the supplement', async () => {
+      const dto = await answer({
+        cancelledBy: EnumCancelledBy.COOP,
+        delivery: { weatherFee: 100 },
+        courierCompensations: [],
+        removalRequests: [{ id: 'req-unpaid-1' }],
+        deliveryEvent: [{ messageParams: { amount: 0, weatherCents: 0 } }],
+      })
+
+      expect(dto.payAmount).toBe(0)
+      expect(dto.payWithoutWeather).toBe(false)
+    })
+
+    it('is false for an order without the supplement (weatherFee 0)', async () => {
+      const dto = await answer({
+        cancelledBy: EnumCancelledBy.CUSTOMER,
+        delivery: { weatherFee: 0 },
+        courierCompensations: [{ amount: 500, reason: 'CANCELLATION', splitWaitOf: null }],
+        deliveryEvent: [{ messageParams: { amount: 500, weatherCents: 0 } }],
+      })
+
+      expect(dto.payAmount).toBe(500)
+      expect(dto.payWithoutWeather).toBe(false)
+    })
+
+    it('is true for a job the rider left after a split whose cancellation pay left out the supplement, keeping both amounts unchanged', async () => {
+      const dto = await answer({
+        cancelledBy: EnumCancelledBy.COOP,
+        delivery: { weatherFee: 100 },
+        splitRequests: [{ id: 'split-1', waitOwedAt: null }],
+        courierCompensations: [
+          { amount: 500, reason: 'CANCELLATION', splitWaitOf: null },
+          { amount: 120, reason: 'WAITING', splitWaitOf: 'split-1' },
+        ],
+        deliveryEvent: [{ messageParams: { amount: 500, weatherCents: 0 } }],
+      })
+
+      expect(dto).toMatchObject({
+        leftSplit: true,
+        payAmount: 500,
+        splitWaitPayAmount: 120,
+        payWithoutWeather: true,
+      })
+    })
+
+    it('is false for a left split while only the split wait is written (cancellation payAmount still null)', async () => {
+      const dto = await answer({
+        cancelledBy: EnumCancelledBy.COOP,
+        delivery: { weatherFee: 100 },
+        splitRequests: [{ id: 'split-1', waitOwedAt: null }],
+        courierCompensations: [{ amount: 120, reason: 'WAITING', splitWaitOf: 'split-1' }],
+        deliveryEvent: [{ messageParams: { amount: 500, weatherCents: 0 } }],
+      })
+
+      expect(dto).toMatchObject({
+        leftSplit: true,
+        payAmount: null,
+        splitWaitPayAmount: 120,
+        payWithoutWeather: false,
+      })
     })
   })
 

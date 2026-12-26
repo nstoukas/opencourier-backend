@@ -102,7 +102,15 @@ describe('Drop off area across Earnings, Admin time worked and Statements (Spec 
         totalCompensation: 400,
         tips: 50,
         pickupBusinessName: 'Souvlaki Bar',
-        delivery: { baseFee: 250, distanceFee: 150, distance: 2.0, distanceUnit: EnumDistanceUnit.KILOMETERS },
+        delivery: {
+          baseFee: 250,
+          distanceFee: 150,
+          weatherPercent: 0,
+          weatherFee: 0,
+          distance: 2.0,
+          distanceUnit: EnumDistanceUnit.KILOMETERS,
+        },
+        deliveryEvent: [],
         dropoffLocation: {
           area: 'Νεάπολη',
           street: 'Ιάσονος 10',
@@ -119,7 +127,15 @@ describe('Drop off area across Earnings, Admin time worked and Statements (Spec 
         totalCompensation: 350,
         tips: 0,
         pickupBusinessName: 'Volos Bakery',
-        delivery: { baseFee: 200, distanceFee: 150, distance: 1.5, distanceUnit: EnumDistanceUnit.KILOMETERS },
+        delivery: {
+          baseFee: 200,
+          distanceFee: 150,
+          weatherPercent: 0,
+          weatherFee: 0,
+          distance: 1.5,
+          distanceUnit: EnumDistanceUnit.KILOMETERS,
+        },
+        deliveryEvent: [],
         dropoffLocation: {
           area: null,
           street: 'Κουμουνδούρου 20',

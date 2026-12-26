@@ -135,6 +135,11 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
         take: 20,
         include: {
           pickupLocation: true,
+          delivery: { select: { weatherFee: true } },
+          deliveryEvent: {
+            where: { type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION },
+            select: { messageParams: true },
+          },
           courierCompensations: {
             where: {
               courierId: 'courier-1',
@@ -180,6 +185,11 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
         take: 20,
         include: {
           pickupLocation: true,
+          delivery: { select: { weatherFee: true } },
+          deliveryEvent: {
+            where: { type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION },
+            select: { messageParams: true },
+          },
           courierCompensations: {
             where: {
               courierId: 'courier-1',
@@ -239,11 +249,12 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
     })
   })
 
-  describe('DeliveryRepository.findPaymentsAndCharges (Row 253)', () => {
+  describe('DeliveryRepository.findPaymentsAndCharges (Row 253, Row 419)', () => {
     let repository: DeliveryRepository
     let mockPrisma: {
       courierCompensation: { findMany: jest.Mock }
       partnerCharge: { findMany: jest.Mock }
+      delivery: { findUniqueOrThrow: jest.Mock }
     }
 
     const t1 = new Date('2026-12-13T10:00:00Z')
@@ -338,6 +349,14 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
             )
           ),
         },
+        delivery: {
+          findUniqueOrThrow: jest.fn(() =>
+            Promise.resolve({
+              delivery: { weatherFee: 0 },
+              deliveryEvent: [],
+            })
+          ),
+        },
       }
       repository = new DeliveryRepository(mockPrisma as unknown as PrismaService)
     })
@@ -385,6 +404,7 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
           courierName: 'Nikos Papadopoulos',
           settledAt,
           createdAt: t1,
+          withoutWeather: false,
         },
         {
           reason: EnumCourierCompensationReason.CANCELLATION,
@@ -394,6 +414,7 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
           courierName: 'Maria',
           settledAt: null,
           createdAt: t2,
+          withoutWeather: false,
         },
       ])
       expect(result.payments[0]).not.toHaveProperty('courier')
@@ -425,6 +446,86 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
         expect.objectContaining({ where: { deliveryId: 'del-none' } })
       )
       expect(result).toEqual({ payments: [], charges: [] })
+    })
+
+    it('sets withoutWeather true on the CANCELLATION payment only and false on every other payment of the same order (row 419)', async () => {
+      const allReasons = [
+        EnumCourierCompensationReason.CANCELLATION,
+        EnumCourierCompensationReason.WAITING,
+        EnumCourierCompensationReason.RETURN_TRIP,
+        EnumCourierCompensationReason.REASSIGNMENT,
+        EnumCourierCompensationReason.REMOVAL,
+        EnumCourierCompensationReason.DISPATCH_STOP,
+      ]
+      mockPrisma.courierCompensation.findMany.mockResolvedValueOnce(
+        allReasons.map((reason, index) => ({
+          reason,
+          amount: 500,
+          currencyCode: 'EUR',
+          courierId: `courier-${index}`,
+          settledAt: null,
+          createdAt: new Date(t1.getTime() + index * 1000),
+          courier: { firstName: 'Rider', lastName: `${index}` },
+        }))
+      )
+      mockPrisma.partnerCharge.findMany.mockResolvedValueOnce([])
+      mockPrisma.delivery.findUniqueOrThrow.mockResolvedValueOnce({
+        delivery: { weatherFee: 100 },
+        deliveryEvent: [{ messageParams: { amount: 500, weatherCents: 0 } }],
+      })
+
+      const result = await repository.findPaymentsAndCharges('del-weather-419')
+
+      expect(mockPrisma.delivery.findUniqueOrThrow).toHaveBeenCalledWith({
+        where: { id: 'del-weather-419' },
+        select: {
+          delivery: { select: { weatherFee: true } },
+          deliveryEvent: {
+            where: { type: EnumDeliveryEventType.COURIER_PAID_FOR_CANCELLATION },
+            select: { messageParams: true },
+          },
+        },
+      })
+
+      const flags = Object.fromEntries(result.payments.map((p) => [p.reason, p.withoutWeather]))
+      expect(flags).toEqual({
+        [EnumCourierCompensationReason.CANCELLATION]: true,
+        [EnumCourierCompensationReason.WAITING]: false,
+        [EnumCourierCompensationReason.RETURN_TRIP]: false,
+        [EnumCourierCompensationReason.REASSIGNMENT]: false,
+        [EnumCourierCompensationReason.REMOVAL]: false,
+        [EnumCourierCompensationReason.DISPATCH_STOP]: false,
+      })
+    })
+
+    it.each([
+      ['paid with the supplement', 600, 100, [{ messageParams: { amount: 600, weatherCents: 100 } }]],
+      ['no pay record yet', 500, 100, []],
+      ['order had no supplement', 500, 0, [{ messageParams: { amount: 500, weatherCents: 0 } }]],
+      ['cancellation paid 0', 0, 100, [{ messageParams: { amount: 0, weatherCents: 0 } }]],
+    ])('sets withoutWeather false on CANCELLATION when %s (row 419)', async (_label, amount, weatherFee, events) => {
+      mockPrisma.courierCompensation.findMany.mockResolvedValueOnce([
+        {
+          reason: EnumCourierCompensationReason.CANCELLATION,
+          amount,
+          currencyCode: 'EUR',
+          courierId: 'courier-1',
+          settledAt: null,
+          createdAt: t1,
+          courier: { firstName: 'Maria', lastName: 'P' },
+        },
+      ])
+      mockPrisma.partnerCharge.findMany.mockResolvedValueOnce([])
+      mockPrisma.delivery.findUniqueOrThrow.mockResolvedValueOnce({
+        delivery: { weatherFee },
+        deliveryEvent: events,
+      })
+
+      const result = await repository.findPaymentsAndCharges('del-weather-false')
+
+      expect(result.payments).toHaveLength(1)
+      expect(result.payments[0]!.withoutWeather).toBe(false)
+      expect(result.payments[0]!.amount).toBe(amount)
     })
   })
 

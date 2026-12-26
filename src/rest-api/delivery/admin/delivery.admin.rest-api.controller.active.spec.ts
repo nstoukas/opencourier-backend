@@ -643,6 +643,7 @@ describe('DeliveryAdminRestApiController', () => {
           courierName: 'Nikos K',
           settledAt,
           createdAt: new Date('2026-12-13T10:15:00Z'),
+          withoutWeather: false,
         },
         {
           reason: EnumCourierCompensationReason.CANCELLATION,
@@ -652,6 +653,7 @@ describe('DeliveryAdminRestApiController', () => {
           courierName: 'Maria P',
           settledAt: null,
           createdAt: new Date('2026-12-13T11:00:02Z'),
+          withoutWeather: true,
         },
       ]
       const charges = [
