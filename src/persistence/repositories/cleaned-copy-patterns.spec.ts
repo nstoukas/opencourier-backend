@@ -201,14 +201,20 @@ export const PATTERN_LINE_FOUND = [
   '30694/1234567',
   // Slash way with 0030 country code and space (no leading slash)
   '0030 694/1234567',
+  // Two-gap 3, 3, 4 with a special space beside a dash, pinning each special space in SEPARATOR
+  '694\u00a0123-4567',
+  '694\t123-4567',
+  '694\u2009123-4567',
+  '694\u202f123-4567',
 ]
 
 // Spec 0115 (AC-2): exclusions that pin signs kept out of SEPARATOR and SPACE_OR_DASH.
 export const PATTERN_LINE_NOT_FOUND = [
   // Slash is not a general separator in SEPARATOR (only allowed right after the first three digits)
   '694/123/4567',
-  // Comma with no space is not a separator
+  // Comma with no space is not a separator (one gap pins SPACE_OR_DASH; two gaps pin SEPARATOR)
   '694,1234567',
+  '694,123,4567',
 ]
 
 // Spec 0115 (AC-7): short pieces repeated 100,000 times to verify neither JavaScript nor Postgres slows down.
