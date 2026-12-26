@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { Prisma } from '@prisma/types'
 import { renderEventMessage } from 'src/localization/translate'
 import {
+  CLEANING_TIME_LIMIT_MS,
   CleanedCopyRepository,
   ColumnInfo,
   hasEmptyValue,
@@ -36,6 +37,7 @@ import {
   textCode,
 } from './kept-text'
 import { PERSONAL_DATA_REGISTER } from './personal-data-register'
+import { newSecret } from './secret-code'
 
 // The cleaned copy is made only in a database whose name ends so: a restored throwaway, never the live one.
 const CLEAN_COPY_SUFFIX = '_cleancopy'
@@ -84,8 +86,15 @@ const SETTING_WORDS = {
 const EVENT_BATCH = 1000
 const KEPT_TEXT_BATCH = 1000
 
-// A reason the command refused before changing anything.
+// A reason the command refused or stopped, in words for the person running it. Nothing was changed.
 export class CleanedCopyRefused extends Error {}
+
+// What every step of one run shares (spec 0116). `repository` is the one inside the run's transaction, so a step never uses
+// `this.repository`. `secret` is the one its codes are made with: never save, print or send it to the database.
+interface Run {
+  repository: CleanedCopyRepository
+  secret: Buffer
+}
 
 export interface CleanedCopyReport {
   // What each step changed, by name, in rows.
@@ -96,16 +105,39 @@ export interface CleanedCopyReport {
 
 // Spec 0078 (AC-27): turns a restored throwaway database into the cleaned copy kept for 5 years, then checks its own
 // result. The rules are in cleaned-copy.ts, column by column, following the personal data register. Running it twice
-// changes nothing more. Reports counts and column names only, never a value.
+// changes nothing more. The whole run is one transaction (spec 0116): one that stops leaves the database as it was.
+// Reports counts and column names only, never a value.
 @Injectable()
 export class CleanedCopyService {
   constructor(private readonly repository: CleanedCopyRepository) {}
 
   async make(): Promise<CleanedCopyReport> {
     const columns = await this.refuseUnlessSafe()
-    const customerText = await this.replaceCustomerText(columns)
-    const changed = [...customerText.changed, ...(await this.clean(columns))]
-    return { changed, left: [...customerText.left, ...(await this.check(columns))] }
+    const startedAt = Date.now()
+    try {
+      // The report comes back only after everything is saved, also when something was left.
+      return await this.repository.allOrNothing((repository) => this.cleanAndCheck(repository, columns))
+    } catch (error) {
+      // Past the limit Prisma undoes the run, but its own error would not say why.
+      if (Date.now() - startedAt >= CLEANING_TIME_LIMIT_MS) {
+        throw new CleanedCopyRefused('Stopped: the cleaning took longer than one hour. Nothing was saved.')
+      }
+      throw error
+    }
+  }
+
+  // The whole run, inside its transaction. An error anywhere in it undoes everything.
+  private async cleanAndCheck(
+    repository: CleanedCopyRepository,
+    columns: Map<string, ColumnInfo>
+  ): Promise<CleanedCopyReport> {
+    if (!(await repository.takeRunLock())) {
+      throw new CleanedCopyRefused('Refused: another run is cleaning this database now. Wait for it to end.')
+    }
+    const run: Run = { repository, secret: newSecret() }
+    const customerText = await this.replaceCustomerText(run, columns)
+    const changed = [...customerText.changed, ...(await this.clean(run, columns))]
+    return { changed, left: [...customerText.left, ...(await this.check(run, columns))] }
   }
 
   // Everything that can stop the command is asked before the first write.
@@ -136,69 +168,74 @@ export class CleanedCopyService {
   // First of the writes, while the database still knows its customers: once their names are cleared, nothing could find
   // one in an order reference any more. Every text that names a customer becomes a code (textCode), then the search is
   // made again, as part of the copy's own check.
-  private async replaceCustomerText(columns: Map<string, ColumnInfo>): Promise<CleanedCopyReport> {
+  private async replaceCustomerText(run: Run, columns: Map<string, ColumnInfo>): Promise<CleanedCopyReport> {
     const sources = CUSTOMER_SOURCES.filter(({ table, name, phone }) => hasColumns(columns, table, name, phone))
-    const known = knownCustomers(await this.repository.findCustomers(sources))
-    const restaurants = new Set(await this.repository.findRestaurantNames())
+    const known = knownCustomers(await run.repository.findCustomers(sources))
+    const restaurants = new Set(await run.repository.findRestaurantNames())
     const report: CleanedCopyReport = { changed: [], left: [] }
     for (const kept of KEPT_TYPED_TEXT.filter(({ table, column }) => hasColumns(columns, table, column))) {
       const name = placeOf(kept)
       let rows = 0
       const stays = kept.restaurantNamesStay ? restaurants : new Set<string>()
-      for (const text of await this.textsNamingACustomer(kept, known, stays)) {
-        rows += await this.replaceText(kept, text, textCode(text))
+      for (const text of await this.textsNamingACustomer(run, kept, known, stays)) {
+        rows += await this.replaceText(run, kept, text, textCode(text, run.secret))
       }
       report.changed.push({ step: `${name}: texts replaced by a code`, rows })
-      const left = (await this.textsNamingACustomer(kept, known, stays)).size
+      const left = (await this.textsNamingACustomer(run, kept, known, stays)).size
       if (left > 0) report.left.push({ what: `${name}: a customer's name, a phone or an email`, rows: left })
     }
-    const settings = await this.replaceInSettings(columns, known)
+    const settings = await this.replaceInSettings(run, columns, known)
     return { changed: [...report.changed, ...settings.changed], left: [...report.left, ...settings.left] }
   }
 
   // Spec 0114: the policies' names and the chat replies in the settings and their history, and the policies' codes there
-  // and on the orders, requests, payments and events. The settings are written last: they hold the names that prove a code
-  // was built from an email, so a run that stops halfway can be started again.
-  private async replaceInSettings(columns: Map<string, ColumnInfo>, known: KnownCustomers): Promise<CleanedCopyReport> {
+  // and on the orders, requests, payments and events. The names in the settings prove a code was built from an email, so the
+  // list of codes is made before those names are replaced. The second search uses the same secret, or it would name other
+  // codes.
+  private async replaceInSettings(
+    run: Run,
+    columns: Map<string, ColumnInfo>,
+    known: KnownCustomers
+  ): Promise<CleanedCopyReport> {
+    const { repository, secret } = run
     const places = POLICY_CODE_COLUMNS.filter(({ table, column }) => hasColumns(columns, table, column))
-    const before = await this.repository.findSettings()
-    const codes = policyCodesToReplace(before, [...(await this.policyCodesIn(places)).values()].flat(), known)
+    const before = await repository.findSettings()
+    const codesBefore = await policyCodesIn(repository, places)
+    const codes = policyCodesToReplace(before, [...codesBefore.values()].flat(), known, secret)
 
     const rowsByPlace = new Map<string, number>()
     for (const place of places) {
       let rows = 0
-      for (const [code, newCode] of codes) rows += await this.replaceText(place, code, newCode)
+      for (const [code, newCode] of codes) rows += await this.replaceText(run, place, code, newCode)
       rowsByPlace.set(placeOf(place), rows)
     }
-    const cleaned = before.map((setting) => cleanSetting(setting, known, codes)).filter(isChanged)
-    if (cleaned.length > 0) await this.repository.replaceSettings(cleaned.map(({ setting }) => setting))
+    const cleaned = before.map((setting) => cleanSetting(setting, known, codes, secret)).filter(isChanged)
+    if (cleaned.length > 0) await repository.replaceSettings(cleaned.map(({ setting }) => setting))
 
     // The second search. The first list of codes is asked for as well: once its name is replaced, nothing else could tell
     // that a code was built from an email.
-    const after = await this.repository.findSettings()
-    const codesAfter = await this.policyCodesIn(places)
-    const badCodes = new Map([...codes, ...policyCodesToReplace(after, [...codesAfter.values()].flat(), known)])
-    const stillThere = after.map((setting) => cleanSetting(setting, known, badCodes)).filter(isChanged)
+    const after = await repository.findSettings()
+    const codesAfter = await policyCodesIn(repository, places)
+    const badCodes = new Map([...codes, ...policyCodesToReplace(after, [...codesAfter.values()].flat(), known, secret)])
+    const stillThere = after.map((setting) => cleanSetting(setting, known, badCodes, secret)).filter(isChanged)
     return settingsReport(cleaned, rowsByPlace, stillThere, (place) =>
       (codesAfter.get(place) ?? []).filter((code) => badCodes.has(code))
     )
   }
 
-  // The different policy codes in each of these places, by the place's name.
-  private async policyCodesIn(places: readonly KeptText[]): Promise<Map<string, string[]>> {
-    const codes = new Map<string, string[]>()
-    for (const place of places) codes.set(placeOf(place), await this.repository.findDifferentTexts(place))
-    return codes
-  }
-
   // The different texts of one column that name a customer, but for those in `stays`. Never logged.
-  private async textsNamingACustomer(kept: KeptText, known: KnownCustomers, stays: Set<string>): Promise<Set<string>> {
+  private async textsNamingACustomer(
+    { repository }: Run,
+    kept: KeptText,
+    known: KnownCustomers,
+    stays: Set<string>
+  ): Promise<Set<string>> {
     const found = new Set<string>()
     let afterId: string | null = null
     // "What findKeptText answers, once awaited": the type is read from the method, so it is never written twice.
     let batch: Awaited<ReturnType<CleanedCopyRepository['findKeptText']>>
     do {
-      batch = await this.repository.findKeptText(kept, afterId, KEPT_TEXT_BATCH)
+      batch = await repository.findKeptText(kept, afterId, KEPT_TEXT_BATCH)
       for (const { id, text, customer } of batch) {
         afterId = id
         if (!stays.has(text) && namesACustomer(text, customer, known)) found.add(text)
@@ -208,24 +245,20 @@ export class CleanedCopyService {
   }
 
   // By text, not by row: a leg whose own customer was erased earlier still shares its order's reference.
-  private async replaceText(kept: KeptText, text: string, code: string): Promise<number> {
+  private async replaceText({ repository }: Run, kept: KeptText, text: string, code: string): Promise<number> {
     // Only an event repeats its values in a sentence, which must then be written again.
-    if (kept.table !== 'DeliveryEvent' || !kept.param) return this.repository.replaceKeptText(kept, text, code)
-    const events = await this.repository.findEventsHolding(kept.param, text)
+    if (kept.table !== 'DeliveryEvent' || !kept.param) return repository.replaceKeptText(kept, text, code)
+    const events = await repository.findEventsHolding(kept.param, text)
     for (const { id, messageCode, messageParams } of events) {
       const params = { ...messageParams, [kept.param]: code }
-      await this.repository.updateEventText(
-        id,
-        params,
-        messageCode ? renderEventMessage('en', messageCode, params) : ''
-      )
+      await repository.updateEventText(id, params, messageCode ? renderEventMessage('en', messageCode, params) : '')
     }
     return events.length
   }
 
   // Each step answers what it changed. The order matters only for the rows deleted first: nothing then clears them.
-  private async clean(columns: Map<string, ColumnInfo>): Promise<CleanedCopyReport['changed']> {
-    const repository = this.repository
+  private async clean(run: Run, columns: Map<string, ColumnInfo>): Promise<CleanedCopyReport['changed']> {
+    const { repository } = run
     const changed: CleanedCopyReport['changed'] = []
     for (const table of tablesIn(columns, 'ROWS_DELETED')) {
       changed.push({ step: `${table}: rows deleted`, rows: await repository.deleteRows(table) })
@@ -236,40 +269,40 @@ export class CleanedCopyService {
     }
     const address = present(columns, 'Location', 'AREA_ONLY')
     if (address.length > 0) changed.push({ step: 'Location: area only', rows: await repository.makeAreaOnly(address) })
-    changed.push({ step: 'Courier: former riders renamed', rows: await this.renameFormerRiders() })
+    changed.push({ step: 'Courier: former riders renamed', rows: await this.renameFormerRiders(run) })
     for (const { table, column } of columnsIn(columns, 'ADMIN_CODE')) {
-      changed.push({ step: `${table}.${column}: admin codes`, rows: await this.codeAdmins(table, column) })
+      changed.push({ step: `${table}.${column}: admin codes`, rows: await this.codeAdmins(run, table, column) })
     }
-    changed.push({ step: 'DeliveryEvent: texts cleaned', rows: await this.cleanEvents() })
+    changed.push({ step: 'DeliveryEvent: texts cleaned', rows: await this.cleanEvents(run) })
     return changed
   }
 
-  private async renameFormerRiders(): Promise<number> {
-    const riders = await this.repository.findFormerRiders()
+  private async renameFormerRiders({ repository }: Run): Promise<number> {
+    const riders = await repository.findFormerRiders()
     const named = riders.filter(stillNamed)
-    for (const rider of named) await this.repository.renameRider(rider.id, formerRiderName(rider.id))
+    for (const rider of named) await repository.renameRider(rider.id, formerRiderName(rider.id))
     return named.length
   }
 
-  private async codeAdmins(table: string, column: string): Promise<number> {
+  private async codeAdmins({ repository, secret }: Run, table: string, column: string): Promise<number> {
     let rows = 0
-    for (const label of await this.repository.findAdminLabels(table, column)) {
-      rows += await this.repository.replaceAdminLabel(table, column, label, adminCode(label))
+    for (const label of await repository.findAdminLabels(table, column)) {
+      rows += await repository.replaceAdminLabel(table, column, label, adminCode(label, secret))
     }
     return rows
   }
 
-  private async cleanEvents(): Promise<number> {
+  private async cleanEvents({ repository, secret }: Run): Promise<number> {
     let cleaned = 0
     let afterId: string | null = null
     let batch: Awaited<ReturnType<CleanedCopyRepository['findEventsToClean']>>
     do {
-      batch = await this.repository.findEventsToClean(afterId, EVENT_BATCH)
+      batch = await repository.findEventsToClean(afterId, EVENT_BATCH)
       for (const event of batch) {
         afterId = event.id
-        const text = cleanedEventText(event.messageCode, event.messageParams, event.message)
+        const text = cleanedEventText(event.messageCode, event.messageParams, event.message, secret)
         if (!text) continue
-        await this.repository.updateEventText(event.id, text.messageParams, text.message)
+        await repository.updateEventText(event.id, text.messageParams, text.message)
         cleaned++
       }
     } while (batch.length === EVENT_BATCH)
@@ -278,11 +311,11 @@ export class CleanedCopyService {
 
   // Asks every rule again, on every row, and scans every text column for an email address or a Greek mobile. One check at a time, in a
   // fixed order, so the report reads the same every run.
-  private async check(columns: Map<string, ColumnInfo>): Promise<CleanedCopyReport['left']> {
+  private async check({ repository }: Run, columns: Map<string, ColumnInfo>): Promise<CleanedCopyReport['left']> {
     const checks = [
-      ...rowsAndClearedChecks(this.repository, columns),
-      ...peopleChecks(this.repository, columns),
-      ...textChecks(this.repository, columns),
+      ...rowsAndClearedChecks(repository, columns),
+      ...peopleChecks(repository, columns),
+      ...textChecks(repository, columns),
     ]
     const left: CleanedCopyReport['left'] = []
     for (const [what, rows] of checks) {
@@ -291,6 +324,16 @@ export class CleanedCopyService {
     }
     return left
   }
+}
+
+// The different policy codes in each of these places, by the place's name.
+async function policyCodesIn(
+  repository: CleanedCopyRepository,
+  places: readonly KeptText[]
+): Promise<Map<string, string[]>> {
+  const codes = new Map<string, string[]>()
+  for (const place of places) codes.set(placeOf(place), await repository.findDifferentTexts(place))
+  return codes
 }
 
 // The lines about the settings and the policy codes, always all twenty and in this order (spec 0114). A row counts once in

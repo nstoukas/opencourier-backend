@@ -1,6 +1,6 @@
-import { createHash } from 'crypto'
 import { ConfigKey } from 'src/shared-types/config'
 import { KeptText, KnownCustomers, namesACustomer, textCode } from './kept-text'
+import { secretCode } from './secret-code'
 
 // Spec 0114: the settings texts an admin types that sit deep inside a value (a payout policy's names, the one tap chat
 // replies), and the policies' own codes, which the dashboard builds from the English name. In the cleaned copy, one that
@@ -95,9 +95,9 @@ function breaksTheRule(text: string, known: KnownCustomers): boolean {
   return namesACustomer(text, null, known) || namesACustomer(codeForm(text), null, known)
 }
 
-// The same old code always gets the same new one, in the form the app accepts for a policy's code.
-function policyCode(code: string): string {
-  return `POLICY_${createHash('sha256').update(code, 'utf8').digest('hex').slice(0, 8).toUpperCase()}`
+// With one run's secret the same old code always gets the same new one, in the form the app accepts for a policy's code.
+function policyCode(code: string, secret: Buffer): string {
+  return `POLICY_${secretCode('POLICY', code, secret).toUpperCase()}`
 }
 
 // The policy codes to replace, each with its new code: those that break the rule themselves, and those built from an
@@ -106,7 +106,8 @@ function policyCode(code: string): string {
 export function policyCodesToReplace(
   settings: readonly StoredSetting[],
   otherCodes: readonly string[],
-  known: KnownCustomers
+  known: KnownCustomers,
+  secret: Buffer
 ): Map<string, string> {
   const fromABadName = new Set(
     settings
@@ -118,7 +119,7 @@ export function policyCodesToReplace(
   const bad = [...codes].filter(
     (code) => !ALREADY_A_CODE.test(code) && (fromABadName.has(code) || breaksTheRule(code, known))
   )
-  return new Map(bad.map((code) => [code, policyCode(code)]))
+  return new Map(bad.map((code) => [code, policyCode(code, secret)]))
 }
 
 function wasBuiltFrom(code: string, englishName: string): boolean {
@@ -131,13 +132,14 @@ function wasBuiltFrom(code: string, englishName: string): boolean {
 export function cleanSetting(
   setting: StoredSetting,
   known: KnownCustomers,
-  codes: ReadonlyMap<string, string>
+  codes: ReadonlyMap<string, string>,
+  secret: Buffer
 ): CleanedSetting {
   const found = { texts: new Set<string>(), codes: new Set<string>() }
   const newText = (text: string): string => {
     if (!breaksTheRule(text, known)) return text
     found.texts.add(text)
-    return textCode(text)
+    return textCode(text, secret)
   }
   const newCode = (code: string): string => {
     const replacement = codes.get(code)

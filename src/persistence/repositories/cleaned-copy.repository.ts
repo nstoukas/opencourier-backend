@@ -66,6 +66,9 @@ function pickupAddressIds(): Prisma.Sql {
   return Prisma.join(selects, ' UNION ')
 }
 
+// How long one whole run may take (spec 0116). Prisma's own limit is 5 seconds, far too short for a real copy.
+export const CLEANING_TIME_LIMIT_MS = 60 * 60 * 1000
+
 // Spec 0078 (AC-27): the writes and the checks of the cleaned copy. It is only ever run on a restored throwaway
 // database (CleanedCopyService refuses any other). Names, labels and texts are read into memory to be cleaned or searched
 // for; nothing here logs one, and the service reports counts, column names and ids only.
@@ -73,6 +76,27 @@ function pickupAddressIds(): Prisma.Sql {
 export class CleanedCopyRepository extends EntityRepository {
   constructor(prisma: PrismaService) {
     super(prisma)
+  }
+
+  // Runs all of `work` in one transaction: everything it writes is saved together at its end, or nothing is. `work` must use
+  // the repository it is given and never this one, which would write outside the transaction.
+  // `<T>` stands for whatever type `work` answers, so this answers the same type.
+  async allOrNothing<T>(work: (repository: CleanedCopyRepository) => Promise<T>): Promise<T> {
+    return this.prisma.$transaction(
+      // `as` tells TypeScript to trust us about a type. A transaction has everything this class uses but `$transaction`
+      // itself, so never call allOrNothing on the inner repository.
+      (tx) => work(new CleanedCopyRepository(tx as PrismaService)),
+      { timeout: CLEANING_TIME_LIMIT_MS }
+    )
+  }
+
+  // An advisory lock is a named lock Postgres keeps for us, here until the transaction ends. "try" answers at once: false
+  // when another run holds it. Two runs at once would have two secrets, so one text could end with two codes.
+  async takeRunLock(): Promise<boolean> {
+    const [row] = await this.prisma.$queryRaw<{ taken: boolean }[]>`
+      SELECT pg_try_advisory_xact_lock(hashtext('cleaned-copy')) AS "taken"
+    `
+    return row?.taken ?? false
   }
 
   async databaseName(): Promise<string> {
@@ -157,18 +181,17 @@ export class CleanedCopyRepository extends EntityRepository {
 
   // ---- The writes ----
 
-  // All of them or none ($transaction): the names among them prove which policy codes were built from an email, so half
-  // of them saved would leave a code nobody can recognise.
+  // One after the other. That all of them are saved or none is the work of the run's one transaction (allOrNothing).
   async replaceSettings(settings: readonly StoredSetting[]): Promise<void> {
-    await this.prisma.$transaction(
-      settings.map(({ table, id, column, value }) =>
-        table === 'Config'
-          ? this.prisma.$executeRaw`UPDATE "Config" SET "value" = ${value} WHERE "key" = ${id}`
-          : this.prisma.$executeRaw`
-              UPDATE "SettingChange" SET ${ident(column)} = ${JSON.stringify(value)}::jsonb WHERE "id" = ${id}
-            `
-      )
-    )
+    for (const { table, id, column, value } of settings) {
+      if (table === 'Config') {
+        await this.prisma.$executeRaw`UPDATE "Config" SET "value" = ${value} WHERE "key" = ${id}`
+      } else {
+        await this.prisma.$executeRaw`
+          UPDATE "SettingChange" SET ${ident(column)} = ${JSON.stringify(value)}::jsonb WHERE "id" = ${id}
+        `
+      }
+    }
   }
 
   // Every row holding exactly this text gets the same code. With a `param`, only that value inside the Json column changes:

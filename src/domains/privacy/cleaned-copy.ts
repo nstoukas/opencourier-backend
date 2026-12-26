@@ -3,12 +3,13 @@ import { Prisma } from '@prisma/types'
 import { renderEventMessage } from 'src/localization/translate'
 import { EventMessageCode, EventMessageParams } from 'src/shared-types/event-messages'
 import { PERSONAL_DATA_REGISTER, PersonalDataKind, TableRegister } from './personal-data-register'
+import { secretCode } from './secret-code'
 
 // Spec 0078 (AC-27): the cleaned copy kept for 5 years, made from a restored throwaway database. No customer details,
 // free text, messages, positions, logins, phones or emails, and no name for a rider who has left. Names of current
-// riders and of restaurants, pay, hours, bills and event codes stay, and so does every id and date. The ids and the
-// short codes below still lead back to a person for someone who also has the live database: the copy holds no names, but
-// it is not anonymous.
+// riders and of restaurants, pay, hours, bills and event codes stay, and so does every id and date. The ids still lead back
+// to a person for someone who also has the live database: the copy holds no names, but it is not anonymous. An admin's code
+// alone does not lead back to the admin: it needs a secret that is gone when the run ends (secret-code.ts, spec 0116).
 //
 // It follows the personal data register: every column the register lists under a kind other than RECORD or PERSON_ID
 // has one rule below. A new column in the register with no rule here stops the command before it changes anything
@@ -244,8 +245,9 @@ export function tablesUnder(rule: CleanedCopyRule): Prisma.ModelName[] {
   return (Object.keys(CLEANED_COPY_RULES) as Prisma.ModelName[]).filter((table) => columnsUnder(table, rule).length > 0)
 }
 
-// The first 8 characters of a SHA-256 hash: the same person always gets the same code, so their records can still be
-// told apart and put together, and nobody can read the name back from it.
+// The first 8 characters of a plain SHA-256 hash, with no secret. Only for a former rider's record id: the id stays in the
+// same row, so there is nothing to guess, and the rider has the same code in every copy. Anything a person typed needs
+// `secretCode` instead: a plain hash of a phone or a name can be found by trying them all.
 function shortCode(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex').slice(0, 8)
 }
@@ -255,8 +257,8 @@ export function formerRiderName(courierId: string): string {
   return `Former rider ${shortCode(courierId)}`
 }
 
-export function adminCode(label: string): string {
-  return isAdminCode(label) ? label : `Admin ${shortCode(label)}`
+export function adminCode(label: string, secret: Buffer): string {
+  return isAdminCode(label) ? label : `Admin ${secretCode('Admin', label, secret)}`
 }
 
 // Already a code: running the command again leaves it as it is, so a second run changes nothing. The same pattern is
@@ -273,14 +275,15 @@ function isAdminCode(value: string): boolean {
 export function cleanedEventText(
   messageCode: string | null,
   params: EventMessageParams | null,
-  message: string | null
+  message: string | null,
+  secret: Buffer
 ): { messageParams: EventMessageParams | null; message: string } | null {
   if (!messageCode) return message ? { messageParams: params, message: '' } : null
   const cleaned = {
     ...(params ?? {}),
     ...wordsErased(params),
     ...doorErased(messageCode, params),
-    ...adminCoded(params),
+    ...adminCoded(params, secret),
   }
   const changed = Object.keys(cleaned).some((key) => cleaned[key] !== params?.[key])
   return changed ? { messageParams: cleaned, message: renderEventMessage('en', messageCode, cleaned) } : null
@@ -307,11 +310,11 @@ function doorErased(messageCode: string, params: EventMessageParams | null): Eve
   return isLeft(params?.from) || isLeft(params?.to) ? { from: '', to: '', pointErased: true } : {}
 }
 
-function adminCoded(params: EventMessageParams | null): EventMessageParams {
+function adminCoded(params: EventMessageParams | null, secret: Buffer): EventMessageParams {
   const admin: unknown = params?.admin
   if (admin === undefined || admin === null) return {}
   const label = typeof admin === 'string' ? admin : JSON.stringify(admin)
-  return isAdminCode(label) ? {} : { admin: adminCode(label) }
+  return isAdminCode(label) ? {} : { admin: adminCode(label, secret) }
 }
 
 // Anything but nothing: the same question the database is asked (eventTextLeft in cleaned-copy.repository.ts), so an event

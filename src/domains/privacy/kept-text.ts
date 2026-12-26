@@ -1,6 +1,6 @@
-import { createHash } from 'crypto'
 import { Prisma } from '@prisma/types'
 import { foldSearchText } from 'src/rest-api/common/search-fold'
+import { secretCode } from './secret-code'
 
 // Spec 0078 (AC-27; operator, 18 Dec, decisions 46.72 and 46.75): the cleaned copy keeps some text a person types, such
 // as a restaurant's order reference. Someone may have typed a customer's name or phone there ("Μαρία 6912345678"), and
@@ -155,10 +155,11 @@ export const EMAIL_PATTERN = '[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}'
 const GREEK_MOBILE = new RegExp(GREEK_MOBILE_PATTERN)
 const EMAIL = new RegExp(EMAIL_PATTERN, 'i')
 
-// What a text that names a customer becomes: the same text always the same code, so the legs of one order still share one
-// reference and two bills can still be told apart.
-export function textCode(text: string): string {
-  return `Ref ${createHash('sha256').update(text, 'utf8').digest('hex').slice(0, 8)}`
+// What a text that names a customer becomes: with one run's secret the same text always gets the same code, so the legs of
+// one order still share one reference and two bills can still be told apart. The next copy has another secret, so there
+// the code is another one (spec 0116).
+export function textCode(text: string, secret: Buffer): string {
+  return `Ref ${secretCode('Ref', text, secret)}`
 }
 
 // Already a code: never taken for a customer's text, also when the customer is called "Ref".

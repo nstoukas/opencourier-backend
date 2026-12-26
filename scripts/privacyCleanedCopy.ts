@@ -11,12 +11,18 @@
 // `POLICY_1A2B3C4D`, the same one in the settings and on every payment, order and event.
 // Only in this copy: the live database keeps it. The co-op's own phone and email in its settings and notices stay.
 //
+// The codes are made with a random secret that each run makes in memory and then forgets (spec 0116), so nobody can find the
+// text behind one by trying them all. In one copy the same text has the same code; in the next copy it has another.
+//
+// All of it is saved at the end, or nothing is: a run that stops, or takes longer than one hour, leaves the database as it
+// was. Just run it again. A second run at the same time is refused.
+//
 // It refuses any database whose name does not end in _cleancopy. Exits 1 when it refused, or when its own check found
 // anything left: then the copy must not be kept. Prints counts and column names only, never a value.
 //
 // Keep the result only as a pg_dump of the cleaned database, never as its data files or a pgBackRest backup of them: the
-// database's files still hold the old rows until it rewrites them. The ids and the short codes stay, so the copy holds no
-// names but is not anonymous.
+// database's files still hold the old rows until it rewrites them. The ids stay, so the copy holds no names but is not
+// anonymous.
 import { CleanedCopyRefused, CleanedCopyService } from 'src/domains/privacy/cleaned-copy.service'
 import { CleanedCopyRepository } from 'src/persistence/repositories/cleaned-copy.repository'
 import { PrismaService } from 'src/services/prisma/prisma.service'
