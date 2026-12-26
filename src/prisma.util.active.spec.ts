@@ -1,4 +1,9 @@
-import { isRecordNotFoundError, isTransactionConflictError, isUniqueConstraintError } from './prisma.util'
+import {
+  isForeignKeyError,
+  isRecordNotFoundError,
+  isTransactionConflictError,
+  isUniqueConstraintError,
+} from './prisma.util'
 import { PrismaClientKnownRequestError as LibraryPrismaClientKnownRequestError } from '@prisma/client/runtime/library'
 import { Prisma } from '@prisma/types'
 
@@ -153,5 +158,68 @@ describe('isTransactionConflictError (Spec 0036, Decision 109.6)', () => {
 
   test('returns false for a string', () => {
     expect(isTransactionConflictError('P2034')).toBe(false)
+  })
+})
+
+describe('isForeignKeyError (Row 422)', () => {
+  test('returns true for a generated client P2003 naming the asked constraint', () => {
+    const exact = new Prisma.PrismaClientKnownRequestError('Foreign key constraint failed', {
+      code: 'P2003',
+      clientVersion: '5.3.1',
+      meta: { field_name: 'PartnerBillLine_chargeId_fkey' },
+    })
+    const withIndexSuffix = new Prisma.PrismaClientKnownRequestError('Foreign key constraint failed', {
+      code: 'P2003',
+      clientVersion: '5.3.1',
+      meta: { field_name: 'PartnerBillLine_chargeId_fkey (index)' },
+    })
+
+    expect(isForeignKeyError(exact, 'PartnerBillLine_chargeId_fkey')).toBe(true)
+    expect(isForeignKeyError(withIndexSuffix, 'PartnerBillLine_chargeId_fkey')).toBe(true)
+  })
+
+  test('returns false for a P2003 naming a different constraint', () => {
+    const err = new Prisma.PrismaClientKnownRequestError('Foreign key constraint failed', {
+      code: 'P2003',
+      clientVersion: '5.3.1',
+      meta: { field_name: 'PartnerBill_partnerId_fkey' },
+    })
+
+    expect(isForeignKeyError(err, 'PartnerBillLine_chargeId_fkey')).toBe(false)
+  })
+
+  test('returns false for a P2003 with no constraint name in meta', () => {
+    const noMeta = new Prisma.PrismaClientKnownRequestError('Foreign key constraint failed', {
+      code: 'P2003',
+      clientVersion: '5.3.1',
+    })
+    const emptyMeta = new Prisma.PrismaClientKnownRequestError('Foreign key constraint failed', {
+      code: 'P2003',
+      clientVersion: '5.3.1',
+      meta: {},
+    })
+
+    expect(isForeignKeyError(noMeta, 'PartnerBillLine_chargeId_fkey')).toBe(false)
+    expect(isForeignKeyError(emptyMeta, 'PartnerBillLine_chargeId_fkey')).toBe(false)
+  })
+
+  test('returns false for a PrismaClientKnownRequestError with another code even when meta matches', () => {
+    const err = new Prisma.PrismaClientKnownRequestError('Unique constraint failed', {
+      code: 'P2002',
+      clientVersion: '5.3.1',
+      meta: { field_name: 'PartnerBillLine_chargeId_fkey' },
+    })
+
+    expect(isForeignKeyError(err, 'PartnerBillLine_chargeId_fkey')).toBe(false)
+  })
+
+  test('returns false for a plain Error', () => {
+    expect(isForeignKeyError(new Error('PartnerBillLine_chargeId_fkey'), 'PartnerBillLine_chargeId_fkey')).toBe(false)
+  })
+
+  test('returns false for null, undefined, and non-error values', () => {
+    expect(isForeignKeyError(null, 'PartnerBillLine_chargeId_fkey')).toBe(false)
+    expect(isForeignKeyError(undefined, 'PartnerBillLine_chargeId_fkey')).toBe(false)
+    expect(isForeignKeyError('P2003', 'PartnerBillLine_chargeId_fkey')).toBe(false)
   })
 })

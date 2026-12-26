@@ -8,8 +8,11 @@ import {
   EnumDeliveryStatus,
   EnumEventActor,
   EnumPartnerChargeReason,
+  Prisma,
   PrismaClient,
 } from '@prisma/types'
+import { athensMonthOf } from 'src/domains/partner-billing/billing-month'
+import { PartnerChargesAlreadyBilledException } from 'src/errors'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { InstanceConfigDomainService } from 'src/domains/config/instance-config.domain.service'
 import { ConfigRepository } from 'src/persistence/repositories/config.repository'
@@ -176,6 +179,7 @@ describe('Row 422 on real Postgres: failed take-back of a split charge is tried 
       prisma,
       partnerChargeRepository,
       partnerBillingRepository,
+      partnerBillingService,
       deliveryEventRepository,
       deliveryEventService,
       chargeCorrectionService,
@@ -772,7 +776,7 @@ describe('Row 422 on real Postgres: failed take-back of a split charge is tried 
 
       await endWithFailedTakeBack(services, leg.id, 'CANCELED')
 
-      // Pause the sweep inside its transaction right AFTER lockSplitLegChargeAndCheckPutBack and right BEFORE
+      // Pause the sweep inside its transaction right AFTER lockSplitLegChargeAndCheckLeaveAlone and right BEFORE
       // deleteUnbilledSplitLegCharge, so we can test whether Postgres holds the row lock across both steps.
       const reachedTakeBack = deferred()
       const allowTakeBack = deferred()
@@ -1283,6 +1287,664 @@ describe('Row 422 on real Postgres: failed take-back of a split charge is tried 
       expect(waived.waivedAt).not.toBeNull()
       expect(waived.waivedCause).toBe(EnumChargeWaivedCause.LEG_ENDED)
       expect(await voidEventsOf(leg.id)).toHaveLength(1)
+    })
+  })
+
+  describe('Review fixes & concurrency races (commit 5536f067)', () => {
+    it('(1) bill race via createBillIfAllUnbilled: sweep holds FOR UPDATE on a never-billed charge while admin bills it — no deadlock, charge deleted with 1 event, bill answers null and leaves no rows', async () => {
+      const services = buildServices()
+      const { prisma, partnerChargeRepository, partnerBillingRepository, sweepService } = services
+      const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+      const { partner, leg, charge } = await seedSplitLeg({ amount: 420 })
+
+      await endWithFailedTakeBack(services, leg.id, 'CANCELED')
+
+      // Pause the sweep after lockSplitLegChargeAndCheckLeaveAlone holds FOR UPDATE and before deleting the row.
+      const reachedDelete = deferred()
+      const allowDelete = deferred()
+      const realDelete = partnerChargeRepository.deleteUnbilledSplitLegCharge.bind(partnerChargeRepository)
+      jest
+        .spyOn(partnerChargeRepository, 'deleteUnbilledSplitLegCharge')
+        .mockImplementationOnce(async (legDeliveryId, tx) => {
+          reachedDelete.resolve()
+          await allowDelete.promise
+          return realDelete(legDeliveryId, tx)
+        })
+
+      const sweepPromise = sweepService.sweep(later(5 * MINUTE_MS))
+      await reachedDelete.promise
+
+      // Admin tries to bill the same never-billed charge at the same moment.
+      let billFinished = false
+      const billPromise = partnerBillingRepository
+        .createBillIfAllUnbilled({
+          partnerId: partner.id,
+          month: athensMonthOf(charge.createdAt),
+          reference: 'RACE-BILL-REPO',
+          chargeIds: [charge.id],
+          billedByUserId: admin.id,
+          billedByLabel: 'Eleni',
+        })
+        .finally(() => {
+          billFinished = true
+        })
+
+      try {
+        await waitForLockWaiter(prisma, () => billFinished)
+      } finally {
+        allowDelete.resolve()
+        await sweepPromise
+      }
+
+      const billResult = await billPromise
+      expect(billResult).toBeNull()
+      expect(errorLogSpy).not.toHaveBeenCalled()
+      expect(await prisma.partnerCharge.findUnique({ where: { id: charge.id } })).toBeNull()
+      expect(await voidEventsOf(leg.id)).toHaveLength(1)
+      expect(await prisma.partnerBill.count()).toBe(0)
+      expect(await prisma.partnerBillLine.count()).toBe(0)
+    })
+
+    it('(1) bill race via PartnerBillingService.createBill: admin gets 409 Conflict (never 500), charge deleted with 1 event, no bill or line left', async () => {
+      const services = buildServices()
+      const { prisma, partnerChargeRepository, partnerBillingService, sweepService } = services
+      const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+      const { partner, leg, charge } = await seedSplitLeg({ amount: 420 })
+
+      await endWithFailedTakeBack(services, leg.id, 'CANCELED')
+
+      const reachedDelete = deferred()
+      const allowDelete = deferred()
+      const realDelete = partnerChargeRepository.deleteUnbilledSplitLegCharge.bind(partnerChargeRepository)
+      jest
+        .spyOn(partnerChargeRepository, 'deleteUnbilledSplitLegCharge')
+        .mockImplementationOnce(async (legDeliveryId, tx) => {
+          reachedDelete.resolve()
+          await allowDelete.promise
+          return realDelete(legDeliveryId, tx)
+        })
+
+      const sweepPromise = sweepService.sweep(later(5 * MINUTE_MS))
+      await reachedDelete.promise
+
+      // PartnerBillingService.createBill reads the charge before the sweep deletes it, then blocks in createBillIfAllUnbilled.
+      let billFinished = false
+      const billPromise = partnerBillingService
+        .createBill(
+          {
+            partnerId: partner.id,
+            month: athensMonthOf(charge.createdAt),
+            chargeIds: [charge.id],
+            reference: 'RACE-BILL-SVC',
+          },
+          admin
+        )
+        .finally(() => {
+          billFinished = true
+        })
+
+      try {
+        await waitForLockWaiter(prisma, () => billFinished)
+      } finally {
+        allowDelete.resolve()
+        await sweepPromise
+      }
+
+      let billError: unknown
+      try {
+        await billPromise
+      } catch (err) {
+        billError = err
+      }
+
+      expect(billError).toBeInstanceOf(PartnerChargesAlreadyBilledException)
+      expect(billError).toBeInstanceOf(ConflictException)
+      expect((billError as ConflictException).getStatus()).toBe(409)
+      expect(errorLogSpy).not.toHaveBeenCalled()
+      expect(await prisma.partnerCharge.findUnique({ where: { id: charge.id } })).toBeNull()
+      expect(await voidEventsOf(leg.id)).toHaveLength(1)
+      expect(await prisma.partnerBill.count()).toBe(0)
+      expect(await prisma.partnerBillLine.count()).toBe(0)
+    })
+
+    it('(1) bill race in the other direction: bill has written its line but not committed when the job arrives — bill wins, charge stays, no event', async () => {
+      const services = buildServices()
+      const { prisma, partnerBillingRepository, sweepService } = services
+      const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+      const { partner, leg, charge } = await seedSplitLeg({ amount: 420 })
+
+      await endWithFailedTakeBack(services, leg.id, 'CANCELED')
+
+      // Pause createBillIfAllUnbilled right after PartnerBill + PartnerBillLine are inserted (before updateMany/commit).
+      const lineWritten = deferred()
+      const allowBillToCommit = deferred()
+      const realTransaction = prisma.$transaction.bind(prisma)
+      jest.spyOn(prisma, '$transaction').mockImplementationOnce(((
+        fn: (tx: Prisma.TransactionClient) => Promise<unknown>,
+        options?: unknown
+      ) =>
+        realTransaction(async (tx) => {
+          const realCreate = tx.partnerBill.create.bind(tx.partnerBill)
+          const wrappedTx = new Proxy(tx, {
+            get(target, prop, receiver) {
+              if (prop === 'partnerBill') {
+                return new Proxy(target.partnerBill, {
+                  get(billTarget, billProp, billReceiver) {
+                    if (billProp === 'create') {
+                      return async (...args: Parameters<typeof realCreate>) => {
+                        const created = await realCreate(...args)
+                        lineWritten.resolve()
+                        await allowBillToCommit.promise
+                        return created
+                      }
+                    }
+                    return Reflect.get(billTarget, billProp, billReceiver)
+                  },
+                })
+              }
+              return Reflect.get(target, prop, receiver)
+            },
+          })
+          return fn(wrappedTx)
+        }, options as never)) as typeof prisma.$transaction)
+
+      const billPromise = partnerBillingRepository.createBillIfAllUnbilled({
+        partnerId: partner.id,
+        month: athensMonthOf(charge.createdAt),
+        reference: 'BILL-FIRST-01',
+        chargeIds: [charge.id],
+        billedByUserId: admin.id,
+        billedByLabel: 'Eleni',
+      })
+      await lineWritten.promise
+
+      // While the bill has written its line and has not committed yet, the sweep arrives and wants the FOR UPDATE lock.
+      let sweepFinished = false
+      const sweepPromise = sweepService.sweep(later(5 * MINUTE_MS)).finally(() => {
+        sweepFinished = true
+      })
+
+      try {
+        await waitForLockWaiter(prisma, () => sweepFinished)
+      } finally {
+        allowBillToCommit.resolve()
+      }
+
+      const bill = await billPromise
+      await sweepPromise
+
+      expect(bill).not.toBeNull()
+      const stored = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(stored.billId).toBe(bill!.id)
+      expect(stored.waivedAt).toBeNull()
+      expect(await voidEventsOf(leg.id)).toHaveLength(0)
+      expect(errorLogSpy).not.toHaveBeenCalled()
+    })
+
+    it('(2) waive race: admin waives a never-billed charge after the job read its list and before it takes the lock — charge stays with admin details, no void event, can still be put back', async () => {
+      const services = buildServices()
+      const { prisma, partnerChargeRepository, chargeCorrectionService, sweepService } = services
+      const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+      const { leg, charge } = await seedSplitLeg({ amount: 440 })
+
+      await endWithFailedTakeBack(services, leg.id, 'CANCELED')
+
+      // Interleave admin waive right after findEndedSplitLegsStillCharged reads the list and before retry takes the lock.
+      const realList = partnerChargeRepository.findEndedSplitLegsStillCharged.bind(partnerChargeRepository)
+      jest
+        .spyOn(partnerChargeRepository, 'findEndedSplitLegsStillCharged')
+        .mockImplementationOnce(async (since, before) => {
+          const legs = await realList(since, before)
+          expect(legs).toEqual([{ deliveryId: leg.id, status: EnumDeliveryStatus.CANCELED }])
+          await runAsAdmin(admin.id, () => chargeCorrectionService.waive(charge.id, 'Goodwill waiver', admin))
+          return legs
+        })
+
+      await sweepService.sweep(later(5 * MINUTE_MS))
+
+      const kept = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(kept.waivedAt).not.toBeNull()
+      expect(kept.waivedCause).toBe(EnumChargeWaivedCause.ADMIN)
+      expect(kept.waivedByUserId).toBe(admin.id)
+      expect(kept.waivedByLabel).toBe('Eleni (eleni@coop.gr)')
+      expect(kept.waiveReason).toBe('Goodwill waiver')
+      expect(await voidEventsOf(leg.id)).toHaveLength(0)
+      expect(errorLogSpy).not.toHaveBeenCalled()
+
+      // Because the waived row was kept instead of deleted, the admin can still put it back.
+      await runAsAdmin(admin.id, () => chargeCorrectionService.putBack(charge.id, 'Put back after waive', admin))
+      const afterPutBack = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(afterPutBack.waivedAt).toBeNull()
+      expect(afterPutBack.waivedCause).toBeNull()
+    })
+
+    it('(3) put back in flight: admin put-back has written but not committed when the job wants the lock — job waits, then honours it (charge counts, no new event)', async () => {
+      const services = buildServices()
+      const {
+        prisma,
+        partnerChargeRepository,
+        deliveryEventService,
+        chargeCorrectionService,
+        sweepService,
+      } = services
+      const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+      const { leg, charge } = await seedSplitLeg({ amount: 450 })
+
+      await endWithFailedTakeBack(services, leg.id, 'CANCELED')
+
+      const putBackWritten = deferred()
+      const allowPutBackCommit = deferred()
+      let putBackPromise: Promise<unknown> | undefined
+
+      // After the sweep reads its list (while the charge still counts), admin waives and begins putting it back,
+      // pausing inside the put-back transaction after both its update and its PARTNER_CHARGE_PUT_BACK insert.
+      const realList = partnerChargeRepository.findEndedSplitLegsStillCharged.bind(partnerChargeRepository)
+      jest
+        .spyOn(partnerChargeRepository, 'findEndedSplitLegsStillCharged')
+        .mockImplementationOnce(async (since, before) => {
+          const legs = await realList(since, before)
+          expect(legs).toEqual([{ deliveryId: leg.id, status: EnumDeliveryStatus.CANCELED }])
+
+          await runAsAdmin(admin.id, () => chargeCorrectionService.waive(charge.id, 'Waive by mistake', admin))
+
+          const realSave = deliveryEventService.saveStatuslessRecordInTransaction.bind(deliveryEventService)
+          jest
+            .spyOn(deliveryEventService, 'saveStatuslessRecordInTransaction')
+            .mockImplementationOnce(async (event, tx) => {
+              await realSave(event, tx)
+              putBackWritten.resolve()
+              await allowPutBackCommit.promise
+            })
+
+          putBackPromise = runAsAdmin(admin.id, () =>
+            chargeCorrectionService.putBack(charge.id, 'Put back on purpose', admin)
+          )
+          await putBackWritten.promise
+          return legs
+        })
+
+      let sweepFinished = false
+      const sweepPromise = sweepService.sweep(later(5 * MINUTE_MS)).finally(() => {
+        sweepFinished = true
+      })
+
+      // Wait until putBack has written, then confirm the sweep blocks on the open row lock before allowing commit.
+      await putBackWritten.promise
+      try {
+        await waitForLockWaiter(prisma, () => sweepFinished)
+      } finally {
+        allowPutBackCommit.resolve()
+      }
+
+      await putBackPromise
+      await sweepPromise
+
+      const kept = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(kept.waivedAt).toBeNull()
+      expect(kept.waivedCause).toBeNull()
+      expect(kept.amount).toBe(450)
+      expect(await voidEventsOf(leg.id)).toHaveLength(0)
+      expect(
+        await prisma.deliveryEvent.count({
+          where: { deliveryId: leg.id, type: EnumDeliveryEventType.PARTNER_CHARGE_PUT_BACK },
+        })
+      ).toBe(1)
+      expect(errorLogSpy).not.toHaveBeenCalled()
+    })
+
+    it.each(['deleted', 'undone-bill'] as const)(
+      '(4) first try beside the later try on the same leg (%s path, first try holds row lock): records exactly one event',
+      async (path) => {
+        const services = buildServices()
+        const { prisma, partnerBillingRepository, deliveryEventService, sweepService } = services
+        const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+        const { partner, leg, charge } = await seedSplitLeg({ amount: 460 })
+        let undoneBillId: string | null = null
+        if (path === 'undone-bill') {
+          const bill = await billAndUndo(partnerBillingRepository, {
+            partnerId: partner.id,
+            chargeId: charge.id,
+            adminId: admin.id,
+            reference: 'UNDONE-FIRST-VS-LATER-1',
+          })
+          undoneBillId = bill.id
+        }
+
+        // Pause the first try inside its transaction AFTER deleting/waiving the row (lock held) and BEFORE committing.
+        const firstTryWrote = deferred()
+        const allowFirstTryCommit = deferred()
+        const realSave = deliveryEventService.saveRecordInTransaction.bind(deliveryEventService)
+        jest
+          .spyOn(deliveryEventService, 'saveRecordInTransaction')
+          .mockImplementationOnce(async (event, status, tx) => {
+            await realSave(event, status, tx)
+            firstTryWrote.resolve()
+            await allowFirstTryCommit.promise
+          })
+
+        const firstTryPromise = runAsAdmin(admin.id, () =>
+          deliveryEventService.processDeliveryEvent(endEvent(leg.id, 'CANCELED'))
+        )
+        await firstTryWrote.promise
+
+        // Later try runs while the first try is still uncommitted: it waits on the row lock, then sees the work done.
+        let laterTryFinished = false
+        const laterTryPromise = sweepService.sweep(later(5 * MINUTE_MS)).finally(() => {
+          laterTryFinished = true
+        })
+
+        try {
+          await waitForLockWaiter(prisma, () => laterTryFinished)
+        } finally {
+          allowFirstTryCommit.resolve()
+        }
+
+        await firstTryPromise
+        await laterTryPromise
+
+        if (path === 'deleted') {
+          expect(await prisma.partnerCharge.findUnique({ where: { id: charge.id } })).toBeNull()
+        } else {
+          const waived = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+          expect(waived.waivedAt).not.toBeNull()
+          expect(waived.waivedCause).toBe(EnumChargeWaivedCause.LEG_ENDED)
+          expect(
+            await prisma.partnerBillLine.count({ where: { billId: undoneBillId!, chargeId: charge.id } })
+          ).toBe(1)
+        }
+        expect(await voidEventsOf(leg.id)).toHaveLength(1)
+        expect(errorLogSpy).not.toHaveBeenCalled()
+      }
+    )
+
+    it.each(['deleted', 'undone-bill'] as const)(
+      '(4) first try beside the later try on the same leg (%s path, later try commits while first try is inside its transaction): records exactly one event',
+      async (path) => {
+        const services = buildServices()
+        const { prisma, partnerChargeRepository, partnerBillingRepository, deliveryEventService, sweepService } =
+          services
+        const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+        const { partner, leg, charge } = await seedSplitLeg({ amount: 470 })
+        let undoneBillId: string | null = null
+        if (path === 'undone-bill') {
+          const bill = await billAndUndo(partnerBillingRepository, {
+            partnerId: partner.id,
+            chargeId: charge.id,
+            adminId: admin.id,
+            reference: 'UNDONE-FIRST-VS-LATER-2',
+          })
+          undoneBillId = bill.id
+        }
+
+        // Pause the first try right BEFORE it runs deleteUnbilledSplitLegCharge, let the later try complete first,
+        // then let the first try continue.
+        const firstTryEntered = deferred()
+        const allowFirstTryContinue = deferred()
+        const realDelete = partnerChargeRepository.deleteUnbilledSplitLegCharge.bind(partnerChargeRepository)
+        jest
+          .spyOn(partnerChargeRepository, 'deleteUnbilledSplitLegCharge')
+          .mockImplementationOnce(async (legDeliveryId, tx) => {
+            firstTryEntered.resolve()
+            await allowFirstTryContinue.promise
+            return realDelete(legDeliveryId, tx)
+          })
+
+        const firstTryPromise = runAsAdmin(admin.id, () =>
+          deliveryEventService.processDeliveryEvent(endEvent(leg.id, 'CANCELED'))
+        )
+        await firstTryEntered.promise
+
+        await sweepService.sweep(later(5 * MINUTE_MS))
+        allowFirstTryContinue.resolve()
+        await firstTryPromise
+
+        if (path === 'deleted') {
+          expect(await prisma.partnerCharge.findUnique({ where: { id: charge.id } })).toBeNull()
+        } else {
+          const waived = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+          expect(waived.waivedAt).not.toBeNull()
+          expect(waived.waivedCause).toBe(EnumChargeWaivedCause.LEG_ENDED)
+          expect(
+            await prisma.partnerBillLine.count({ where: { billId: undoneBillId!, chargeId: charge.id } })
+          ).toBe(1)
+        }
+        expect(await voidEventsOf(leg.id)).toHaveLength(1)
+        expect(errorLogSpy).not.toHaveBeenCalled()
+      }
+    )
+
+    it('(5) the list ignores non-split charges (CANCELLATION and REMOVAL on ended orders that no split made): rows unchanged, no event', async () => {
+      const services = buildServices()
+      const { prisma, partnerChargeRepository, sweepService } = services
+      const partner = await addRestaurant(prisma, { name: 'Non-Split Bistro' })
+      const rider = await addRider(prisma)
+
+      // 1. Ordinary ended order with a CANCELLATION charge (splitLegOf is null).
+      const canceledOrder = await addDelivery(prisma, {
+        partnerId: partner.id,
+        status: EnumDeliveryStatus.CANCELED,
+      })
+      await addEvent(prisma, {
+        deliveryId: canceledOrder.id,
+        type: EnumDeliveryEventType.CANCELED,
+        transitionSuccessful: true,
+      })
+      const cancellationCharge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: partner.id,
+          deliveryId: canceledOrder.id,
+          cancellationOf: canceledOrder.id,
+          amount: 350,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.CANCELLATION,
+        },
+      })
+
+      // 2. Ordinary ended order with a REMOVAL charge (splitLegOf is null).
+      const failedOrder = await addDelivery(prisma, {
+        partnerId: partner.id,
+        status: EnumDeliveryStatus.FAILED,
+      })
+      await addEvent(prisma, {
+        deliveryId: failedOrder.id,
+        type: EnumDeliveryEventType.FAILED,
+        transitionSuccessful: true,
+      })
+      const reason = await prisma.removalReason.create({
+        data: {
+          label: 'Long kitchen wait',
+          paidToRider: true,
+          chargedToRestaurant: true,
+          needsNote: false,
+          position: 98,
+        },
+      })
+      const removalReq = await addRemovalRequest(prisma, {
+        deliveryId: failedOrder.id,
+        courierId: rider.id,
+        reasonId: reason.id,
+        label: reason.label,
+        paidToRider: true,
+        chargedToRestaurant: true,
+      })
+      const removalCharge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: partner.id,
+          deliveryId: failedOrder.id,
+          removalOf: removalReq.id,
+          amount: 380,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.REMOVAL,
+        },
+      })
+
+      const beforeCancel = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: cancellationCharge.id } })
+      const beforeRemoval = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: removalCharge.id } })
+
+      expect(
+        await partnerChargeRepository.findEndedSplitLegsStillCharged(new Date(Date.now() - DAY_MS), later(5 * MINUTE_MS))
+      ).toEqual([])
+
+      await sweepService.sweep(later(5 * MINUTE_MS))
+      await sweepService.checkOwedPay(later(2 * DAY_MS))
+
+      expect(await prisma.partnerCharge.findUniqueOrThrow({ where: { id: cancellationCharge.id } })).toEqual(
+        beforeCancel
+      )
+      expect(await prisma.partnerCharge.findUniqueOrThrow({ where: { id: removalCharge.id } })).toEqual(beforeRemoval)
+      expect(await voidEventsOf(canceledOrder.id)).toHaveLength(0)
+      expect(await voidEventsOf(failedOrder.id)).toHaveLength(0)
+    })
+
+    it('(5) the list ignores a leg whose only CANCELED or FAILED event inside the window has transitionSuccessful false', async () => {
+      const services = buildServices()
+      const { prisma, partnerChargeRepository, sweepService } = services
+      const FIXED_NOW = new Date('2026-12-26T12:00:00.000Z')
+
+      // Two split legs that ended 40 days ago (outside both the 1-day and 30-day windows), each carrying
+      // unsuccessful CANCELED/FAILED events inside both windows.
+      const { leg: canceledLeg, charge: canceledCharge } = await seedSplitLeg({
+        amount: 410,
+        status: EnumDeliveryStatus.CANCELED,
+      })
+      const { leg: failedLeg, charge: failedCharge } = await seedSplitLeg({
+        amount: 420,
+        status: EnumDeliveryStatus.FAILED,
+      })
+
+      await addEvent(prisma, {
+        deliveryId: canceledLeg.id,
+        type: EnumDeliveryEventType.CANCELED,
+        transitionSuccessful: true,
+        createdAt: new Date(FIXED_NOW.getTime() - 40 * DAY_MS),
+      })
+      await addEvent(prisma, {
+        deliveryId: failedLeg.id,
+        type: EnumDeliveryEventType.FAILED,
+        transitionSuccessful: true,
+        createdAt: new Date(FIXED_NOW.getTime() - 40 * DAY_MS),
+      })
+
+      // Unsuccessful events inside the minute window (5 min ago) and inside the hourly window (2 days ago).
+      for (const offsetMs of [5 * MINUTE_MS, 2 * DAY_MS]) {
+        await addEvent(prisma, {
+          deliveryId: canceledLeg.id,
+          type: EnumDeliveryEventType.CANCELED,
+          transitionSuccessful: false,
+          createdAt: new Date(FIXED_NOW.getTime() - offsetMs),
+        })
+        await addEvent(prisma, {
+          deliveryId: failedLeg.id,
+          type: EnumDeliveryEventType.FAILED,
+          transitionSuccessful: false,
+          createdAt: new Date(FIXED_NOW.getTime() - offsetMs),
+        })
+      }
+
+      const beforeCanceled = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: canceledCharge.id } })
+      const beforeFailed = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: failedCharge.id } })
+
+      expect(
+        await partnerChargeRepository.findEndedSplitLegsStillCharged(
+          new Date(FIXED_NOW.getTime() - DAY_MS),
+          new Date(FIXED_NOW.getTime() - MINUTE_MS)
+        )
+      ).toEqual([])
+      expect(
+        await partnerChargeRepository.findEndedSplitLegsStillCharged(
+          new Date(FIXED_NOW.getTime() - 30 * DAY_MS),
+          new Date(FIXED_NOW.getTime() - DAY_MS)
+        )
+      ).toEqual([])
+
+      await sweepService.sweep(FIXED_NOW)
+      await sweepService.checkOwedPay(FIXED_NOW)
+
+      expect(await prisma.partnerCharge.findUniqueOrThrow({ where: { id: canceledCharge.id } })).toEqual(beforeCanceled)
+      expect(await prisma.partnerCharge.findUniqueOrThrow({ where: { id: failedCharge.id } })).toEqual(beforeFailed)
+      expect(await voidEventsOf(canceledLeg.id)).toHaveLength(0)
+      expect(await voidEventsOf(failedLeg.id)).toHaveLength(0)
+    })
+
+    it('(6) paid rider who no longer holds the leg (accepted, removed with no charge to restaurant so courierId is null, then cancelled while waiting): split charge stays, no event', async () => {
+      const services = buildServices()
+      const { prisma, removalRequestService, deliveryEventService, sweepService } = services
+      const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+      await seedRemovalSettings(prisma)
+      const rider = await addRider(prisma)
+
+      const { leg, charge } = await seedSplitLeg({
+        amount: 430,
+        status: EnumDeliveryStatus.DISPATCHED,
+      })
+      await prisma.delivery.update({ where: { id: leg.id }, data: { courierId: rider.id } })
+      await addEvent(prisma, {
+        deliveryId: leg.id,
+        type: EnumDeliveryEventType.ACCEPTED,
+        courierId: rider.id,
+        transitionSuccessful: true,
+        occurredAt: minutesAgo(10),
+        createdAt: minutesAgo(10),
+      })
+
+      // Rider is taken off before pickup for a co-op/rider reason: rider is paid, restaurant is NOT charged.
+      const reason = await prisma.removalReason.create({
+        data: {
+          label: 'Moped breakdown',
+          paidToRider: true,
+          chargedToRestaurant: false,
+          needsNote: false,
+          position: 97,
+        },
+      })
+      const removalReq = await addRemovalRequest(prisma, {
+        deliveryId: leg.id,
+        courierId: rider.id,
+        reasonId: reason.id,
+        label: reason.label,
+        paidToRider: true,
+        chargedToRestaurant: false,
+      })
+      await removalRequestService.approve(removalReq.id, admin.id, false)
+
+      const waitingLeg = await prisma.delivery.findUniqueOrThrow({ where: { id: leg.id } })
+      expect(waitingLeg.status).toBe(EnumDeliveryStatus.ASSIGNING_COURIER)
+      expect(waitingLeg.courierId).toBeNull()
+
+      // Leg is now cancelled while waiting with courierId null.
+      await runAsAdmin(admin.id, () => deliveryEventService.processDeliveryEvent(endEvent(leg.id, 'CANCELED')))
+      const beforeSweeps = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+
+      await sweepService.sweep(later(5 * MINUTE_MS))
+      await sweepService.checkOwedPay(later(2 * DAY_MS))
+
+      expect(await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })).toEqual(beforeSweeps)
+      expect(await voidEventsOf(leg.id)).toHaveLength(0)
+    })
+
+    it('(7) a bill that breaks a DIFFERENT foreign key (unknown partnerId) still throws instead of returning null', async () => {
+      const services = buildServices()
+      const { prisma, partnerBillingRepository } = services
+      const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+      const { charge } = await seedSplitLeg({ amount: 420 })
+
+      await expect(
+        partnerBillingRepository.createBillIfAllUnbilled({
+          partnerId: 'non-existent-partner-id',
+          month: athensMonthOf(charge.createdAt),
+          reference: 'BAD-PARTNER-FK',
+          chargeIds: [charge.id],
+          billedByUserId: admin.id,
+          billedByLabel: 'Eleni',
+        })
+      ).rejects.toMatchObject({
+        code: 'P2003',
+        meta: { field_name: expect.stringContaining('PartnerBill_partnerId_fkey') },
+      })
+
+      expect(await prisma.partnerBill.count()).toBe(0)
+      expect(await prisma.partnerBillLine.count()).toBe(0)
+      expect((await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })).billId).toBeNull()
     })
   })
 })

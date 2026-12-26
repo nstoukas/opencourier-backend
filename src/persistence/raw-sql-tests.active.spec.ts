@@ -42,6 +42,7 @@ const RAW_SQL: Record<string, RawSql> = {
   'persistence/repositories/location.repository.ts': { calls: 2, untested: 0 },
   'persistence/repositories/old-records-erasure.repository.ts': { calls: 2, untested: 2 },
   'persistence/repositories/partner-availability-change.repository.ts': { calls: 1, untested: 1 },
+  'persistence/repositories/partner-charge.repository.ts': { calls: 1, untested: 0 },
   'persistence/repositories/partner-webhook-message.repository.ts': { calls: 3, untested: 0 },
   'persistence/repositories/partner.repository.ts': { calls: 1, untested: 0 },
   'persistence/repositories/saved-customer.repository.ts': { calls: 5, untested: 0 },
