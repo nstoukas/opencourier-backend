@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common'
 import { Prisma } from '@prisma/types'
 import { PrismaService } from '../../services/prisma/prisma.service'
 import { EntityRepository } from '../EntityRepository'
-import { isTransactionConflictError } from 'src/prisma.util'
+import { isForeignKeyError, isTransactionConflictError } from 'src/prisma.util'
 
 // Spec 0036: what each restaurant owes, and the bills admins make of it by hand.
 
@@ -173,6 +173,8 @@ export class PartnerBillingRepository extends EntityRepository {
       })
     } catch (error) {
       if (error instanceof ChargesAlreadyBilledError || isTransactionConflictError(error)) return null
+      // Row 422: a split leg's charge was deleted (taken back) after the admin's page read it, so its line points nowhere.
+      if (isForeignKeyError(error, 'PartnerBillLine_chargeId_fkey')) return null
       throw error
     }
   }

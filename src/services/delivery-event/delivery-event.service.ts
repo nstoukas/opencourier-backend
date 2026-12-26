@@ -3877,7 +3877,7 @@ export class DeliveryEventService {
   // restaurant charge (unless already billed), with an event. Row 417: also when that charge covers no rider.
   // Row 421: the charge and its event are saved in one transaction, so money never changes without its line on the
   // trail (binding value 1). If the event cannot be saved, the charge goes back to counting.
-  // Row 422: a later try (`isRetry`) leaves a charge that an admin put back. Answers whether this call took it back.
+  // Row 422: a later try (`isRetry`) leaves a charge that an admin waived or put back. Answers whether this call took it back.
   // Guarded by the caller, which logs the error.
   private async voidSplitLegChargeIfNotNeeded(
     deliveryId: string,
@@ -3892,7 +3892,7 @@ export class DeliveryEventService {
     }
     // An error thrown inside this function makes the database undo everything written through `tx`.
     const { kept, takenBack } = await this.deliveryRepository.inTransaction(async (tx) => {
-      if (isRetry && (await this.partnerChargeRepository.lockSplitLegChargeAndCheckPutBack(deliveryId, tx))) {
+      if (isRetry && (await this.partnerChargeRepository.lockSplitLegChargeAndCheckLeaveAlone(deliveryId, tx))) {
         return { kept: null, takenBack: false }
       }
       const result = await this.partnerChargeRepository.deleteUnbilledSplitLegCharge(deliveryId, tx)

@@ -234,15 +234,15 @@ export class PartnerChargeRepository extends EntityRepository {
     return rows.map((row) => ({ deliveryId: row.deliveryId, status: row.delivery.status }))
   }
 
-  // Row 422: whether an admin ever put this leg's charge back (spec 0110). The first write changes nothing: it takes the
-  // charge's row lock, so no admin can waive it or put it back between this answer and the end of the transaction.
-  async lockSplitLegChargeAndCheckPutBack(legDeliveryId: string, tx: Prisma.TransactionClient): Promise<boolean> {
-    await tx.partnerCharge.updateMany({
-      where: { splitLegOf: legDeliveryId },
-      data: { reason: EnumPartnerChargeReason.SPLIT_LEG },
-    })
-    const charge = await tx.partnerCharge.findUnique({ where: { splitLegOf: legDeliveryId }, select: { id: true } })
-    if (!charge) return false
+  // Row 422: whether a later try must leave this leg's charge alone: it is gone, an admin waived it since the list was
+  // read, or an admin once put it back (spec 0110). `FOR UPDATE` locks the charge's row until the transaction ends, so no
+  // admin can waive it, put it back or bill it between this answer and the take back. It is raw SQL because an ordinary
+  // update takes a weaker lock: a bill could then add its line, and the two would wait for each other (a deadlock).
+  async lockSplitLegChargeAndCheckLeaveAlone(legDeliveryId: string, tx: Prisma.TransactionClient): Promise<boolean> {
+    const [charge] = await tx.$queryRaw<{ id: string; waivedAt: Date | null }[]>`
+      SELECT "id", "waivedAt" FROM "PartnerCharge" WHERE "splitLegOf" = ${legDeliveryId} FOR UPDATE
+    `
+    if (!charge || charge.waivedAt) return true
     // The event names its charge, because the same order can have another charge that was put back.
     const putBack = await tx.deliveryEvent.findFirst({
       where: {
