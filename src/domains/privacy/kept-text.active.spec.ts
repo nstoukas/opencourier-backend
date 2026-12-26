@@ -23,8 +23,8 @@ const JOHN: CustomerRow = { name: 'John Smith', phone: '2421012345' }
 const known = knownCustomers([MARIA, JOHN])
 const nobodyKnown = knownCustomers([])
 
-describe('Which kept texts are searched (clause C)', () => {
-  test('exactly the texts a person or another system types (eleven), in this order', () => {
+describe('Which kept texts are searched (clause C, spec 0113)', () => {
+  test('exactly the texts a person or another system types (twenty-six), in this order', () => {
     expect(KEPT_TYPED_TEXT.map(({ table, column, param }) => [table, column, param].filter(Boolean).join('.'))).toEqual(
       [
         'Delivery.orderReference',
@@ -38,6 +38,21 @@ describe('Which kept texts are searched (clause C)', () => {
         'Payout.description',
         'Payout.statementDescriptor',
         'Refund.description',
+        'ShiftDateChange.note',
+        'ShiftSlotChange.before.note',
+        'ShiftSlotChange.after.note',
+        'SettingChange.oldValue.note',
+        'SettingChange.newValue.note',
+        'RemovalReason.label',
+        'RemovalReason.labelEl',
+        'DeliveryRemovalRequest.label',
+        'DeliveryRemovalRequest.labelEl',
+        'DeliveryEvent.messageParams.label',
+        'DeliveryEvent.messageParams.labelEl',
+        'SettingChange.oldValue.label',
+        'SettingChange.oldValue.labelEl',
+        'SettingChange.newValue.label',
+        'SettingChange.newValue.labelEl',
       ]
     )
   })
@@ -53,9 +68,16 @@ describe('Which kept texts are searched (clause C)', () => {
     expect(CUSTOMER_SOURCES.find(({ table }) => table === 'DataRequest')?.name).toBeUndefined()
   })
 
-  test('only the four references on the delivery itself use its own customer; an item name or a bill reference does not', () => {
+  test('only the four references on the delivery itself use its own customer; an item name, bill reference, shift note or removal label does not', () => {
     const own = KEPT_TYPED_TEXT.filter((text) => text.onItsDelivery).map((text) => text.column)
     expect(own).toEqual(['orderReference', 'externalId', 'externalStoreId', 'idempotencyKey'])
+  })
+
+  test('only Delivery.pickupBusinessName keeps a text matching a restaurant name', () => {
+    const stays = KEPT_TYPED_TEXT.filter((text) => text.restaurantNamesStay).map(
+      ({ table, column, param }) => [table, column, param].filter(Boolean).join('.')
+    )
+    expect(stays).toEqual(['Delivery.pickupBusinessName'])
   })
 })
 

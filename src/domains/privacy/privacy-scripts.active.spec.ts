@@ -181,7 +181,8 @@ describe('The privacy scripts (spec 0078, AC-27, AC-28)', () => {
       const outcome = await runScript('privacyCleanedCopy', [])
 
       expect(outcome.err).toContain('NOT CLEAN')
-      expect(outcome.err).toContain('Delivery.orderReference: an email address: 2 rows')
+      expect(outcome.err).toContain('  Delivery.orderReference: an email address: 2')
+      expect(outcome.err).not.toContain('2 rows')
       expect(outcome.exitCode).toBe(1)
       expect(mockState.disconnects).toBe(1)
     })

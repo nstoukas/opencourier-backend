@@ -438,3 +438,47 @@ export function addDataRequest(prisma: PrismaService, fields: Partial<Prisma.Dat
     data: { kind: 'ERASURE', subjectKind: 'CUSTOMER', receivedAt: NOW, dueAt: NOW, ...fields },
   })
 }
+
+export function addShiftSlot(prisma: PrismaService, fields: Partial<Prisma.ShiftSlotUncheckedCreateInput> = {}) {
+  return prisma.shiftSlot.create({
+    data: { weekday: 3, startMinute: 600, endMinute: 900, riderCap: 4, ...fields },
+  })
+}
+
+export async function addShiftDateChange(
+  prisma: PrismaService,
+  fields: Partial<Prisma.ShiftDateChangeUncheckedCreateInput> = {}
+) {
+  const shiftSlotId = fields.shiftSlotId ?? (await addShiftSlot(prisma)).id
+  return prisma.shiftDateChange.create({
+    data: { date: '2026-12-25', closed: true, changedByUserId: 'test-admin', ...fields, shiftSlotId },
+  })
+}
+
+export async function addShiftSlotChange(
+  prisma: PrismaService,
+  fields: Partial<Prisma.ShiftSlotChangeUncheckedCreateInput> = {}
+) {
+  const shiftSlotId = fields.shiftSlotId ?? (await addShiftSlot(prisma)).id
+  return prisma.shiftSlotChange.create({
+    data: { action: 'DATE_CHANGED', changedByUserId: 'test-admin', ...fields, shiftSlotId },
+  })
+}
+
+export function addSettingChange(
+  prisma: PrismaService,
+  fields: Partial<Prisma.SettingChangeUncheckedCreateInput> = {}
+) {
+  return prisma.settingChange.create({
+    data: { key: 'shiftSlot', ...fields },
+  })
+}
+
+export function addRemovalReason(
+  prisma: PrismaService,
+  fields: Partial<Prisma.RemovalReasonUncheckedCreateInput> = {}
+) {
+  return prisma.removalReason.create({
+    data: { label: 'Test reason', position: 100, ...fields },
+  })
+}

@@ -1,3 +1,4 @@
+import { renderEventMessage } from 'src/localization/translate'
 import { CleanedCopyRepository, ColumnInfo, EventToClean } from 'src/persistence/repositories/cleaned-copy.repository'
 import { foldSearchText } from 'src/rest-api/common/search-fold'
 import { PrismaService } from 'src/services/prisma/prisma.service'
@@ -5,7 +6,7 @@ import { EventMessageParams } from 'src/shared-types/event-messages'
 import * as cleanedCopyRules from './cleaned-copy'
 import { ADMIN_CODE_PATTERN, PICKUP_ADDRESS_COLUMNS, WHO_CANCELLED_CODES } from './cleaned-copy'
 import { CleanedCopyRefused, CleanedCopyService } from './cleaned-copy.service'
-import { GREEK_MOBILE_PATTERN } from './kept-text'
+import { GREEK_MOBILE_PATTERN, KEPT_TYPED_TEXT, textCode } from './kept-text'
 import { PERSONAL_DATA_REGISTER } from './personal-data-register'
 
 // Spec 0078 (AC-27, AC-29, Value sourcing "a former rider's number"): end-to-end tests of CleanedCopyService over a
@@ -45,6 +46,12 @@ const COLUMN_TYPES: Record<string, { dataType: string; nullable: boolean }> = {
   'User.language': { dataType: 'character varying', nullable: false },
   'ShiftSlotChange.before': { dataType: 'json', nullable: true },
   'ShiftSlotChange.after': { dataType: 'json', nullable: true },
+  'SettingChange.oldValue': { dataType: 'jsonb', nullable: true },
+  'SettingChange.newValue': { dataType: 'jsonb', nullable: true },
+  'RemovalReason.label': { dataType: 'character varying', nullable: false },
+  'RemovalReason.labelEl': { dataType: 'character varying', nullable: true },
+  'DeliveryRemovalRequest.label': { dataType: 'character varying', nullable: false },
+  'DeliveryRemovalRequest.labelEl': { dataType: 'character varying', nullable: true },
   'OfferReason.weights': { dataType: 'jsonb', nullable: true },
   'Delivery.stopSequence': { dataType: 'jsonb', nullable: true },
   'Delivery.deliveryTypes': { dataType: 'ARRAY', nullable: false },
@@ -144,7 +151,7 @@ function expectedCourierFold(row: Row): string {
 // What Postgres's `->>` answers for one key of a Json column: the value as text, SQL NULL (here null) for a missing key or
 // a JSON null, and the JSON text of anything that is not a string.
 function arrowText(params: unknown, key: string): string | null {
-  if (typeof params !== 'object' || params === null) return null
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) return null
   const value = (params as Record<string, unknown>)[key]
   if (value === undefined || value === null) return null
   return typeof value === 'string' ? value : JSON.stringify(value)
@@ -451,17 +458,24 @@ class FakeCleanedCopyRepository {
   }
 
   // Every row holding exactly this text gets the code, and the database's trigger writes the search copy again.
+  // With a `param`, only that key inside the JSON object changes, matching Postgres `jsonb_set`.
   async replaceKeptText(
-    { table, column }: { table: string; column: string },
+    { table, column, param }: { table: string; column: string; param?: string },
     text: string,
     code: string
   ): Promise<number> {
     this.writes++
     this.firstWrite ??= 'replaceKeptText'
     if (this.skipKeptTextReplacement) return 0
-    const rows = this.rows(table).filter((row) => row[column] === text)
+    const rows = this.rows(table).filter((row) =>
+      param ? arrowText(row[column], param) === text : row[column] === text
+    )
     for (const row of rows) {
-      row[column] = code
+      if (param) {
+        row[column] = { ...(row[column] as Record<string, unknown>), [param]: code }
+      } else {
+        row[column] = code
+      }
       this.refold(table, row)
     }
     return rows.length
@@ -1812,10 +1826,11 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       const report = await run(repo)
 
-      for (const { name } of [...KEPT, { name: 'DeliveryEvent.messageParams.itemName' }]) {
-        expect(stepFor(report, name)).toEqual({ step: expect.any(String), rows: 0 })
+      const allNames = KEPT_TYPED_TEXT.map(({ table, column, param }) => [table, column, param].filter(Boolean).join('.'))
+      for (const name of allNames) {
+        expect(stepFor(report, name)).toEqual({ step: `${name}: texts replaced by a code`, rows: 0 })
       }
-      expect(report.changed.filter((change) => /customer/.test(change.step))).toHaveLength(11)
+      expect(report.changed.filter((change) => change.step.endsWith(': texts replaced by a code'))).toHaveLength(26)
     })
 
     test('a second run replaces nothing more and changes nothing', async () => {
@@ -1831,7 +1846,9 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
       expect(JSON.stringify(repo.tables)).toBe(afterFirst)
       expect(second.left).toEqual([])
-      for (const change of second.changed.filter((c) => /customer/.test(c.step))) expect(change.rows).toBe(0)
+      const keptSteps = second.changed.filter((c) => c.step.endsWith(': texts replaced by a code'))
+      expect(keptSteps).toHaveLength(26)
+      for (const change of keptSteps) expect(change.rows).toBe(0)
     })
 
     test('only the four references on the delivery use its own customer: an item name or a bill reference with one word stays', async () => {
@@ -2048,6 +2065,178 @@ describe('CleanedCopyService (spec 0078, AC-27)', () => {
 
         expect(pickupName(repo)).toBe('Nosh')
       })
+    })
+  })
+
+  describe("admins' shift date notes and removal reason labels (spec 0113)", () => {
+    const run = (repo: FakeCleanedCopyRepository) =>
+      new CleanedCopyService(repo as unknown as CleanedCopyRepository).make()
+
+    test('replaces a shift date note in ShiftDateChange, ShiftSlotChange and SettingChange while keeping all other JSON keys and without treating history rows as events', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      const note = 'Κλειστά, πάρτε τον Νίκο 6941234567'
+      const code = textCode(note)
+
+      repo.add('ShiftDateChange', {
+        id: 'sdc-1',
+        date: '2026-12-28',
+        closed: false,
+        riderCap: 2,
+        note,
+        changedByUserId: 'u-admin',
+      })
+      repo.add('ShiftSlotChange', {
+        id: 'ssc-1',
+        action: 'DATE_CHANGED',
+        changedByUserId: 'u-admin',
+        before: { date: '2026-12-28', startMinute: 600, endMinute: 900, closed: true, riderCap: null, note },
+        after: { date: '2026-12-28', startMinute: 600, endMinute: 900, closed: false, riderCap: 2, note },
+      })
+      repo.add('SettingChange', {
+        id: 'sc-shift-1',
+        key: 'shiftSlot',
+        changedByUserId: 'u-admin',
+        oldValue: { date: '2026-12-28', startMinute: 600, endMinute: 900, closed: true, riderCap: null, note },
+        newValue: { date: '2026-12-28', startMinute: 600, endMinute: 900, closed: false, riderCap: 2, note },
+      })
+
+      const report = await run(repo)
+
+      expect(report.left).toEqual([])
+      expect(repo.get('ShiftDateChange', 'sdc-1')).toMatchObject({
+        date: '2026-12-28',
+        closed: false,
+        riderCap: 2,
+        note: code,
+        changedByUserId: 'u-admin',
+      })
+      expect(repo.get('ShiftSlotChange', 'ssc-1')).toMatchObject({
+        before: { date: '2026-12-28', startMinute: 600, endMinute: 900, closed: true, riderCap: null, note: code },
+        after: { date: '2026-12-28', startMinute: 600, endMinute: 900, closed: false, riderCap: 2, note: code },
+      })
+      expect(repo.get('SettingChange', 'sc-shift-1')).toMatchObject({
+        oldValue: { date: '2026-12-28', startMinute: 600, endMinute: 900, closed: true, riderCap: null, note: code },
+        newValue: { date: '2026-12-28', startMinute: 600, endMinute: 900, closed: false, riderCap: 2, note: code },
+      })
+    })
+
+    test('replaces removal reason labels independently for English and Greek and rewrites DeliveryEvent sentences from the cleaned params', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      const dirtyEl = 'Βλάβη, κάλεσε 6941234567'
+      const dirtyEn = 'Call Nikos 6947654321'
+
+      repo.add('DeliveryEvent', {
+        id: 'ev-rem-el',
+        deliveryId: 'del-1',
+        messageCode: 'REMOVAL_REQUESTED',
+        messageParams: { label: 'Bike breakdown', labelEl: dirtyEl },
+        message: 'Removal requested: Bike breakdown',
+      })
+      repo.add('DeliveryEvent', {
+        id: 'ev-rem-en',
+        deliveryId: 'del-1',
+        messageCode: 'REMOVAL_REQUESTED',
+        messageParams: { label: dirtyEn, labelEl: 'Βλάβη μηχανής' },
+        message: `Removal requested: ${dirtyEn}`,
+      })
+      repo.add('SettingChange', {
+        id: 'sc-rem-1',
+        key: 'removalReason',
+        oldValue: { label: 'Bike breakdown', labelEl: dirtyEl, paidToRider: true },
+        newValue: { label: dirtyEn, labelEl: 'Βλάβη μηχανής', paidToRider: false },
+      })
+
+      const report = await run(repo)
+
+      expect(report.left).toEqual([])
+      const evEl = repo.get('DeliveryEvent', 'ev-rem-el')
+      expect(evEl.messageParams).toEqual({ label: 'Bike breakdown', labelEl: textCode(dirtyEl) })
+      expect(evEl.message).toBe(
+        renderEventMessage('en', 'REMOVAL_REQUESTED', evEl.messageParams as EventMessageParams)
+      )
+
+      const evEn = repo.get('DeliveryEvent', 'ev-rem-en')
+      expect(evEn.messageParams).toEqual({ label: textCode(dirtyEn), labelEl: 'Βλάβη μηχανής' })
+      expect(evEn.message).toBe(
+        renderEventMessage('en', 'REMOVAL_REQUESTED', evEn.messageParams as EventMessageParams)
+      )
+      expect(String(evEn.message)).toContain(textCode(dirtyEn))
+      expect(String(evEn.message)).not.toContain('6947654321')
+
+      expect(repo.get('SettingChange', 'sc-rem-1')).toMatchObject({
+        oldValue: { label: 'Bike breakdown', labelEl: textCode(dirtyEl), paidToRider: true },
+        newValue: { label: textCode(dirtyEn), labelEl: 'Βλάβη μηχανής', paidToRider: false },
+      })
+    })
+
+    test('with skipKeptTextReplacement, reports SettingChange.oldValue.note and a label place with the count of DIFFERENT texts (not rows), marks not clean, and leaks no text (AC-5)', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.skipKeptTextReplacement = true
+
+      const repeatedNote = 'Κλειστά, πάρτε τον Νίκο 6941234567'
+      const secondNote = 'Γράψτε στο nikos@example.gr'
+      const repeatedLabel = 'Κάλεσε 6949999999'
+      const secondLabel = 'Email maria@example.gr'
+
+      // Same text in two rows, another text in a third -> 2 different texts, not 3 rows.
+      repo.add('SettingChange', { id: 'sc-n1', key: 'shiftSlot', oldValue: { note: repeatedNote }, newValue: null })
+      repo.add('SettingChange', { id: 'sc-n2', key: 'shiftSlot', oldValue: { note: repeatedNote }, newValue: null })
+      repo.add('SettingChange', { id: 'sc-n3', key: 'shiftSlot', oldValue: { note: secondNote }, newValue: null })
+
+      repo.add('SettingChange', { id: 'sc-l1', key: 'removalReason', oldValue: null, newValue: { labelEl: repeatedLabel } })
+      repo.add('SettingChange', { id: 'sc-l2', key: 'removalReason', oldValue: null, newValue: { labelEl: repeatedLabel } })
+      repo.add('SettingChange', { id: 'sc-l3', key: 'removalReason', oldValue: null, newValue: { labelEl: secondLabel } })
+
+      repo.add('RemovalReason', { id: 'rr-1', label: 'Safe 1', labelEl: repeatedLabel })
+      repo.add('RemovalReason', { id: 'rr-2', label: 'Safe 2', labelEl: repeatedLabel })
+      repo.add('RemovalReason', { id: 'rr-3', label: 'Safe 3', labelEl: secondLabel })
+
+      const report = await run(repo)
+
+      expect(report.left.length).toBeGreaterThan(0)
+      expect(report.left).toContainEqual({
+        what: "SettingChange.oldValue.note: a customer's name, a phone or an email",
+        rows: 2,
+      })
+      expect(report.left).toContainEqual({
+        what: "SettingChange.newValue.labelEl: a customer's name, a phone or an email",
+        rows: 2,
+      })
+      expect(report.left).toContainEqual({
+        what: "RemovalReason.labelEl: a customer's name, a phone or an email",
+        rows: 2,
+      })
+
+      const serialized = JSON.stringify(report)
+      for (const secret of [
+        repeatedNote,
+        secondNote,
+        repeatedLabel,
+        secondLabel,
+        '6941234567',
+        '6949999999',
+        'nikos@example.gr',
+        'maria@example.gr',
+      ]) {
+        expect(serialized).not.toContain(secret)
+      }
+    })
+
+    test('cleans a backup that does not have the ShiftDateChange table without error (AC-6)', async () => {
+      const repo = new FakeCleanedCopyRepository()
+      seedCopy(repo)
+      repo.schema = repo.schema.filter((c) => c.table !== 'ShiftDateChange')
+      const dirtyLabel = 'Κάλεσε 6941234567'
+      repo.add('RemovalReason', { id: 'rr-old', label: 'Other', labelEl: dirtyLabel })
+
+      const report = await run(repo)
+
+      expect(report.left).toEqual([])
+      expect(report.changed.some((c) => c.step.startsWith('ShiftDateChange.'))).toBe(false)
+      expect(repo.get('RemovalReason', 'rr-old').labelEl).toBe(textCode(dirtyLabel))
     })
   })
 

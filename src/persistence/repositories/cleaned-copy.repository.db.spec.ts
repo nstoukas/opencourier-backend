@@ -19,7 +19,9 @@ import {
   textCode,
 } from 'src/domains/privacy/kept-text'
 import { PERSONAL_DATA_REGISTER } from 'src/domains/privacy/personal-data-register'
+import { renderEventMessage } from 'src/localization/translate'
 import { PrismaService } from 'src/services/prisma/prisma.service'
+import { EventMessageParams } from 'src/shared-types/event-messages'
 import { freshDatabase } from '../test-database.spec'
 import {
   addAddressNote,
@@ -44,6 +46,7 @@ import {
   addProductReport,
   addQuote,
   addRefund,
+  addRemovalReason,
   addRemovalRequest,
   addRestaurant,
   addReviewRequest,
@@ -52,6 +55,10 @@ import {
   addRiderDevice,
   addRiderSetting,
   addSavedCustomer,
+  addSettingChange,
+  addShiftDateChange,
+  addShiftSlot,
+  addShiftSlotChange,
   addSos,
   addSosPoint,
   addSplitRequest,
@@ -186,6 +193,19 @@ function hasTellingValue(dataType: string, value: string | null): boolean {
   if (dataType === 'json' || dataType === 'jsonb') return !['null', '{}', '[]'].includes(value)
   if (dataType === 'boolean') return value === 'true'
   return true
+}
+
+// Sorts JSON object keys recursively so two JSON values can be compared by value regardless of key order.
+function canonicalJson(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalJson)
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.keys(value as Record<string, unknown>)
+        .sort()
+        .map((key) => [key, canonicalJson((value as Record<string, unknown>)[key])])
+    )
+  }
+  return value
 }
 
 // Reads every requested column of one table as text, keyed by its primary key.
@@ -688,6 +708,28 @@ async function seedDatabase(prisma: PrismaService) {
     message: `Reported WRONG_ITEM: ${safeEventItem} (COURIER)`,
   })
 
+  // Spec 0113: removal events covering both customer-naming and safe label / labelEl.
+  const dirtyKeptEventLabel = plant(`plantkept-evlbl ${customerFullName}`)
+  const dirtyKeptEventLabelEl = plant(`plantkept-evlblel ${customerFullName}`)
+  const safeEventLabel = 'safe-event-label'
+  const safeEventLabelEl = 'ασφαλής-ετικέτα'
+  const eventWithCustomerRemovalLabel = await addEvent(prisma, {
+    deliveryId: dirtyDelivery.id,
+    courierId: currentRider.id,
+    type: 'REMOVAL_REQUESTED',
+    messageCode: 'REMOVAL_REQUESTED',
+    messageParams: { label: dirtyKeptEventLabel, labelEl: dirtyKeptEventLabelEl },
+    message: `Removal requested: ${dirtyKeptEventLabel}`,
+  })
+  const eventWithSafeRemovalLabel = await addEvent(prisma, {
+    deliveryId: cleanDelivery.id,
+    courierId: currentRider.id,
+    type: 'REMOVAL_REQUESTED',
+    messageCode: 'REMOVAL_REQUESTED',
+    messageParams: { label: safeEventLabel, labelEl: safeEventLabelEl },
+    message: `Removal requested: ${safeEventLabel}`,
+  })
+
   // OfferReason: KEEP values, CLEAR candidates.
   const offerEvent = await addEvent(prisma, {
     deliveryId: cleanDelivery.id,
@@ -803,10 +845,15 @@ async function seedDatabase(prisma: PrismaService) {
     textErasedAt: daysAgo(1),
   })
 
+  const safeReqLabel = 'Other'
+  const safeReqLabelEl = 'Άλλο'
+  const dirtyKeptReqLabel = plant(`plantkept-reqlbl ${customerFullName}`)
+  const dirtyKeptReqLabelEl = plant(`plantkept-reqlblel ${customerFullName}`)
   const removalRequest = await addRemovalRequest(prisma, {
     deliveryId: dirtyDelivery.id,
     courierId: currentRider.id,
-    labelEl: 'Άλλο',
+    label: safeReqLabel,
+    labelEl: safeReqLabelEl,
     paidToRider: true,
     chargedToRestaurant: true,
     openFor: 'keep-open-removal',
@@ -820,9 +867,11 @@ async function seedDatabase(prisma: PrismaService) {
     decisionNote: plant('plant-removal-decision'),
     textErasedAt: null,
   })
-  await addRemovalRequest(prisma, {
+  const dirtyLabelRemovalRequest = await addRemovalRequest(prisma, {
     deliveryId: cleanDelivery.id,
     courierId: currentRider.id,
+    label: dirtyKeptReqLabel,
+    labelEl: dirtyKeptReqLabelEl,
     textErasedAt: daysAgo(1),
   })
 
@@ -932,15 +981,17 @@ async function seedDatabase(prisma: PrismaService) {
       removedAt: daysAgo(1),
     },
   })
-  // Spec 0111: two date change rows cover the CHECK constraint that closed rows have riderCap null, so both `closed`
-  // (true) and `riderCap` (non-zero) hold telling values for the kept-column check.
-  await prisma.shiftDateChange.create({
+  // Spec 0111 & 0113: safe rows cover the CHECK constraint that closed rows have riderCap null, and a dirty row
+  // covers ShiftDateChange.note in KEPT_TYPED_TEXT.
+  const safeShiftDateNote = 'Christmas holiday'
+  const dirtyKeptShiftDateNote = plant(`plantkept-shiftdate ${customerFullName}`)
+  const cleanShiftDateChange = await prisma.shiftDateChange.create({
     data: {
       shiftSlotId: shiftSlot.id,
       date: '2026-12-25',
       closed: true,
       riderCap: null,
-      note: 'Christmas holiday',
+      note: safeShiftDateNote,
       changedByUserId: adminUser.id,
     },
   })
@@ -954,13 +1005,36 @@ async function seedDatabase(prisma: PrismaService) {
       changedByUserId: adminUser.id,
     },
   })
-  await prisma.shiftSlotChange.create({
+  const dirtyShiftDateChange = await prisma.shiftDateChange.create({
     data: {
       shiftSlotId: shiftSlot.id,
-      action: 'UPDATED',
+      date: '2026-12-27',
+      closed: false,
+      riderCap: 3,
+      note: dirtyKeptShiftDateNote,
       changedByUserId: adminUser.id,
-      before: { riderCap: 3 },
-      after: { riderCap: 4 },
+    },
+  })
+  const safeShiftBeforeNote = 'safe-shift-before-note'
+  const safeShiftAfterNote = 'safe-shift-after-note'
+  const dirtyKeptShiftBeforeNote = plant(`plantkept-shiftbefore ${customerFullName}`)
+  const dirtyKeptShiftAfterNote = plant(`plantkept-shiftafter ${customerFullName}`)
+  const cleanShiftSlotChange = await prisma.shiftSlotChange.create({
+    data: {
+      shiftSlotId: shiftSlot.id,
+      action: 'DATE_CHANGED',
+      changedByUserId: adminUser.id,
+      before: { date: '2026-12-25', startMinute: 600, endMinute: 900, closed: true, riderCap: null, note: safeShiftBeforeNote },
+      after: { date: '2026-12-25', startMinute: 600, endMinute: 900, closed: false, riderCap: 4, note: safeShiftAfterNote },
+    },
+  })
+  const dirtyShiftSlotChange = await prisma.shiftSlotChange.create({
+    data: {
+      shiftSlotId: shiftSlot.id,
+      action: 'DATE_CHANGED',
+      changedByUserId: adminUser.id,
+      before: { date: '2026-12-27', startMinute: 600, endMinute: 900, closed: true, riderCap: null, note: dirtyKeptShiftBeforeNote },
+      after: { date: '2026-12-27', startMinute: 600, endMinute: 900, closed: false, riderCap: 3, note: dirtyKeptShiftAfterNote },
     },
   })
   const shiftBooking = await prisma.shiftBooking.create({
@@ -1141,6 +1215,45 @@ async function seedDatabase(prisma: PrismaService) {
   await prisma.config.create({
     data: { key: 'keep_config_key', type: 'STRING', value: 'keep-config-value' },
   })
+  const safeReasonLabel = 'Keep test reason'
+  const safeReasonLabelEl = 'Δοκιμαστικός λόγος'
+  const dirtyKeptReasonLabel = plant(`plantkept-rrlbl ${customerFullName}`)
+  const dirtyKeptReasonLabelEl = plant(`plantkept-rrlblel ${customerFullName}`)
+  const cleanRemovalReason = await prisma.removalReason.create({
+    data: {
+      label: safeReasonLabel,
+      labelEl: safeReasonLabelEl,
+      paidToRider: true,
+      chargedToRestaurant: true,
+      needsNote: true,
+      position: 99,
+      removedAt: daysAgo(1),
+    },
+  })
+  const dirtyRemovalReason = await prisma.removalReason.create({
+    data: {
+      label: dirtyKeptReasonLabel,
+      labelEl: dirtyKeptReasonLabelEl,
+      paidToRider: true,
+      chargedToRestaurant: false,
+      needsNote: false,
+      position: 100,
+    },
+  })
+
+  const safeSettingOldNote = 'safe-set-old-note'
+  const safeSettingNewNote = 'safe-set-new-note'
+  const dirtyKeptSettingOldNote = plant(`plantkept-setoldnote ${customerFullName}`)
+  const dirtyKeptSettingNewNote = plant(`plantkept-setnewnote ${customerFullName}`)
+  const safeSettingOldLabel = 'safe-set-old-label'
+  const safeSettingOldLabelEl = 'ασφαλής-παλιά'
+  const safeSettingNewLabel = 'safe-set-new-label'
+  const safeSettingNewLabelEl = 'ασφαλής-νέα'
+  const dirtyKeptSettingOldLabel = plant(`plantkept-setoldlbl ${customerFullName}`)
+  const dirtyKeptSettingOldLabelEl = plant(`plantkept-setoldlblel ${customerFullName}`)
+  const dirtyKeptSettingNewLabel = plant(`plantkept-setnewlbl ${customerFullName}`)
+  const dirtyKeptSettingNewLabelEl = plant(`plantkept-setnewlblel ${customerFullName}`)
+
   await prisma.settingChange.create({
     data: {
       key: 'keep_config_key',
@@ -1151,15 +1264,40 @@ async function seedDatabase(prisma: PrismaService) {
       reason: 'co-op vote',
     },
   })
-  await prisma.removalReason.create({
+  const cleanNoteSettingChange = await prisma.settingChange.create({
     data: {
-      label: 'Keep test reason',
-      labelEl: 'Δοκιμαστικός λόγος',
-      paidToRider: true,
-      chargedToRestaurant: true,
-      needsNote: true,
-      position: 99,
-      removedAt: daysAgo(1),
+      key: 'shiftSlot',
+      subject: shiftSlot.id,
+      oldValue: { date: '2026-12-25', closed: true, riderCap: null, note: safeSettingOldNote },
+      newValue: { date: '2026-12-25', closed: false, riderCap: 4, note: safeSettingNewNote },
+      changedByUserId: adminUser.id,
+    },
+  })
+  const dirtyNoteSettingChange = await prisma.settingChange.create({
+    data: {
+      key: 'shiftSlot',
+      subject: shiftSlot.id,
+      oldValue: { date: '2026-12-27', closed: true, riderCap: null, note: dirtyKeptSettingOldNote },
+      newValue: { date: '2026-12-27', closed: false, riderCap: 3, note: dirtyKeptSettingNewNote },
+      changedByUserId: adminUser.id,
+    },
+  })
+  const cleanLabelSettingChange = await prisma.settingChange.create({
+    data: {
+      key: 'removalReason',
+      subject: cleanRemovalReason.id,
+      oldValue: { label: safeSettingOldLabel, labelEl: safeSettingOldLabelEl, paidToRider: true },
+      newValue: { label: safeSettingNewLabel, labelEl: safeSettingNewLabelEl, paidToRider: false },
+      changedByUserId: adminUser.id,
+    },
+  })
+  const dirtyLabelSettingChange = await prisma.settingChange.create({
+    data: {
+      key: 'removalReason',
+      subject: dirtyRemovalReason.id,
+      oldValue: { label: dirtyKeptSettingOldLabel, labelEl: dirtyKeptSettingOldLabelEl, paidToRider: true },
+      newValue: { label: dirtyKeptSettingNewLabel, labelEl: dirtyKeptSettingNewLabelEl, paidToRider: false },
+      changedByUserId: adminUser.id,
     },
   })
   await addDispatchStop(prisma, {
@@ -1283,6 +1421,19 @@ async function seedDatabase(prisma: PrismaService) {
     cleanPayout,
     dirtyRefund,
     cleanRefund,
+    cleanShiftDateChange,
+    dirtyShiftDateChange,
+    cleanShiftSlotChange,
+    dirtyShiftSlotChange,
+    cleanRemovalReason,
+    dirtyRemovalReason,
+    dirtyLabelRemovalRequest,
+    eventWithCustomerRemovalLabel,
+    eventWithSafeRemovalLabel,
+    cleanNoteSettingChange,
+    dirtyNoteSettingChange,
+    cleanLabelSettingChange,
+    dirtyLabelSettingChange,
     dirtyKept: {
       orderReference: dirtyKeptOrderRef,
       externalId: dirtyKeptExtId,
@@ -1295,6 +1446,21 @@ async function seedDatabase(prisma: PrismaService) {
       payoutDesc: dirtyKeptPayoutDesc,
       payoutStmt: dirtyKeptPayoutStmt,
       refundDesc: dirtyKeptRefundDesc,
+      shiftDateNote: dirtyKeptShiftDateNote,
+      shiftBeforeNote: dirtyKeptShiftBeforeNote,
+      shiftAfterNote: dirtyKeptShiftAfterNote,
+      settingOldNote: dirtyKeptSettingOldNote,
+      settingNewNote: dirtyKeptSettingNewNote,
+      reasonLabel: dirtyKeptReasonLabel,
+      reasonLabelEl: dirtyKeptReasonLabelEl,
+      reqLabel: dirtyKeptReqLabel,
+      reqLabelEl: dirtyKeptReqLabelEl,
+      eventLabel: dirtyKeptEventLabel,
+      eventLabelEl: dirtyKeptEventLabelEl,
+      settingOldLabel: dirtyKeptSettingOldLabel,
+      settingOldLabelEl: dirtyKeptSettingOldLabelEl,
+      settingNewLabel: dirtyKeptSettingNewLabel,
+      settingNewLabelEl: dirtyKeptSettingNewLabelEl,
     },
     safeKept: {
       orderReference: safeOrderRef,
@@ -1308,6 +1474,21 @@ async function seedDatabase(prisma: PrismaService) {
       payoutDesc: safePayoutDesc,
       payoutStmt: safePayoutStmt,
       refundDesc: safeRefundDesc,
+      shiftDateNote: safeShiftDateNote,
+      shiftBeforeNote: safeShiftBeforeNote,
+      shiftAfterNote: safeShiftAfterNote,
+      settingOldNote: safeSettingOldNote,
+      settingNewNote: safeSettingNewNote,
+      reasonLabel: safeReasonLabel,
+      reasonLabelEl: safeReasonLabelEl,
+      reqLabel: safeReqLabel,
+      reqLabelEl: safeReqLabelEl,
+      eventLabel: safeEventLabel,
+      eventLabelEl: safeEventLabelEl,
+      settingOldLabel: safeSettingOldLabel,
+      settingOldLabelEl: safeSettingOldLabelEl,
+      settingNewLabel: safeSettingNewLabel,
+      settingNewLabelEl: safeSettingNewLabelEl,
     },
   }
 }
@@ -1591,6 +1772,77 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       expect((await prisma.refund.findUniqueOrThrow({ where: { id: seeded.dirtyRefund.id } })).description).toBe(
         textCode(seeded.dirtyKept.refundDesc)
       )
+      // Spec 0113: all fifteen shift date note and removal reason label places replaced with deterministic codes.
+      expect(
+        (await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: seeded.dirtyShiftDateChange.id } })).note
+      ).toBe(textCode(seeded.dirtyKept.shiftDateNote))
+      const cleanedDirtyShiftSlotChange = await prisma.shiftSlotChange.findUniqueOrThrow({
+        where: { id: seeded.dirtyShiftSlotChange.id },
+      })
+      expect(cleanedDirtyShiftSlotChange.before).toEqual({
+        date: '2026-12-27',
+        startMinute: 600,
+        endMinute: 900,
+        closed: true,
+        riderCap: null,
+        note: textCode(seeded.dirtyKept.shiftBeforeNote),
+      })
+      expect(cleanedDirtyShiftSlotChange.after).toEqual({
+        date: '2026-12-27',
+        startMinute: 600,
+        endMinute: 900,
+        closed: false,
+        riderCap: 3,
+        note: textCode(seeded.dirtyKept.shiftAfterNote),
+      })
+      const cleanedDirtyNoteSetting = await prisma.settingChange.findUniqueOrThrow({
+        where: { id: seeded.dirtyNoteSettingChange.id },
+      })
+      expect(cleanedDirtyNoteSetting.oldValue).toEqual({
+        date: '2026-12-27',
+        closed: true,
+        riderCap: null,
+        note: textCode(seeded.dirtyKept.settingOldNote),
+      })
+      expect(cleanedDirtyNoteSetting.newValue).toEqual({
+        date: '2026-12-27',
+        closed: false,
+        riderCap: 3,
+        note: textCode(seeded.dirtyKept.settingNewNote),
+      })
+      const cleanedDirtyReason = await prisma.removalReason.findUniqueOrThrow({
+        where: { id: seeded.dirtyRemovalReason.id },
+      })
+      expect(cleanedDirtyReason.label).toBe(textCode(seeded.dirtyKept.reasonLabel))
+      expect(cleanedDirtyReason.labelEl).toBe(textCode(seeded.dirtyKept.reasonLabelEl))
+      const cleanedDirtyReq = await prisma.deliveryRemovalRequest.findUniqueOrThrow({
+        where: { id: seeded.dirtyLabelRemovalRequest.id },
+      })
+      expect(cleanedDirtyReq.label).toBe(textCode(seeded.dirtyKept.reqLabel))
+      expect(cleanedDirtyReq.labelEl).toBe(textCode(seeded.dirtyKept.reqLabelEl))
+      const cleanedDirtyRemEvent = await prisma.deliveryEvent.findUniqueOrThrow({
+        where: { id: seeded.eventWithCustomerRemovalLabel.id },
+      })
+      expect(cleanedDirtyRemEvent.messageParams).toEqual({
+        label: textCode(seeded.dirtyKept.eventLabel),
+        labelEl: textCode(seeded.dirtyKept.eventLabelEl),
+      })
+      expect(cleanedDirtyRemEvent.message).toBe(
+        renderEventMessage('en', 'REMOVAL_REQUESTED', cleanedDirtyRemEvent.messageParams as EventMessageParams)
+      )
+      const cleanedDirtyLabelSetting = await prisma.settingChange.findUniqueOrThrow({
+        where: { id: seeded.dirtyLabelSettingChange.id },
+      })
+      expect(cleanedDirtyLabelSetting.oldValue).toEqual({
+        label: textCode(seeded.dirtyKept.settingOldLabel),
+        labelEl: textCode(seeded.dirtyKept.settingOldLabelEl),
+        paidToRider: true,
+      })
+      expect(cleanedDirtyLabelSetting.newValue).toEqual({
+        label: textCode(seeded.dirtyKept.settingNewLabel),
+        labelEl: textCode(seeded.dirtyKept.settingNewLabelEl),
+        paidToRider: false,
+      })
 
       // (3) What is kept is unchanged: KEEP columns, current rider's name, all three pickup addresses, safe typed texts.
       const cleanedPartner = await prisma.partner.findUniqueOrThrow({ where: { id: seeded.partner.id } })
@@ -1661,6 +1913,49 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       expect((await prisma.refund.findUniqueOrThrow({ where: { id: seeded.cleanRefund.id } })).description).toBe(
         seeded.safeKept.refundDesc
       )
+      expect(
+        (await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: seeded.cleanShiftDateChange.id } })).note
+      ).toBe(seeded.safeKept.shiftDateNote)
+      const cleanedSafeShiftSlotChange = await prisma.shiftSlotChange.findUniqueOrThrow({
+        where: { id: seeded.cleanShiftSlotChange.id },
+      })
+      expect(cleanedSafeShiftSlotChange.before).toMatchObject({ note: seeded.safeKept.shiftBeforeNote })
+      expect(cleanedSafeShiftSlotChange.after).toMatchObject({ note: seeded.safeKept.shiftAfterNote })
+      const cleanedSafeNoteSetting = await prisma.settingChange.findUniqueOrThrow({
+        where: { id: seeded.cleanNoteSettingChange.id },
+      })
+      expect(cleanedSafeNoteSetting.oldValue).toMatchObject({ note: seeded.safeKept.settingOldNote })
+      expect(cleanedSafeNoteSetting.newValue).toMatchObject({ note: seeded.safeKept.settingNewNote })
+      const cleanedSafeReason = await prisma.removalReason.findUniqueOrThrow({
+        where: { id: seeded.cleanRemovalReason.id },
+      })
+      expect(cleanedSafeReason.label).toBe(seeded.safeKept.reasonLabel)
+      expect(cleanedSafeReason.labelEl).toBe(seeded.safeKept.reasonLabelEl)
+      const cleanedSafeReq = await prisma.deliveryRemovalRequest.findUniqueOrThrow({
+        where: { id: seeded.removalRequest.id },
+      })
+      expect(cleanedSafeReq.label).toBe(seeded.safeKept.reqLabel)
+      expect(cleanedSafeReq.labelEl).toBe(seeded.safeKept.reqLabelEl)
+      const cleanedSafeRemEvent = await prisma.deliveryEvent.findUniqueOrThrow({
+        where: { id: seeded.eventWithSafeRemovalLabel.id },
+      })
+      expect(cleanedSafeRemEvent.messageParams).toEqual({
+        label: seeded.safeKept.eventLabel,
+        labelEl: seeded.safeKept.eventLabelEl,
+      })
+      const cleanedSafeLabelSetting = await prisma.settingChange.findUniqueOrThrow({
+        where: { id: seeded.cleanLabelSettingChange.id },
+      })
+      expect(cleanedSafeLabelSetting.oldValue).toEqual({
+        label: seeded.safeKept.settingOldLabel,
+        labelEl: seeded.safeKept.settingOldLabelEl,
+        paidToRider: true,
+      })
+      expect(cleanedSafeLabelSetting.newValue).toEqual({
+        label: seeded.safeKept.settingNewLabel,
+        labelEl: seeded.safeKept.settingNewLabelEl,
+        paidToRider: false,
+      })
 
       // (4b) A second run changes 0 rows in EVERY step and still leaves nothing behind.
       const second = await service.make()
@@ -1682,17 +1977,25 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
       const keptByTable = keptColumnsByTable(deletedTables)
 
       // Work out which individual cells make() is defined to change (purely from the rules, before make() runs):
-      // 1) Customer-naming rows of plain KEPT_TYPED_TEXT columns (replaced by Ref <code>).
+      // 1) Customer-naming rows of KEPT_TYPED_TEXT columns: plain columns replace the whole cell, while JSON columns
+      //    with a `param` replace ONLY that key and must keep every other key equal by value.
       const expectedChanges = new Set<string>()
+      const expectedJsonParamChanges = new Map<string, Set<string>>()
       const known = knownCustomers(await repository.findCustomers(CUSTOMER_SOURCES))
       const restaurants = new Set(await repository.findRestaurantNames())
       for (const entry of KEPT_TYPED_TEXT) {
-        if (entry.param) continue
         const stays = entry.restaurantNamesStay ? restaurants : new Set<string>()
         const rows = await repository.findKeptText(entry, null, 1000)
         for (const row of rows) {
           if (!stays.has(row.text) && namesACustomer(row.text, row.customer, known)) {
-            expectedChanges.add(`${entry.table}.${row.id}.${entry.column}`)
+            const cellKey = `${entry.table}.${row.id}.${entry.column}`
+            if (entry.param) {
+              const params = expectedJsonParamChanges.get(cellKey) ?? new Set<string>()
+              params.add(entry.param)
+              expectedJsonParamChanges.set(cellKey, params)
+            } else {
+              expectedChanges.add(cellKey)
+            }
           }
         }
       }
@@ -1753,6 +2056,7 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
 
       // Must fail if the rules produced no column to compare, or if any kept column lacked a telling non-null value.
       expect(comparedColumns.size).toBeGreaterThan(0)
+      expect(expectedJsonParamChanges.size).toBeGreaterThan(0)
       expect(unpopulatedColumns).toEqual([])
 
       const report = await service.make()
@@ -1775,9 +2079,61 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
             continue
           }
           for (const column of columns) {
-            if (expectedChanges.has(`${table}.${pk}.${column}`)) continue
+            const cellKey = `${table}.${pk}.${column}`
+            if (expectedChanges.has(cellKey)) continue
             const prev = beforeRow[column] ?? null
             const next = afterRow[column] ?? null
+            const changedParams = expectedJsonParamChanges.get(cellKey)
+            if (changedParams) {
+              // For JSON columns with a `param` entry, every OTHER key must stay equal by value (wiping the JSON fails).
+              let prevObj: unknown
+              let nextObj: unknown
+              try {
+                prevObj = prev === null ? null : JSON.parse(prev)
+                nextObj = next === null ? null : JSON.parse(next)
+              } catch {
+                changes.push(`${table}.${column} [${pk}]: invalid JSON after cleaning (${JSON.stringify(next)})`)
+                continue
+              }
+              if (
+                typeof prevObj !== 'object' ||
+                prevObj === null ||
+                Array.isArray(prevObj) ||
+                typeof nextObj !== 'object' ||
+                nextObj === null ||
+                Array.isArray(nextObj)
+              ) {
+                changes.push(`${table}.${column} [${pk}]: expected JSON object, got ${JSON.stringify(next)}`)
+                continue
+              }
+              const prevRecord = prevObj as Record<string, unknown>
+              const nextRecord = nextObj as Record<string, unknown>
+              const prevKeys = Object.keys(prevRecord).sort()
+              const nextKeys = Object.keys(nextRecord).sort()
+              if (JSON.stringify(prevKeys) !== JSON.stringify(nextKeys)) {
+                changes.push(
+                  `${table}.${column} [${pk}]: keys changed from ${JSON.stringify(prevKeys)} to ${JSON.stringify(nextKeys)}`
+                )
+                continue
+              }
+              for (const key of prevKeys) {
+                if (changedParams.has(key)) {
+                  const expectedCode = textCode(String(prevRecord[key]))
+                  if (nextRecord[key] !== expectedCode) {
+                    changes.push(
+                      `${table}.${column}.${key} [${pk}]: expected ${expectedCode}, got ${JSON.stringify(nextRecord[key])}`
+                    )
+                  }
+                } else if (
+                  JSON.stringify(canonicalJson(prevRecord[key])) !== JSON.stringify(canonicalJson(nextRecord[key]))
+                ) {
+                  changes.push(
+                    `${table}.${column}.${key} [${pk}]: ${JSON.stringify(prevRecord[key])} -> ${JSON.stringify(nextRecord[key])}`
+                  )
+                }
+              }
+              continue
+            }
             if (prev !== next) {
               changes.push(`${table}.${column} [${pk}]: ${JSON.stringify(prev)} -> ${JSON.stringify(next)}`)
             }
@@ -2745,6 +3101,601 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
 
       // COALESCE keeps a marker that was already set before clear() ran.
       expect(preservedDelivery.customerErasedAt?.getTime()).toBe(earlier.getTime())
+    })
+  })
+
+  describe("spec 0113: admins' shift date notes and removal reason labels on real Postgres", () => {
+    test('shift date closed with a mobile note then edited: all five places hold the same code, json and jsonb preserve other keys, who and when stay unchanged, and report.left is empty (AC-1, AC-2, AC-3)', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const service = new CleanedCopyService(repository)
+
+      // Confirm ShiftSlotChange.before/after are `json` (not `jsonb`), so this exercises the ::jsonb cast on real Postgres.
+      const columns = await repository.columns()
+      const typeOf = (table: string, column: string) =>
+        columns.find((c) => c.table === table && c.column === column)?.dataType
+      expect(typeOf('ShiftSlotChange', 'before')).toBe('json')
+      expect(typeOf('ShiftSlotChange', 'after')).toBe('json')
+      expect(typeOf('SettingChange', 'oldValue')).toBe('jsonb')
+      expect(typeOf('SettingChange', 'newValue')).toBe('jsonb')
+
+      const admin = await addUser(prisma, { role: ['ADMIN'] })
+      const slot = await addShiftSlot(prisma, { weekday: 5, startMinute: 600, endMinute: 900, riderCap: 4 })
+      const note = 'Κλειστά, πάρτε τον Νίκο 6941234567'
+      const code = textCode(note)
+      const createdAt = daysAgo(4)
+      const updatedAt = daysAgo(2)
+
+      const dateChange = await addShiftDateChange(prisma, {
+        shiftSlotId: slot.id,
+        date: '2026-12-28',
+        closed: false,
+        riderCap: 2,
+        note,
+        changedByUserId: admin.id,
+        createdAt,
+        updatedAt,
+      })
+      const beforeSnapshot = {
+        date: '2026-12-28',
+        startMinute: 600,
+        endMinute: 900,
+        closed: true,
+        riderCap: null,
+        note,
+      }
+      const afterSnapshot = {
+        date: '2026-12-28',
+        startMinute: 600,
+        endMinute: 900,
+        closed: false,
+        riderCap: 2,
+        note,
+      }
+      const slotChange = await addShiftSlotChange(prisma, {
+        shiftSlotId: slot.id,
+        action: 'DATE_CHANGED',
+        changedByUserId: admin.id,
+        before: beforeSnapshot,
+        after: afterSnapshot,
+        createdAt: updatedAt,
+      })
+      const settingChange = await addSettingChange(prisma, {
+        key: 'shiftSlot',
+        subject: slot.id,
+        changedByUserId: admin.id,
+        oldValue: beforeSnapshot,
+        newValue: afterSnapshot,
+        createdAt: updatedAt,
+      })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+      expect(code).toMatch(/^Ref [0-9a-f]{8}$/)
+
+      const cleanedDate = await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: dateChange.id } })
+      expect(cleanedDate).toMatchObject({
+        date: '2026-12-28',
+        closed: false,
+        riderCap: 2,
+        note: code,
+        changedByUserId: admin.id,
+        createdAt,
+        updatedAt,
+      })
+
+      const cleanedSlotChange = await prisma.shiftSlotChange.findUniqueOrThrow({ where: { id: slotChange.id } })
+      expect(cleanedSlotChange.changedByUserId).toBe(admin.id)
+      expect(cleanedSlotChange.createdAt).toEqual(updatedAt)
+      expect(cleanedSlotChange.before).toEqual({ ...beforeSnapshot, note: code })
+      expect(cleanedSlotChange.after).toEqual({ ...afterSnapshot, note: code })
+
+      const cleanedSetting = await prisma.settingChange.findUniqueOrThrow({ where: { id: settingChange.id } })
+      expect(cleanedSetting.changedByUserId).toBe(admin.id)
+      expect(cleanedSetting.createdAt).toEqual(updatedAt)
+      expect(cleanedSetting.oldValue).toEqual({ ...beforeSnapshot, note: code })
+      expect(cleanedSetting.newValue).toEqual({ ...afterSnapshot, note: code })
+    })
+
+    test('removal reason with a mobile in labelEl only: labelEl is a code in all places, label is untouched, and events match renderEventMessage (AC-1 to AC-4)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const admin = await addUser(prisma, { role: ['ADMIN'] })
+      const rider = await addRider(prisma)
+      const delivery = await addDelivery(prisma, { courierId: rider.id })
+      const cleanEn = 'Bike breakdown'
+      const dirtyEl = 'Βλάβη, κάλεσε 6941234567'
+      const elCode = textCode(dirtyEl)
+
+      const reason = await addRemovalReason(prisma, {
+        label: cleanEn,
+        labelEl: dirtyEl,
+        paidToRider: true,
+        chargedToRestaurant: false,
+      })
+      const request = await addRemovalRequest(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        reasonId: reason.id,
+        label: cleanEn,
+        labelEl: dirtyEl,
+        paidToRider: true,
+        chargedToRestaurant: false,
+      })
+      const reqEvent = await addEvent(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        type: 'REMOVAL_REQUESTED',
+        messageCode: 'REMOVAL_REQUESTED',
+        messageParams: { label: cleanEn, labelEl: dirtyEl },
+        message: `Removal requested: ${cleanEn}`,
+      })
+      const payEvent = await addEvent(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        type: 'COURIER_PAID_FOR_REMOVAL',
+        messageCode: 'COURIER_PAID_FOR_REMOVAL',
+        messageParams: {
+          courierId: rider.id,
+          amount: 300,
+          currency: 'EUR',
+          policy: 'FULL_COMPENSATION',
+          label: cleanEn,
+          labelEl: dirtyEl,
+          requestId: request.id,
+        },
+        message: 'Stale sentence to be rewritten',
+      })
+      const settingChange = await addSettingChange(prisma, {
+        key: 'removalReason',
+        subject: reason.id,
+        changedByUserId: admin.id,
+        oldValue: { label: cleanEn, labelEl: dirtyEl, paidToRider: false, chargedToRestaurant: false },
+        newValue: { label: cleanEn, labelEl: dirtyEl, paidToRider: true, chargedToRestaurant: false },
+      })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+      expect(await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })).toMatchObject({
+        label: cleanEn,
+        labelEl: elCode,
+        paidToRider: true,
+        chargedToRestaurant: false,
+      })
+      expect(await prisma.deliveryRemovalRequest.findUniqueOrThrow({ where: { id: request.id } })).toMatchObject({
+        label: cleanEn,
+        labelEl: elCode,
+        paidToRider: true,
+        chargedToRestaurant: false,
+      })
+      const cleanedReqEvent = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: reqEvent.id } })
+      expect(cleanedReqEvent.messageParams).toEqual({ label: cleanEn, labelEl: elCode })
+      expect(cleanedReqEvent.message).toBe(
+        renderEventMessage('en', 'REMOVAL_REQUESTED', cleanedReqEvent.messageParams as EventMessageParams)
+      )
+
+      const cleanedPayEvent = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: payEvent.id } })
+      expect(cleanedPayEvent.messageParams).toEqual({
+        courierId: rider.id,
+        amount: 300,
+        currency: 'EUR',
+        policy: 'FULL_COMPENSATION',
+        label: cleanEn,
+        labelEl: elCode,
+        requestId: request.id,
+      })
+      expect(cleanedPayEvent.message).toBe(
+        renderEventMessage('en', 'COURIER_PAID_FOR_REMOVAL', cleanedPayEvent.messageParams as EventMessageParams)
+      )
+
+      const cleanedSetting = await prisma.settingChange.findUniqueOrThrow({ where: { id: settingChange.id } })
+      expect(cleanedSetting.oldValue).toEqual({
+        label: cleanEn,
+        labelEl: elCode,
+        paidToRider: false,
+        chargedToRestaurant: false,
+      })
+      expect(cleanedSetting.newValue).toEqual({
+        label: cleanEn,
+        labelEl: elCode,
+        paidToRider: true,
+        chargedToRestaurant: false,
+      })
+    })
+
+    test('removal reason with a mobile in the English label only: label is a code, labelEl is untouched, and the event sentence shows the code and not the number (AC-1 to AC-4)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const rider = await addRider(prisma)
+      const delivery = await addDelivery(prisma, { courierId: rider.id })
+      const dirtyEn = 'Call Nikos 6941234567'
+      const cleanEl = 'Βλάβη μηχανής'
+      const enCode = textCode(dirtyEn)
+
+      const reason = await addRemovalReason(prisma, { label: dirtyEn, labelEl: cleanEl })
+      const request = await addRemovalRequest(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        reasonId: reason.id,
+        label: dirtyEn,
+        labelEl: cleanEl,
+      })
+      const event = await addEvent(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        type: 'REMOVAL_APPROVED',
+        messageCode: 'REMOVAL_APPROVED',
+        messageParams: { label: dirtyEn, labelEl: cleanEl },
+        message: `Removal approved: ${dirtyEn}`,
+      })
+      const settingChange = await addSettingChange(prisma, {
+        key: 'removalReason',
+        subject: reason.id,
+        oldValue: { label: dirtyEn, labelEl: cleanEl, paidToRider: true },
+        newValue: { label: dirtyEn, labelEl: cleanEl, paidToRider: false },
+      })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+      expect(await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })).toMatchObject({
+        label: enCode,
+        labelEl: cleanEl,
+      })
+      expect(await prisma.deliveryRemovalRequest.findUniqueOrThrow({ where: { id: request.id } })).toMatchObject({
+        label: enCode,
+        labelEl: cleanEl,
+      })
+      const cleanedEvent = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: event.id } })
+      expect(cleanedEvent.messageParams).toEqual({ label: enCode, labelEl: cleanEl })
+      expect(cleanedEvent.message).toBe(
+        renderEventMessage('en', 'REMOVAL_APPROVED', cleanedEvent.messageParams as EventMessageParams)
+      )
+      expect(cleanedEvent.message).toContain(enCode)
+      expect(cleanedEvent.message).not.toContain('6941234567')
+
+      const cleanedSetting = await prisma.settingChange.findUniqueOrThrow({ where: { id: settingChange.id } })
+      expect(cleanedSetting.oldValue).toEqual({ label: enCode, labelEl: cleanEl, paidToRider: true })
+      expect(cleanedSetting.newValue).toEqual({ label: enCode, labelEl: cleanEl, paidToRider: false })
+    })
+
+    test.each([
+      {
+        kind: 'an email address',
+        note: 'Κλειστά, γράψτε nikos@example.gr',
+        label: 'Mail nikos@example.gr',
+        seedCustomer: false,
+      },
+      {
+        kind: "a known customer's full name",
+        note: 'Κλειστά για Ελένη Παπαδάκη',
+        label: 'Για Ελένη Παπαδάκη',
+        seedCustomer: true,
+      },
+    ])('replaces a note and a label holding $kind in all places and leaves report.left empty (AC-1)', async ({
+      note,
+      label,
+      seedCustomer,
+    }) => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const rider = await addRider(prisma)
+      const delivery = await addDelivery(prisma, {
+        courierId: rider.id,
+        dropoffName: seedCustomer ? 'Ελένη Παπαδάκη' : '',
+      })
+      const slot = await addShiftSlot(prisma)
+      const dateChange = await addShiftDateChange(prisma, { shiftSlotId: slot.id, note })
+      const slotChange = await addShiftSlotChange(prisma, {
+        shiftSlotId: slot.id,
+        before: { date: '2026-12-25', note },
+        after: { date: '2026-12-25', note },
+      })
+      const noteSetting = await addSettingChange(prisma, {
+        key: 'shiftSlot',
+        oldValue: { date: '2026-12-25', note },
+        newValue: { date: '2026-12-25', note },
+      })
+      const reason = await addRemovalReason(prisma, { label, labelEl: 'Ασφαλής' })
+      const request = await addRemovalRequest(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        reasonId: reason.id,
+        label,
+        labelEl: 'Ασφαλής',
+      })
+      const event = await addEvent(prisma, {
+        deliveryId: delivery.id,
+        courierId: rider.id,
+        type: 'REMOVAL_REQUESTED',
+        messageCode: 'REMOVAL_REQUESTED',
+        messageParams: { label, labelEl: 'Ασφαλής' },
+        message: `Removal requested: ${label}`,
+      })
+      const labelSetting = await addSettingChange(prisma, {
+        key: 'removalReason',
+        oldValue: { label, labelEl: 'Ασφαλής' },
+        newValue: { label, labelEl: 'Ασφαλής' },
+      })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+      const noteCode = textCode(note)
+      const labelCode = textCode(label)
+      expect((await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: dateChange.id } })).note).toBe(noteCode)
+      expect(await prisma.shiftSlotChange.findUniqueOrThrow({ where: { id: slotChange.id } })).toMatchObject({
+        before: { date: '2026-12-25', note: noteCode },
+        after: { date: '2026-12-25', note: noteCode },
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: noteSetting.id } })).toMatchObject({
+        oldValue: { date: '2026-12-25', note: noteCode },
+        newValue: { date: '2026-12-25', note: noteCode },
+      })
+      expect((await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })).label).toBe(labelCode)
+      expect((await prisma.deliveryRemovalRequest.findUniqueOrThrow({ where: { id: request.id } })).label).toBe(
+        labelCode
+      )
+      const cleanedEvent = await prisma.deliveryEvent.findUniqueOrThrow({ where: { id: event.id } })
+      expect(cleanedEvent.messageParams).toEqual({ label: labelCode, labelEl: 'Ασφαλής' })
+      expect(cleanedEvent.message).toBe(
+        renderEventMessage('en', 'REMOVAL_REQUESTED', cleanedEvent.messageParams as EventMessageParams)
+      )
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: labelSetting.id } })).toMatchObject({
+        oldValue: { label: labelCode, labelEl: 'Ασφαλής' },
+        newValue: { label: labelCode, labelEl: 'Ασφαλής' },
+      })
+    })
+
+    test("SettingChange keeps the co-op's own mobile and email under other keys, plus scalar and array JSON values (AC-3)", async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const otherKeysRow = await addSettingChange(prisma, {
+        key: 'dispatchPhoneNumber',
+        oldValue: { phone: '+306941111111', email: 'coop@example.gr' },
+        newValue: { phone: '+306942222222', email: 'info@example.gr' },
+      })
+      const scalarRow = await addSettingChange(prisma, {
+        key: 'privacyEmail',
+        oldValue: '+306943333333',
+        newValue: 'privacy@example.gr',
+      })
+      const arrayRow = await addSettingChange(prisma, {
+        key: 'contactList',
+        oldValue: ['a@example.gr', '+306944444444'],
+        newValue: ['b@example.gr', '+306945555555'],
+      })
+      // Also plant a dirty note row so replaceKeptText runs against SettingChange in the same make() call.
+      const dirtyNote = 'Κλειστά 6946666666'
+      const dirtyNoteRow = await addSettingChange(prisma, {
+        key: 'shiftSlot',
+        oldValue: { note: dirtyNote },
+        newValue: { note: dirtyNote },
+      })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: otherKeysRow.id } })).toMatchObject({
+        oldValue: { phone: '+306941111111', email: 'coop@example.gr' },
+        newValue: { phone: '+306942222222', email: 'info@example.gr' },
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: scalarRow.id } })).toMatchObject({
+        oldValue: '+306943333333',
+        newValue: 'privacy@example.gr',
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: arrayRow.id } })).toMatchObject({
+        oldValue: ['a@example.gr', '+306944444444'],
+        newValue: ['b@example.gr', '+306945555555'],
+      })
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: dirtyNoteRow.id } })).toMatchObject({
+        oldValue: { note: textCode(dirtyNote) },
+        newValue: { note: textCode(dirtyNote) },
+      })
+    })
+
+    test('harmless texts ("Κλειστά για Χριστούγεννα 25-12-2026", an unknown landline) and a null note stay exactly as they were, null still null and not a missing key (AC-4)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const slot = await addShiftSlot(prisma)
+      const christmas = 'Κλειστά για Χριστούγεννα 25-12-2026'
+      const landline = 'Γραφείο 2421098765'
+
+      const dateChristmas = await addShiftDateChange(prisma, {
+        shiftSlotId: slot.id,
+        date: '2026-12-25',
+        closed: true,
+        riderCap: null,
+        note: christmas,
+      })
+      const dateLandline = await addShiftDateChange(prisma, {
+        shiftSlotId: slot.id,
+        date: '2026-12-26',
+        closed: false,
+        riderCap: 2,
+        note: landline,
+      })
+      const dateNull = await addShiftDateChange(prisma, {
+        shiftSlotId: slot.id,
+        date: '2026-12-27',
+        closed: false,
+        riderCap: 3,
+        note: null,
+      })
+      const slotChange = await addShiftSlotChange(prisma, {
+        shiftSlotId: slot.id,
+        before: { date: '2026-12-25', closed: true, riderCap: null, note: christmas },
+        after: { date: '2026-12-25', closed: false, riderCap: 2, note: null },
+      })
+      const settingChange = await addSettingChange(prisma, {
+        key: 'shiftSlot',
+        oldValue: { date: '2026-12-26', note: landline },
+        newValue: { date: '2026-12-27', note: null },
+      })
+      const reason = await addRemovalReason(prisma, { label: 'Holiday 25-12-2026', labelEl: null })
+      const request = await addRemovalRequest(prisma, {
+        reasonId: reason.id,
+        label: 'Office 2421098765',
+        labelEl: null,
+      })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+      expect((await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: dateChristmas.id } })).note).toBe(christmas)
+      expect((await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: dateLandline.id } })).note).toBe(landline)
+      expect((await prisma.shiftDateChange.findUniqueOrThrow({ where: { id: dateNull.id } })).note).toBeNull()
+
+      const cleanedSlotChange = await prisma.shiftSlotChange.findUniqueOrThrow({ where: { id: slotChange.id } })
+      expect(cleanedSlotChange.before).toEqual({ date: '2026-12-25', closed: true, riderCap: null, note: christmas })
+      const slotAfter = cleanedSlotChange.after as Record<string, unknown>
+      expect(Object.prototype.hasOwnProperty.call(slotAfter, 'note')).toBe(true)
+      expect(slotAfter).toEqual({ date: '2026-12-25', closed: false, riderCap: 2, note: null })
+
+      const cleanedSetting = await prisma.settingChange.findUniqueOrThrow({ where: { id: settingChange.id } })
+      expect(cleanedSetting.oldValue).toEqual({ date: '2026-12-26', note: landline })
+      const settingNew = cleanedSetting.newValue as Record<string, unknown>
+      expect(Object.prototype.hasOwnProperty.call(settingNew, 'note')).toBe(true)
+      expect(settingNew).toEqual({ date: '2026-12-27', note: null })
+
+      expect(await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })).toMatchObject({
+        label: 'Holiday 25-12-2026',
+        labelEl: null,
+      })
+      expect(await prisma.deliveryRemovalRequest.findUniqueOrThrow({ where: { id: request.id } })).toMatchObject({
+        label: 'Office 2421098765',
+        labelEl: null,
+      })
+    })
+
+    test('replaceKeptText with a param changes only the row whose param holds the exact text, on both json and jsonb columns', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const target = 'Call 6941234567'
+      const code = 'Ref 11223344'
+
+      // 1) jsonb column (SettingChange.oldValue)
+      const scMatch = await addSettingChange(prisma, {
+        key: 'shiftSlot',
+        oldValue: { note: target, closed: true },
+      })
+      const scDifferentKey = await addSettingChange(prisma, {
+        key: 'removalReason',
+        oldValue: { label: target, note: 'Keep me' },
+      })
+      const scLonger = await addSettingChange(prisma, {
+        key: 'shiftSlot',
+        oldValue: { note: `${target} now`, closed: false },
+      })
+
+      expect(
+        await repository.replaceKeptText({ table: 'SettingChange', column: 'oldValue', param: 'note' }, target, code)
+      ).toBe(1)
+
+      expect((await prisma.settingChange.findUniqueOrThrow({ where: { id: scMatch.id } })).oldValue).toEqual({
+        note: code,
+        closed: true,
+      })
+      expect((await prisma.settingChange.findUniqueOrThrow({ where: { id: scDifferentKey.id } })).oldValue).toEqual({
+        label: target,
+        note: 'Keep me',
+      })
+      expect((await prisma.settingChange.findUniqueOrThrow({ where: { id: scLonger.id } })).oldValue).toEqual({
+        note: `${target} now`,
+        closed: false,
+      })
+
+      // 2) json column (ShiftSlotChange.before)
+      const slot = await addShiftSlot(prisma)
+      const sscMatch = await addShiftSlotChange(prisma, {
+        shiftSlotId: slot.id,
+        before: { note: target, riderCap: 4 },
+      })
+      const sscDifferentKey = await addShiftSlotChange(prisma, {
+        shiftSlotId: slot.id,
+        before: { other: target, note: 'Keep me' },
+      })
+      const sscLonger = await addShiftSlotChange(prisma, {
+        shiftSlotId: slot.id,
+        before: { note: `${target} now`, riderCap: 2 },
+      })
+
+      expect(
+        await repository.replaceKeptText({ table: 'ShiftSlotChange', column: 'before', param: 'note' }, target, code)
+      ).toBe(1)
+
+      expect((await prisma.shiftSlotChange.findUniqueOrThrow({ where: { id: sscMatch.id } })).before).toEqual({
+        note: code,
+        riderCap: 4,
+      })
+      expect((await prisma.shiftSlotChange.findUniqueOrThrow({ where: { id: sscDifferentKey.id } })).before).toEqual({
+        other: target,
+        note: 'Keep me',
+      })
+      expect((await prisma.shiftSlotChange.findUniqueOrThrow({ where: { id: sscLonger.id } })).before).toEqual({
+        note: `${target} now`,
+        riderCap: 2,
+      })
+    })
+
+    test('a second run changes 0 rows in the kept text steps (AC-6)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      const slot = await addShiftSlot(prisma)
+      const note = 'Κλειστά, πάρτε τον Νίκο 6941234567'
+      const labelEl = 'Κάλεσε 6947654321'
+      await addShiftDateChange(prisma, { shiftSlotId: slot.id, note })
+      await addShiftSlotChange(prisma, { shiftSlotId: slot.id, before: { note }, after: { note } })
+      await addSettingChange(prisma, { key: 'shiftSlot', oldValue: { note }, newValue: { note } })
+      await addRemovalReason(prisma, { label: 'Bike breakdown', labelEl })
+
+      const first = await service.make()
+      expect(first.left).toEqual([])
+      const firstKept = first.changed.filter((step) => step.step.endsWith(': texts replaced by a code'))
+      expect(firstKept.some((step) => step.rows > 0)).toBe(true)
+
+      const second = await service.make()
+      expect(second.left).toEqual([])
+      const secondKept = second.changed.filter((step) => step.step.endsWith(': texts replaced by a code'))
+      expect(secondKept).toHaveLength(26)
+      expect(secondKept.filter((step) => step.rows !== 0)).toEqual([])
+    })
+
+    test('a database without the ShiftDateChange table is cleaned without an error (AC-6)', async () => {
+      const { prisma } = database
+      const service = new CleanedCopyService(new CleanedCopyRepository(prisma))
+
+      // Simulate a backup taken before ShiftDateChange existed (spec 0111).
+      await prisma.$executeRaw`DROP TABLE "ShiftDateChange"`
+
+      const dirtyNote = 'Κλειστά 6941234567'
+      const dirtyLabel = 'Κάλεσε 6947654321'
+      const setting = await addSettingChange(prisma, {
+        key: 'shiftSlot',
+        oldValue: { note: dirtyNote },
+        newValue: { note: dirtyNote },
+      })
+      const reason = await addRemovalReason(prisma, { label: 'Other', labelEl: dirtyLabel })
+
+      const report = await service.make()
+
+      expect(report.left).toEqual([])
+      expect(report.changed.some((step) => step.step.startsWith('ShiftDateChange.'))).toBe(false)
+      expect(await prisma.settingChange.findUniqueOrThrow({ where: { id: setting.id } })).toMatchObject({
+        oldValue: { note: textCode(dirtyNote) },
+        newValue: { note: textCode(dirtyNote) },
+      })
+      expect((await prisma.removalReason.findUniqueOrThrow({ where: { id: reason.id } })).labelEl).toBe(
+        textCode(dirtyLabel)
+      )
     })
   })
 })

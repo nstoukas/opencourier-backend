@@ -78,6 +78,11 @@ describe('the row makers', () => {
     addWeatherSupplement: 'WeatherSupplement',
     addWeatherSupplementEndChange: 'WeatherSupplementEndChange',
     addDataRequest: 'DataRequest',
+    addShiftSlot: 'ShiftSlot',
+    addShiftDateChange: 'ShiftDateChange',
+    addShiftSlotChange: 'ShiftSlotChange',
+    addSettingChange: 'SettingChange',
+    addRemovalReason: 'RemovalReason',
   }
 
   test.each(Object.entries(tables) as [Maker, Prisma.ModelName][])('%s writes one %s', async (maker, table) => {
