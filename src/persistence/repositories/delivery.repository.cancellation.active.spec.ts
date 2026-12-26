@@ -387,6 +387,7 @@ describe('Repositories for Cancellation (Spec 0015 AC-1, AC-6, AC-10)', () => {
           currencyCode: true,
           createdAt: true,
           waivedAt: true,
+          waivedCause: true,
           waivedByLabel: true,
           waiveReason: true,
           bill: { select: { id: true, reference: true, createdAt: true, month: true } },

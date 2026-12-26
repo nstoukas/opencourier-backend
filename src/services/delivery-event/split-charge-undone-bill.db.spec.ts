@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config'
 import {
   EnumCancelledBy,
   EnumChargeWaivedCause,
+  EnumCourierCompensationReason,
   EnumDeliveryEventSource,
   EnumDeliveryEventType,
   EnumDeliveryStatus,
@@ -24,11 +25,21 @@ import { PartnerChargeRepository } from 'src/persistence/repositories/partner-ch
 import { RemovalRequestRepository } from 'src/persistence/repositories/removal-request.repository'
 import { SettingChangeRepository } from 'src/persistence/repositories/setting-change.repository'
 import { freshDatabase } from 'src/persistence/test-database.spec'
-import { addDelivery, addEvent, addRestaurant, addRider, addUser, minutesAgo } from 'src/persistence/test-rows.spec'
+import {
+  addDelivery,
+  addEvent,
+  addRemovalRequest,
+  addRestaurant,
+  addRider,
+  addUser,
+  minutesAgo,
+} from 'src/persistence/test-rows.spec'
 import { runAsAdmin } from 'src/services/acting-admin/acting-admin'
 import { ChargeCorrectionService } from 'src/services/charge-correction/charge-correction.service'
 import { DeliveryCalculationService } from 'src/services/delivery-calculation/delivery-calculation.service'
 import { PartnerBillingService } from 'src/services/partner-billing/partner-billing.service'
+import { RemovalRequestService } from 'src/services/removal-request/removal-request.service'
+import { ConfigKey } from 'src/shared-types'
 import { DeliveryEventService } from './delivery-event.service'
 
 const DAY_MS = 24 * 60 * 60 * 1000
@@ -133,14 +144,24 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       deliveryQuoteRepository,
       deliveryEventRepository
     )
+    const removalRequestService = new RemovalRequestService(
+      removalRequestRepository,
+      deliveryRepository,
+      deliveryEventRepository,
+      deliveryEventService,
+      configDomain,
+      deliveryQuoteRepository
+    )
 
     return {
       prisma,
+      deliveryRepository,
       partnerChargeRepository,
       partnerBillingRepository,
       deliveryEventService,
       partnerBillingService,
       chargeCorrectionService,
+      removalRequestService,
     }
   }
 
@@ -720,18 +741,33 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
     })
   })
 
-  // Runs `interleave` right after the next `partnerBillLine.count` query returns, placing a competing
-  // database write cleanly between the read and the conditional update/delete in deleteUnbilledSplitLegCharge.
-  function afterNextBillLineCount(interleave: () => Promise<void>) {
+  // Intercepts the first `partnerCharge.findUnique({ where: { splitLegOf } })` call in deleteUnbilledSplitLegCharge,
+  // running `interleave` either right BEFORE or right AFTER that single read (charge + _count.billLines).
+  // Other findUnique calls (such as by id inside ChargeCorrectionService) pass straight through.
+  function aroundNextSplitChargeRead(when: 'before' | 'after', interleave: () => Promise<void>) {
     const { prisma } = database
-    const realCount = prisma.partnerBillLine.count.bind(prisma.partnerBillLine)
-    // Prisma's `count` is typed as PrismaPromise; casting the wrapped async call keeps the real query intact.
-    jest.spyOn(prisma.partnerBillLine, 'count').mockImplementationOnce(((args?: Parameters<typeof realCount>[0]) =>
-      (async () => {
-        const count = await realCount(args)
+    const realFindUnique = prisma.partnerCharge.findUnique.bind(prisma.partnerCharge)
+    let fired = false
+    // Prisma's `findUnique` returns a PrismaPromise; casting keeps the real query and matches Jest's spy signature.
+    const spy = jest.spyOn(prisma.partnerCharge, 'findUnique').mockImplementation(((
+      args: Parameters<typeof realFindUnique>[0]
+    ) => {
+      const where = args?.where as Record<string, unknown> | undefined
+      if (fired || !where || !('splitLegOf' in where)) {
+        return realFindUnique(args)
+      }
+      fired = true
+      spy.mockRestore()
+      return (async () => {
+        if (when === 'before') {
+          await interleave()
+          return realFindUnique(args)
+        }
+        const row = await realFindUnique(args)
         await interleave()
-        return count
-      })()) as unknown as typeof prisma.partnerBillLine.count)
+        return row
+      })()
+    }) as unknown as typeof prisma.partnerCharge.findUnique)
   }
 
   describe('Clause 8: a change between the read and the write is never overwritten', () => {
@@ -746,7 +782,7 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       })
 
       let adminWaivedAt: Date | null = null
-      afterNextBillLineCount(async () => {
+      aroundNextSplitChargeRead('after', async () => {
         const waivedLine = await runAsAdmin(admin.id, () =>
           chargeCorrectionService.waive(charge.id, 'Maria waived mid-flight', admin)
         )
@@ -779,7 +815,7 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       })
 
       let newBillId = ''
-      afterNextBillLineCount(async () => {
+      aroundNextSplitChargeRead('after', async () => {
         const newBill = await partnerBillingRepository.createBillIfAllUnbilled({
           partnerId: partner.id,
           month: '2026-12',
@@ -815,7 +851,7 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       const { leg, charge } = await seedUnacceptedSplitLeg({ amount: 430, currencyCode: 'EUR' })
       await runAsAdmin(admin.id, () => chargeCorrectionService.waive(charge.id, 'Waived first', admin))
 
-      afterNextBillLineCount(async () => {
+      aroundNextSplitChargeRead('after', async () => {
         await runAsAdmin(admin.id, () => chargeCorrectionService.putBack(charge.id, 'Put back mid-flight', admin))
       })
 
@@ -837,7 +873,7 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       await runAsAdmin(admin.id, () => chargeCorrectionService.waive(charge.id, 'Waived first', admin))
 
       let newBillId = ''
-      afterNextBillLineCount(async () => {
+      aroundNextSplitChargeRead('after', async () => {
         await runAsAdmin(admin.id, () => chargeCorrectionService.putBack(charge.id, 'Put back mid-flight', admin))
         const newBill = await partnerBillingRepository.createBillIfAllUnbilled({
           partnerId: partner.id,
@@ -868,24 +904,68 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
       )
     })
 
-    it('put back by an admin between read and bill-line check (undone-bill waived charge): does not overwrite the put-back', async () => {
+    // Row 420 (finding 2): charge and bill-line count are one read, so there is no gap between them.
+    it('Finding 2: put back by an admin BEFORE the read (undone-bill waived charge) ends waived as LEG_ENDED with 1 voided event and no separate partnerBillLine.count query', async () => {
       const { prisma, partnerBillingRepository, chargeCorrectionService, deliveryEventService } = buildServices()
       const admin = await addAdminUser()
-      const { partner, leg, charge } = await seedUnacceptedSplitLeg({ amount: 430 })
-      await billAndUndo(partnerBillingRepository, {
+      const { partner, leg, charge } = await seedUnacceptedSplitLeg({ amount: 430, currencyCode: 'EUR' })
+      const undoneBill = await billAndUndo(partnerBillingRepository, {
         partnerId: partner.id,
         chargeId: charge.id,
         adminId: admin.id,
       })
       await runAsAdmin(admin.id, () => chargeCorrectionService.waive(charge.id, 'Waived first', admin))
 
-      afterNextBillLineCount(async () => {
-        await runAsAdmin(admin.id, () => chargeCorrectionService.putBack(charge.id, 'Put back mid-flight', admin))
+      const billLineCountSpy = jest.spyOn(prisma.partnerBillLine, 'count')
+      aroundNextSplitChargeRead('before', async () => {
+        await runAsAdmin(admin.id, () => chargeCorrectionService.putBack(charge.id, 'Put back before read', admin))
       })
 
       await deliveryEventService.processDeliveryEvent(cancelEvent(leg.id))
 
-      // The admin's put-back is preserved (not overwritten with LEG_ENDED).
+      // The charge and its bill-line count were read together in one findUnique query (no separate count).
+      expect(billLineCountSpy).not.toHaveBeenCalled()
+
+      // Because the put-back landed before the read, the charge was counting when read and is waived as LEG_ENDED.
+      const stored = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(stored.waivedAt).not.toBeNull()
+      expect(stored.waivedCause).toBe(EnumChargeWaivedCause.LEG_ENDED)
+      expect(stored.waivedByUserId).toBeNull()
+      expect(stored.waivedByLabel).toBeNull()
+      expect(stored.waiveReason).toBeNull()
+
+      const voidEvents = await prisma.deliveryEvent.findMany({
+        where: { deliveryId: leg.id, type: EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED },
+      })
+      expect(voidEvents).toHaveLength(1)
+      expect(voidEvents[0]!.messageParams).toEqual({ amount: 430, currency: 'EUR' })
+
+      // Undone bill line stays intact.
+      billLineCountSpy.mockRestore()
+      expect(await prisma.partnerBillLine.count({ where: { billId: undoneBill.id, chargeId: charge.id } })).toBe(1)
+    })
+
+    it('Finding 2: put back by an admin AFTER the read (undone-bill waived charge) stays put back with 0 voided events and no separate partnerBillLine.count query', async () => {
+      const { prisma, partnerBillingRepository, chargeCorrectionService, deliveryEventService } = buildServices()
+      const admin = await addAdminUser()
+      const { partner, leg, charge } = await seedUnacceptedSplitLeg({ amount: 430, currencyCode: 'EUR' })
+      const undoneBill = await billAndUndo(partnerBillingRepository, {
+        partnerId: partner.id,
+        chargeId: charge.id,
+        adminId: admin.id,
+      })
+      await runAsAdmin(admin.id, () => chargeCorrectionService.waive(charge.id, 'Waived first', admin))
+
+      const billLineCountSpy = jest.spyOn(prisma.partnerBillLine, 'count')
+      aroundNextSplitChargeRead('after', async () => {
+        await runAsAdmin(admin.id, () => chargeCorrectionService.putBack(charge.id, 'Put back after read', admin))
+      })
+
+      await deliveryEventService.processDeliveryEvent(cancelEvent(leg.id))
+
+      // Still one query (no partnerBillLine.count), and the put-back after the read is preserved.
+      expect(billLineCountSpy).not.toHaveBeenCalled()
+
       const stored = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
       expect(stored.waivedAt).toBeNull()
       expect(stored.waivedCause).toBeNull()
@@ -894,6 +974,271 @@ describe('Row 420 on real Postgres: split charge from an undone bill is waived a
           where: { deliveryId: leg.id, type: EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED },
         })
       ).toBe(0)
+
+      billLineCountSpy.mockRestore()
+      expect(await prisma.partnerBillLine.count({ where: { billId: undoneBill.id, chargeId: charge.id } })).toBe(1)
+    })
+
+    // Row 420 (finding 3): a never-billed charge billed and undone between read and delete must not hit
+    // Postgres's FK constraint; `billLines: { none: {} }` makes deleteMany match 0 rows and attempt 2 waives it.
+    it('Finding 3: never-billed charge billed and undone between read and delete ends waived as LEG_ENDED with 1 voided event, bill line kept, and no error logged', async () => {
+      const { prisma, partnerBillingRepository, deliveryEventService } = buildServices()
+      const admin = await addAdminUser()
+      const { partner, leg, charge } = await seedUnacceptedSplitLeg({ amount: 475, currencyCode: 'EUR' })
+
+      let undoneBillId = ''
+      aroundNextSplitChargeRead('after', async () => {
+        const bill = await billAndUndo(partnerBillingRepository, {
+          partnerId: partner.id,
+          chargeId: charge.id,
+          adminId: admin.id,
+          reference: 'MID-FLIGHT-UNDONE',
+        })
+        undoneBillId = bill.id
+      })
+
+      await runAsAdmin(admin.id, () => deliveryEventService.processDeliveryEvent(cancelEvent(leg.id)))
+      const stored = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: charge.id } })
+      expect(stored.billId).toBeNull()
+      expect(stored.waivedAt).not.toBeNull()
+      expect(stored.waivedCause).toBe(EnumChargeWaivedCause.LEG_ENDED)
+      expect(stored.waivedByUserId).toBeNull()
+      expect(stored.waivedByLabel).toBeNull()
+      expect(stored.waiveReason).toBeNull()
+
+      // Exactly 1 PARTNER_SPLIT_CHARGE_VOIDED event with the charge's amount and currency.
+      const voidEvents = await prisma.deliveryEvent.findMany({
+        where: { deliveryId: leg.id, type: EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED },
+      })
+      expect(voidEvents).toHaveLength(1)
+      expect(voidEvents[0]!.messageParams).toEqual({ amount: 475, currency: 'EUR' })
+
+      // Undone bill line pointing to the charge is kept intact, and no error or warning was logged.
+      expect(await prisma.partnerBillLine.count({ where: { billId: undoneBillId, chargeId: charge.id } })).toBe(1)
+      expect(errorLogSpy).not.toHaveBeenCalled()
+      expect(warnLogSpy).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('Finding 1 on real Postgres: DeliveryRepository.findPaymentsAndCharges reads waivedCause', () => {
+    it('returns waivedCause for LEG_ENDED, ADMIN, CORRECTION and null charges on the same delivery', async () => {
+      const { prisma, deliveryRepository, partnerBillingRepository, deliveryEventService } = buildServices()
+      const admin = await addAdminUser('eleni@coop.gr', 'Eleni')
+      const {
+        partner,
+        leg,
+        charge: legEndedCharge,
+      } = await seedUnacceptedSplitLeg({
+        amount: 420,
+        currencyCode: 'EUR',
+        createdAt: new Date('2026-12-18T10:00:00.000Z'),
+      })
+      await billAndUndo(partnerBillingRepository, {
+        partnerId: partner.id,
+        chargeId: legEndedCharge.id,
+        adminId: admin.id,
+      })
+      // Produce a genuine LEG_ENDED waiver through the real leg-end flow.
+      await deliveryEventService.processDeliveryEvent(cancelEvent(leg.id))
+
+      const waivedAt = new Date('2026-12-18T11:00:00.000Z')
+      const adminWaivedCharge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: partner.id,
+          deliveryId: leg.id,
+          amount: 150,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.WAITING,
+          createdAt: new Date('2026-12-18T10:10:00.000Z'),
+          waivedAt,
+          waivedCause: EnumChargeWaivedCause.ADMIN,
+          waivedByUserId: admin.id,
+          waivedByLabel: 'Eleni (eleni@coop.gr)',
+          waiveReason: 'Admin goodwill waiver',
+        },
+      })
+      const correctionWaivedCharge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: partner.id,
+          deliveryId: leg.id,
+          amount: 500,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.CANCELLATION,
+          createdAt: new Date('2026-12-18T10:20:00.000Z'),
+          waivedAt,
+          waivedCause: EnumChargeWaivedCause.CORRECTION,
+          waivedByUserId: admin.id,
+          waivedByLabel: 'Eleni (eleni@coop.gr)',
+          waiveReason: 'Corrected away from restaurant',
+        },
+      })
+      const countingCharge = await prisma.partnerCharge.create({
+        data: {
+          partnerId: partner.id,
+          deliveryId: leg.id,
+          amount: 350,
+          currencyCode: 'EUR',
+          reason: EnumPartnerChargeReason.REMOVAL,
+          createdAt: new Date('2026-12-18T10:30:00.000Z'),
+        },
+      })
+
+      const { charges } = await deliveryRepository.findPaymentsAndCharges(leg.id)
+
+      expect(charges.map((c) => ({ id: c.id, waivedCause: c.waivedCause }))).toEqual([
+        { id: legEndedCharge.id, waivedCause: EnumChargeWaivedCause.LEG_ENDED },
+        { id: adminWaivedCharge.id, waivedCause: EnumChargeWaivedCause.ADMIN },
+        { id: correctionWaivedCharge.id, waivedCause: EnumChargeWaivedCause.CORRECTION },
+        { id: countingCharge.id, waivedCause: null },
+      ])
+      expect(charges[0]).toMatchObject({
+        id: legEndedCharge.id,
+        waivedCause: EnumChargeWaivedCause.LEG_ENDED,
+        waivedByLabel: null,
+        waiveReason: null,
+      })
+      expect(charges[0]!.waivedAt).not.toBeNull()
+    })
+  })
+
+  describe('Finding 8 on real Postgres: Row 417 way in with a split charge on an undone bill', () => {
+    async function setPayoutSettings() {
+      const { prisma } = database
+      const rows: Array<{ key: ConfigKey; type: string; value: string }> = [
+        { key: ConfigKey.CANCELLATION_PAYOUT_POLICY, type: 'string', value: 'FULL_COMPENSATION' },
+        { key: ConfigKey.REASSIGNMENT_PAYOUT_DEFAULT_POLICY, type: 'string', value: 'FULL_COMPENSATION' },
+        {
+          key: ConfigKey.REASSIGNMENT_PAYOUT_POLICIES,
+          type: 'object',
+          value: JSON.stringify({ FULL_COMPENSATION: 100 }),
+        },
+        { key: ConfigKey.WAIT_PAY_ENABLED, type: 'boolean', value: 'false' },
+      ]
+      for (const row of rows) {
+        await prisma.config.upsert({
+          where: { key: row.key },
+          create: row,
+          update: { type: row.type, value: row.value },
+        })
+      }
+    }
+
+    it('accepted leg removed before pickup for a charged reason, then cancelled while waiting: waives the undone-bill split charge as LEG_ENDED with 1 voided event and leaves the removal charge untouched', async () => {
+      const { prisma, partnerBillingRepository, deliveryEventService, removalRequestService } = buildServices()
+      await setPayoutSettings()
+      const admin = await addAdminUser()
+      const rider = await addRider(prisma, { firstName: 'Nikos', lastName: 'K' })
+      const {
+        partner,
+        leg,
+        charge: splitCharge,
+      } = await seedUnacceptedSplitLeg({
+        amount: 420,
+        currencyCode: 'EUR',
+        status: EnumDeliveryStatus.DISPATCHED,
+      })
+      await prisma.delivery.update({ where: { id: leg.id }, data: { courierId: rider.id } })
+      // Record a real ACCEPTED event so this enters via Row 417's splitChargeCoversNobody path, not "never accepted".
+      await addEvent(prisma, {
+        deliveryId: leg.id,
+        type: EnumDeliveryEventType.ACCEPTED,
+        courierId: rider.id,
+        occurredAt: minutesAgo(15),
+        createdAt: minutesAgo(15),
+      })
+
+      // Put the split leg's charge on a bill and undo that bill so its PartnerBillLine points to the charge.
+      const undoneBill = await billAndUndo(partnerBillingRepository, {
+        partnerId: partner.id,
+        chargeId: splitCharge.id,
+        adminId: admin.id,
+        reference: 'ROW-417-UNDONE',
+      })
+
+      // Custom removal reason that pays the rider and charges the restaurant.
+      const reason = await prisma.removalReason.create({
+        data: {
+          label: 'Restaurant delayed order',
+          paidToRider: true,
+          chargedToRestaurant: true,
+          needsNote: false,
+          position: 99,
+        },
+      })
+      const request = await addRemovalRequest(prisma, {
+        deliveryId: leg.id,
+        courierId: rider.id,
+        reasonId: reason.id,
+        label: reason.label,
+        paidToRider: true,
+        chargedToRestaurant: true,
+      })
+
+      // 1) Approve the removal before pickup -> rider is taken off, REMOVAL charge is written, leg waits.
+      await removalRequestService.approve(request.id, admin.id, false)
+
+      const legWhileWaiting = await prisma.delivery.findUniqueOrThrow({ where: { id: leg.id } })
+      expect(legWhileWaiting.status).toBe(EnumDeliveryStatus.ASSIGNING_COURIER)
+      expect(legWhileWaiting.courierId).toBeNull()
+
+      const removalChargeBeforeCancel = await prisma.partnerCharge.findUniqueOrThrow({
+        where: { removalOf: request.id },
+      })
+      expect(removalChargeBeforeCancel).toMatchObject({
+        reason: EnumPartnerChargeReason.REMOVAL,
+        amount: 420,
+        currencyCode: 'EUR',
+        waivedAt: null,
+        waivedCause: null,
+      })
+
+      // 2) Cancel the leg while waiting before any second rider takes it.
+      await deliveryEventService.processDeliveryEvent(cancelEvent(leg.id))
+
+      // Split charge is waived as LEG_ENDED with no admin fields, and its undone bill line is kept.
+      const storedSplitCharge = await prisma.partnerCharge.findUniqueOrThrow({ where: { id: splitCharge.id } })
+      expect(storedSplitCharge.billId).toBeNull()
+      expect(storedSplitCharge.waivedAt).not.toBeNull()
+      expect(storedSplitCharge.waivedCause).toBe(EnumChargeWaivedCause.LEG_ENDED)
+      expect(storedSplitCharge.waivedByUserId).toBeNull()
+      expect(storedSplitCharge.waivedByLabel).toBeNull()
+      expect(storedSplitCharge.waiveReason).toBeNull()
+      expect(await prisma.partnerBillLine.count({ where: { billId: undoneBill.id, chargeId: splitCharge.id } })).toBe(1)
+
+      // Exactly one PARTNER_SPLIT_CHARGE_VOIDED event with the split charge's amount and currency.
+      const voidEvents = await prisma.deliveryEvent.findMany({
+        where: { deliveryId: leg.id, type: EnumDeliveryEventType.PARTNER_SPLIT_CHARGE_VOIDED },
+      })
+      expect(voidEvents).toHaveLength(1)
+      expect(voidEvents[0]).toMatchObject({
+        actor: EnumEventActor.SYSTEM,
+        oldStatus: EnumDeliveryStatus.CANCELED,
+        newStatus: EnumDeliveryStatus.CANCELED,
+        messageCode: 'SPLIT_LEG_CHARGE_VOIDED',
+        messageParams: { amount: 420, currency: 'EUR' },
+      })
+
+      // The removal's own charge is completely untouched (still the single counting charge on the leg).
+      const storedRemovalCharge = await prisma.partnerCharge.findUniqueOrThrow({
+        where: { id: removalChargeBeforeCancel.id },
+      })
+      expect(storedRemovalCharge).toEqual(removalChargeBeforeCancel)
+      const countingCharges = await prisma.partnerCharge.findMany({
+        where: { deliveryId: leg.id, waivedAt: null },
+      })
+      expect(countingCharges.map((c) => c.id)).toEqual([removalChargeBeforeCancel.id])
+
+      // Rider's removal compensation stays intact (paid once).
+      const awards = await prisma.courierCompensation.findMany({ where: { deliveryId: leg.id } })
+      expect(awards).toHaveLength(1)
+      expect(awards[0]).toMatchObject({
+        courierId: rider.id,
+        reason: EnumCourierCompensationReason.REMOVAL,
+        removalOf: request.id,
+        amount: 420,
+      })
+
+      expect(errorLogSpy).not.toHaveBeenCalled()
     })
   })
 })

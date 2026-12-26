@@ -311,27 +311,39 @@ describe('the once only writers of the split wait and the split leg charge (spec
   })
 
   describe('PartnerChargeRepository.deleteUnbilledSplitLegCharge (cross check 5)', () => {
-    const legCharge = { id: 'charge-leg', amount: 356, currencyCode: 'EUR', splitLegOf: 'new-leg-2', billId: null, waivedAt: null }
+    const legCharge = {
+      id: 'charge-leg',
+      amount: 356,
+      currencyCode: 'EUR',
+      splitLegOf: 'new-leg-2',
+      billId: null,
+      waivedAt: null,
+      _count: { billLines: 0 },
+    }
+    const legChargeOnUndoneBill = { ...legCharge, _count: { billLines: 1 } }
+    const expectedRead = {
+      where: { splitLegOf: 'new-leg-2' },
+      include: { _count: { select: { billLines: true } } },
+    }
 
     it("deletes the leg's unbilled SPLIT_LEG charge and hands it back, so the event can name the amount", async () => {
+      // No partnerBillLine model on the fake: the charge and its bill-line count must come from one findUnique read.
       const prisma = {
         partnerCharge: { findUnique: jest.fn().mockResolvedValue(legCharge), deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
-        partnerBillLine: { count: jest.fn().mockResolvedValue(0) },
       }
 
       const result = await new PartnerChargeRepository(prisma as any).deleteUnbilledSplitLegCharge('new-leg-2')
 
-      expect(prisma.partnerCharge.findUnique).toHaveBeenCalledWith({ where: { splitLegOf: 'new-leg-2' } })
-      expect(prisma.partnerBillLine.count).toHaveBeenCalledWith({ where: { chargeId: 'charge-leg' } })
+      expect(prisma.partnerCharge.findUnique).toHaveBeenCalledWith(expectedRead)
       expect(prisma.partnerCharge.deleteMany).toHaveBeenCalledWith({
-        where: { id: 'charge-leg', billId: null, waivedAt: null },
+        where: { id: 'charge-leg', billId: null, waivedAt: null, billLines: { none: {} } },
       })
       expect(result).toEqual({ removed: legCharge, kept: null })
     })
 
     // Row 11 review: a billed charge stays, and the answer names it (`kept`) so the caller can log it.
     it('leaves a charge that is already on a bill: nothing is deleted, and the charge is named as kept', async () => {
-      const billed = { ...legCharge, billId: 'bill-1' }
+      const billed = { ...legCharge, billId: 'bill-1', _count: { billLines: 1 } }
       const prisma = {
         partnerCharge: { findUnique: jest.fn().mockResolvedValue(billed), deleteMany: jest.fn() },
       }
@@ -339,6 +351,7 @@ describe('the once only writers of the split wait and the split leg charge (spec
         removed: null,
         kept: billed,
       })
+      expect(prisma.partnerCharge.findUnique).toHaveBeenCalledWith(expectedRead)
       expect(prisma.partnerCharge.deleteMany).not.toHaveBeenCalled()
     })
 
@@ -354,15 +367,14 @@ describe('the once only writers of the split wait and the split leg charge (spec
     it('when the charge was billed between the read and the delete nothing was removed: it is named as kept', async () => {
       const prisma = {
         partnerCharge: { findUnique: jest.fn().mockResolvedValue(legCharge), deleteMany: jest.fn().mockResolvedValue({ count: 0 }) },
-        partnerBillLine: { count: jest.fn().mockResolvedValue(0) },
       }
       await expect(new PartnerChargeRepository(prisma as any).deleteUnbilledSplitLegCharge('new-leg-2')).resolves.toEqual({
         removed: null,
         kept: legCharge,
       })
-      // The delete itself only ever matches an unbilled row with the same waivedAt that was read.
+      // The delete itself only ever matches an unbilled row with the same waivedAt and no bill lines.
       expect(prisma.partnerCharge.deleteMany).toHaveBeenCalledWith({
-        where: { id: 'charge-leg', billId: null, waivedAt: legCharge.waivedAt },
+        where: { id: 'charge-leg', billId: null, waivedAt: legCharge.waivedAt, billLines: { none: {} } },
       })
     })
 
@@ -376,45 +388,43 @@ describe('the once only writers of the split wait and the split leg charge (spec
           findUnique: jest.fn().mockResolvedValueOnce(unwaived).mockResolvedValueOnce(waived),
           deleteMany: jest.fn().mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 }),
         },
-        partnerBillLine: { count: jest.fn().mockResolvedValue(0) },
       }
 
       const result = await new PartnerChargeRepository(prisma as any).deleteUnbilledSplitLegCharge('new-leg-2')
 
       expect(result).toEqual({ removed: waived, kept: null })
       expect(prisma.partnerCharge.deleteMany).toHaveBeenNthCalledWith(1, {
-        where: { id: 'charge-leg', billId: null, waivedAt: null },
+        where: { id: 'charge-leg', billId: null, waivedAt: null, billLines: { none: {} } },
       })
       expect(prisma.partnerCharge.deleteMany).toHaveBeenNthCalledWith(2, {
-        where: { id: 'charge-leg', billId: null, waivedAt: waived.waivedAt },
+        where: { id: 'charge-leg', billId: null, waivedAt: waived.waivedAt, billLines: { none: {} } },
       })
     })
 
     // Row 420: a charge named by an undone bill line cannot be deleted, so it is waived with cause LEG_ENDED.
-    it('Row 420: waives with LEG_ENDED instead of deleting when a bill line names the charge', async () => {
+    it('Row 420: waives with LEG_ENDED instead of deleting when the single read shows a bill line names the charge', async () => {
       const prisma = {
         partnerCharge: {
-          findUnique: jest.fn().mockResolvedValue(legCharge),
+          findUnique: jest.fn().mockResolvedValue(legChargeOnUndoneBill),
           updateMany: jest.fn().mockResolvedValue({ count: 1 }),
           deleteMany: jest.fn(),
         },
-        partnerBillLine: { count: jest.fn().mockResolvedValue(1) },
       }
 
       const result = await new PartnerChargeRepository(prisma as any).deleteUnbilledSplitLegCharge('new-leg-2')
 
-      expect(prisma.partnerBillLine.count).toHaveBeenCalledWith({ where: { chargeId: 'charge-leg' } })
+      expect(prisma.partnerCharge.findUnique).toHaveBeenCalledWith(expectedRead)
       expect(prisma.partnerCharge.updateMany).toHaveBeenCalledWith({
         where: { id: 'charge-leg', billId: null, waivedAt: null },
         data: { waivedAt: expect.any(Date), waivedCause: EnumChargeWaivedCause.LEG_ENDED },
       })
       expect(prisma.partnerCharge.deleteMany).not.toHaveBeenCalled()
-      expect(result).toEqual({ removed: legCharge, kept: null })
+      expect(result).toEqual({ removed: legChargeOnUndoneBill, kept: null })
     })
 
     it('Row 420: leaves an already-waived charge named by an undone bill untouched and writes nothing', async () => {
       const waivedByAdmin = {
-        ...legCharge,
+        ...legChargeOnUndoneBill,
         waivedAt: new Date('2026-12-20T10:00:00Z'),
         waivedCause: EnumChargeWaivedCause.ADMIN,
       }
@@ -424,7 +434,6 @@ describe('the once only writers of the split wait and the split leg charge (spec
           updateMany: jest.fn(),
           deleteMany: jest.fn(),
         },
-        partnerBillLine: { count: jest.fn().mockResolvedValue(1) },
       }
 
       const result = await new PartnerChargeRepository(prisma as any).deleteUnbilledSplitLegCharge('new-leg-2')
@@ -436,17 +445,16 @@ describe('the once only writers of the split wait and the split leg charge (spec
 
     it('Row 420: retries once if an undone-bill charge is waived by an admin between read and update, and does not overwrite it', async () => {
       const waivedByAdmin = {
-        ...legCharge,
+        ...legChargeOnUndoneBill,
         waivedAt: new Date('2026-12-20T10:00:00Z'),
         waivedCause: EnumChargeWaivedCause.ADMIN,
       }
       const prisma = {
         partnerCharge: {
-          findUnique: jest.fn().mockResolvedValueOnce(legCharge).mockResolvedValueOnce(waivedByAdmin),
+          findUnique: jest.fn().mockResolvedValueOnce(legChargeOnUndoneBill).mockResolvedValueOnce(waivedByAdmin),
           updateMany: jest.fn().mockResolvedValueOnce({ count: 0 }),
           deleteMany: jest.fn(),
         },
-        partnerBillLine: { count: jest.fn().mockResolvedValue(1) },
       }
 
       const result = await new PartnerChargeRepository(prisma as any).deleteUnbilledSplitLegCharge('new-leg-2')
@@ -454,6 +462,29 @@ describe('the once only writers of the split wait and the split leg charge (spec
       expect(result).toEqual({ removed: waivedByAdmin, kept: null })
       expect(prisma.partnerCharge.updateMany).toHaveBeenCalledTimes(1)
       expect(prisma.partnerCharge.deleteMany).not.toHaveBeenCalled()
+    })
+
+    // Row 420 finding 3: if a never-billed charge is billed and undone between read and delete, the delete
+    // misses because of `billLines: { none: {} }`, and the second try waives it as LEG_ENDED.
+    it('Row 420 (finding 3): retries and waives as LEG_ENDED when a never-billed charge gains an undone bill line before delete', async () => {
+      const prisma = {
+        partnerCharge: {
+          findUnique: jest.fn().mockResolvedValueOnce(legCharge).mockResolvedValueOnce(legChargeOnUndoneBill),
+          deleteMany: jest.fn().mockResolvedValueOnce({ count: 0 }),
+          updateMany: jest.fn().mockResolvedValueOnce({ count: 1 }),
+        },
+      }
+
+      const result = await new PartnerChargeRepository(prisma as any).deleteUnbilledSplitLegCharge('new-leg-2')
+
+      expect(prisma.partnerCharge.deleteMany).toHaveBeenCalledWith({
+        where: { id: 'charge-leg', billId: null, waivedAt: null, billLines: { none: {} } },
+      })
+      expect(prisma.partnerCharge.updateMany).toHaveBeenCalledWith({
+        where: { id: 'charge-leg', billId: null, waivedAt: null },
+        data: { waivedAt: expect.any(Date), waivedCause: EnumChargeWaivedCause.LEG_ENDED },
+      })
+      expect(result).toEqual({ removed: legChargeOnUndoneBill, kept: null })
     })
   })
 

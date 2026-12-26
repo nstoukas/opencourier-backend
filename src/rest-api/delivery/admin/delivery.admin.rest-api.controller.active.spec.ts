@@ -11,6 +11,7 @@ import { ROLES_KEY } from 'src/decorators/roles.decorator'
 import { UserEntity } from 'src/domains/user/entities/user.entity'
 import {
   EnumCancelledBy,
+  EnumChargeWaivedCause,
   EnumCourierCompensationReason,
   EnumDeliveryEventSource,
   EnumDeliveryEventType,
@@ -664,6 +665,7 @@ describe('DeliveryAdminRestApiController', () => {
           currencyCode: 'EUR',
           createdAt: new Date('2026-12-13T10:20:00Z'),
           waivedAt: null,
+          waivedCause: null,
           waivedByLabel: null,
           waiveReason: null,
           bill: null,
@@ -675,6 +677,7 @@ describe('DeliveryAdminRestApiController', () => {
           currencyCode: 'EUR',
           createdAt: new Date('2026-12-13T11:00:03Z'),
           waivedAt: null,
+          waivedCause: null,
           waivedByLabel: null,
           waiveReason: null,
           bill: null,
@@ -765,6 +768,7 @@ describe('DeliveryAdminRestApiController', () => {
             currencyCode: 'EUR',
             createdAt: new Date('2026-12-13T11:00:05Z'),
             waivedAt,
+            waivedCause: EnumChargeWaivedCause.ADMIN,
             waivedByLabel: 'Eleni (eleni@coop.gr)',
             waiveReason: 'Private admin note about the restaurant',
             bill: null,
@@ -776,6 +780,7 @@ describe('DeliveryAdminRestApiController', () => {
             currencyCode: 'EUR',
             createdAt: new Date('2026-12-13T10:50:00Z'),
             waivedAt: null,
+            waivedCause: null,
             waivedByLabel: null,
             waiveReason: null,
             bill,
@@ -803,8 +808,16 @@ describe('DeliveryAdminRestApiController', () => {
         expect(dispatcherDto.waitCharges).toEqual(rawWaitCharges)
         expect(dispatcherDto.charges).toHaveLength(2)
 
-        // Key-by-key verification: dispatcher charges have ONLY these 6 keys.
-        const expectedDispatcherKeys = ['amount', 'createdAt', 'currencyCode', 'reason', 'waivedAt', 'waivedByLabel']
+        // Key-by-key verification: dispatcher charges have ONLY these 7 keys (waivedCause names nobody, row 420).
+        const expectedDispatcherKeys = [
+          'amount',
+          'createdAt',
+          'currencyCode',
+          'reason',
+          'waivedAt',
+          'waivedByLabel',
+          'waivedCause',
+        ]
         for (const ch of dispatcherDto.charges!) {
           expect(Object.keys(ch).sort()).toEqual(expectedDispatcherKeys)
           expect('id' in ch).toBe(false)
@@ -816,7 +829,7 @@ describe('DeliveryAdminRestApiController', () => {
         expect(JSON.stringify(dispatcherDto)).not.toContain('charge-waived')
         expect(JSON.stringify(dispatcherDto)).not.toContain('bill-7')
 
-        // Admin receives all 10 keys including computed putBackRefusal.
+        // Admin receives all 11 keys including waivedCause and computed putBackRefusal.
         const adminDto = await controller.getDelivery(mockDeliveryId, adminWithRole)
         expect(adminDto.charges).toEqual([
           { ...rawCharges[0], putBackRefusal: null },
@@ -827,9 +840,9 @@ describe('DeliveryAdminRestApiController', () => {
       }
     })
 
-    // Spec 0110 (AC-15): chargeFor builds the dispatcher's object from an explicit allow list, so any new field added
-    // to the service's charge shape later cannot silently leak to dispatchers.
-    it('AC-15: dispatcher charge holds only the 6 allowed fields even when the service returns an extra unknown field, while admin still gets admin fields', async () => {
+    // Spec 0110 (AC-15) & Row 420 (finding 1): chargeFor builds the dispatcher's object from an explicit allow list,
+    // so any new field added to the service's charge shape later cannot silently leak to dispatchers.
+    it('AC-15: dispatcher charge holds only the 7 allowed fields even when the service returns an extra unknown field, while admin still gets admin fields', async () => {
       jest.useFakeTimers()
       jest.setSystemTime(new Date('2026-12-20T12:00:00Z'))
       try {
@@ -854,6 +867,7 @@ describe('DeliveryAdminRestApiController', () => {
           currencyCode: 'EUR',
           createdAt,
           waivedAt,
+          waivedCause: EnumChargeWaivedCause.ADMIN,
           waivedByLabel: 'Eleni (eleni@coop.gr)',
           waiveReason: 'Admin waiver reason',
           bill,
@@ -880,6 +894,7 @@ describe('DeliveryAdminRestApiController', () => {
           'reason',
           'waivedAt',
           'waivedByLabel',
+          'waivedCause',
         ])
         expect(dispatcherCharge).toEqual({
           reason: EnumPartnerChargeReason.CANCELLATION,
@@ -887,12 +902,13 @@ describe('DeliveryAdminRestApiController', () => {
           currencyCode: 'EUR',
           createdAt,
           waivedAt,
+          waivedCause: EnumChargeWaivedCause.ADMIN,
           waivedByLabel: 'Eleni (eleni@coop.gr)',
         })
         expect(JSON.stringify(dispatcherDto)).not.toContain('admin-42')
         expect(JSON.stringify(dispatcherDto)).not.toContain('do-not-leak')
 
-        // Admin still receives id, waiveReason, bill and putBackRefusal alongside the 6 shared fields.
+        // Admin still receives id, waiveReason, bill and putBackRefusal alongside the 7 shared fields.
         const adminDto = await controller.getDelivery(mockDeliveryId, adminWithRole)
         expect(adminDto.charges).toEqual([
           {
@@ -901,6 +917,7 @@ describe('DeliveryAdminRestApiController', () => {
             currencyCode: 'EUR',
             createdAt,
             waivedAt,
+            waivedCause: EnumChargeWaivedCause.ADMIN,
             waivedByLabel: 'Eleni (eleni@coop.gr)',
             id: 'charge-extra',
             waiveReason: 'Admin waiver reason',
@@ -908,6 +925,135 @@ describe('DeliveryAdminRestApiController', () => {
             putBackRefusal: null,
           },
         ])
+      } finally {
+        jest.useRealTimers()
+      }
+    })
+
+    // Row 420 (finding 1): GET delivery sends waivedCause on each charge to admins AND dispatchers for
+    // LEG_ENDED, ADMIN, CORRECTION and null; a dispatcher still gets no id, waiveReason, bill or putBackRefusal.
+    it('Row 420 (finding 1): sends waivedCause for LEG_ENDED, ADMIN, CORRECTION and null to both admin and dispatcher while keeping admin-only fields off the dispatcher answer', async () => {
+      jest.useFakeTimers()
+      jest.setSystemTime(new Date('2026-12-20T12:00:00Z'))
+      try {
+        const viewingDispatcher = new UserEntity({ id: 'viewing-dispatcher', role: [EnumUserRole.DISPATCHER] } as any)
+        const adminWithRole = new UserEntity({ id: 'viewing-admin', role: [EnumUserRole.ADMIN] } as any)
+        const mockDelivery = {
+          id: mockDeliveryId,
+          cancelledAt: new Date('2026-12-18T11:00:00Z'),
+          cancelledBy: EnumCancelledBy.RESTAURANT,
+          status: EnumDeliveryStatus.CANCELED,
+        }
+        const waivedAt = new Date('2026-12-18T11:05:00Z')
+        const bill = { id: 'bill-420', reference: 'INV-420', createdAt: new Date('2026-12-19T10:00:00Z'), month: '2026-12' }
+        const rawCharges = [
+          {
+            id: 'charge-leg-ended',
+            reason: EnumPartnerChargeReason.SPLIT_LEG,
+            amount: 420,
+            currencyCode: 'EUR',
+            createdAt: new Date('2026-12-18T10:00:00Z'),
+            waivedAt,
+            waivedCause: EnumChargeWaivedCause.LEG_ENDED,
+            waivedByLabel: null,
+            waiveReason: null,
+            bill: null,
+          },
+          {
+            id: 'charge-admin',
+            reason: EnumPartnerChargeReason.WAITING,
+            amount: 150,
+            currencyCode: 'EUR',
+            createdAt: new Date('2026-12-18T10:15:00Z'),
+            waivedAt,
+            waivedCause: EnumChargeWaivedCause.ADMIN,
+            waivedByLabel: 'Eleni (eleni@coop.gr)',
+            waiveReason: 'Admin goodwill note',
+            bill: null,
+          },
+          {
+            id: 'charge-correction',
+            reason: EnumPartnerChargeReason.CANCELLATION,
+            amount: 500,
+            currencyCode: 'EUR',
+            createdAt: new Date('2026-12-18T10:30:00Z'),
+            waivedAt,
+            waivedCause: EnumChargeWaivedCause.CORRECTION,
+            waivedByLabel: 'Nikos (nikos@coop.gr)',
+            waiveReason: 'Corrected who cancelled',
+            bill: null,
+          },
+          {
+            id: 'charge-counting',
+            reason: EnumPartnerChargeReason.REMOVAL,
+            amount: 350,
+            currencyCode: 'EUR',
+            createdAt: new Date('2026-12-18T10:45:00Z'),
+            waivedAt: null,
+            waivedCause: null,
+            waivedByLabel: null,
+            waiveReason: null,
+            bill,
+          },
+        ]
+
+        mockDeliveryDomainService.getByIdOrThrowWithQuote.mockResolvedValue({ delivery: mockDelivery, quote: null } as any)
+        mockDeliveryDomainService.getOfferViews.mockResolvedValue(new Map())
+        mockDeliveryDomainService.getPartnerCharge.mockResolvedValue(null)
+        mockDeliveryDomainService.getWaitCharges.mockResolvedValue([])
+        mockDeliveryDomainService.getPaymentsAndCharges.mockResolvedValue({ payments: [], charges: rawCharges })
+
+        const expectedCauses = [
+          EnumChargeWaivedCause.LEG_ENDED,
+          EnumChargeWaivedCause.ADMIN,
+          EnumChargeWaivedCause.CORRECTION,
+          null,
+        ]
+
+        // Admin receives every charge with its waivedCause plus admin-only fields and putBackRefusal.
+        const adminDto = await controller.getDelivery(mockDeliveryId, adminWithRole)
+        expect(adminDto.charges).toHaveLength(4)
+        expect(adminDto.charges!.map((c) => c.waivedCause)).toEqual(expectedCauses)
+        expect(adminDto.charges).toEqual([
+          { ...rawCharges[0], putBackRefusal: null },
+          { ...rawCharges[1], putBackRefusal: null },
+          { ...rawCharges[2], putBackRefusal: null },
+          { ...rawCharges[3], putBackRefusal: 'CHARGE_NOT_WAIVED' },
+        ])
+
+        // Dispatcher receives every charge with its waivedCause, and NONE of id, waiveReason, bill or putBackRefusal.
+        const dispatcherDto = await controller.getDelivery(mockDeliveryId, viewingDispatcher)
+        expect(dispatcherDto.charges).toHaveLength(4)
+        expect(dispatcherDto.charges!.map((c) => c.waivedCause)).toEqual(expectedCauses)
+        const allowedKeys = [
+          'amount',
+          'createdAt',
+          'currencyCode',
+          'reason',
+          'waivedAt',
+          'waivedByLabel',
+          'waivedCause',
+        ]
+        for (const ch of dispatcherDto.charges!) {
+          expect(Object.keys(ch).sort()).toEqual(allowedKeys)
+          expect('id' in ch).toBe(false)
+          expect('waiveReason' in ch).toBe(false)
+          expect('bill' in ch).toBe(false)
+          expect('putBackRefusal' in ch).toBe(false)
+        }
+        const sentToDispatcher = JSON.stringify(dispatcherDto)
+        for (const secret of [
+          'charge-leg-ended',
+          'charge-admin',
+          'charge-correction',
+          'charge-counting',
+          'Admin goodwill note',
+          'Corrected who cancelled',
+          'bill-420',
+          'INV-420',
+        ]) {
+          expect(sentToDispatcher).not.toContain(secret)
+        }
       } finally {
         jest.useRealTimers()
       }
