@@ -1164,10 +1164,13 @@ enum EnumPartnerChargeReason {
 }
 
 // Spec 0110: why a charge stopped counting. ADMIN: an admin waived it. CORRECTION: who cancelled was corrected away from
-// the restaurant; only such a charge counts again when it is corrected back.
+// the restaurant; only such a charge counts again when it is corrected back. LEG_ENDED (row 420): the app itself, when a
+// split leg ended with no rider to pay and an undone bill still names its charge, so the charge can't be deleted. Such a
+// waiver has no admin and no written reason.
 enum EnumChargeWaivedCause {
   ADMIN
   CORRECTION
+  LEG_ENDED
 }
 
 // Spec 0047: a split request's life. OPEN until an admin confirms or refuses it, the rider leaves after

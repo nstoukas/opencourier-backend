@@ -161,7 +161,9 @@ export class PartnerChargeRepository extends EntityRepository {
 
   // Spec 0047 (cross check 5): a new leg's charge is taken back when the leg ends without ever being
   // accepted, unless it was already billed: then it stays, and `kept` names it so the caller can log it
-  // (an admin undoes the bill to take it back, spec 0036). `removed` is the row taken back, or null.
+  // (an admin undoes the bill to take it back, spec 0036). `removed` is the charge taken back, as it was before, or null.
+  // Row 420: a charge that an undone bill names is waived instead of deleted, because that bill must still show what it
+  // held (its line points to the charge, and the database refuses the delete).
   async deleteUnbilledSplitLegCharge(
     legDeliveryId: string
   ): Promise<{ removed: PartnerCharge | null; kept: PartnerCharge | null }> {
@@ -171,10 +173,17 @@ export class PartnerChargeRepository extends EntityRepository {
       const charge = await this.prisma.partnerCharge.findUnique({ where: { splitLegOf: legDeliveryId } })
       if (!charge) return { removed: null, kept: null }
       if (charge.billId) return { removed: null, kept: charge }
-      const removed = await this.prisma.partnerCharge.deleteMany({
-        where: { id: charge.id, billId: null, waivedAt: charge.waivedAt },
-      })
-      if (removed.count === 1) return { removed: charge, kept: null }
+      const asRead = { id: charge.id, billId: null, waivedAt: charge.waivedAt }
+      const onUndoneBill = (await this.prisma.partnerBillLine.count({ where: { chargeId: charge.id } })) > 0
+      // Waived already, by an admin: it stays as they left it.
+      if (onUndoneBill && charge.waivedAt) return { removed: charge, kept: null }
+      const takenBack = onUndoneBill
+        ? await this.prisma.partnerCharge.updateMany({
+            where: asRead,
+            data: { waivedAt: new Date(), waivedCause: EnumChargeWaivedCause.LEG_ENDED },
+          })
+        : await this.prisma.partnerCharge.deleteMany({ where: asRead })
+      if (takenBack.count === 1) return { removed: charge, kept: null }
       // Billed, or changed twice, between the read and the delete: it stays.
       if (attempt === 2) return { removed: null, kept: charge }
     }
