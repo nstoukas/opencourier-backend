@@ -1,0 +1,7 @@
+{
+  // Used only by Jest (jest.config.js). isolatedModules: compile each file alone, without checking types.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "isolatedModules": true
+  }
+}
