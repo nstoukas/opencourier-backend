@@ -75,8 +75,20 @@ export async function addRiderDevice(
   fields: Partial<Prisma.CourierDeviceUncheckedCreateInput> = {}
 ) {
   const courierId = fields.courierId ?? (await addRider(prisma)).id
+  // Every device belongs to a sign in (spec 0117).
+  const loginId = fields.loginId ?? (await addRiderLogin(prisma, { courierId })).id
   return prisma.courierDevice.create({
-    data: { token: `token-of-${courierId}`, platform: 'ANDROID', ...fields, courierId },
+    data: { token: `token-of-${courierId}`, platform: 'ANDROID', ...fields, courierId, loginId },
+  })
+}
+
+export async function addRiderLogin(
+  prisma: PrismaService,
+  fields: Partial<Prisma.CourierLoginUncheckedCreateInput> = {}
+) {
+  const courierId = fields.courierId ?? (await addRider(prisma)).id
+  return prisma.courierLogin.create({
+    data: { platform: 'ANDROID', expiresAt: new Date(Date.now() + 30 * 24 * 3600 * 1000), ...fields, courierId },
   })
 }
 

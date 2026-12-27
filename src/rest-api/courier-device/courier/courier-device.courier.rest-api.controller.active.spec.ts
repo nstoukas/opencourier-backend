@@ -33,7 +33,7 @@ describe('CourierDeviceCourierRestApiController - Spec 0003 AC-1 Device Endpoint
         platform: EnumDevicePlatform.ANDROID,
       }
 
-      const result = await controller.register(input, mockCourier)
+      const result = await controller.register(input, mockCourier, 'login-1')
 
       // AC-1: Courier id comes from the authenticated session, never request body
       expect(mockCourierDeviceDomainService.register).toHaveBeenCalledWith(

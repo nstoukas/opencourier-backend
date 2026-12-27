@@ -299,8 +299,11 @@ export class CourierAccountService {
       if (newEmail && stored.deactivatedAt && !stored.email) throw new BadRequestException(ACCOUNT_SENTENCES.needsEmail)
 
       // A changed email ends every session (AC-4); the password stays.
-      if (newEmail)
+      if (newEmail) {
         await tx.user.update({ where: { id: userId }, data: { email: newEmail, credentialsChangedAt: new Date() } })
+        // Spec 0117 (AC-12): and every phone's sign in, with its offer alerts.
+        await tx.courierLogin.deleteMany({ where: { courierId } })
+      }
       if (Object.keys(courierData).length > 0) await tx.courier.update({ where: { id: courierId }, data: courierData })
       // `keyof typeof stored` is TypeScript for "one of the names in `stored`".
       const before = (field: string) => stored[field as keyof typeof stored] as string | null
@@ -336,10 +339,12 @@ export class CourierAccountService {
   }
 
   // AC-8, cross check 13: the rider's own change. Wrong current passwords are limited per hour; the new
-  // one must differ. Sessions elsewhere end; this phone gets fresh tokens and keeps its push device.
+  // one must differ. Spec 0117 (AC-12): every other phone's sign in ends, in the same transaction; this phone (`loginId`)
+  // keeps its own, with its offer alerts and its live connection, and gets fresh tokens.
   async changeOwnPassword(
     courier: CourierEntity,
-    input: { currentPassword: string; newPassword: string; pushToken?: string }
+    input: { currentPassword: string; newPassword: string },
+    loginId: string
   ) {
     const user = await this.userDomainService.findById(courier.userId)
     const triesKey = `password-change-tries:${user.id}`
@@ -358,11 +363,19 @@ export class CourierAccountService {
       // the condition: an admin's new password saved in this moment is never overwritten.
       const stored = await this.accounts.lockForEdit(courier.id, tx)
       if (stored.deactivatedAt) return false
+      const now = new Date()
       const { count } = await tx.user.updateMany({
         where: { id: user.id, password: user.password },
-        data: { password: hashed, credentialsChangedAt: new Date() },
+        data: { password: hashed, credentialsChangedAt: now },
       })
       if (count === 0) return false
+      // Signed out from another phone meanwhile: the throw undoes the password too.
+      const kept = await tx.courierLogin.updateMany({
+        where: { id: loginId, courierId: courier.id },
+        data: { expiresAt: this.authDomainService.riderLoginEnd(now) },
+      })
+      if (kept.count === 0) throw new errors.SignedOutException()
+      await tx.courierLogin.deleteMany({ where: { courierId: courier.id, id: { not: loginId } } })
       await this.accounts.record(
         [
           {
@@ -381,18 +394,9 @@ export class CourierAccountService {
       throw new BadRequestException(ACCOUNT_SENTENCES.wrongCurrentPassword)
     }
     await this.cacheService.delete(triesKey)
-    // Other phones: their pushes stop now and their tokens at the next request. Each step logged, never thrown.
+    // Logged, never thrown: the other phones are refused at their next request anyway.
     try {
-      const tokens = await this.courierDeviceRepository.findTokensForCourier(courier.id)
-      await this.courierDeviceRepository.deleteByTokens(tokens.filter((token) => token !== input.pushToken))
-    } catch (error) {
-      this.logger.error(
-        `Could not remove the other devices of courier ${courier.id}: ${errorSummaryForLog(error)}`,
-        describeErrorForLog(error).stack
-      )
-    }
-    try {
-      await this.websocketDispatcher.disconnectUser(user.id)
+      await this.websocketDispatcher.disconnectOtherLogins(user.id, loginId)
     } catch (error) {
       this.logger.error(
         `Could not close the connections of courier ${courier.id}: ${errorSummaryForLog(error)}`,
@@ -402,7 +406,7 @@ export class CourierAccountService {
     this.logger.log(`Courier ${courier.id} changed their password`)
     // A session issued now is newer than credentialsChangedAt to the second (iat is in whole seconds and
     // the check lets the same second pass), so this phone stays signed in.
-    return this.authDomainService.createSessionForUser(await this.userDomainService.findById(user.id))
+    return this.authDomainService.sessionForRiderLogin(await this.userDomainService.findById(user.id), loginId)
   }
 
   // Cross check 12: the rider's own emergency contact, saved on the server; not recorded (the rider's own).

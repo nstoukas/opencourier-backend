@@ -7,4 +7,6 @@ export interface AuthedRequest extends Request {
   currentUser?: UserEntity
   currentCourier?: CourierEntity
   currentPartner?: PartnerEntity
+  // Spec 0117: which of the rider's signed in phones is asking (a CourierLogin id). Only on a rider's requests.
+  currentLoginId?: string
 }

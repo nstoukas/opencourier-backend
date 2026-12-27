@@ -187,6 +187,8 @@ model Courier {
   deliveryEvents        DeliveryEvent[]
   // The phones this rider is logged in on, for offer push (spec 0003). One row per app install.
   devices               CourierDevice[]
+  // The phones signed in to this rider's account (spec 0117). Only the rider sees them, never an admin.
+  logins                CourierLogin[]
   // This rider's SOS incidents (spec 0022). Never counted per rider anywhere (binding value 5).
   sosIncidents          SosIncident[]
   // Spec 0051 (AC-5): every account action on this rider, for the rider and admins to read.
@@ -229,7 +231,34 @@ model CourierDevice {
   courierId String
   courier   Courier @relation(fields: [courierId], references: [id], onDelete: Cascade)
 
+  // The sign in this token was registered under (spec 0117): when that ends, the token goes with it.
+  loginId String
+  login   CourierLogin @relation(fields: [loginId], references: [id], onDelete: Cascade)
+
   @@index([courierId])
+  @@index([loginId])
+}
+
+// One phone signed in to a rider's account (spec 0117). The id is inside both of that phone's tokens (`loginId`), and they
+// work only while this row exists: deleting it signs the phone out, and there is no "ended" state to keep.
+// Deliberately no "last used" field, and no admin page reads this table (binding value 5).
+model CourierLogin {
+  id         String              @id @default(cuid())
+  // What the phone said about itself at sign in; null when it said nothing usable.
+  platform   EnumDevicePlatform?
+  phoneModel String?             @postgres.VarChar(80)
+  // When it signed in. A renewal of the tokens never moves it.
+  createdAt  DateTime            @default(now())
+  // When the refresh token ends. The nightly clean up deletes the row after it.
+  expiresAt  DateTime
+
+  courierId String
+  courier   Courier @relation(fields: [courierId], references: [id], onDelete: Cascade)
+
+  devices CourierDevice[]
+
+  @@index([courierId])
+  @@index([expiresAt])
 }
 
 model Earning {

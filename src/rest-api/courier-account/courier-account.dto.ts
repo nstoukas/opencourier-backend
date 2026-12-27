@@ -113,7 +113,8 @@ export class CourierAccountChangeCourierDto {
   }
 }
 
-// AC-8: the rider's own password change. `pushToken`: this phone's, so it keeps its offer pushes.
+// AC-8: the rider's own password change. `pushToken` is accepted from older apps and not read: since spec 0117 a phone's
+// offer alerts belong to its sign in.
 export class ChangePasswordCourierInput {
   @ApiProperty({ type: String }) @IsString() currentPassword!: string
   @ApiProperty({ type: String, minLength: 8, maxLength: 72 })

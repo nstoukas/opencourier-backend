@@ -80,6 +80,16 @@ export class OldRecordsErasureRepository extends EntityRepository {
     })
   }
 
+  // Spec 0117 (AC-14): phones whose login ended. The end is asked for again in the delete, though no renewal can move it
+  // once it is past.
+  async deleteEndedLogins(now: Date, take: number): Promise<number> {
+    const ended = { expiresAt: { lte: now } }
+    const rows = await this.prisma.courierLogin.findMany({ where: ended, take, select: { id: true } })
+    if (rows.length === 0) return 0
+    return (await this.prisma.courierLogin.deleteMany({ where: { id: { in: rows.map((row) => row.id) }, ...ended } }))
+      .count
+  }
+
   // A closed request goes with its actions and its list of erased records (the database deletes those with it).
   async deleteDataRequests(cutoff: Date): Promise<number> {
     return (await this.prisma.dataRequest.deleteMany({ where: dataRequestDue(cutoff) })).count
@@ -91,7 +101,7 @@ export class OldRecordsErasureRepository extends EntityRepository {
     return this.prisma.offerReason.count({ where: comparisonDue(cutoff) })
   }
 
-  async countOldRecords(cutoff: Date): Promise<Record<string, number>> {
+  async countOldRecords(cutoff: Date, now: Date): Promise<Record<string, number>> {
     const [changes] = await this.prisma.$queryRaw<{ count: number }[]>`
       SELECT COUNT(*)::int AS "count" FROM "CourierStatusChange" AS "old" WHERE ${supersededBefore(cutoff)}
     `
@@ -103,6 +113,7 @@ export class OldRecordsErasureRepository extends EntityRepository {
       'statement downloads': await this.prisma.statementDownload.count({ where: before }),
       'shift bookings': await this.prisma.shiftBooking.count({ where: { endsAt: { lt: cutoff } } }),
       'data requests': await this.prisma.dataRequest.count({ where: dataRequestDue(cutoff) }),
+      'ended sign ins': await this.prisma.courierLogin.count({ where: { expiresAt: { lte: now } } }),
     }
   }
 }

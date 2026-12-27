@@ -5,6 +5,7 @@ import {
   EnumCourierDeliverySetting,
   EnumCourierStatus,
   EnumCourierStatusChangeCause,
+  EnumDevicePlatform,
   EnumPartnerAvailabilityAction,
   EnumPartnerChargeReason,
   EnumRemovalRequestStatus,
@@ -30,6 +31,11 @@ const COURIER_STATUS: Record<EnumCourierStatus, Word> = {
   ONLINE: { el: 'Σε σύνδεση', en: 'Online' },
   OFFLINE: { el: 'Εκτός σύνδεσης', en: 'Offline' },
   LAST_CALL: { el: 'Τελευταία παραγγελία', en: 'Last call' },
+}
+
+const PLATFORM: Record<EnumDevicePlatform, Word> = {
+  ANDROID: { el: 'Android', en: 'Android' },
+  IOS: { el: 'iPhone', en: 'iPhone' },
 }
 
 const LANGUAGE: Words = {
@@ -240,6 +246,7 @@ export const FIGURES: Words = {
 export const COPY_WORDS: Partial<Record<CopySectionKey, Record<string, Words>>> = {
   profile: { status: COURIER_STATUS, language: LANGUAGE },
   settings: { vehicleType: VEHICLE, deliverySpeed: SPEED },
+  signedInPhones: { platform: PLATFORM },
   statusChanges: { from: COURIER_STATUS, to: COURIER_STATUS, cause: STATUS_CAUSE },
   shifts: { status: SHIFT_STATUS },
   offerReasons: { kind: OFFER_KIND, strategy: STRATEGY },

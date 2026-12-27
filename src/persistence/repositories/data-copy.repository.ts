@@ -353,6 +353,12 @@ export class DataCopyRepository extends EntityRepository {
       },
     })
 
+    const signedInPhones = await this.prisma.courierLogin.findMany({
+      where,
+      orderBy: { createdAt: 'asc' },
+      select: { phoneModel: true, platform: true, createdAt: true, expiresAt: true },
+    })
+
     return {
       subjectKind: 'RIDER',
       language: rider.user.language,
@@ -373,6 +379,15 @@ export class DataCopyRepository extends EntityRepository {
           },
         ]),
         section('settings', rider.settings ? [jsonRow(rider.settings)] : []),
+        section(
+          'signedInPhones',
+          signedInPhones.map((p) => ({
+            phoneModel: p.phoneModel,
+            platform: p.platform,
+            signedIn: p.createdAt,
+            loginEnds: p.expiresAt,
+          }))
+        ),
         section(
           'statusChanges',
           statusChanges.map((s) => ({ date: s.createdAt, from: s.fromStatus, to: s.toStatus, cause: s.cause }))

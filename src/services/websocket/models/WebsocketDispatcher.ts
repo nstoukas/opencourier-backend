@@ -53,4 +53,6 @@ export abstract class WebsocketDispatcher {
   abstract sendChatThreadRead(message: ChatThreadReadMessage): Promise<void> | void
   // Closes every live connection of one user, after an admin set a new password (spec 0013).
   abstract disconnectUser(userId: string): Promise<void> | void
+  // Closes a rider's live connections except those of one sign in (spec 0117): the phone that signed the others out.
+  abstract disconnectOtherLogins(courierUserId: string, keptLoginId: string): Promise<void> | void
 }

@@ -21,6 +21,8 @@ import { ResetPasswordCourierInput } from './queries/reset-password.courier.inpu
 import { PasswordResetCourierRestApiService } from './password-reset.courier.rest-api.service'
 import { CurrentUserCourier } from 'src/decorators/currentUserCourier.decorator'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
+import { CurrentLoginId } from 'src/decorators/currentLoginId.decorator'
+import { CourierLoginService } from 'src/services/courier-login/courier-login.service'
 import { CourierAccountService } from 'src/services/courier-account/courier-account.service'
 import { ChangePasswordCourierInput } from 'src/rest-api/courier-account/courier-account.dto'
 
@@ -32,7 +34,9 @@ export class AuthCourierRestApiController {
     private readonly authDomainService: AuthDomainService,
     private readonly passwordResetCourierRestApiService: PasswordResetCourierRestApiService,
     // Spec 0051. Optional only so tests that build the controller by hand keep compiling; Nest injects it.
-    private readonly courierAccountService?: CourierAccountService
+    private readonly courierAccountService?: CourierAccountService,
+    // Spec 0117. Optional for the same reason; Nest injects it.
+    private readonly courierLoginService?: CourierLoginService
   ) {}
 
   @Public()
@@ -42,11 +46,8 @@ export class AuthCourierRestApiController {
   @swagger.ApiForbiddenResponse({ type: errors.ForbiddenException })
   @CountByAccount()
   async login(@Body() body: EmailLoginCourierInput): Promise<UserInfoCourierDto> {
-    const result = await this.authDomainService.loginWithEmail(body)
-    if (!result.user.role.includes(EnumUserRole.COURIER)) {
-      throw new errors.ForbiddenException('You are not allowed to login as courier')
-    }
-    return new UserInfoCourierDto(result)
+    // Refuses a login that is no rider's too.
+    return new UserInfoCourierDto(await this.authDomainService.loginRider(body, body))
   }
 
   // Row 212: AuthMiddleware accepts a refresh token only at this method and path (`REFRESH_TOKENS_PATH`); a rename
@@ -90,7 +91,7 @@ export class AuthCourierRestApiController {
   @swagger.ApiBadRequestResponse({ type: errors.BadRequestException })
   @CountByAccount()
   async resetPassword(@Body() body: ResetPasswordCourierInput): Promise<UserInfoCourierDto> {
-    return this.passwordResetCourierRestApiService.resetPassword(body.email, body.code, body.password)
+    return this.passwordResetCourierRestApiService.resetPassword(body.email, body.code, body.password, body)
   }
 
   // Spec 0051 (AC-8, cross check 13): the rider's own password change. 400 for a wrong current password
@@ -103,10 +104,21 @@ export class AuthCourierRestApiController {
   @Roles(EnumUserRole.COURIER)
   async changePassword(
     @CurrentUserCourier() courier: CourierEntity,
-    @Body() body: ChangePasswordCourierInput
+    @Body() body: ChangePasswordCourierInput,
+    @CurrentLoginId() loginId: string
   ): Promise<UserInfoCourierDto> {
     if (!this.courierAccountService) throw new Error('CourierAccountService was not injected')
-    return new UserInfoCourierDto(await this.courierAccountService.changeOwnPassword(courier, body))
+    return new UserInfoCourierDto(await this.courierAccountService.changeOwnPassword(courier, body, loginId))
+  }
+
+  // Spec 0117 (AC-11): this phone's sign in ends, and its offer alerts with it. The app forgets its tokens either way.
+  @Post('logout')
+  @common.HttpCode(204)
+  @swagger.ApiNoContentResponse()
+  @Roles(EnumUserRole.COURIER)
+  async logout(@CurrentUserCourier() courier: CourierEntity, @CurrentLoginId() loginId: string): Promise<void> {
+    if (!this.courierLoginService) throw new Error('CourierLoginService was not injected')
+    await this.courierLoginService.logOut(courier, loginId)
   }
 
   @Get('me')

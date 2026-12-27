@@ -12,6 +12,7 @@ import { DeliveryEventRepository } from './repositories/delivery-event.repositor
 import { LocationNoteReactionRepository } from './repositories/location-note-reaction.repository'
 import { CourierCompensationRepository } from './repositories/courier-compensation.repository'
 import { CourierDeviceRepository } from './repositories/courier-device.repository'
+import { CourierLoginRepository } from './repositories/courier-login.repository'
 import { DispatchStopRepository } from './repositories/dispatch-stop.repository'
 import { WeatherSupplementRepository } from './repositories/weather-supplement.repository'
 import { OfferReasonRepository } from './repositories/offer-reason.repository'
@@ -64,6 +65,7 @@ import { DashboardLoginRepository } from './repositories/dashboard-login.reposit
     LocationNoteReactionRepository,
     CourierCompensationRepository,
     CourierDeviceRepository,
+    CourierLoginRepository,
     DispatchStopRepository,
     WeatherSupplementRepository,
     OfferReasonRepository,
@@ -114,6 +116,7 @@ import { DashboardLoginRepository } from './repositories/dashboard-login.reposit
     LocationNoteReactionRepository,
     CourierCompensationRepository,
     CourierDeviceRepository,
+    CourierLoginRepository,
     DispatchStopRepository,
     WeatherSupplementRepository,
     OfferReasonRepository,

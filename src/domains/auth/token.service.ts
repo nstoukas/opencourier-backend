@@ -27,6 +27,12 @@ export class TokenService {
     return new UserSessionEntity(accessToken, refreshToken, 'Bearer', expiresIn, refreshExpiresIn)
   }
 
+  // Spec 0117: when a refresh token signed now will end. By Node's clock and the same number that signs the token below.
+  refreshTokenEnd(now: Date): Date {
+    const seconds = parseInt(process.env.JWT_REFRESH_EXPIRATION || '') || 0
+    return new Date(now.getTime() + seconds * 1000)
+  }
+
   async createEmailAuthSession(payload: IEmailTokenPayload) {
     if (!payload.email) {
       throw new UnauthorizedException('Email value is missing')

@@ -47,6 +47,7 @@ describe('the row makers', () => {
     addRider: 'Courier',
     addRiderSetting: 'CourierSetting',
     addRiderDevice: 'CourierDevice',
+    addRiderLogin: 'CourierLogin',
     addRiderAccountChange: 'CourierAccountChange',
     addDashboardLoginChange: 'DashboardLoginChange',
     addAvailabilityChange: 'PartnerAvailabilityChange',

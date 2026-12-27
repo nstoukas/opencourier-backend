@@ -32,6 +32,11 @@ export class SocketIODispatcher extends WebsocketDispatcher {
     this.adminSocketGateway.disconnectUser(userId)
   }
 
+  // Riders' connections only: an admin page of the same person is another login.
+  disconnectOtherLogins(userId: string, keptLoginId: string) {
+    this.socketIOService.disconnectOtherLogins(userId, keptLoginId)
+  }
+
   async sendOfferToCourier(userId: string, delivery: DeliveryCourierDto) {
     const data = {
       delivery,

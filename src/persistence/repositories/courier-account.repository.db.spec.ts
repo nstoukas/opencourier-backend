@@ -18,7 +18,8 @@ import { CourierAdminRestApiService } from 'src/rest-api/courier/admin/courier.a
 import { CourierAccountService } from 'src/services/courier-account/courier-account.service'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { freshDatabase, waitForLockWaiter } from '../test-database.spec'
-import { addRider, addUser, daysAgo, NOW } from '../test-rows.spec'
+import { CourierLoginRepository } from './courier-login.repository'
+import { addRider, addRiderLogin, addUser, daysAgo, NOW } from '../test-rows.spec'
 import { CourierAccountRepository } from './courier-account.repository'
 import { CourierRepository } from './courier.repository'
 import { DataSubjectRepository } from './data-subject.repository'
@@ -48,6 +49,7 @@ function buildAccountService(prisma: PrismaService) {
   const courierRepository = new CourierRepository(prisma)
   const courierDomainService = {
     getByIdOrThrow: (id: string) => courierRepository.findByIdOrThrow(id),
+    getByUserId: (userId: string) => prisma.courier.findUniqueOrThrow({ where: { userId } }),
     changeStatus: jest.fn().mockResolvedValue({ changed: true, fromStatus: EnumCourierStatus.OFFLINE }),
     isUserDeactivated: async (userId: string) => {
       const row = await prisma.courier.findUnique({ where: { userId }, select: { deactivatedAt: true } })
@@ -70,12 +72,15 @@ function buildAccountService(prisma: PrismaService) {
     {} as any,
     passwordService as any,
     {
+      refreshTokenEnd: (now: Date) => new Date(now.getTime() + 30 * 24 * 3600 * 1000),
       createEmailAuthSession: jest.fn().mockResolvedValue({
         accessToken: 'fresh-access',
         refreshToken: 'fresh-refresh',
       }),
     } as any,
-    {} as any
+    {} as any,
+    undefined,
+    new CourierLoginRepository(prisma)
   )
   const courierCutOffService = { cutOff: jest.fn().mockResolvedValue(undefined) }
   const courierDeviceRepository = {
@@ -83,7 +88,10 @@ function buildAccountService(prisma: PrismaService) {
     deleteByTokens: jest.fn().mockResolvedValue(0),
     deleteAllForCourier: jest.fn().mockResolvedValue(0),
   }
-  const websocketDispatcher = { disconnectUser: jest.fn().mockResolvedValue(undefined) }
+  const websocketDispatcher = {
+    disconnectUser: jest.fn().mockResolvedValue(undefined),
+    disconnectOtherLogins: jest.fn().mockResolvedValue(undefined),
+  }
   const cacheService = {
     get: jest.fn().mockResolvedValue(null),
     increment: jest.fn().mockResolvedValue(1),
@@ -480,6 +488,7 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
         phoneNumber: '+306900000001',
       })
 
+      const login = await addRiderLogin(prisma, { courierId: rider.id })
       const { service, accounts } = buildAccountService(prisma)
       const adminHoldsCourierLock = deferred()
       const releaseAdmin = deferred()
@@ -515,7 +524,7 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
         .changeOwnPassword(riderEntity, {
           currentPassword: 'current-password',
           newPassword: 'brand-new-password',
-        })
+        }, login.id)
         .finally(() => {
           riderFinished = true
         })
@@ -562,6 +571,7 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
         lastName: 'Rider',
       })
 
+      const login = await addRiderLogin(prisma, { courierId: rider.id })
       const { service, accounts } = buildAccountService(prisma)
       const deactivateHoldsCourierLock = deferred()
       const releaseDeactivate = deferred()
@@ -603,7 +613,7 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
         .changeOwnPassword(riderEntity, {
           currentPassword: 'current-password',
           newPassword: 'brand-new-password',
-        })
+        }, login.id)
         .finally(() => {
           riderFinished = true
         })
@@ -727,7 +737,7 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
 
       const { courierResetService, passwordResetService, accounts, courierCutOffService, authDomainService } =
         buildAccountService(prisma)
-      const sessionSpy = jest.spyOn(authDomainService, 'createSessionForUser')
+      const sessionSpy = jest.spyOn(authDomainService, 'sessionForRiderLogin')
       const logged: string[] = []
       jest.spyOn((courierResetService as any).logger as Logger, 'log').mockImplementation((m) => void logged.push(String(m)))
 
@@ -816,6 +826,7 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
         lastName: 'Rider',
       })
 
+      const login = await addRiderLogin(prisma, { courierId: rider.id })
       const { service, accounts } = buildAccountService(prisma)
       const realLock = accounts.lockForEdit.bind(accounts)
       jest.spyOn(accounts, 'lockForEdit').mockImplementation(async (courierId, tx) => {
@@ -829,7 +840,7 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
         await service.changeOwnPassword(new CourierEntity(rider as any), {
           currentPassword: 'current-password',
           newPassword: 'rider-new-password',
-        })
+        }, login.id)
       } catch (err) {
         caught = err
       }
@@ -861,6 +872,7 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
         lastName: 'Rider',
       })
 
+      const login = await addRiderLogin(prisma, { courierId: rider.id })
       const { service, accounts, courierAdminService } = buildAccountService(prisma)
       const realLock = accounts.lockForEdit.bind(accounts)
       let adminRan = false
@@ -878,7 +890,7 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
         await service.changeOwnPassword(new CourierEntity(rider as any), {
           currentPassword: 'current-password',
           newPassword: 'rider-new-password',
-        })
+        }, login.id)
       } catch (err) {
         caught = err
       }
@@ -966,7 +978,7 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
 
       const { service, courierResetService, passwordResetService, accounts, courierCutOffService, authDomainService } =
         buildAccountService(prisma)
-      const sessionSpy = jest.spyOn(authDomainService, 'createSessionForUser')
+      const sessionSpy = jest.spyOn(authDomainService, 'sessionForRiderLogin')
       const logged: string[] = []
       jest.spyOn((courierResetService as any).logger as Logger, 'log').mockImplementation((m) => void logged.push(String(m)))
 

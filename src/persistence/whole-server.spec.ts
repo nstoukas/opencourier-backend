@@ -18,6 +18,7 @@ import { RedisClient } from 'src/services/redis/models/RedisClient'
 import { RequestLimitGuard } from 'src/services/request-limit/request-limit.guard'
 import { WebsocketDispatcher } from 'src/services/websocket/models/WebsocketDispatcher'
 import { FreshDatabase } from './test-database.spec'
+import { addRiderLogin } from './test-rows.spec'
 
 // Spec 0107: the whole server (every module, guard, middleware and service) on the throwaway Postgres of `yarn test:db`.
 // Only what lives outside the server is a stand in: the job queue, Redis, the map server, push and the open sockets.
@@ -199,7 +200,17 @@ export function wholeServer(database: FreshDatabase): WholeServer {
   })
 
   server.as = async (user) => {
-    const { session } = await server.app.get(AuthDomainService, { strict: false }).createSessionForUser(user as never)
+    const auth = server.app.get(AuthDomainService, { strict: false })
+    // A rider's token names a signed in phone (spec 0117), so a rider gets one here, as a sign in gives.
+    const rider = await database.prisma.courier.findUnique({ where: { userId: user.id }, select: { id: true } })
+    const { session } = rider
+      ? await auth.sessionForRiderLogin(
+          user as never,
+          (
+            await addRiderLogin(database.prisma, { courierId: rider.id })
+          ).id
+        )
+      : await auth.createSessionForUser(user as never)
     const signed = (test: request.Test) => test.set('Authorization', `Bearer ${session.accessToken}`)
     return {
       get: (path) => signed(request(server.app.getHttpServer()).get(path)),

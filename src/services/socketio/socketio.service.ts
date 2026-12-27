@@ -42,9 +42,18 @@ export class SocketIOService {
   // Spec 0013: closes every open connection of one user (an admin set a new password). The socket
   // handshake then refuses their old token, so the old phone cannot connect again.
   disconnectUser(userId: string): number {
+    return this.disconnectWhere(userId, () => true)
+  }
+
+  // Spec 0117: every open connection of one rider except those opened with this sign in.
+  disconnectOtherLogins(userId: string, keptLoginId: string): number {
+    return this.disconnectWhere(userId, (client) => client.loginId !== keptLoginId)
+  }
+
+  private disconnectWhere(userId: string, closes: (client: SocketWithAuth) => boolean): number {
     let closed = 0
     this.connectedClients.forEach((client) => {
-      if (client.userId === userId) {
+      if (client.userId === userId && closes(client)) {
         client.disconnect(true)
         closed += 1
       }

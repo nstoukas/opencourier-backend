@@ -8,6 +8,8 @@ export type AuthPayload = {
   role: EnumUserRole[]
   user: UserEntity
   channelNames: string[]
+  // Spec 0117: the rider's sign in this connection was opened with.
+  loginId?: string
 }
 
 export type SocketWithAuth = Socket & AuthPayload

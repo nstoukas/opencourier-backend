@@ -13,6 +13,7 @@ import { API_KEY_IN_URL_MESSAGE, queryHasApiKey } from 'src/domains/auth/api-key
 import { errorForConsole } from 'src/utils/errorForLog'
 import { COURIER_API_V1_PREFIX } from 'src/constants'
 import { hasDashboardRole } from 'src/domains/user/dashboard-login'
+import { isRiderRoute, loginIdOfVerifiedToken } from 'src/domains/auth/courier-login-token'
 import { runAsAdmin } from 'src/services/acting-admin/acting-admin'
 
 // The 401's sentence when a request carries an API key and a login token together (row 113), or a refresh token
@@ -97,7 +98,7 @@ export class AuthMiddleware implements NestMiddleware {
       } else if (apiKey) {
         user = await this.findUserForApiKey(apiKey)
       } else {
-        user = await this.findUserForAuthorizationHeader(authHeader)
+        user = await this.findUserForAuthorizationHeader(authHeader, isRiderRoute(req.originalUrl))
       }
 
       req.currentUser = user
@@ -105,6 +106,9 @@ export class AuthMiddleware implements NestMiddleware {
       if (user.role.includes(EnumUserRole.COURIER)) {
         const courier = await this.courierDomainService.getByUserId(user.id)
         req.currentCourier = courier
+        // Spec 0117: which of the rider's phones is asking. The token was verified above.
+        const token = refreshToken || authHeader.replace(BEARER_SCHEME, '')
+        req.currentLoginId = loginIdOfVerifiedToken(token) ?? undefined
       }
 
       if (user.role.includes(EnumUserRole.PARTNER)) {
@@ -135,8 +139,8 @@ export class AuthMiddleware implements NestMiddleware {
     runAsAdmin(isAdminAct ? user.id : null, () => next())
   }
 
-  async findUserForAuthorizationHeader(authorizationHeader: string) {
-    return this.authService.userForAuthorizationHeader(authorizationHeader)
+  async findUserForAuthorizationHeader(authorizationHeader: string, riderRoute: boolean) {
+    return this.authService.userForAuthorizationHeader(authorizationHeader, { riderRoute })
   }
 
   async findUserForRefreshToken(refreshToken: string) {

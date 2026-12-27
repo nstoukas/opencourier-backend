@@ -44,6 +44,8 @@ export class OldRecordsEraserService {
         { name: 'statement downloads', erase: () => inBatches(() => records.deleteStatementDownloads(cutoff, take)) },
         { name: 'shift bookings', erase: () => inBatches(() => records.deleteShiftBookings(cutoff, take)) },
         { name: 'closed data requests', erase: () => records.deleteDataRequests(cutoff) },
+        // Spec 0117 (AC-14): these don't wait for the years. A phone whose login ended is signed out already.
+        { name: 'ended sign ins', erase: () => inBatches(() => records.deleteEndedLogins(now, take)) },
       ],
       this.logger
     )
@@ -56,7 +58,7 @@ export class OldRecordsEraserService {
       comparisonMonths: comparison.months,
       comparisons: await this.oldRecordsErasureRepository.countComparisonsDue(comparison.cutoff),
       years: records.years,
-      due: await this.oldRecordsErasureRepository.countOldRecords(records.cutoff),
+      due: await this.oldRecordsErasureRepository.countOldRecords(records.cutoff, now),
     }
   }
 

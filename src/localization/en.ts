@@ -564,6 +564,9 @@ export const en = {
       DASHBOARD_LOGIN_ALREADY_OPEN: 'This login is already open.',
       DASHBOARD_LOGIN_SAME_ROLE: 'This login already has that role.',
       DASHBOARD_LOGIN_NAME_MISSING: 'Write a name.',
+      // Spec 0117: the phones signed in to a rider's account.
+      SIGNED_OUT: 'You were signed out. Log in again.',
+      SIGN_OUT_DURING_SOS: 'You have an open SOS. Try again when it ends.',
     },
 
     // Sentences that are not refusals, by code (spec 0054, AC-2, review of 2026-11-22). A dispatch stop's

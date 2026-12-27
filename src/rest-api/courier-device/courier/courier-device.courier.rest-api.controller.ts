@@ -5,6 +5,7 @@ import { COURIER_API_V1_PREFIX } from '../../../constants'
 import * as errors from 'src/errors'
 import { Roles } from 'src/decorators/roles.decorator'
 import { CurrentUserCourier } from 'src/decorators/currentUserCourier.decorator'
+import { CurrentLoginId } from 'src/decorators/currentLoginId.decorator'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { CourierDeviceDomainService } from 'src/domains/courier-device/courier-device.domain.service'
 import { CourierDeviceRegisterCourierInput } from './queries/courier-device-register.courier.input'
@@ -28,9 +29,10 @@ export class CourierDeviceCourierRestApiController {
   @Roles(EnumUserRole.COURIER)
   async register(
     @common.Body() data: CourierDeviceRegisterCourierInput,
-    @CurrentUserCourier() courier: CourierEntity
+    @CurrentUserCourier() courier: CourierEntity,
+    @CurrentLoginId() loginId: string
   ): Promise<void> {
-    await this.courierDeviceDomainService.register(courier.id, data.token, data.platform)
+    await this.courierDeviceDomainService.register(courier.id, data.token, data.platform, loginId)
   }
 
   @common.Delete(':token')

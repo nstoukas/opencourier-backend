@@ -10,7 +10,11 @@
 // answer with the English sentence until they are thrown with params (listed in the build's inventory).
 import { WEATHER_SUPPLEMENT_SENTENCES } from 'src/domains/weather-supplement/weather-supplement'
 import { API_KEY_DOES_NOT_WORK_MESSAGE, API_KEY_IN_URL_MESSAGE } from 'src/domains/auth/api-key'
-import { CREDENTIALS_CHANGED_MESSAGE } from 'src/domains/auth/credentials-change'
+import {
+  CREDENTIALS_CHANGED_MESSAGE,
+  SIGNED_OUT_MESSAGE,
+  SIGN_OUT_DURING_SOS_MESSAGE,
+} from 'src/domains/auth/credentials-change'
 import {
   RESET_BY_EMAIL_OFF_MESSAGE,
   RESET_CODE_REFUSED_MESSAGE,
@@ -331,6 +335,8 @@ export const ERROR_SENTENCE_CODES: ReadonlyArray<readonly [string, string]> = [
   [ADMIN_DISPLAY_NAME_LENGTH_MESSAGE, 'ADMIN_DISPLAY_NAME_LENGTH'],
   [ADMIN_DISPLAY_NAME_MISSING_MESSAGE, 'ADMIN_DISPLAY_NAME_MISSING'],
   [LOGIN_CLOSED_MESSAGE, 'LOGIN_CLOSED'],
+  [SIGNED_OUT_MESSAGE, 'SIGNED_OUT'],
+  [SIGN_OUT_DURING_SOS_MESSAGE, 'SIGN_OUT_DURING_SOS'],
   [RESTAURANT_EMAIL_ADMIN_ONLY_MESSAGE, 'RESTAURANT_EMAIL_ADMIN_ONLY'],
   [DASHBOARD_LOGIN_SENTENCES.notFound, 'DASHBOARD_LOGIN_NOT_FOUND'],
   [DASHBOARD_LOGIN_SENTENCES.own, 'DASHBOARD_LOGIN_OWN'],

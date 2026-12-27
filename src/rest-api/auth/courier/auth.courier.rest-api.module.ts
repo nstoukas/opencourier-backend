@@ -1,4 +1,5 @@
 import { CourierAccountModule } from 'src/services/courier-account/courier-account.module'
+import { CourierLoginModule } from 'src/services/courier-login/courier-login.module'
 import { Module } from '@nestjs/common'
 import { AuthDomainModule } from '../../../domains/auth/auth.domain.module'
 import { PasswordResetService } from '../../../domains/auth/password-reset.service'
@@ -17,6 +18,7 @@ import { PasswordResetCourierRestApiService } from './password-reset.courier.res
   imports: [
     AuthDomainModule,
     CourierAccountModule,
+    CourierLoginModule,
     CacheModule,
     MailModule,
     ConfigDomainModule,

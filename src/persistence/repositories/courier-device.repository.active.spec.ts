@@ -34,7 +34,7 @@ describe('CourierDeviceRepository - Spec 0003 AC-1 Token Lifecycle & AC-13 Value
       const token = 'fcm-device-token-12345'
       const platform = EnumDevicePlatform.ANDROID
 
-      await repository.upsertForCourier(courierId, token, platform)
+      await repository.upsertForCourier(courierId, token, platform, 'login-1')
 
       // AC-1: One row per install, unique by token. If rider B logs in on rider A's phone,
       // the upsert updates courierId to rider B.
@@ -48,7 +48,7 @@ describe('CourierDeviceRepository - Spec 0003 AC-1 Token Lifecycle & AC-13 Value
     test('when rider has at most 10 devices, does not delete any tokens', async () => {
       mockPrisma.courierDevice.findMany.mockResolvedValue([])
 
-      await repository.upsertForCourier('courier-rider-b', 'fcm-device-token-12345', EnumDevicePlatform.ANDROID)
+      await repository.upsertForCourier('courier-rider-b', 'fcm-device-token-12345', EnumDevicePlatform.ANDROID, 'login-1')
 
       // Within cap: findMany skips 9 and finds none, so deleteMany is not called
       expect(mockPrisma.courierDevice.deleteMany).not.toHaveBeenCalled()
@@ -62,7 +62,7 @@ describe('CourierDeviceRepository - Spec 0003 AC-1 Token Lifecycle & AC-13 Value
       // Excess token beyond the cap
       mockPrisma.courierDevice.findMany.mockResolvedValue([{ id: 'device-id-oldest' }])
 
-      await repository.upsertForCourier(courierId, token, platform)
+      await repository.upsertForCourier(courierId, token, platform, 'login-1')
 
       expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
       expect(mockPrisma.courierDevice.upsert).toHaveBeenCalledWith({
@@ -94,7 +94,7 @@ describe('CourierDeviceRepository - Spec 0003 AC-1 Token Lifecycle & AC-13 Value
         { id: 'device-id-oldest-2' },
       ])
 
-      await repository.upsertForCourier(courierId, token, platform)
+      await repository.upsertForCourier(courierId, token, platform, 'login-1')
 
       expect(mockPrisma.courierDevice.deleteMany).toHaveBeenCalledWith({
         where: { id: { in: ['device-id-oldest-1', 'device-id-oldest-2'] } },
@@ -108,7 +108,7 @@ describe('CourierDeviceRepository - Spec 0003 AC-1 Token Lifecycle & AC-13 Value
 
       mockPrisma.courierDevice.findMany.mockResolvedValue([{ id: 'device-id-to-prune' }])
 
-      await repository.upsertForCourier(courierId, movedTokenWithOldCreatedAt, platform)
+      await repository.upsertForCourier(courierId, movedTokenWithOldCreatedAt, platform, 'login-1')
 
       // findMany explicitly filters out the token just registered (`token: { not: token }`)
       // ensuring the moved token is never in beyondTheCap even if its createdAt is older than existing tokens

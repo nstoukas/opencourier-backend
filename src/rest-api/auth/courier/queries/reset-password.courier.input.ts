@@ -1,4 +1,5 @@
 import { ApiProperty } from '@nestjs/swagger'
+import { EnumDevicePlatform } from '@prisma/types'
 import { IsEmail, IsString, Length, Matches } from 'class-validator'
 import { RESET_CODE_REFUSED_MESSAGE, RESET_PASSWORD_LENGTH_MESSAGE } from 'src/domains/auth/password-reset.service'
 import { RefuseIfNotSentAsString } from 'src/decorators/refuseIfNotSentAsString.decorator'
@@ -24,4 +25,12 @@ export class ResetPasswordCourierInput {
   @IsString({ message: RESET_PASSWORD_LENGTH_MESSAGE })
   @Length(8, 72, { message: RESET_PASSWORD_LENGTH_MESSAGE })
   password: string
+
+  // Spec 0117 (AC-3): the phone, for the rider's list of signed in phones. `unknown` and no check on purpose: a wrong value
+  // is stored as null (signed-in-phone.ts) and never refuses the reset.
+  @ApiProperty({ required: false, enum: EnumDevicePlatform })
+  platform?: unknown
+
+  @ApiProperty({ required: false, type: String })
+  phoneModel?: unknown
 }

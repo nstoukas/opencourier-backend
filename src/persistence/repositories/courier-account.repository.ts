@@ -19,6 +19,12 @@ import { settleErasedPerson } from './data-request.repository'
 // the answer says why it was refused and not a plain error (row 323). Prisma alone would give up after 5 seconds.
 export const WAIT_FOR_RIDER_ERASE = { timeout: 65_000 }
 
+// Locks a rider's row until the transaction ends: the lock a deactivation and every erase of a rider take too.
+// NO KEY: still waits for the erases' FOR UPDATE, but lets another transaction save a row that points at this rider.
+export async function lockRider(courierId: string, tx: Prisma.TransactionClient): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "Courier" WHERE "id" = ${courierId} FOR NO KEY UPDATE`
+}
+
 // One account change to write (spec 0051, AC-5). A password is never passed here, only that it changed.
 export interface AccountChangeInput {
   courierId: string
@@ -148,6 +154,8 @@ export class CourierAccountRepository extends EntityRepository {
         where: { id: row.userId },
         data: { password: null, credentialsChangedAt: now, ...(email ? { email } : {}) },
       })
+      // Spec 0117 (AC-12): with the sessions end their sign ins. None is left after a deactivation; this makes it certain.
+      await tx.courierLogin.deleteMany({ where: { courierId } })
       // Spec 0078 (AC-11): their old preferences went when they left, so they start again from the defaults. `upsert`
       // because a rider who left before spec 0078 still has theirs.
       await tx.courierSetting.upsert({ where: { courierId }, create: { courierId }, update: {} })
@@ -175,9 +183,8 @@ export class CourierAccountRepository extends EntityRepository {
   // `tx`. Takes the lock a deactivation and every erase of a rider take, so none can land between this read and the
   // writes. Always taken before the rider's login is written, the erases' own order, so the two can't deadlock.
   // The values are the ones the edit's record keeps as "before": an older read could put erased ones back into the history.
-  // NO KEY: still waits for the erases' FOR UPDATE, but lets another transaction save a row that points at this rider.
   async lockForEdit(courierId: string, tx: Prisma.TransactionClient) {
-    await tx.$queryRaw`SELECT "id" FROM "Courier" WHERE "id" = ${courierId} FOR NO KEY UPDATE`
+    await lockRider(courierId, tx)
     const { user, ...courier } = await tx.courier.findUniqueOrThrow({
       where: { id: courierId },
       select: {
@@ -210,6 +217,8 @@ export class CourierAccountRepository extends EntityRepository {
       if (!stored.email || (onlyIfActive && stored.deactivatedAt)) return false
       if (onlyIfEmail !== undefined && stored.email !== onlyIfEmail) return false
       await tx.user.update({ where: { id: userId }, data: { password, credentialsChangedAt } })
+      // Spec 0117 (AC-12): every phone is signed out, and its offer alert address goes with its sign in.
+      await tx.courierLogin.deleteMany({ where: { courierId } })
       return true
     }, WAIT_FOR_RIDER_ERASE)
   }
@@ -257,10 +266,11 @@ export class CourierAccountRepository extends EntityRepository {
 }
 
 // Spec 0078 (AC-11): what the co-op needed only while the rider worked goes at once, in the caller's own transaction: the
-// push tokens, the app preferences, the live position, and the emergency contacts their past changes still hold. The
+// push tokens, the signed in phones (spec 0117), the app preferences, the live position, and the emergency contacts their past changes still hold. The
 // change rows stay, with who and when. The emergency contact itself goes in the caller's write (NO_EMERGENCY_CONTACT).
 export async function eraseWhatOnlyAMemberNeeds(tx: Prisma.TransactionClient, courierId: string): Promise<void> {
   await tx.courierDevice.deleteMany({ where: { courierId } })
+  await tx.courierLogin.deleteMany({ where: { courierId } })
   await tx.courierSetting.deleteMany({ where: { courierId } })
   await tx.$executeRaw`
     UPDATE "Courier" SET "currentLocation" = NULL, "currentLocationAt" = NULL WHERE "id" = ${courierId}

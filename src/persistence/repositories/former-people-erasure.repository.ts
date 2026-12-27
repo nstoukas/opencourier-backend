@@ -48,6 +48,7 @@ export class FormerPeopleErasureRepository extends EntityRepository {
       }
       // Gone at the deactivation already, except for a rider who left before spec 0078.
       await tx.courierDevice.deleteMany({ where: { courierId } })
+      await tx.courierLogin.deleteMany({ where: { courierId } })
       await tx.courierSetting.deleteMany({ where: { courierId } })
       // An edit made after they left is younger than the record period, and can hold the old name or phone.
       await tx.courierAccountChange.updateMany({ where: { courierId }, data: { oldValue: null, newValue: null } })

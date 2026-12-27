@@ -75,6 +75,8 @@ const CLEANED_COPY_RULES: Partial<Record<Prisma.ModelName, Record<string, Cleane
     payRate: 'ROWS_DELETED',
   },
   CourierDevice: { token: 'ROWS_DELETED' },
+  // Who was signed in on what phone (spec 0117): of no use in a copy kept for years.
+  CourierLogin: { phoneModel: 'ROWS_DELETED' },
   // A name, a phone or an emergency contact before and after the change; the kind of change and when stay.
   CourierAccountChange: { oldValue: 'CLEAR', newValue: 'CLEAR', reason: 'CLEAR' },
   Partner: {

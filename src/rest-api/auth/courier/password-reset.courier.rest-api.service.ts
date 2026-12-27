@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common'
+import { SignedInPhone } from 'src/domains/courier-login/signed-in-phone'
 import { AuthDomainService } from 'src/domains/auth/auth.domain.service'
 import { PasswordService } from 'src/domains/auth/password.service'
 import {
@@ -42,7 +43,12 @@ export class PasswordResetCourierRestApiService {
 
   // AC-10, in the spec's order: claim the code (it works once), save the new password and the time
   // older tokens stop working in one update, cut the other phones off, then answer like login.
-  async resetPassword(email: string, code: string, password: string): Promise<UserInfoCourierDto> {
+  async resetPassword(
+    email: string,
+    code: string,
+    password: string,
+    phone: SignedInPhone = {}
+  ): Promise<UserInfoCourierDto> {
     const { user, courier } = await this.passwordResetService.claimCode(email, code)
 
     const hashedPassword = await this.passwordService.hash(password)
@@ -74,7 +80,8 @@ export class PasswordResetCourierRestApiService {
     }
 
     // Issued after credentialsChangedAt, so this session survives the cut off it just caused.
-    const result = await this.authDomainService.createSessionForUser(user)
+    // Spec 0117: with the hash just saved, because `user` was read before it.
+    const result = await this.authDomainService.openRiderSession(user, hashedPassword, phone)
     return new UserInfoCourierDto(result)
   }
 }

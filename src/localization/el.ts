@@ -585,6 +585,9 @@ export const el: Translations = {
       DASHBOARD_LOGIN_ALREADY_OPEN: 'Ο λογαριασμός είναι ήδη ανοιχτός.',
       DASHBOARD_LOGIN_SAME_ROLE: 'Ο λογαριασμός έχει ήδη αυτόν τον ρόλο.',
       DASHBOARD_LOGIN_NAME_MISSING: 'Γράψτε ένα όνομα.',
+      // Spec 0117: τα συνδεδεμένα κινητά ενός διανομέα.
+      SIGNED_OUT: 'Αποσυνδεθήκατε. Συνδεθείτε ξανά.',
+      SIGN_OUT_DURING_SOS: 'Έχετε ανοιχτό SOS. Δοκιμάστε ξανά όταν λήξει.',
     },
 
     notice: {

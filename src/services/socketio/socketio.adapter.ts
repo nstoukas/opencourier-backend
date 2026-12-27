@@ -14,8 +14,11 @@ import {
   ErrorCode,
   ForbiddenException,
   LoginClosedException,
+  SignedOutException,
 } from 'src/errors'
 import { hasDashboardRole } from 'src/domains/user/dashboard-login'
+import { loginIdOf } from 'src/domains/auth/courier-login-token'
+import { CourierLoginRepository } from 'src/persistence/repositories/courier-login.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { SOCKET_GATEWAY_NAMESPACE } from './socketio.gateway'
 import { ADMIN_SOCKET_NAMESPACE } from './admin-socket.gateway'
@@ -45,16 +48,35 @@ export class SocketIOAdapter extends IoAdapter {
     const jwtService = this.app.get(JwtService)
     const userRepository = this.app.get(UserRepository)
     const courierRepository = this.app.get(CourierRepository)
+    const courierLoginRepository = this.app.get(CourierLoginRepository)
 
     const server: Server = super.createIOServer(port, optionsWithCors)
 
     server
       .of(SOCKET_GATEWAY_NAMESPACE)
-      .use(createTokenMiddleware(jwtService, userRepository, this.logger, {}, courierRepository))
+      .use(
+        createTokenMiddleware(
+          jwtService,
+          userRepository,
+          this.logger,
+          { ridersOnly: true },
+          courierRepository,
+          courierLoginRepository
+        )
+      )
     // Spec 0034 (chat), AC-21: the same token check, and the stored user must be an admin or a dispatcher (spec 0108).
     server
       .of(ADMIN_SOCKET_NAMESPACE)
-      .use(createTokenMiddleware(jwtService, userRepository, this.logger, { dashboardOnly: true }, courierRepository))
+      .use(
+        createTokenMiddleware(
+          jwtService,
+          userRepository,
+          this.logger,
+          { dashboardOnly: true },
+          courierRepository,
+          courierLoginRepository
+        )
+      )
 
     return server
   }
@@ -65,9 +87,11 @@ const createTokenMiddleware =
     jwtService: JwtService,
     userRepository: UserRepository,
     logger: Logger,
-    options: { dashboardOnly?: boolean } = {},
+    options: { dashboardOnly?: boolean; ridersOnly?: boolean } = {},
     // Spec 0051: optional so the existing tests that build the middleware keep compiling.
-    courierRepository?: CourierRepository
+    courierRepository?: CourierRepository,
+    // Spec 0117: optional for the same reason. Without it a rider's token is refused.
+    courierLoginRepository?: CourierLoginRepository
   ) =>
   async (socket: any, next: (err?: ExtendedError | undefined) => void) => {
     const authHeader = socket.handshake.auth.authorization || socket.handshake.headers['authorization']
@@ -112,6 +136,15 @@ const createTokenMiddleware =
         refused.data = { code: ErrorCode.CREDENTIALS_CHANGED }
         return next(refused)
       }
+      // Spec 0117 (AC-6, AC-15): a token that names a sign in needs it to exist; the riders' connection needs one that does.
+      // A database error here lands in the catch below, with no code, so the app tries again.
+      const loginId = loginIdOf(payload)
+      const signedIn = loginId ? await courierLoginRepository?.exists(loginId, user.id) : !options.ridersOnly
+      if (!signedIn) {
+        const refused: ExtendedError = new SignedOutException()
+        refused.data = { code: ErrorCode.SIGNED_OUT }
+        return next(refused)
+      }
       // The roles stored on the user, not the token's claim, decide: a role taken away counts at the next
       // connection. A socket already open keeps going until it drops, or until disconnectUser closes it.
       if (options.dashboardOnly && !hasDashboardRole(user)) {
@@ -119,6 +152,7 @@ const createTokenMiddleware =
       }
 
       socket.userId = payload.sub
+      socket.loginId = loginId ?? undefined
       socket.role = payload.role
       socket.email = payload.email
 

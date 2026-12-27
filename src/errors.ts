@@ -2,6 +2,7 @@ import * as common from '@nestjs/common'
 import { ApiProperty, ApiResponse, ApiResponseOptions } from '@nestjs/swagger'
 import { HttpExceptionOptions } from '@nestjs/common/exceptions/http.exception'
 import { RIDER_BOX_UNITS } from 'src/domains/delivery/box'
+import { SIGNED_OUT_MESSAGE } from 'src/domains/auth/credentials-change'
 import { LOGIN_CLOSED_MESSAGE } from 'src/domains/user/dashboard-login'
 import { CodedSentence } from 'src/localization/coded-sentence'
 
@@ -54,6 +55,8 @@ export enum ErrorCode {
   CREDENTIALS_CHANGED = 'CREDENTIALS_CHANGED',
   // Spec 0108: an admin closed this dashboard login.
   LOGIN_CLOSED = 'LOGIN_CLOSED',
+  // Spec 0117: this phone's sign in is gone.
+  SIGNED_OUT = 'SIGNED_OUT',
 
   // Data validation
   MISSING_DATA = 'MISSING_DATA',
@@ -184,6 +187,13 @@ export class CredentialsChangedException extends ApiException {
 export class LoginClosedException extends ApiException {
   constructor(status: 401 | 403) {
     super(ErrorCode.LOGIN_CLOSED, LOGIN_CLOSED_MESSAGE, status)
+  }
+}
+
+// Spec 0117: 401 for a rider's token whose sign in no longer exists, so the app ends the session and says why.
+export class SignedOutException extends ApiException {
+  constructor() {
+    super(ErrorCode.SIGNED_OUT, SIGNED_OUT_MESSAGE, 401)
   }
 }
 

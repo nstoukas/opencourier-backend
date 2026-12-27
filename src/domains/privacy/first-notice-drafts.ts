@@ -19,6 +19,7 @@ const RIDER_EL = `# Ενημέρωση για τα προσωπικά δεδομ
 ## Τι κρατάμε
 
 - **Τον λογαριασμό σας:** όνομα, τηλέφωνο, email, τον κωδικό πρόσβασης (αποθηκευμένο έτσι ώστε να μην μπορεί να τον διαβάσει κανείς), τις προτιμήσεις σας και μια επαφή έκτακτης ανάγκης. Πείτε σε αυτό το άτομο ότι μας δώσατε τον αριθμό του.
+- **Τα συνδεδεμένα κινητά σας:** το μοντέλο και πότε συνδέθηκε το καθένα, μέχρι να αποσυνδεθεί ή να λήξει η σύνδεσή του.
 - **Τη δουλειά σας:** προτάσεις, διανομές, ώρες, βάρδιες και αμοιβές.
 - **Τη θέση σας**, όπως εξηγούμε παρακάτω.
 - **Όσα γράφετε:** μηνύματα στον συντονισμό, αναφορές προβλημάτων, παράπονα, αιτήματα επανεξέτασης και σημειώσεις για διευθύνσεις, με όποια φωτογραφία προσθέσετε. Επίσης τα παράπονα για εσάς και τις απαντήσεις σας.
@@ -103,6 +104,7 @@ We are {{privacyControllerName}}, the cooperative you ride for. This page says w
 ## What we keep
 
 - **Your account:** name, phone, email, your password stored so that nobody can read it, your preferences and an emergency contact. Tell that person you gave us their number.
+- **Your signed in phones:** the model and when each signed in, until it signs out or its login expires.
 - **Your work:** offers, deliveries, hours, shifts and pay.
 - **Your position**, as explained below.
 - **What you write:** messages to dispatch, problem reports, complaints, review requests and notes about addresses, with any photo you add. Also complaints about you and your replies.

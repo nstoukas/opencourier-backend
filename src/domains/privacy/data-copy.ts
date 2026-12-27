@@ -12,6 +12,7 @@ export type CopySectionKey =
   | 'complaintsAboutThem'
   | 'profile'
   | 'settings'
+  | 'signedInPhones'
   | 'statusChanges'
   | 'shifts'
   | 'pay'
@@ -119,6 +120,7 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       complaintsAboutThem: 'Complaints about you',
       profile: 'Profile',
       settings: 'Settings',
+      signedInPhones: 'Signed in phones',
       statusChanges: 'Status changes',
       shifts: 'Shifts',
       pay: 'Pay',
@@ -233,6 +235,10 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       strategy: 'How it was chosen',
       weights: 'Weights',
       values: 'Your figures',
+      phoneModel: 'Model',
+      platform: 'Android or iPhone',
+      signedIn: 'Signed in',
+      loginEnds: 'Login ends',
     },
   },
   el: {
@@ -261,6 +267,7 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       complaintsAboutThem: 'Παράπονα για εσάς',
       profile: 'Προφίλ',
       settings: 'Ρυθμίσεις',
+      signedInPhones: 'Συνδεδεμένα κινητά',
       statusChanges: 'Αλλαγές κατάστασης',
       shifts: 'Βάρδιες',
       pay: 'Αμοιβή',
@@ -375,6 +382,10 @@ export const COPY_LABELS: Record<CopyLanguage, CopyLabels> = {
       strategy: 'Πώς επιλέχθηκε',
       weights: 'Συντελεστές',
       values: 'Τα στοιχεία σας',
+      phoneModel: 'Μοντέλο',
+      platform: 'Android ή iPhone',
+      signedIn: 'Σύνδεση',
+      loginEnds: 'Λήξη σύνδεσης',
     },
   },
 }

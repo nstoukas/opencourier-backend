@@ -7,6 +7,7 @@ import { CourierCourierRestApiModule } from './courier/courier/courier.courier.r
 import { PayoutCourierRestApiModule } from './payout/courier/payouts.courier.rest-api.module'
 import { CourierSettingCourierRestApiModule } from './courier-setting/courier/courier-setting.courier.rest-api.module'
 import { CourierDeviceCourierRestApiModule } from './courier-device/courier/courier-device.courier.rest-api.module'
+import { CourierLoginCourierRestApiModule } from './courier-login/courier/courier-login.courier.rest-api.module'
 import { DispatchStopCourierRestApiModule } from './dispatch-stop/courier/dispatch-stop.courier.rest-api.module'
 import { SosCourierRestApiModule } from './sos/courier/sos.courier.rest-api.module'
 import { ShiftBookingCourierRestApiModule } from './shift-booking/courier/shift-booking.courier.rest-api.module'
@@ -29,6 +30,8 @@ import { ComplaintCourierRestApiModule } from './complaint/courier/complaint.cou
     CourierSettingCourierRestApiModule,
     PayoutCourierRestApiModule,
     CourierDeviceCourierRestApiModule,
+    // The phones signed in to the rider's account (spec 0117).
+    CourierLoginCourierRestApiModule,
     // Whether dispatch is stopped, for the Home banner (spec 0014).
     DispatchStopCourierRestApiModule,
     SosCourierRestApiModule,

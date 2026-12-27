@@ -91,16 +91,20 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
   let courierDomainService: { getByIdOrThrow: jest.Mock; changeStatus: jest.Mock; update: jest.Mock }
   let userDomainService: { findById: jest.Mock; findUserWithEmailIgnoringCase: jest.Mock }
   let passwordService: { compare: jest.Mock; hash: jest.Mock }
-  let authDomainService: { createSessionForUser: jest.Mock; refuseIfDeactivated: jest.Mock }
+  let authDomainService: { sessionForRiderLogin: jest.Mock; riderLoginEnd: jest.Mock; refuseIfDeactivated: jest.Mock }
   let courierCutOffService: { cutOff: jest.Mock }
   let deliveryEventService: { handleCourierStatusChanged: jest.Mock }
   let courierDeviceRepository: { findTokensForCourier: jest.Mock; deleteByTokens: jest.Mock; deleteAllForCourier: jest.Mock }
-  let websocketDispatcher: { disconnectUser: jest.Mock }
+  let websocketDispatcher: { disconnectUser: jest.Mock; disconnectOtherLogins: jest.Mock }
   let cacheService: { get: jest.Mock; increment: jest.Mock; delete: jest.Mock }
   let mailService: { isConfigured: jest.Mock; send: jest.Mock }
   let configDomainService: { instanceConfig: { getDetails: jest.Mock } }
   let courierStatusNoticeService: { afterChange: jest.Mock }
-  let tx: { courier: { update: jest.Mock }; user: { update: jest.Mock; updateMany: jest.Mock } }
+  let tx: {
+    courier: { update: jest.Mock }
+    user: { update: jest.Mock; updateMany: jest.Mock }
+    courierLogin: { updateMany: jest.Mock; deleteMany: jest.Mock }
+  }
   let prisma: {
     $transaction: jest.Mock
     courier: { findUnique: jest.Mock; update: jest.Mock; updateMany: jest.Mock }
@@ -162,7 +166,8 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       hash: jest.fn().mockResolvedValue('hash-of-new'),
     }
     authDomainService = {
-      createSessionForUser: jest.fn().mockImplementation(async (user: unknown) => ({
+      riderLoginEnd: jest.fn().mockReturnValue(new Date('2027-01-31T00:00:00Z')),
+      sessionForRiderLogin: jest.fn().mockImplementation(async (user: unknown) => ({
         user,
         session: { accessToken: 'fresh-access', refreshToken: 'fresh-refresh' },
       })),
@@ -175,7 +180,10 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       deleteByTokens: jest.fn().mockResolvedValue(2),
       deleteAllForCourier: jest.fn().mockResolvedValue(3),
     }
-    websocketDispatcher = { disconnectUser: jest.fn().mockResolvedValue(undefined) }
+    websocketDispatcher = {
+      disconnectUser: jest.fn().mockResolvedValue(undefined),
+      disconnectOtherLogins: jest.fn().mockResolvedValue(undefined),
+    }
     cacheService = {
       get: jest.fn().mockResolvedValue(null),
       increment: jest.fn().mockResolvedValue(1),
@@ -189,6 +197,11 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     tx = {
       courier: { update: noting('tx.courier.update') },
       user: { update: noting('tx.user.update'), updateMany: noting('tx.user.updateMany', { count: 1 }) },
+      // Spec 0117: this phone's sign in exists; the others go.
+      courierLogin: {
+        updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+        deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      },
     }
     prisma = {
       $transaction: jest.fn().mockImplementation((work: (client: typeof tx) => unknown) => work(tx)),
@@ -1627,7 +1640,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     }
 
     test('a wrong current password answers 400 with the sentence, is counted for an hour, and changes nothing', async () => {
-      const call = service.changeOwnPassword(rider, { currentPassword: 'not-it', newPassword: 'a-new-password' })
+      const call = service.changeOwnPassword(rider, { currentPassword: 'not-it', newPassword: 'a-new-password' }, 'login-1')
       await expect(call).rejects.toBeInstanceOf(BadRequestException)
       await expect(call).rejects.toMatchObject({ status: 400, message: 'Your current password is not right.' })
 
@@ -1640,7 +1653,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       userDomainService.findById.mockResolvedValue(storedUser({ id: 'user-other' }))
 
       await expect(
-        service.changeOwnPassword(rider, { currentPassword: 'not-it', newPassword: 'a-new-password' })
+        service.changeOwnPassword(rider, { currentPassword: 'not-it', newPassword: 'a-new-password' }, 'login-1')
       ).rejects.toBeInstanceOf(BadRequestException)
       expect(cacheService.increment).toHaveBeenCalledWith('password-change-tries:user-other', 3600)
     })
@@ -1648,7 +1661,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     test('after 5 wrong tries in the hour: 400 "Too many wrong passwords", even with the right current password, and nothing is compared', async () => {
       cacheService.get.mockResolvedValue(5)
 
-      const call = service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' })
+      const call = service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' }, 'login-1')
       await expect(call).rejects.toBeInstanceOf(BadRequestException)
       await expect(call).rejects.toMatchObject({ status: 400, message: 'Too many wrong passwords. Try again in an hour.' })
 
@@ -1661,7 +1674,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       cacheService.get.mockResolvedValue(4)
 
       await expect(
-        service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' })
+        service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' }, 'login-1')
       ).resolves.toBeDefined()
       expect(tx.user.updateMany).toHaveBeenCalledTimes(1)
     })
@@ -1670,7 +1683,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       const call = service.changeOwnPassword(rider, {
         currentPassword: 'current-password',
         newPassword: 'current-password',
-      })
+      }, 'login-1')
       await expect(call).rejects.toBeInstanceOf(BadRequestException)
       await expect(call).rejects.toMatchObject({
         status: 400,
@@ -1684,14 +1697,14 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     test('a rider whose password was cleared (after a reactivation) cannot use this door: 400, nothing changed', async () => {
       userDomainService.findById.mockResolvedValue(storedUser({ password: null }))
 
-      const call = service.changeOwnPassword(rider, { currentPassword: '', newPassword: 'a-new-password' })
+      const call = service.changeOwnPassword(rider, { currentPassword: '', newPassword: 'a-new-password' }, 'login-1')
       await expect(call).rejects.toBeInstanceOf(BadRequestException)
       expectNoPasswordWritten()
     })
 
     test('success: stores the hash of the new password and sets credentialsChangedAt, in one transaction with the record', async () => {
       const before = Date.now()
-      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' })
+      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' }, 'login-1')
 
       expect(passwordService.hash).toHaveBeenCalledWith('a-new-password')
       expect(prisma.$transaction).toHaveBeenCalledTimes(1)
@@ -1706,7 +1719,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     })
 
     test('success: passes a transaction timeout longer than the 60 s a rider erase at request may take (row 323)', async () => {
-      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' })
+      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' }, 'login-1')
 
       expect(prisma.$transaction).toHaveBeenCalledTimes(1)
       const options = prisma.$transaction.mock.calls[0]?.[1] as { timeout?: number } | undefined
@@ -1714,7 +1727,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     })
 
     test('success: records PASSWORD_CHANGED by the rider, with no admin and no password in the row (AC-5)', async () => {
-      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' })
+      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' }, 'login-1')
 
       const rows = recordedRows()
       expect(rows).toHaveLength(1)
@@ -1736,7 +1749,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
         currentPassword: 'current-password',
         newPassword: 'a-new-password',
         pushToken: 'token-this-phone',
-      })
+      }, 'login-1')
 
       expect(courierDeviceRepository.findTokensForCourier).toHaveBeenCalledWith(COURIER_ID)
       expect(courierDeviceRepository.deleteByTokens).toHaveBeenCalledTimes(1)
@@ -1747,7 +1760,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     })
 
     test('success with no pushToken sent: every stored device is another phone and is removed', async () => {
-      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' })
+      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' }, 'login-1')
 
       const removed = courierDeviceRepository.deleteByTokens.mock.calls[0][0] as string[]
       expect([...removed].sort()).toEqual(['token-old-phone', 'token-tablet', 'token-this-phone'])
@@ -1758,7 +1771,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
         currentPassword: 'current-password',
         newPassword: 'a-new-password',
         pushToken: 'token-this-phone',
-      })
+      }, 'login-1')
 
       expect(courierCutOffService.cutOff).not.toHaveBeenCalled()
       expect(courierDomainService.changeStatus).not.toHaveBeenCalled()
@@ -1776,7 +1789,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       const result = await service.changeOwnPassword(rider, {
         currentPassword: 'current-password',
         newPassword: 'a-new-password',
-      })
+      }, 'login-1')
 
       expect(result).toEqual({ user: reloaded, session: { accessToken: 'fresh-access', refreshToken: 'fresh-refresh' } })
       expect(authDomainService.createSessionForUser).toHaveBeenCalledTimes(1)
@@ -1785,7 +1798,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     })
 
     test('success: the count of wrong tries is cleared', async () => {
-      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' })
+      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' }, 'login-1')
       expect(cacheService.delete).toHaveBeenCalledWith(TRIES_KEY)
     })
 
@@ -1798,7 +1811,7 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       const result = await service.changeOwnPassword(rider, {
         currentPassword: 'current-password',
         newPassword: 'a-new-password',
-      })
+      }, 'login-1')
 
       expect(result.session).toEqual({ accessToken: 'fresh-access', refreshToken: 'fresh-refresh' })
       expect(tx.user.updateMany).toHaveBeenCalledTimes(1)
@@ -1822,9 +1835,9 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
     })
 
     test('no password, old or new, reaches a log line', async () => {
-      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' })
+      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' }, 'login-1')
       await service
-        .changeOwnPassword(rider, { currentPassword: 'wrong-guess-1', newPassword: 'a-new-password' })
+        .changeOwnPassword(rider, { currentPassword: 'wrong-guess-1', newPassword: 'a-new-password' }, 'login-1')
         .catch(() => undefined)
 
       const all = logged.join('\n')

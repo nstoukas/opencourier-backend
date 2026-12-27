@@ -7,6 +7,13 @@
 // Spec 0051 (cross check 3): an admin can also change the login email, which ends sessions the same way.
 export const CREDENTIALS_CHANGED_MESSAGE = 'Your password or login email was changed. Log in again.'
 
+// Spec 0117 (AC-6, AC-15): what a phone reads once its sign in is gone: signed out from another phone, or a token from
+// before sign ins were kept.
+export const SIGNED_OUT_MESSAGE = 'You were signed out. Log in again.'
+
+// Spec 0117 (AC-19): nobody with a stolen password can stop a rider's SOS from sharing its position.
+export const SIGN_OUT_DURING_SOS_MESSAGE = 'You have an open SOS. Try again when it ends.'
+
 // Spec 0051 (AC-2, cross check 1): what a deactivated rider is told at every door, ending with how to
 // reach the co-op: its dispatch phone when one is set, else plain words.
 export function accountDeactivatedMessage(dispatchPhoneNumber: string | null | undefined): string {

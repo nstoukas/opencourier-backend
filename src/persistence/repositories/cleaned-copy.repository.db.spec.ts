@@ -59,6 +59,7 @@ import {
   addRider,
   addRiderAccountChange,
   addRiderDevice,
+  addRiderLogin,
   addRiderSetting,
   addSavedCustomer,
   addSettingChange,
@@ -547,6 +548,7 @@ async function seedDatabase(prisma: PrismaService) {
     dietaryRestrictions: [plant('plant-cs-dietary')],
     payRate: { note: plant('plant-cs-payrate') },
   })
+  await addRiderLogin(prisma, { courierId: currentRider.id, phoneModel: plant('plant-courierlogin-phonemodel') })
   await addRiderDevice(prisma, {
     courierId: currentRider.id,
     token: plant('plant-courierdevice-token'),

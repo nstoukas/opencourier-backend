@@ -72,6 +72,7 @@ const TABLES = [
   'courierAccountChange',
   'courierCompensation',
   'courierDevice',
+  'courierLogin',
   'courierSetting',
   'courierStatusChange',
   'dataRequest',

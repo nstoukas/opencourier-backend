@@ -100,7 +100,13 @@ export const PERSONAL_DATA_REGISTER: Record<Prisma.ModelName, TableRegister> = {
   CourierDevice: {
     LOGIN: ['token'],
     PERSON_ID: ['courierId'],
-    RECORD: ['id', 'platform', 'createdAt'],
+    RECORD: ['id', 'loginId', 'platform', 'createdAt'],
+  },
+  // The phones signed in to a rider's account (spec 0117). Each goes when it signs out, or the night after its login ends.
+  CourierLogin: {
+    RIDER: ['phoneModel'],
+    PERSON_ID: ['courierId'],
+    RECORD: ['id', 'platform', 'createdAt', 'expiresAt'],
   },
   CourierStatusChange: {
     PERSON_ID: ['courierId', 'adminUserId'],

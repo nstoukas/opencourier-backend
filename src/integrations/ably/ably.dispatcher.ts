@@ -27,6 +27,11 @@ export class AblyDispatcher extends WebsocketDispatcher {
     this.logger.warn(`Cannot close the Ably connection of user ${userId}; it ends when its Ably token expires`)
   }
 
+  // The same limit (spec 0117).
+  disconnectOtherLogins(userId: string) {
+    this.logger.warn(`Cannot close the other Ably connections of user ${userId}; they end when their Ably tokens expire`)
+  }
+
   async sendOfferToCourier(userId: string, delivery: DeliveryCourierDto) {
     // Ids only: the delivery carries the customer's name and number (row 33 review).
     this.logger.log(`emitting offer of delivery ${delivery.id} to courier, channel: COURIER:${userId}`)

@@ -19,6 +19,12 @@ import {
   isIssuedBeforeCredentialsChange,
 } from './credentials-change'
 import { ConfigDomainService } from '../config/config.domain.service'
+import { CourierLoginRepository } from 'src/persistence/repositories/courier-login.repository'
+import { SignedInPhone, storedPhoneModel, storedPlatform } from '../courier-login/signed-in-phone'
+import { loginIdOf } from './courier-login-token'
+
+// What a wrong email or password answers, and (spec 0117, AC-13) a password that changed while the rider was signing in.
+const wrongCredentials = () => new errors.ForbiddenException('These credentials are incorrect')
 
 @Injectable()
 export class AuthDomainService {
@@ -33,8 +39,15 @@ export class AuthDomainService {
     private ablyService: AblyService,
     // Spec 0051. Optional (`?`) only so tests that build this service by hand keep compiling; Nest always
     // injects it. Without it, the deactivated message says "contact the co-op".
-    private configDomainService?: ConfigDomainService
+    private configDomainService?: ConfigDomainService,
+    // Spec 0117: the phones signed in to a rider's account. Optional for the same reason; without it no rider gets in.
+    private courierLoginRepository?: CourierLoginRepository
   ) {}
+
+  private get courierLogins(): CourierLoginRepository {
+    if (!this.courierLoginRepository) throw new Error('CourierLoginRepository was not injected')
+    return this.courierLoginRepository
+  }
 
   // Spec 0051 (AC-2, cross check 2): every door refuses a deactivated rider with ACCOUNT_DEACTIVATED, before
   // the credentials changed check, so the app always learns the real reason. Users with no rider pass.
@@ -67,25 +80,7 @@ export class AuthDomainService {
   }
 
   async loginWithEmail(input: IEmailLogin) {
-    const { email, password } = input
-
-    // The email as typed first (today's behavior), then trimmed and lower cased, the form the
-    // admin stores (spec 0013, AC-8). A stored email with capitals still logs in.
-    let user = await this.validateUser(password, email)
-    const normalised = email.trim().toLowerCase()
-    // Only when no account has the email exactly as typed: after a wrong password on that account,
-    // trying another account that differs only in capitals would log in to the wrong one (row 16
-    // review).
-    if (!user && normalised !== email && !(await this.userDomainService.findUserWithEmail(email))) {
-      user = await this.validateUser(password, normalised)
-    }
-
-    if (!user) {
-      throw new errors.ForbiddenException('These credentials are incorrect')
-    }
-    // Spec 0051: only after the password was proven, so a stranger learns nothing about the account.
-    await this.refuseIfDeactivated(user)
-    this.refuseIfClosed(user, 403)
+    const user = await this.proveByPassword(input)
 
     // The token carries the stored email, never the typed one: every later request, refresh and
     // socket handshake looks the user up by it, exactly (spec 0013, cross check).
@@ -101,8 +96,89 @@ export class AuthDomainService {
     })
   }
 
-  // A session for a user whose identity was proven some other way than a password: a rider's reset
-  // by emailed code (row 17, spec 0039, AC-10). The same token contents as loginWithEmail.
+  // Spec 0117: a rider's sign in. The same proof as above, then a line for this phone, which its tokens name.
+  async loginRider(input: IEmailLogin, phone: SignedInPhone) {
+    const user = await this.proveByPassword(input)
+    return this.openRiderSession(user, user.password, phone)
+  }
+
+  // Spec 0117 (AC-13): opens a rider's sign in, after a login or a reset by email. `provenPassword` is the stored hash the
+  // person proved (login) or has just saved (reset): with another one stored by now, there is no line and no token.
+  async openRiderSession(user: UserEntity, provenPassword: string | null, phone: SignedInPhone) {
+    this.refuseIfClosed(user)
+    const courierId = await this.courierIdOf(user)
+    const now = new Date()
+    const loginId =
+      provenPassword &&
+      (await this.courierLogins.open({
+        courierId,
+        provenPassword,
+        platform: storedPlatform(phone.platform),
+        phoneModel: storedPhoneModel(phone.phoneModel),
+        now,
+        expiresAt: this.tokenService.refreshTokenEnd(now),
+      }))
+    if (!loginId) {
+      // `open` refuses a deactivated rider too: they read that, not a wrong password.
+      await this.refuseIfDeactivated(user)
+      throw wrongCredentials()
+    }
+    return this.sessionForRiderLogin(user, loginId)
+  }
+
+  // Fresh tokens on a sign in that exists: a renewal, or the rider's own new password.
+  async sessionForRiderLogin(user: UserEntity, loginId: string) {
+    const session = await this.tokenService.createEmailAuthSession({
+      sub: user.id,
+      email: user.email || '',
+      role: user.role,
+      loginId,
+    })
+    return { session, user }
+  }
+
+  // When a sign in renewed at `now` ends.
+  riderLoginEnd(now: Date): Date {
+    return this.tokenService.refreshTokenEnd(now)
+  }
+
+  // A login with the rider role but no rider behind it (a dev script account) can't sign in to the app.
+  private async courierIdOf(user: UserEntity): Promise<string> {
+    const notARider = new errors.ForbiddenException('You are not allowed to login as courier')
+    if (!user.role.includes(EnumUserRole.COURIER)) throw notARider
+    try {
+      return (await this.courierDomainService.getByUserId(user.id)).id
+    } catch (error) {
+      if (error instanceof Error && isRecordNotFoundError(error)) throw notARider
+      throw error
+    }
+  }
+
+  private async proveByPassword(input: IEmailLogin): Promise<UserEntity> {
+    const { email, password } = input
+
+    // The email as typed first (today's behavior), then trimmed and lower cased, the form the
+    // admin stores (spec 0013, AC-8). A stored email with capitals still logs in.
+    let user = await this.validateUser(password, email)
+    const normalised = email.trim().toLowerCase()
+    // Only when no account has the email exactly as typed: after a wrong password on that account,
+    // trying another account that differs only in capitals would log in to the wrong one (row 16
+    // review).
+    if (!user && normalised !== email && !(await this.userDomainService.findUserWithEmail(email))) {
+      user = await this.validateUser(password, normalised)
+    }
+
+    if (!user) {
+      throw wrongCredentials()
+    }
+    // Spec 0051: only after the password was proven, so a stranger learns nothing about the account.
+    await this.refuseIfDeactivated(user)
+    this.refuseIfClosed(user, 403)
+    return user
+  }
+
+  // A session for a dashboard login after its own new password (spec 0108, AC-18). Never for a rider: their tokens must
+  // name a sign in (`openRiderSession`, `sessionForRiderLogin`).
   async createSessionForUser(user: UserEntity) {
     await this.refuseIfDeactivated(user)
     this.refuseIfClosed(user)
@@ -119,7 +195,7 @@ export class AuthDomainService {
     const user = await this.validateUser(password, email)
 
     if (!user) {
-      throw new errors.ForbiddenException('These credentials are incorrect')
+      throw wrongCredentials()
     }
 
     if (!user.role.includes(EnumUserRole.PARTNER)) {
@@ -140,6 +216,8 @@ export class AuthDomainService {
     })
   }
 
+  // A rider's renewal, the only one there is. Spec 0117 (AC-4): it keeps the sign in and moves its end, in one conditional
+  // write. A sign in that ended meanwhile gets no new tokens.
   async refreshTokens(userId: string, refreshToken: string) {
     const payload = this.tokenService.decodeRefreshToken(refreshToken)
 
@@ -151,16 +229,12 @@ export class AuthDomainService {
     await this.refuseIfDeactivated(user)
     this.refuseIfClosed(user)
 
-    const session = await this.tokenService.createEmailAuthSession({
-      sub: user.id,
-      email: user.email || '',
-      role: user.role,
-    })
-
-    return assign({
-      session,
-      user,
-    })
+    const loginId = loginIdOf(payload)
+    const now = new Date()
+    if (!loginId || !(await this.courierLogins.renew(loginId, user.id, now, this.riderLoginEnd(now)))) {
+      throw new errors.SignedOutException()
+    }
+    return this.sessionForRiderLogin(user, loginId)
   }
 
   // Spec 0054 (AC-2): the language a restaurant or an admin chose in the web app's header.
@@ -194,7 +268,8 @@ export class AuthDomainService {
     }
   }
 
-  async userForAuthorizationHeader(authorization = '') {
+  // `riderRoute`: the request goes to the riders' API, where a rider's token must name its sign in (spec 0117).
+  async userForAuthorizationHeader(authorization = '', { riderRoute = false }: { riderRoute?: boolean } = {}) {
     try {
       // The scheme in any case with any spacing, as passport-jwt reads it (row 113 review).
       const bearer = authorization.replace(/^\s*bearer\s+/i, '')
@@ -206,6 +281,7 @@ export class AuthDomainService {
       this.refuseIfClosed(user)
       // Spec 0013: a token from before an admin set a new password is refused with 401.
       this.refuseIfIssuedBeforeCredentialsChange(payload, user)
+      await this.refuseIfSignedOut(payload, user, riderRoute)
 
       return user
     } catch (error) {
@@ -228,6 +304,8 @@ export class AuthDomainService {
       // Spec 0013: a refresh token from before an admin set a new password is refused with 401,
       // so the app's renewal fails and it ends the session.
       this.refuseIfIssuedBeforeCredentialsChange(payload, user)
+      // The renewal is itself a rider route.
+      await this.refuseIfSignedOut(payload, user, true)
 
       return user
     } catch (error) {
@@ -236,6 +314,19 @@ export class AuthDomainService {
       }
       throw error
     }
+  }
+
+  // Spec 0117 (AC-6, AC-15): checked last, so a rider reads the most useful reason. A token that names a sign in needs it
+  // to exist, for this same user, on every route. One that names none is a rider's from before spec 0117, or a dashboard
+  // token of someone who is a rider too: refused on the riders' API only. Someone who is no rider goes on to the role
+  // guard, which refuses them as always.
+  private async refuseIfSignedOut(payload: object, user: UserEntity, riderRoute: boolean): Promise<void> {
+    const loginId = loginIdOf(payload)
+    if (!loginId) {
+      if (riderRoute && user.role.includes(EnumUserRole.COURIER)) throw new errors.SignedOutException()
+      return
+    }
+    if (!(await this.courierLogins.exists(loginId, user.id))) throw new errors.SignedOutException()
   }
 
   // `iat` is not on the payload types, but jsonwebtoken always signs it; read it as unknown.

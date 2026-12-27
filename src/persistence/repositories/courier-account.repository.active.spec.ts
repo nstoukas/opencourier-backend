@@ -33,6 +33,7 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
     courierAccountChange: { create: jest.Mock; createMany: jest.Mock; updateMany: jest.Mock }
     $executeRaw: jest.Mock
     courierDevice: { deleteMany: jest.Mock }
+    courierLogin: { deleteMany: jest.Mock }
     courierSetting: { deleteMany: jest.Mock; upsert: jest.Mock }
     erasedRecord: { findFirst: jest.Mock; update: jest.Mock; delete: jest.Mock; deleteMany: jest.Mock }
     dataRequest: { findMany: jest.Mock; updateMany: jest.Mock }
@@ -106,6 +107,7 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
       // Spec 0078 (AC-11): what goes at a deactivation, and the fresh preferences at a reactivation.
       $executeRaw: noting('position'),
       courierDevice: { deleteMany: noting('courierDevice.deleteMany') },
+      courierLogin: { deleteMany: noting('courierLogin.deleteMany') },
       courierSetting: { deleteMany: noting('courierSetting.deleteMany'), upsert: noting('courierSetting.upsert') },
       // Row 296: reactivating settles any waiting COURIER erase record and closes every open erase request as withdrawn.
       erasedRecord: {
