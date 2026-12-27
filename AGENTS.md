@@ -89,6 +89,12 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   password set by an admin stamps `User.credentialsChangedAt`, and every token issued before it is refused with 401 in
   `AuthMiddleware` (both branches) and the socket handshake. A new place that turns a token into a user must call
   `isIssuedBeforeCredentialsChange` too, and tokens must carry the stored email (spec 0013).
+- A rider's pass works only while its line exists (spec 0117): each sign in is a `CourierLogin` row and both tokens carry its id as
+  `loginId`. Every way a rider signs in goes through `openRiderSession`, never `createSessionForUser` (dashboard only, its token is
+  refused under `/api/courier/`). A new place that turns a token into a rider asks `CourierLoginRepository.exists`
+  last, as `AuthDomainService.refuseIfSignedOut` (every request) and the socket adapter and gateway do, and answers `SIGNED_OUT`. A write that ends a rider's sessions deletes their `CourierLogin` rows in its own transaction; one
+  that adds or deletes a row for a person's act takes `lockRider` first. Each `CourierDevice` row belongs to a sign in and goes with
+  it. A phone's model never reaches a log or an admin route, except the rider's own data copy.
 - A restaurant's API key (spec 0037) is stored only as `User.apiKeyHash` (SHA-256) with `apiKeyCreatedAt`, and looked up in one place: `AuthMiddleware` → `AuthDomainService.userForApiKey` → `findByApiKeyHash` (an unknown key is 401). Only an admin makes one (`POST admin/v1/partner/:id/api-key`, shown once); login never makes or returns one, and an admin's password change replaces an existing key in the same transaction. A new place that makes a key must hash it with `hashApiKey` (`src/domains/auth/api-key.ts`) and return it once; `UserEntity` `declare`s both fields so they never leave the server. `api_key` in the query string is refused first on every route and its request logged without the query string. A query that loads a restaurant's `user` for a `PartnerEntity` must select `apiKeyCreatedAt` too (typecheck enforces it).
 - One credential per request (rows 113, 211): `AuthMiddleware` refuses an API key beside any `Authorization` header or a
   refresh token, and a refresh token beside any non empty `Authorization` header, with 401 `MIXED_CREDENTIALS_MESSAGE`,
