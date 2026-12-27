@@ -9,7 +9,6 @@ services:
       yarn install --frozen-lockfile --production=false
       yarn prisma:generate
       yarn build
-      mkdir -p dist/prisma && cp -r prisma/client dist/prisma/client
     startCommand: yarn start:prod
     envVars:
       - key: PORT

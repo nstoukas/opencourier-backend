@@ -115,7 +115,8 @@ container of its own, applies the migrations and removes it afterwards. It never
 
 ### `yarn build`
 
-Builds the app for production in the `dist` folder.
+Builds the app for production in the `dist` folder, with the generated Prisma client beside it (run
+`yarn prisma:generate` first). Start it with `yarn start:prod`, from this folder.
 
 Your app is ready to be deployed!
 

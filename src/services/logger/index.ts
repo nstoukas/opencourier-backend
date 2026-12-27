@@ -1,7 +1,4 @@
-import { stringify } from 'flatted'
 import * as winston from 'winston'
-import { LoggingWinston as GoogleWinstonLogger } from '@google-cloud/logging-winston'
-import { errorForConsole } from '../../utils/errorForLog'
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const textFormat = winston.format.printf(({ level, message, label, timestamp, stack, context }: any) => {
@@ -11,32 +8,6 @@ const textFormat = winston.format.printf(({ level, message, label, timestamp, st
   }
   return log
 })
-
-const MAX_LOG_SIZE = 150000 // It is really 256k but I'd give it a good margin of error
-
-let googleLogger: GoogleWinstonLogger | null = null
-
-// Only initialize Google logger if GCP is configured
-if (process.env.NODE_ENV === 'production' && process.env.GCP_PROJECT_NAME) {
-  try {
-    googleLogger = new GoogleWinstonLogger({
-      logName: `API-winston-${process.env.NOSH_ENV || 'local'}`,
-      maxEntrySize: MAX_LOG_SIZE,
-      defaultCallback: (err) => {
-        if (err) {
-          console.error(errorForConsole(err))
-        }
-      },
-    })
-
-    googleLogger.on('error', (err) => {
-      console.log(`Logging transport error: ${errorForConsole(err)}`)
-    })
-  } catch (err) {
-    console.error(`Failed to initialize Google Cloud Logger: ${errorForConsole(err)}`)
-    googleLogger = null
-  }
-}
 
 const filterOutNest = winston.format((info: any) => {
   if (
@@ -51,27 +22,14 @@ const filterOutNest = winston.format((info: any) => {
   return info
 })
 
-const truncateLongMessages = winston.format((info: any) => {
-  // we use flatted.stringify() because sometimes circular objects are passed
-  const sizeInfo = stringify(info).length
-
-  if (sizeInfo > MAX_LOG_SIZE) {
-    return {
-      ...info,
-      message: typeof info.message === 'string' ? info.message.slice(0, MAX_LOG_SIZE) : info.message,
-      error: info.error && typeof info.error === 'string' ? info.error.slice(0, MAX_LOG_SIZE) : info.error,
-      stack: info.stack && typeof info.stack === 'string' ? info.stack.slice(0, MAX_LOG_SIZE) : info.stack,
-    }
-  }
-  return info
-})
-
 /**
  * The logger levels that are available are: error, warn, info, http, verbose, debug, silly.
  * But really info, warn and error are the only ones we need.
+ *
+ * Row 427: the log goes to the console only, in production too, never to an outside service. It can hold personal data.
  */
 export function getLogger(label: string) {
-  const devFormat = winston.format.combine(
+  const consoleFormat = winston.format.combine(
     winston.format.errors({ stack: true }),
     winston.format.colorize(),
     winston.format.label({ label }),
@@ -80,13 +38,9 @@ export function getLogger(label: string) {
     textFormat
   )
 
-  const prodFormat = winston.format.combine(filterOutNest(), truncateLongMessages(), winston.format.json())
-
-  const transports = googleLogger ? [googleLogger] : [new winston.transports.Console()]
-
   return winston.createLogger({
     level: 'info', // Log pretty much everything everywhere, for now
-    format: googleLogger ? prodFormat : devFormat,
-    transports,
+    format: consoleFormat,
+    transports: [new winston.transports.Console()],
   })
 }

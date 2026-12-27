@@ -12,7 +12,8 @@
     "start:chain-watcher": "nest start --config ./nest-cli.chain-watcher.json",
     "start:watch": "yarn clean && nest start --watch --webpack",
     "start:debug": "yarn clean && nest start --debug --watch --webpack",
-    "build": "nest build",
+    "build": "nest build && yarn build:prisma-client",
+    "build:prisma-client": "shx rm -rf dist/prisma && shx mkdir -p dist/prisma && shx cp -r prisma/client dist/prisma/client",
     "start:prod": "node dist/src/main.js",
     "dev": "run-s docker:db prisma:generate start:debug",
     "lint": "eslint --ext .js,.ts src scripts --cache --cache-strategy content",
@@ -42,7 +43,6 @@
     "format:fix": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\" --cache --cache-strategy content --loglevel warn"
   },
   "dependencies": {
-    "@google-cloud/logging-winston": "^6.0.0",
     "@google-cloud/storage": "^7.2.0",
     "@google-cloud/tasks": "^5.0.0",
     "@nestjs/axios": "^2.0.0",
@@ -81,7 +81,6 @@
     "express": "^4.18.2",
     "express-basic-auth": "^1.2.1",
     "firebase-admin": "13.10.0",
-    "flatted": "^3.3.1",
     "ioredis": "5.10.1",
     "jsonwebtoken": "9.0.3",
     "libphonenumber-js": "1.13.15",
