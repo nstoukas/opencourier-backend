@@ -29,7 +29,7 @@ function refuseUnlessDockerAnswers() {
   }
   throw new Error(
     'Docker is not running, so no database test ran. Start it, then run this again:\n' +
-      '  systemctl --user start docker-desktop'
+      '  sudo systemctl start docker'
   )
 }
 

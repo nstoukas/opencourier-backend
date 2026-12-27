@@ -32,7 +32,7 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
 - `yarn test` only runs `*.active.spec.ts` and `yarn test:db` only `*.db.spec.ts`; a plain `*.spec.ts` is silently skipped.
 - Raw SQL is tested on a real Postgres (spec 0080): `corepack yarn test:db` starts a throwaway one in Docker, gives each test its
   own migrated database (`freshDatabase()`, rows from `src/persistence/test-rows.spec.ts`) and removes it. It needs Docker
-  (`systemctl --user start docker-desktop`), never skips, and never reads `DB_URL`. **New raw SQL, and an old query a row
+  (`sudo systemctl start docker`), never skips, and never reads `DB_URL`. **New raw SQL, and an old query a row
   changes, gets a test in `<same name>.db.spec.ts`, and its text comparison goes.** Then update the list in
   `src/persistence/raw-sql-tests.active.spec.ts`; `untested` there never goes up.
   The list counts calls, not queries: a new query sent through an existing call (a helper such as `count()` in
