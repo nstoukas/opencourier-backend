@@ -1664,8 +1664,9 @@ export class InstanceConfigDomainService {
   }
 
   async getMaxAssignmentDistance(): Promise<number | null> {
-    const maxAssignmentDistance = await this.getConfigValueOrDefault(
-      ConfigKey.MAX_ASSIGNMENT_DISTANCE,
+    // `() =>`: the environment is read only when the database has no value. Read straight away, a server without that
+    // variable failed here, and no offer went out.
+    const maxAssignmentDistance = await this.getConfigValueOrDefault(ConfigKey.MAX_ASSIGNMENT_DISTANCE, () =>
       this.fileConfigService.get(DEFAULT_MAX_ASSIGNMENT_DISTANCE).toString()
     )
 
