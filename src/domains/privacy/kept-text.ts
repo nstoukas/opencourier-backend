@@ -149,8 +149,9 @@ const WAYS = [
 // A Greek letter may touch it ("Νίκος6941234567"): no machine writes one, so a person typed it.
 export const GREEK_MOBILE_PATTERN = `(?<![0-9][.])(?<![0-9A-Za-z])(?:(?:[+]|00)?30${SEPARATOR}?)?(?:${WAYS})(?![0-9A-Za-z])`
 
-// An address of a person, written the usual ways. Asked of the database too.
-export const EMAIL_PATTERN = '[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}'
+// An address of a person, written the usual ways. Asked of the database too. It starts only where a run of such characters
+// starts: tried again from each character of a long run, the time grew with the square of the text.
+export const EMAIL_PATTERN = '(?<![a-z0-9._%+-])[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}'
 
 const GREEK_MOBILE = new RegExp(GREEK_MOBILE_PATTERN)
 const EMAIL = new RegExp(EMAIL_PATTERN, 'i')
