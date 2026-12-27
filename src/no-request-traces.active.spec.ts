@@ -58,8 +58,8 @@ describe('row 410: no request traces', () => {
   })
 
   it('yarn.lock installs none of the packages only the traces used', () => {
-    // @opentelemetry/api is left out on purpose: Google's logging and storage libraries need it, and by itself it
-    // sends nothing.
+    // @opentelemetry/api is left out on purpose: Google's Firestore client (through firebase-admin) still needs it,
+    // and by itself it sends nothing.
     const lock = readFileSync(join(root, 'yarn.lock'), 'utf8')
     const installed = [...lock.matchAll(/^ {2}resolution: "(@?[^@"]+)@/gm)].map((m) => m[1] as string)
     expect(installed).toContain('@opentelemetry/api')
