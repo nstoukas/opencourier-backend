@@ -50,6 +50,7 @@ jobs:
           # Don't leave the pass on disk for the steps after this one.
           persist-credentials: false
       # Before setup-node, which asks yarn where it keeps its downloads. Corepack picks the yarn that package.json names.
+      # It comes with the machine's own Node. Node 25 and later leave it out: if this line fails one day, that is why.
       - run: corepack enable
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

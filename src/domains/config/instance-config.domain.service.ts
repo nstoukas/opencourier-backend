@@ -1716,8 +1716,7 @@ export class InstanceConfigDomainService {
   }
 
   async getQuoteExpirationMinutes(): Promise<number> {
-    const quoteExpirationMinutes = await this.getConfigValueOrDefault(
-      ConfigKey.QUOTE_EXPIRATION_MINUTES,
+    const quoteExpirationMinutes = await this.getConfigValueOrDefault(ConfigKey.QUOTE_EXPIRATION_MINUTES, () =>
       this.fileConfigService.get(DELIVERY_QUOTE_EXPIRATION_MINUTES)
     )
 
