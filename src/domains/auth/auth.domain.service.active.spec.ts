@@ -13,6 +13,7 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
   let mockPasswordService: any
   let mockTokenService: any
   let mockAblyService: any
+  let mockCourierLoginRepository: any
 
   const makeUser = (overrides: Partial<UserEntity> = {}): UserEntity =>
     new UserEntity({
@@ -61,9 +62,16 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
       decodeToken: jest.fn(),
       decodeRefreshToken: jest.fn(),
       createEmailAuthSession: jest.fn(),
+      refreshTokenEnd: jest.fn((now: Date) => new Date(now.getTime() + 30 * 24 * 3600 * 1000)),
     }
     mockAblyService = {
       createToken: jest.fn(),
+    }
+    mockCourierLoginRepository = {
+      // Spec 0117: every rider pass names a CourierLogin row that exists unless a test says otherwise.
+      exists: jest.fn().mockResolvedValue(true),
+      open: jest.fn().mockResolvedValue('login-new'),
+      renew: jest.fn().mockResolvedValue(true),
     }
 
     service = new AuthDomainService(
@@ -72,7 +80,9 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
       mockPartnerDomainService,
       mockPasswordService,
       mockTokenService,
-      mockAblyService
+      mockAblyService,
+      undefined,
+      mockCourierLoginRepository
     )
   })
 
@@ -173,6 +183,7 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
         sub: user.id,
         email: user.email,
         iat: changeSeconds + 10,
+        loginId: 'login-1',
       })
       mockUserDomainService.findById.mockResolvedValue(user)
 
@@ -187,6 +198,7 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
         sub: user.id,
         email: user.email,
         iat: 100000,
+        loginId: 'login-1',
       })
       mockUserDomainService.findById.mockResolvedValue(user)
 
@@ -236,6 +248,7 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
             sub: user.id,
             email: user.email,
             iat: 123456,
+            loginId: 'login-1',
           })
           mockUserDomainService.findById.mockResolvedValue(user)
 
@@ -728,8 +741,8 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
       mockUserDomainService.findByEmail.mockResolvedValue(user)
       mockUserDomainService.findById.mockResolvedValue(user)
       mockPasswordService.compare.mockResolvedValue(true)
-      mockTokenService.decodeToken.mockReturnValue({ sub: user.id, email: user.email, iat: 2000000000 })
-      mockTokenService.decodeRefreshToken.mockReturnValue({ sub: user.id, email: user.email, iat: 2000000000 })
+      mockTokenService.decodeToken.mockReturnValue({ sub: user.id, email: user.email, iat: 2000000000, loginId: 'login-1' })
+      mockTokenService.decodeRefreshToken.mockReturnValue({ sub: user.id, email: user.email, iat: 2000000000, loginId: 'login-1' })
       mockTokenService.createEmailAuthSession.mockResolvedValue({ accessToken: 'a', refreshToken: 'r' })
 
       await service.loginWithEmail({ email: 'rider@example.com', password: 'right-password' })

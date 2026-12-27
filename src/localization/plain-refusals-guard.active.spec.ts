@@ -16,6 +16,7 @@ import {
   LoginClosedException,
   OfferHasEndedException,
   PersonalDataWarningException,
+  SignedOutException,
   SosClosedException,
 } from 'src/errors'
 import { PERSONAL_DATA_WARNING_MESSAGE } from 'src/domains/location-note/personal-data-check'
@@ -44,7 +45,7 @@ interface PlainRefusals {
 }
 
 // Every `plain` below, added up. It may only go down.
-const PLAIN_IN_ALL = 263
+const PLAIN_IN_ALL = 262
 
 const PLAIN: Record<string, PlainRefusals> = {
   'decorators/refuseIfNotSentAsBoolean.decorator.ts': { plain: 1, why: 'shape check for a hand made request' },
@@ -106,10 +107,6 @@ const PLAIN: Record<string, PlainRefusals> = {
     why: '"not found" answers: NOT_FOUND has no words (not in row 387)',
   },
   'rest-api/auth/admin/auth.admin.rest-api.controller.ts': {
-    plain: 1,
-    why: 'sign in, token and login refusals: the apps word them from the status',
-  },
-  'rest-api/auth/courier/auth.courier.rest-api.controller.ts': {
     plain: 1,
     why: 'sign in, token and login refusals: the apps word them from the status',
   },
@@ -339,6 +336,7 @@ const CODED_CLASSES: Record<string, { code: string; build: () => ApiException | 
   },
   OfferHasEndedException: { code: 'OFFER_HAS_ENDED', build: () => new OfferHasEndedException() },
   LoginClosedException: { code: 'LOGIN_CLOSED', build: () => new LoginClosedException(403) },
+  SignedOutException: { code: 'SIGNED_OUT', build: () => new SignedOutException() },
   CredentialsChangedException: {
     code: 'CREDENTIALS_CHANGED',
     build: () => new CredentialsChangedException(CREDENTIALS_CHANGED_MESSAGE),

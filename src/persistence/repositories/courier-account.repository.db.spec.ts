@@ -473,7 +473,7 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
   // first and the login (User) second. If changeOwnPassword writes User before lockForEdit, the rider holds User while
   // blocking on Courier and the admin edit / deactivation holds Courier while blocking on User -> Postgres deadlock 40P01.
   describe('clause (5) & row 323 (h): person-first locking avoids deadlocks with the rider changing their own password', () => {
-    test('an admin edit changing BOTH phone and email crossing the rider changing their own password: both succeed with no deadlock', async () => {
+    test('an admin edit changing BOTH phone and email crossing the rider changing their own password: no deadlock, email change ends the sign in and undoes the password change (spec 0117 AC-12)', async () => {
       const { prisma } = database
       const admin = await addUser(prisma, { role: [EnumUserRole.ADMIN], email: 'admin@coop.gr' })
       const user = await addUser(prisma, {
@@ -517,14 +517,18 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
 
       // Start Tx B (rider password change) while Tx A holds Courier.
       // With person-first order, Tx B blocks on Courier before touching User.
-      // With login-before-lockForEdit, Tx B locks User first and then blocks on Courier -> deadlock once Tx A resumes.
+      // Once Tx A commits, the new login email deleted every CourierLogin row, so Tx B is signed out cleanly (no 40P01 deadlock).
       const riderEntity = new CourierEntity(rider as any)
       let riderFinished = false
       const riderPasswordChange = service
-        .changeOwnPassword(riderEntity, {
-          currentPassword: 'current-password',
-          newPassword: 'brand-new-password',
-        }, login.id)
+        .changeOwnPassword(
+          riderEntity,
+          {
+            currentPassword: 'current-password',
+            newPassword: 'brand-new-password',
+          },
+          login.id
+        )
         .finally(() => {
           riderFinished = true
         })
@@ -536,15 +540,26 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
         releaseAdmin.resolve()
       }
 
-      await Promise.all([adminEdit, riderPasswordChange])
+      await adminEdit
+      let caught: unknown
+      try {
+        await riderPasswordChange
+      } catch (err) {
+        caught = err
+      }
 
-      // Both transactions committed cleanly.
+      expect(caught).toBeInstanceOf(errors.SignedOutException)
+      expect((caught as errors.SignedOutException).getStatus()).toBe(401)
+      expect((caught as errors.SignedOutException).code).toBe(errors.ErrorCode.SIGNED_OUT)
+
+      // Admin's email and phone edit committed; rider's password change was rolled back and all logins are gone.
       const storedUser = await prisma.user.findUniqueOrThrow({ where: { id: user.id } })
       expect(storedUser.email).toBe('nikos.new@coop.gr')
-      expect(storedUser.password).toBe('hash:brand-new-password')
+      expect(storedUser.password).toBe('hash:current-password')
 
       const storedCourier = await prisma.courier.findUniqueOrThrow({ where: { id: rider.id } })
       expect(storedCourier.phoneNumber).toBe('+306911111111')
+      expect(await prisma.courierLogin.count({ where: { courierId: rider.id } })).toBe(0)
 
       const history = await prisma.courierAccountChange.findMany({
         where: { courierId: rider.id },
@@ -553,7 +568,6 @@ describe('CourierAccountRepository & CourierAccountService on a real Postgres (r
       expect(history.map((row) => ({ kind: row.kind, field: row.field }))).toEqual([
         { kind: EnumCourierAccountChangeKind.FIELD_EDITED, field: 'email' },
         { kind: EnumCourierAccountChangeKind.FIELD_EDITED, field: 'phoneNumber' },
-        { kind: EnumCourierAccountChangeKind.PASSWORD_CHANGED, field: null },
       ])
     })
 

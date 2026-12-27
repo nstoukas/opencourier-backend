@@ -62,6 +62,7 @@ describe('AuthCourierRestApiController', () => {
     // Manual mock of the domain service dependency (NestJS Dependency Injection)
     mockAuthDomainService = {
       loginWithEmail: jest.fn(),
+      loginRider: jest.fn(),
       refreshTokens: jest.fn(),
       registerCourier: jest.fn(),
       getMeWithCourier: jest.fn(),
@@ -161,13 +162,15 @@ describe('AuthCourierRestApiController', () => {
     })
 
     test('login and refreshTokens return the same set of keys for the same domain result', async () => {
-      mockAuthDomainService.loginWithEmail.mockResolvedValue(domainAuthResult)
+      mockAuthDomainService.loginRider.mockResolvedValue(domainAuthResult)
       mockAuthDomainService.refreshTokens.mockResolvedValue(domainAuthResult)
 
-      const loginResult = await controller.login({
+      const loginBody = {
         email: mockCourierUser.email || '',
         password: 'valid-password',
-      })
+      }
+      const loginResult = await controller.login(loginBody)
+      expect(mockAuthDomainService.loginRider).toHaveBeenCalledWith(loginBody, loginBody)
 
       const mockReq = {
         headers: {
@@ -229,11 +232,11 @@ describe('AuthCourierRestApiController', () => {
   })
 
   describe('login handler', () => {
-    test('throws ForbiddenException when user does not have COURIER role', async () => {
-      mockAuthDomainService.loginWithEmail.mockResolvedValue({
-        user: mockPartnerUser,
-        session: mockSession,
-      })
+    test('delegates to loginRider and propagates ForbiddenException when user does not have COURIER role', async () => {
+      // Spec 0117: loginRider itself enforces the COURIER role before opening a CourierLogin row.
+      mockAuthDomainService.loginRider.mockRejectedValue(
+        new ForbiddenException('You are not allowed to login as courier')
+      )
 
       await expect(controller.login({ email: mockPartnerUser.email || '', password: 'secret' })).rejects.toThrow(
         ForbiddenException

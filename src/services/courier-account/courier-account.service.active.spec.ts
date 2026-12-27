@@ -1635,7 +1635,8 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       expect(tx.user.update).not.toHaveBeenCalled()
       expect(tx.user.updateMany).not.toHaveBeenCalled()
       expect(accounts.record).not.toHaveBeenCalled()
-      expect(authDomainService.createSessionForUser).not.toHaveBeenCalled()
+      expect(authDomainService.sessionForRiderLogin).not.toHaveBeenCalled()
+      expect(tx.courierLogin.deleteMany).not.toHaveBeenCalled()
       expect(courierDeviceRepository.deleteByTokens).not.toHaveBeenCalled()
     }
 
@@ -1744,57 +1745,83 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       expect(written).not.toContain('hash-of-current')
     })
 
-    test("success: the other phones' devices are removed and this phone's (the pushToken's) is kept", async () => {
-      await service.changeOwnPassword(rider, {
-        currentPassword: 'current-password',
-        newPassword: 'a-new-password',
-        pushToken: 'token-this-phone',
-      }, 'login-1')
+    test("success: the other phones' logins are deleted in the transaction, this phone's login gets a new expiresAt, and only the other connections are closed (spec 0117 AC-12)", async () => {
+      await service.changeOwnPassword(
+        rider,
+        {
+          currentPassword: 'current-password',
+          newPassword: 'a-new-password',
+        },
+        'login-1'
+      )
 
-      expect(courierDeviceRepository.findTokensForCourier).toHaveBeenCalledWith(COURIER_ID)
-      expect(courierDeviceRepository.deleteByTokens).toHaveBeenCalledTimes(1)
-      const removed = courierDeviceRepository.deleteByTokens.mock.calls[0][0] as string[]
-      expect([...removed].sort()).toEqual(['token-old-phone', 'token-tablet'])
-      expect(removed).not.toContain('token-this-phone')
+      // This phone's sign in stays with a new expiresAt; the other phones' sign ins go (taking their devices by cascade).
+      expect(tx.courierLogin.updateMany).toHaveBeenCalledWith({
+        where: { id: 'login-1', courierId: COURIER_ID },
+        data: { expiresAt: new Date('2027-01-31T00:00:00Z') },
+      })
+      expect(tx.courierLogin.deleteMany).toHaveBeenCalledWith({
+        where: { courierId: COURIER_ID, id: { not: 'login-1' } },
+      })
+      // Replaces the old post-commit device pruning by pushToken.
+      expect(courierDeviceRepository.findTokensForCourier).not.toHaveBeenCalled()
+      expect(courierDeviceRepository.deleteByTokens).not.toHaveBeenCalled()
       expect(courierDeviceRepository.deleteAllForCourier).not.toHaveBeenCalled()
+      expect(websocketDispatcher.disconnectOtherLogins).toHaveBeenCalledWith(USER_ID, 'login-1')
+      expect(websocketDispatcher.disconnectUser).not.toHaveBeenCalled()
     })
 
-    test('success with no pushToken sent: every stored device is another phone and is removed', async () => {
-      await service.changeOwnPassword(rider, { currentPassword: 'current-password', newPassword: 'a-new-password' }, 'login-1')
+    test('when this phone was signed out meanwhile (login row gone), throws SignedOutException and deletes no other logins', async () => {
+      tx.courierLogin.updateMany.mockResolvedValue({ count: 0 })
 
-      const removed = courierDeviceRepository.deleteByTokens.mock.calls[0][0] as string[]
-      expect([...removed].sort()).toEqual(['token-old-phone', 'token-tablet', 'token-this-phone'])
+      await expect(
+        service.changeOwnPassword(
+          rider,
+          { currentPassword: 'current-password', newPassword: 'a-new-password' },
+          'login-1'
+        )
+      ).rejects.toMatchObject({ code: 'SIGNED_OUT', statusCode: 401 })
+      expect(tx.courierLogin.deleteMany).not.toHaveBeenCalled()
+      expect(authDomainService.sessionForRiderLogin).not.toHaveBeenCalled()
     })
 
     test('success: the rider is not set Offline and is not cut off', async () => {
-      await service.changeOwnPassword(rider, {
-        currentPassword: 'current-password',
-        newPassword: 'a-new-password',
-        pushToken: 'token-this-phone',
-      }, 'login-1')
+      await service.changeOwnPassword(
+        rider,
+        {
+          currentPassword: 'current-password',
+          newPassword: 'a-new-password',
+        },
+        'login-1'
+      )
 
       expect(courierCutOffService.cutOff).not.toHaveBeenCalled()
       expect(courierDomainService.changeStatus).not.toHaveBeenCalled()
       expect(deliveryEventService.handleCourierStatusChanged).not.toHaveBeenCalled()
     })
 
-    test('success: returns a fresh session for this phone, made after the password was saved', async () => {
+    test('success: returns a fresh session on the same loginId, made after the password was saved', async () => {
       const reloaded = storedUser({ password: 'hash-of-new' })
       userDomainService.findById.mockResolvedValueOnce(storedUser()).mockResolvedValue(reloaded)
-      authDomainService.createSessionForUser.mockImplementation(async (user: unknown) => {
-        order.push('createSessionForUser')
+      authDomainService.sessionForRiderLogin.mockImplementation(async (user: unknown) => {
+        order.push('sessionForRiderLogin')
         return { user, session: { accessToken: 'fresh-access', refreshToken: 'fresh-refresh' } }
       })
 
-      const result = await service.changeOwnPassword(rider, {
-        currentPassword: 'current-password',
-        newPassword: 'a-new-password',
-      }, 'login-1')
+      const result = await service.changeOwnPassword(
+        rider,
+        {
+          currentPassword: 'current-password',
+          newPassword: 'a-new-password',
+        },
+        'login-1'
+      )
 
       expect(result).toEqual({ user: reloaded, session: { accessToken: 'fresh-access', refreshToken: 'fresh-refresh' } })
-      expect(authDomainService.createSessionForUser).toHaveBeenCalledTimes(1)
+      expect(authDomainService.sessionForRiderLogin).toHaveBeenCalledTimes(1)
+      expect(authDomainService.sessionForRiderLogin).toHaveBeenCalledWith(reloaded, 'login-1')
       expect(order.indexOf('tx.user.updateMany')).toBeGreaterThanOrEqual(0)
-      expect(order.indexOf('tx.user.updateMany')).toBeLessThan(order.indexOf('createSessionForUser'))
+      expect(order.indexOf('tx.user.updateMany')).toBeLessThan(order.indexOf('sessionForRiderLogin'))
     })
 
     test('success: the count of wrong tries is cleared', async () => {
@@ -1802,36 +1829,30 @@ describe('CourierAccountService (spec 0051: AC-1, AC-3, AC-4, AC-5, AC-8, cross 
       expect(cacheService.delete).toHaveBeenCalledWith(TRIES_KEY)
     })
 
-    test('success even when the other devices cannot be removed: the password is saved and the session returned', async () => {
-      const dbError = new Error('db down')
+    test('success even when closing the other live connections throws: the password is saved and the session returned', async () => {
       const socketError = new Error('socket down')
-      courierDeviceRepository.findTokensForCourier.mockRejectedValue(dbError)
-      websocketDispatcher.disconnectUser.mockRejectedValue(socketError)
+      websocketDispatcher.disconnectOtherLogins.mockRejectedValue(socketError)
 
-      const result = await service.changeOwnPassword(rider, {
-        currentPassword: 'current-password',
-        newPassword: 'a-new-password',
-      }, 'login-1')
+      const result = await service.changeOwnPassword(
+        rider,
+        {
+          currentPassword: 'current-password',
+          newPassword: 'a-new-password',
+        },
+        'login-1'
+      )
 
       expect(result.session).toEqual({ accessToken: 'fresh-access', refreshToken: 'fresh-refresh' })
       expect(tx.user.updateMany).toHaveBeenCalledTimes(1)
 
       const errorCalls = ((service as any).logger.error as jest.Mock).mock.calls
-      expect(errorCalls.length).toBeGreaterThanOrEqual(2)
+      expect(errorCalls).toHaveLength(1)
 
-      // First error call: devices removal
       expect(errorCalls[0]![0]).toBe(
-        `Could not remove the other devices of courier ${rider.id}: ${errorSummaryForLog(dbError)}`
-      )
-      expect(errorCalls[0]![1]).toBe(describeErrorForLog(dbError).stack)
-      expect(errorCalls[0]![1]).not.toBeInstanceOf(Error)
-
-      // Second error call: websocket disconnect
-      expect(errorCalls[1]![0]).toBe(
         `Could not close the connections of courier ${rider.id}: ${errorSummaryForLog(socketError)}`
       )
-      expect(errorCalls[1]![1]).toBe(describeErrorForLog(socketError).stack)
-      expect(errorCalls[1]![1]).not.toBeInstanceOf(Error)
+      expect(errorCalls[0]![1]).toBe(describeErrorForLog(socketError).stack)
+      expect(errorCalls[0]![1]).not.toBeInstanceOf(Error)
     })
 
     test('no password, old or new, reaches a log line', async () => {

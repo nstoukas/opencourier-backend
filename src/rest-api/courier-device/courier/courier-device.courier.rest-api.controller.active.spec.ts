@@ -35,11 +35,12 @@ describe('CourierDeviceCourierRestApiController - Spec 0003 AC-1 Device Endpoint
 
       const result = await controller.register(input, mockCourier, 'login-1')
 
-      // AC-1: Courier id comes from the authenticated session, never request body
+      // AC-1 & spec 0117: Courier id and loginId come from the authenticated session, never request body
       expect(mockCourierDeviceDomainService.register).toHaveBeenCalledWith(
         'courier-auth-123',
         'fcm-push-token-abc',
-        EnumDevicePlatform.ANDROID
+        EnumDevicePlatform.ANDROID,
+        'login-1'
       )
       // 204 No Content returns undefined
       expect(result).toBeUndefined()

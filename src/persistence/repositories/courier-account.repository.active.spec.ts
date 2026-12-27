@@ -190,8 +190,9 @@ describe('CourierAccountRepository (spec 0051: AC-1, AC-3, AC-5, cross checks 1,
       expect(writes).toEqual([
         'locked read',
         'courier.update',
-        // Spec 0078 (AC-11): the rider's own things go in the same transaction.
+        // Spec 0078 (AC-11) & spec 0117 (AC-12): the rider's own things and signed in phones go in the same transaction.
         'courierDevice.deleteMany',
+        'courierLogin.deleteMany',
         'courierSetting.deleteMany',
         'position',
         'courierAccountChange.updateMany',

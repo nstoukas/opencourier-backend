@@ -3,6 +3,7 @@ import { JwtService } from '@nestjs/jwt'
 import { IoAdapter } from '@nestjs/platform-socket.io'
 import { Server } from 'socket.io'
 import { AccountDeactivatedException, CredentialsChangedException, ErrorCode, ForbiddenException } from 'src/errors'
+import { CourierLoginRepository } from 'src/persistence/repositories/courier-login.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { CREDENTIALS_CHANGED_MESSAGE } from 'src/domains/auth/credentials-change'
 import { UserRepository } from 'src/persistence/repositories/user.repository'
@@ -16,6 +17,8 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
   let mockUserRepository: { findUserWithEmail: jest.Mock }
   // Spec 0051: the handshake asks whether the rider's account is deactivated. Active unless a test says so.
   let mockCourierRepository: { isUserDeactivated: jest.Mock }
+  // Spec 0117: the handshake asks whether the token's loginId still exists. Exists unless a test says so.
+  let mockCourierLoginRepository: { exists: jest.Mock }
   let mockApp: { get: jest.Mock }
   let mockConfigService: Record<string, any>
   let adapter: SocketIOAdapter
@@ -47,11 +50,15 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
     mockCourierRepository = {
       isUserDeactivated: jest.fn().mockResolvedValue(false),
     }
+    mockCourierLoginRepository = {
+      exists: jest.fn().mockResolvedValue(true),
+    }
     mockApp = {
       get: jest.fn((token) => {
         if (token === JwtService) return mockJwtService
         if (token === UserRepository) return mockUserRepository
         if (token === CourierRepository) return mockCourierRepository
+        if (token === CourierLoginRepository) return mockCourierLoginRepository
         return null
       }),
     }
@@ -88,6 +95,7 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
         sub: 'courier-user-1',
         email: 'courier@example.com',
         role: ['COURIER'],
+        loginId: 'login-1',
       })
       mockUserRepository.findUserWithEmail.mockResolvedValue({
         id: 'courier-user-1',
@@ -123,6 +131,7 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
         sub: 'courier-user-2',
         email: 'rider@example.com',
         role: ['COURIER'],
+        loginId: 'login-2',
       })
       mockUserRepository.findUserWithEmail.mockResolvedValue({
         id: 'courier-user-2',
@@ -230,6 +239,7 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
         sub: 'admin-and-courier-user',
         email: 'admin@coop.gr',
         role: ['COURIER', 'ADMIN'],
+        loginId: 'login-3',
       })
       mockUserRepository.findUserWithEmail.mockResolvedValue({
         id: 'admin-and-courier-user',
@@ -304,6 +314,7 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
         email: 'rider@coop.gr',
         role: ['COURIER'],
         iat: changeSeconds + 5,
+        loginId: 'login-1',
       })
       mockUserRepository.findUserWithEmail.mockResolvedValue({
         id: 'courier-user-1',
@@ -335,6 +346,7 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
         email: 'rider@coop.gr',
         role: ['COURIER'],
         iat: changeSeconds,
+        loginId: 'login-1',
       })
       mockUserRepository.findUserWithEmail.mockResolvedValue({
         id: 'courier-user-1',
@@ -417,7 +429,12 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
     })
 
     test('an active rider connects, and was asked about', async () => {
-      mockJwtService.verify.mockReturnValue({ sub: 'courier-user-1', email: 'rider@coop.gr', role: ['COURIER'] })
+      mockJwtService.verify.mockReturnValue({
+        sub: 'courier-user-1',
+        email: 'rider@coop.gr',
+        role: ['COURIER'],
+        loginId: 'login-1',
+      })
       mockUserRepository.findUserWithEmail.mockResolvedValue({
         id: 'courier-user-1',
         email: 'rider@coop.gr',
@@ -434,6 +451,8 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
     })
 
     test('a user with no rider (an admin) is never asked', async () => {
+      const server = adapter.createIOServer(0, {} as any)
+      const adminMiddleware = (server.of(ADMIN_SOCKET_NAMESPACE) as any)._fns[0]
       mockJwtService.verify.mockReturnValue({ sub: 'admin-user-1', email: 'admin@coop.gr', role: ['ADMIN'] })
       mockUserRepository.findUserWithEmail.mockResolvedValue({
         id: 'admin-user-1',
@@ -443,7 +462,7 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
       mockCourierRepository.isUserDeactivated.mockResolvedValue(true)
 
       const next = jest.fn()
-      await middleware(riderSocket(), next)
+      await adminMiddleware(riderSocket(), next)
 
       expect(mockCourierRepository.isUserDeactivated).not.toHaveBeenCalled()
       expect(next).toHaveBeenCalledWith()
@@ -576,6 +595,7 @@ describe('SocketIOAdapter token middleware (row 57 credential leak prevention)',
         sub: 'courier-user-1',
         email: 'courier@opencourier.org',
         role: ['COURIER'],
+        loginId: 'login-1',
       })
       mockUserRepository.findUserWithEmail.mockResolvedValue({
         id: 'courier-user-1',

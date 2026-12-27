@@ -27,7 +27,7 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
     hash: jest.Mock
   }
   let mockAuthDomainService: {
-    createSessionForUser: jest.Mock
+    openRiderSession: jest.Mock
   }
   let mockCourierCutOffService: {
     cutOff: jest.Mock
@@ -87,7 +87,7 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
       hash: jest.fn().mockResolvedValue('new-hashed-password'),
     }
     mockAuthDomainService = {
-      createSessionForUser: jest.fn().mockResolvedValue({
+      openRiderSession: jest.fn().mockResolvedValue({
         session: {
           accessToken: 'new-jwt-token',
           refreshToken: 'new-refresh-token',
@@ -207,18 +207,18 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
       // 5. Logged with courier id (AC-13)
       expect(loggerSpies.log).toHaveBeenCalledWith('Courier courier-42 reset their password by email')
 
-      // 6. Session created for user
-      expect(mockAuthDomainService.createSessionForUser).toHaveBeenCalledWith(mockCourierUser)
+      // 6. Session opened for rider with the new password hash (spec 0117, AC-13)
+      expect(mockAuthDomainService.openRiderSession).toHaveBeenCalledWith(mockCourierUser, 'new-hashed-password', {})
 
       // 7. Returns login-shaped DTO
       expect(result.id).toBe('user-courier-1')
       expect(result.session?.accessToken).toBe('new-jwt-token')
 
-      // 8. Order of operations (AC-10): claimCode -> setPassword -> cutOff -> createSessionForUser
+      // 8. Order of operations (AC-10): claimCode -> setPassword -> cutOff -> openRiderSession
       const claimOrder = mockPasswordResetService.claimCode.mock.invocationCallOrder[0]
       const updateOrder = mockCourierAccountRepository.setPassword.mock.invocationCallOrder[0]
       const cutOffOrder = mockCourierCutOffService.cutOff.mock.invocationCallOrder[0]
-      const sessionOrder = mockAuthDomainService.createSessionForUser.mock.invocationCallOrder[0]
+      const sessionOrder = mockAuthDomainService.openRiderSession.mock.invocationCallOrder[0]
 
       expect(claimOrder).toBeDefined()
       expect(updateOrder).toBeDefined()
@@ -280,7 +280,7 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
 
       expect(mockCourierCutOffService.cutOff).not.toHaveBeenCalled()
       expect(mockCourierAccountRepository.record).not.toHaveBeenCalled()
-      expect(mockAuthDomainService.createSessionForUser).not.toHaveBeenCalled()
+      expect(mockAuthDomainService.openRiderSession).not.toHaveBeenCalled()
       expect(loggerSpies.log).not.toHaveBeenCalled()
     })
 
@@ -303,7 +303,7 @@ describe('PasswordResetCourierRestApiService (Spec 0039 AC-7, AC-10, AC-12, AC-1
       expect(mockPasswordService.hash).not.toHaveBeenCalled()
       expect(mockCourierAccountRepository.setPassword).not.toHaveBeenCalled()
       expect(mockCourierCutOffService.cutOff).not.toHaveBeenCalled()
-      expect(mockAuthDomainService.createSessionForUser).not.toHaveBeenCalled()
+      expect(mockAuthDomainService.openRiderSession).not.toHaveBeenCalled()
       expect(loggerSpies.log).not.toHaveBeenCalled()
     })
 

@@ -38,7 +38,7 @@ function accountServiceOverFakes(
     emergencyContactPhone: null,
     user: { id: 'stored-user', email: 'stored@coop.gr' },
   }
-  const tx = { courier: { update: fieldSave }, user: { update: jest.fn() } }
+  const tx = { courier: { update: fieldSave }, user: { update: jest.fn() }, courierLogin: { deleteMany: jest.fn() } }
   const prisma = {
     courier: {
       findUnique: jest.fn().mockResolvedValue(stored),
@@ -225,7 +225,7 @@ describe('Courier Status Change Causes (spec 0040, AC-1)', () => {
       hash: jest.fn().mockResolvedValue('hashed-new-pass'),
     }
     const mockAuthDomainService = {
-      createSessionForUser: jest.fn().mockResolvedValue({
+      openRiderSession: jest.fn().mockResolvedValue({
         user: mockUser,
         session: mockSession,
       }),

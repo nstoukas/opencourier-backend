@@ -343,6 +343,24 @@ function fullWorld(): Record<string, Row[]> {
         },
       },
     ],
+    courierLogin: [
+      {
+        id: 'login-1',
+        courierId: 'rider-1',
+        platform: 'ANDROID',
+        phoneModel: 'Samsung Galaxy A54',
+        createdAt: dt('2026-11-01T08:00:00Z'),
+        expiresAt: dt('2026-12-01T08:00:00Z'),
+      },
+      {
+        id: 'login-2',
+        courierId: 'rider-1',
+        platform: 'IOS',
+        phoneModel: 'iPhone',
+        createdAt: dt('2026-11-05T10:30:00Z'),
+        expiresAt: dt('2026-12-05T10:30:00Z'),
+      },
+    ],
     courierStatusChange: [
       {
         courierId: 'rider-1',

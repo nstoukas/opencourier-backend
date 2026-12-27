@@ -8,6 +8,7 @@ describe('CourierDeviceRepository - Spec 0003 AC-1 Token Lifecycle & AC-13 Value
   let repository: CourierDeviceRepository
   let mockPrisma: {
     $transaction: jest.Mock
+    $queryRaw: jest.Mock
     courierDevice: {
       upsert: jest.Mock
       deleteMany: jest.Mock
@@ -18,6 +19,7 @@ describe('CourierDeviceRepository - Spec 0003 AC-1 Token Lifecycle & AC-13 Value
   beforeEach(() => {
     mockPrisma = {
       $transaction: jest.fn().mockImplementation(async (callback) => callback(mockPrisma)),
+      $queryRaw: jest.fn().mockResolvedValue([]),
       courierDevice: {
         upsert: jest.fn().mockResolvedValue({}),
         deleteMany: jest.fn().mockResolvedValue({ count: 1 }),
@@ -40,8 +42,8 @@ describe('CourierDeviceRepository - Spec 0003 AC-1 Token Lifecycle & AC-13 Value
       // the upsert updates courierId to rider B.
       expect(mockPrisma.courierDevice.upsert).toHaveBeenCalledWith({
         where: { token },
-        create: { token, platform, courierId },
-        update: { courierId, platform },
+        create: { token, platform, courierId, loginId: 'login-1' },
+        update: { courierId, platform, loginId: 'login-1' },
       })
     })
 
@@ -67,8 +69,8 @@ describe('CourierDeviceRepository - Spec 0003 AC-1 Token Lifecycle & AC-13 Value
       expect(mockPrisma.$transaction).toHaveBeenCalledTimes(1)
       expect(mockPrisma.courierDevice.upsert).toHaveBeenCalledWith({
         where: { token },
-        create: { token, platform, courierId },
-        update: { courierId, platform },
+        create: { token, platform, courierId, loginId: 'login-1' },
+        update: { courierId, platform, loginId: 'login-1' },
       })
       // Queries rider's other devices ordered newest first, skipping MAX_PUSH_DEVICES_PER_COURIER - 1 (9)
       expect(mockPrisma.courierDevice.findMany).toHaveBeenCalledWith({
@@ -239,12 +241,12 @@ describe('CourierDeviceRepository - Spec 0003 AC-1 Token Lifecycle & AC-13 Value
 
       // Value 5: explicit allow list of the columns CourierDevice has today.
       // Any new per-rider timing column (lastPushedAt, deliveredAt, openedAt, etc.) or updatedAt fails.
-      const ALLOWED_COLUMNS = ['createdAt', 'courierId', 'id', 'platform', 'token'].sort()
+      const ALLOWED_COLUMNS = ['createdAt', 'courierId', 'id', 'loginId', 'platform', 'token'].sort()
       expect(columnNames).toEqual(ALLOWED_COLUMNS)
 
-      // Also assert all model fields in schema.prisma equal the explicit allow list (including relation)
+      // Also assert all model fields in schema.prisma equal the explicit allow list (including relations)
       const allFields = fieldLines.map((line) => line.split(/\s+/)[0]).sort()
-      const ALLOWED_ALL_FIELDS = ['courier', 'courierId', 'createdAt', 'id', 'platform', 'token'].sort()
+      const ALLOWED_ALL_FIELDS = ['courier', 'courierId', 'createdAt', 'id', 'login', 'loginId', 'platform', 'token'].sort()
       expect(allFields).toEqual(ALLOWED_ALL_FIELDS)
     })
   })

@@ -31,6 +31,7 @@ const EXPECTED_DELETED_TABLES: Prisma.ModelName[] = [
   'ChatMessage',
   'Comment',
   'CourierDevice',
+  'CourierLogin',
   'CourierSetting',
   'LocationNote',
   'LocationNoteFlag',

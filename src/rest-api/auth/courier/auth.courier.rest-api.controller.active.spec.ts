@@ -87,10 +87,10 @@ describe('AuthCourierRestApiController (Spec 0013 AC-7: no public courier sign u
       const controller = new AuthCourierRestApiController({} as any, {} as any, accounts as any)
       const body = { currentPassword: 'current-password', newPassword: 'a-new-password', pushToken: 'token-this-phone' }
 
-      const result = await controller.changePassword(rider, body)
+      const result = await controller.changePassword(rider, body, 'login-1')
 
       expect(accounts.changeOwnPassword).toHaveBeenCalledTimes(1)
-      expect(accounts.changeOwnPassword).toHaveBeenCalledWith(rider, body)
+      expect(accounts.changeOwnPassword).toHaveBeenCalledWith(rider, body, 'login-1')
       expect(result).toBeInstanceOf(UserInfoCourierDto)
       expect(result.session?.accessToken).toBe('fresh-access')
       expect(result.session?.refreshToken).toBe('fresh-refresh')
@@ -107,7 +107,7 @@ describe('AuthCourierRestApiController (Spec 0013 AC-7: no public courier sign u
       const controller = new AuthCourierRestApiController({} as any, {} as any, accounts as any)
 
       await expect(
-        controller.changePassword(rider, { currentPassword: 'not-it', newPassword: 'a-new-password' })
+        controller.changePassword(rider, { currentPassword: 'not-it', newPassword: 'a-new-password' }, 'login-1')
       ).rejects.toBe(refusal)
     })
   })

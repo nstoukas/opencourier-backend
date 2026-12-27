@@ -427,7 +427,9 @@ describe('AuthMiddleware', () => {
       await middleware.use(req, res, next)
 
       expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledTimes(1)
-      expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledWith('Bearer rider-access-token')
+      expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledWith('Bearer rider-access-token', {
+        riderRoute: false,
+      })
       expect(mockAuthService.userForApiKey).not.toHaveBeenCalled()
       expect(mockAuthService.userForRefreshToken).not.toHaveBeenCalled()
       expect(mockCourierDomainService.getByUserId).toHaveBeenCalledWith(mockCourierUser.id)
@@ -650,7 +652,7 @@ describe('AuthMiddleware', () => {
           await middleware.use(req, res, next)
 
           expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledTimes(1)
-          expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledWith(header)
+          expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledWith(header, { riderRoute: false })
           expect(mockAuthService.userForApiKey).not.toHaveBeenCalled()
           expect(mockAuthService.userForRefreshToken).not.toHaveBeenCalled()
           expect(mockCourierDomainService.getByUserId).toHaveBeenCalledWith(mockCourierUser.id)
@@ -983,7 +985,7 @@ describe('AuthMiddleware', () => {
       await middleware.use(req, {} as any, next)
 
       expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledTimes(1)
-      expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledWith('Bearer rider-jwt')
+      expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledWith('Bearer rider-jwt', { riderRoute: false })
       expect(mockAuthService.userForRefreshToken).not.toHaveBeenCalled()
       expect(req.currentUser).toBe(mockCourierUser)
       expect(next).toHaveBeenCalledTimes(1)
@@ -1125,7 +1127,9 @@ describe('AuthMiddleware', () => {
 
         await middleware.use(req, {} as any, next)
 
-        expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledWith('Bearer rider-jwt')
+        expect(mockAuthService.userForAuthorizationHeader).toHaveBeenCalledWith('Bearer rider-jwt', {
+          riderRoute: Boolean(path?.startsWith('/api/courier/')),
+        })
         expect(req.currentUser).toBe(mockCourierUser)
         expect(next).toHaveBeenCalledTimes(1)
         expect(next).toHaveBeenCalledWith()
@@ -1356,6 +1360,6 @@ describe('Scope row 212 over real HTTP: a refresh token only on the refresh addr
     const res = await request(app.getHttpServer()).get('/api/partner/v1/deliveries').set('authorization', 'Bearer jwt')
 
     expect(res.status).toBe(200)
-    expect(authService.userForAuthorizationHeader).toHaveBeenCalledWith('Bearer jwt')
+    expect(authService.userForAuthorizationHeader).toHaveBeenCalledWith('Bearer jwt', { riderRoute: false })
   })
 })

@@ -1,4 +1,4 @@
-import { Injectable, Module } from '@nestjs/common'
+import { Global, Injectable, Module } from '@nestjs/common'
 import { Test, TestingModule } from '@nestjs/testing'
 import { AblyDispatcherModule } from '../../integrations/ably/ably-dispatcher.module'
 import { AblyDispatcher } from '../../integrations/ably/ably.dispatcher'
@@ -6,8 +6,17 @@ import { AblyModule } from '../../integrations/ably/ably.module'
 import { AblyService } from '../../integrations/ably/ably.service'
 import { SocketIOModule } from '../socketio/socketio.module'
 import { SocketIODispatcher } from '../socketio/socketio.dispatcher'
+import { CourierLoginRepository } from '../../persistence/repositories/courier-login.repository'
 import { WebsocketDispatcher } from './models/WebsocketDispatcher'
 import { selectWebsocketDispatcherModule } from './select-websocket-dispatcher-module'
+
+// Spec 0117: SocketGateway injects CourierLoginRepository from the global PersistenceModule in production.
+@Global()
+@Module({
+  providers: [{ provide: CourierLoginRepository, useValue: { exists: jest.fn() } }],
+  exports: [CourierLoginRepository],
+})
+class FakeCourierLoginModule {}
 
 // Consumer service mimicking a service (like DeliveryEventService) that injects
 // WebsocketDispatcher without directly importing either dispatcher module.
@@ -84,7 +93,7 @@ describe('selectWebsocketDispatcherModule', () => {
       // Build testing module importing AblyModule (like AuthDomainModule does) plus selectWebsocketDispatcherModule(undefined)
       // Override 'ablyClient' with plain object to prevent network connections or missing API key errors.
       moduleRef = await Test.createTestingModule({
-        imports: [AblyModule, selectWebsocketDispatcherModule(undefined), TestConsumerModule],
+        imports: [FakeCourierLoginModule, AblyModule, selectWebsocketDispatcherModule(undefined), TestConsumerModule],
       })
         .overrideProvider('ablyClient')
         .useValue({ close: jest.fn() })
@@ -111,7 +120,7 @@ describe('selectWebsocketDispatcherModule', () => {
 
     it('injects SocketIODispatcher into consumer when dispatcher is "socketio"', async () => {
       moduleRef = await Test.createTestingModule({
-        imports: [AblyModule, selectWebsocketDispatcherModule('socketio'), TestConsumerModule],
+        imports: [FakeCourierLoginModule, AblyModule, selectWebsocketDispatcherModule('socketio'), TestConsumerModule],
       })
         .overrideProvider('ablyClient')
         .useValue({ close: jest.fn() })
@@ -124,7 +133,7 @@ describe('selectWebsocketDispatcherModule', () => {
 
     it('injects SocketIODispatcher into consumer when dispatcher is empty string', async () => {
       moduleRef = await Test.createTestingModule({
-        imports: [AblyModule, selectWebsocketDispatcherModule(''), TestConsumerModule],
+        imports: [FakeCourierLoginModule, AblyModule, selectWebsocketDispatcherModule(''), TestConsumerModule],
       })
         .overrideProvider('ablyClient')
         .useValue({ close: jest.fn() })
@@ -164,7 +173,7 @@ describe('selectWebsocketDispatcherModule', () => {
       // AuthDomainModule imports AblyModule while app.module selects SocketIOModule.
       // A consuming service must still resolve AblyService for courier login.
       moduleRef = await Test.createTestingModule({
-        imports: [TestAuthConsumerModule, selectWebsocketDispatcherModule(undefined)],
+        imports: [FakeCourierLoginModule, TestAuthConsumerModule, selectWebsocketDispatcherModule(undefined)],
       })
         .overrideProvider('ablyClient')
         .useValue({ close: jest.fn() })

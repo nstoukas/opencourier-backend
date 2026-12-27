@@ -126,7 +126,8 @@ describe('AuthCourierRestApiController Password Reset Routes (Spec 0039 AC-7, AC
       expect(mockPasswordResetService.resetPassword).toHaveBeenCalledWith(
         'rider@volos.coop',
         '004219',
-        'newPassword123'
+        'newPassword123',
+        input
       )
       expect(result).toBe(mockSessionResult)
       expect(result.id).toBe('user-courier-1')
