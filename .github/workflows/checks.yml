@@ -1,0 +1,57 @@
+# GitHub runs the type check and every test on a clean machine of its own, at every push (scope row 429).
+# It only checks: nothing is deployed. The fork is public, so anyone can read these logs. Never add a secret here.
+# It does not replace `../crosscheck.sh suite` and `green`, which stay the gate before a merge.
+name: Checks
+
+on:
+  push:
+    branches: ['**']
+  # A "Run workflow" button on GitHub, to run it again by hand.
+  workflow_dispatch:
+
+# The pass GitHub gives this run can read the code and nothing else.
+permissions:
+  contents: read
+
+# A newer push to the same branch stops the run before it.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    # One job per line of the list below, side by side, each on its own machine.
+    strategy:
+      # When one fails the others still finish, so one push shows everything that is wrong.
+      fail-fast: false
+      matrix:
+        include:
+          - name: Type check
+            command: yarn typecheck
+          - name: Tests
+            command: yarn test
+          # Starts its own Postgres in Docker, which GitHub's machines have.
+          - name: Database tests
+            command: yarn test:db
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    # A stuck run stops by itself.
+    timeout-minutes: 20
+    steps:
+      # Outside actions are pinned to one exact commit: a tag can be moved to other code later, a commit cannot.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Don't leave the pass on disk for the steps after this one.
+          persist-credentials: false
+      # Before setup-node, which asks yarn where it keeps its downloads. Corepack picks the yarn that package.json names.
+      - run: corepack enable
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 20
+          # Keeps yarn's downloads between runs, by yarn.lock.
+          cache: yarn
+      # Fails, instead of changing it, when yarn.lock does not match package.json.
+      - run: yarn install --immutable
+      # The database client is made from prisma/schema.prisma and is not in git.
+      - run: yarn prisma:generate
+      - run: ${{ matrix.command }}
