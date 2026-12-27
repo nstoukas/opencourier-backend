@@ -15,6 +15,7 @@ import { CleanedCopyRefused, CleanedCopyService } from 'src/domains/privacy/clea
 import {
   CUSTOMER_SOURCES,
   CustomerRow,
+  EMAIL_PATTERN,
   KEPT_TYPED_TEXT,
   knownCustomers,
   namesACustomer,
@@ -77,6 +78,8 @@ import {
   NOW,
 } from '../test-rows.spec'
 import {
+  EMAIL_BOUNDARY_SHOULD_MATCH,
+  EMAIL_BOUNDARY_SHOULD_NOT_MATCH,
   EMAIL_SHOULD_MATCH,
   EMAIL_SHOULD_NOT_MATCH,
   GREEK_MOBILE_SHOULD_MATCH,
@@ -3173,6 +3176,31 @@ describe('CleanedCopyService and CleanedCopyRepository on a real Postgres (spec 
         await prisma.delivery.update({ where: { id: delivery.id }, data: { orderReference: text } })
         const actual = await repository.countEmails('Delivery', 'orderReference')
         if (actual !== expected) mismatches.push({ text, expected, actual })
+      }
+      expect(mismatches).toEqual([])
+    })
+
+    // Row 429 (2c): Postgres ~* with the lookbehind EMAIL_PATTERN must give the exact same answers as JavaScript
+    // across every boundary (start, end, space, brackets, colon, slash, Greek letter, second @) and local-part symbol.
+    test('countEmails in Postgres agrees with JavaScript EMAIL_PATTERN on every boundary and local-part character (row 429)', async () => {
+      const { prisma } = database
+      const repository = new CleanedCopyRepository(prisma)
+      const delivery = await addDelivery(prisma, { orderReference: '' })
+      const jsPattern = new RegExp(EMAIL_PATTERN, 'i')
+
+      const cases = [
+        ...EMAIL_BOUNDARY_SHOULD_MATCH.map((text) => ({ text, expected: 1 })),
+        ...EMAIL_BOUNDARY_SHOULD_NOT_MATCH.map((text) => ({ text, expected: 0 })),
+      ]
+
+      const mismatches: { text: string; expected: number; pgActual: number; jsActual: number }[] = []
+      for (const { text, expected } of cases) {
+        await prisma.delivery.update({ where: { id: delivery.id }, data: { orderReference: text } })
+        const pgActual = await repository.countEmails('Delivery', 'orderReference')
+        const jsActual = jsPattern.test(text) ? 1 : 0
+        if (pgActual !== expected || pgActual !== jsActual) {
+          mismatches.push({ text, expected, pgActual, jsActual })
+        }
       }
       expect(mismatches).toEqual([])
     })

@@ -3,6 +3,10 @@ import {
   COUNTRY_CODE_PREFIXES,
   DATE_RULE_FOUND,
   DATE_RULE_NOT_FOUND,
+  EMAIL_BOUNDARY_SHOULD_MATCH,
+  EMAIL_BOUNDARY_SHOULD_NOT_MATCH,
+  EMAIL_SHOULD_MATCH,
+  EMAIL_SHOULD_NOT_MATCH,
   GREEK_MOBILE_SHOULD_MATCH,
   LONG_REPEATED_PIECES,
   PATTERN_LINE_FOUND,
@@ -317,6 +321,33 @@ describe('An email address (clause C4)', () => {
     expect(pattern.test('kitchen@example.gr')).toBe(true)
     expect(pattern.test('ring @ the door')).toBe(false)
   })
+
+  // Row 429 (2a): the optimised EMAIL_PATTERN must match the exact same texts as the older pattern.
+  describe('agrees with the older email pattern on every boundary and character class (row 429)', () => {
+    const olderPattern = new RegExp('[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}', 'i')
+    const currentPattern = new RegExp(EMAIL_PATTERN, 'i')
+
+    test.each([...EMAIL_SHOULD_MATCH, ...EMAIL_BOUNDARY_SHOULD_MATCH])(
+      'finds %j (EMAIL_PATTERN, older pattern and namesACustomer all say true)',
+      (text) => {
+        expect(olderPattern.test(text)).toBe(true)
+        expect(currentPattern.test(text)).toBe(true)
+        expect(namesACustomer(text, null, nobodyKnown)).toBe(true)
+      }
+    )
+
+    test.each([...EMAIL_SHOULD_NOT_MATCH, ...EMAIL_BOUNDARY_SHOULD_NOT_MATCH])(
+      'does not find %j (EMAIL_PATTERN agrees with the older pattern)',
+      (text) => {
+        expect(olderPattern.test(text)).toBe(false)
+        expect(currentPattern.test(text)).toBe(false)
+      }
+    )
+
+    test.each(EMAIL_BOUNDARY_SHOULD_NOT_MATCH)('namesACustomer says false for non-email %j', (text) => {
+      expect(namesACustomer(text, null, nobodyKnown)).toBe(false)
+    })
+  })
 })
 
 describe('What does not count (clause C5)', () => {
@@ -488,4 +519,35 @@ describe('Very long text answers quickly (clause C)', () => {
       expect(matched).toBe(matches)
     }
   )
+
+  // Row 429 (2b): 100,000 characters with no space took ~5 seconds with the older email pattern and ~1 ms now.
+  // A 1,000 ms limit still passes comfortably on a machine six times slower, and fails immediately on the older pattern.
+  describe('email search on 100,000 characters with no space (row 429)', () => {
+    const EMAIL_LONG_TEXT_LIMIT_MS = 1_000
+    const emailPattern = new RegExp(EMAIL_PATTERN, 'i')
+
+    test('100,000 characters with no space and no address answers false quickly', () => {
+      const letters = 'a'.repeat(100_000)
+      const pluses = '+'.repeat(100_000)
+
+      const started = Date.now()
+      expect(emailPattern.test(letters)).toBe(false)
+      expect(emailPattern.test(pluses)).toBe(false)
+      expect(namesACustomer(letters, null, nobodyKnown)).toBe(false)
+      expect(namesACustomer(pluses, null, nobodyKnown)).toBe(false)
+      expect(Date.now() - started).toBeLessThan(EMAIL_LONG_TEXT_LIMIT_MS)
+    })
+
+    test('100,000 characters followed by a real address at the end still finds it quickly', () => {
+      const separated = `${'a'.repeat(100_000)} eleni@example.gr`
+      const glued = `${'a'.repeat(100_000)}@example.gr`
+
+      const started = Date.now()
+      expect(emailPattern.test(separated)).toBe(true)
+      expect(emailPattern.test(glued)).toBe(true)
+      expect(namesACustomer(separated, null, nobodyKnown)).toBe(true)
+      expect(namesACustomer(glued, null, nobodyKnown)).toBe(true)
+      expect(Date.now() - started).toBeLessThan(EMAIL_LONG_TEXT_LIMIT_MS)
+    })
+  })
 })

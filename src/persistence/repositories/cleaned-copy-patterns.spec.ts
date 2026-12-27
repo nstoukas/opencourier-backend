@@ -18,6 +18,58 @@ export const EMAIL_SHOULD_NOT_MATCH = [
   '+306912345678',
 ]
 
+// Row 429: extra boundary and local-part cases that pin the lookbehind EMAIL_PATTERN to match the exact same texts
+// as the older pattern `[a-z0-9._%+-]+@[a-z0-9.-]+[.][a-z]{2,}` (case-insensitive), in both JS and Postgres `~*`.
+// Each allowed non-letter character before `@` appears immediately before `@` too, so dropping any one from the
+// character class fails even when another character follows it elsewhere.
+export const EMAIL_BOUNDARY_SHOULD_MATCH = [
+  // At the start and the end of text (and after a space).
+  'eleni@example.gr is the contact',
+  'contact eleni@example.gr',
+  // After brackets, colon, slash, a Greek letter, or a second `@`.
+  '(eleni@example.gr)',
+  '<eleni@example.gr>',
+  '[eleni@example.gr]',
+  'email:eleni@example.gr',
+  'order/eleni@example.gr',
+  'Μαρίαeleni@example.gr',
+  '@eleni@example.gr',
+  'foo@eleni@example.gr',
+  'a@b@c.gr',
+  // Dots, plus, percent, dash, underscore and digits before `@` (both inside and right before `@`).
+  'user.name@example.gr',
+  'user.@example.gr',
+  'user+tag@example.gr',
+  'user+@example.gr',
+  'user%20@example.gr',
+  'user%@example.gr',
+  'user-name@example.gr',
+  'user-@example.gr',
+  'user_name@example.gr',
+  'user_@example.gr',
+  '0@example.gr',
+  // Mixed and uppercase with punctuation.
+  'User+Tag@Example.GR',
+  'ORDER:USER@EXAMPLE.ORG',
+]
+
+export const EMAIL_BOUNDARY_SHOULD_NOT_MATCH = [
+  '',
+  'eleni@example.g',
+  'eleni@example.12',
+  'eleni@example.',
+  'eleni @example.gr',
+  'eleni@ example.gr',
+  '@@example.gr',
+  'μαρία@example.gr',
+  'eleni@example.γρ',
+  'eleni@my_domain.gr',
+  '!@example.gr',
+  '/@example.gr',
+  ':@example.gr',
+  '(@example.gr',
+]
+
 // Spec 0115 (AC-3): the seven ways found before this change, which must all stay found.
 export const PREVIOUS_SEVEN_WAYS = [
   '6912345678',
