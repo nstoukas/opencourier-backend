@@ -30,6 +30,12 @@ jobs:
             command: yarn typecheck
           - name: Tests
             command: yarn test
+            # Two things these tests use from the machine: `pdftotext`, to read our PDFs back, and a Redis on the dev
+            # port. Without a Redis its tests skip themselves; REQUIRE_REDIS makes them fail instead.
+            prepare: |
+              sudo apt-get update -q && sudo apt-get install -qy --no-install-recommends poppler-utils
+              docker run --detach --publish 127.0.0.1:6389:6379 redis:8.8-alpine
+              echo REQUIRE_REDIS=1 >> "$GITHUB_ENV"
           # Starts its own Postgres in Docker, which GitHub's machines have.
           - name: Database tests
             command: yarn test:db
@@ -54,4 +60,6 @@ jobs:
       - run: yarn install --immutable
       # The database client is made from prisma/schema.prisma and is not in git.
       - run: yarn prisma:generate
+      - if: matrix.prepare
+        run: ${{ matrix.prepare }}
       - run: ${{ matrix.command }}
