@@ -9,7 +9,6 @@
     "@types/multer", // gives the global type Express.Multer.File, used with no import
     "@types/validator", // class-validator's own types import it
     "cache-loader", // webpack.config.js names it as a loader
-    "stripe", // its beta version is pinned on purpose (workspace AGENTS.md, Boundaries)
     "thread-loader", // webpack.config.js names it as a loader
     "tsconfig-paths" // ts-node loads it (tsconfig.json, "require": tsconfig-paths/register)
   ],
