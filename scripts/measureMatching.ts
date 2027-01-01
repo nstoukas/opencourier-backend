@@ -118,17 +118,25 @@ async function addLiveDeliveries(prisma: PrismaService, partnerId: string) {
     })
   const offer = (id: string, rider: number, courierId: string | null, boxUnits = 25) =>
     addDelivery(prisma, {
-      ...{ id, partnerId, courierId, boxUnits, matchedCourierId: riderId(rider) },
-      ...{ status: EnumDeliveryStatus.ASSIGNING_COURIER, offeredAt: minutesAgo(3), offerExpiresAt: minutesAgo(2) },
+      id,
+      partnerId,
+      courierId,
+      boxUnits,
+      matchedCourierId: riderId(rider),
+      status: EnumDeliveryStatus.ASSIGNING_COURIER,
+      offeredAt: minutesAgo(3),
+      offerExpiresAt: minutesAgo(2),
     })
   const takingBack = (id: string, rider: number, fields: Partial<Prisma.DeliveryUncheckedCreateInput> = {}) =>
     addDelivery(prisma, {
-      ...{ id, partnerId, courierId: riderId(rider), matchedCourierId: riderId(rider), boxUnits: 60 },
-      ...{
-        status: EnumDeliveryStatus.CANCELED,
-        cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
-        cancelledAt: minutesAgo(30),
-      },
+      id,
+      partnerId,
+      courierId: riderId(rider),
+      matchedCourierId: riderId(rider),
+      boxUnits: 60,
+      status: EnumDeliveryStatus.CANCELED,
+      cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+      cancelledAt: minutesAgo(30),
       ...fields,
     })
 
@@ -159,6 +167,7 @@ async function addLiveDeliveries(prisma: PrismaService, partnerId: string) {
 
 // ---- The questions ----
 
+// The type of what that method takes, read from the method itself, so the two cannot drift apart.
 type NearestArgs = Parameters<CourierRepository['findNearestAvailableCandidates']>[0]
 
 // 200 pickups on a grid over Volos, with the box, distance, position age and leg conditions mixed between them.
@@ -289,6 +298,16 @@ function summaryOf(plan: string): string {
   return `${time} ms, ${Number(pages?.[1] ?? 0) + Number(pages?.[2] ?? 0)} pages, ${onDelivery.join('; ')}`
 }
 
+// Some questions write: they erase a position or change a status. Put back before each asking, or only the first one would
+// find anything to do and the rest would measure an easier question.
+const ridersAsAtFirst = (client: Client) =>
+  client.query(`
+    UPDATE "Courier" SET "status" = "first"."status", "currentLocation" = "first"."currentLocation",
+      "currentLocationAt" = "first"."currentLocationAt"
+    FROM "RiderAtFirst" AS "first" WHERE "first"."id" = "Courier"."id"
+      AND ("Courier"."status", "Courier"."currentLocationAt") IS DISTINCT FROM ("first"."status", "first"."currentLocationAt")
+  `)
+
 const median = (times: number[]) => [...times].sort((one, other) => one - other)[Math.floor(times.length / 2)] ?? NaN
 
 async function measure(prisma: PrismaService, client: Client, heard: LoggedQuery[]): Promise<string[]> {
@@ -296,12 +315,10 @@ async function measure(prisma: PrismaService, client: Client, heard: LoggedQuery
   const deliveries = new DeliveryRepository(prisma)
   const board = new DispatchBoardRepository(prisma)
   const args: NearestArgs = {
-    ...{
-      location: { latitude: 39.36, longitude: 22.94 },
-      maxDistanceInKM: 20,
-      boxUnits: 25,
-      positionMaxAgeMinutes: 30,
-    },
+    location: { latitude: 39.36, longitude: 22.94 },
+    maxDistanceInKM: 20,
+    boxUnits: 25,
+    positionMaxAgeMinutes: 30,
   }
   const place = { latitude: 39.36, longitude: 22.94 }
   // `Record<string, ...>`: an object from a name to what to run.
@@ -337,10 +354,12 @@ async function measure(prisma: PrismaService, client: Client, heard: LoggedQuery
     if (!asked) throw new Error(`No query on "Delivery" was heard for: ${name}`)
     const times: number[] = []
     for (let time = 0; time < TIMES_ASKED; time++) {
+      await ridersAsAtFirst(client)
       const start = process.hrtime.bigint()
       await ask()
       times.push(Number(process.hrtime.bigint() - start) / 1e6)
     }
+    await ridersAsAtFirst(client)
     const custom = await planOf(client, asked, 'custom')
     const generic = await planOf(client, asked, 'generic')
     table.push(`| ${name} | ${median(times).toFixed(1)} | ${summaryOf(custom)} | ${summaryOf(generic)} |`)
@@ -420,11 +439,7 @@ async function run(state: string, folder: string) {
       await client.query('CREATE TABLE "RiderAtFirst" AS SELECT * FROM "Courier"')
       const numbers = await measure(prisma, client, heard)
       // The measured writes moved and erased some positions, so the riders go back to where they were.
-      await client.query(`
-        UPDATE "Courier" SET "status" = "first"."status", "currentLocation" = "first"."currentLocation",
-          "currentLocationAt" = "first"."currentLocationAt"
-        FROM "RiderAtFirst" AS "first" WHERE "first"."id" = "Courier"."id"
-      `)
+      await ridersAsAtFirst(client)
       const answers = await allAnswers(prisma)
       const [{ version }] = (await client.query<{ version: string }>('SELECT version()')).rows as [{ version: string }]
       const heading = `# ${state}: ${FINISHED_DELIVERIES} finished orders, 17 live ones and 2 cancelled with the food still out, 40 riders\n\n${version}\n`

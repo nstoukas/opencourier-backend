@@ -8,8 +8,7 @@ import { config as loadEnv } from 'dotenv'
 // The second setting of every connection (row 440). Prisma asks the same statement many times, and after the fifth time
 // Postgres may stop looking at the values and keep one general plan. For the busy rule that plan reads every delivery ever
 // made, because it cannot know that the statuses asked for are the rare ones. This makes it plan for the real values each
-// time, which costs about a millisecond at most. A connection pooler that drops `options` would drop this too, with no
-// error: the answers stay right, only slow.
+// time, which costs about a millisecond at most.
 const PLAN_FOR_THE_VALUES = '-c plan_cache_mode=force_custom_plan'
 
 // `options` is Postgres's own way to give a connection its settings when it opens. Any already there are kept, and ours
@@ -50,5 +49,12 @@ export class UtcPrismaClient extends PrismaClient {
     if (!session || !UTC_NAMES.includes(session.zone)) {
       throw new Error(`The database connection is on ${session?.zone ?? 'an unknown time zone'}, not UTC`)
     }
+  }
+
+  // The same pooler would drop the plan setting too. The answers would still be right, only slow, so this is for the log
+  // and never stops the start (row 440).
+  async plansForTheValues(): Promise<boolean> {
+    const [session] = await this.$queryRaw<{ mode: string }[]>`SELECT current_setting('plan_cache_mode') AS "mode"`
+    return session?.mode === 'force_custom_plan'
   }
 }
