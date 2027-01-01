@@ -136,7 +136,7 @@ export class SocketIODispatcher extends WebsocketDispatcher {
     await this.publishMessage(courierNotificationChannel(userId), NotificationEventType.DISPATCH_STOP_CHANGED, message)
   }
 
-  // Spec 0066 (row 209). Logged by status only: the rider is named by the channel, never in the log.
+  // Spec 0066 (row 209). This line logs the status only. SocketIOService logs the channel, so the rider's id, never more.
   async sendCourierStatusChanged(userId: string, message: CourierStatusChangedMessage) {
     this.logger.log(`emitting ${NotificationEventType.COURIER_STATUS_CHANGED} (${message.status})`)
     await this.publishMessage(courierNotificationChannel(userId), NotificationEventType.COURIER_STATUS_CHANGED, message)

@@ -288,7 +288,7 @@ describe('SocketIODispatcher (Spec 0013 / Spec 0034 review fix / Row 139)', () =
     expect(riderSocket.emit).toHaveBeenCalledWith(NotificationEventType.COURIER_STATUS_CHANGED, message)
     expect(otherRiderSocket.emit).not.toHaveBeenCalled()
 
-    // Spec 0066: status is logged, never the rider's user id.
+    // Spec 0066: the dispatcher's own line names the status, not the rider.
     const logged = loggerLogSpy.mock.calls.map((c) => String(c[0])).join('\n')
     expect(logged).toContain('OFFLINE')
     expect(logged).not.toContain('rider-status-1')

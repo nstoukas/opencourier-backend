@@ -1,5 +1,6 @@
 // Scope row 439: AppModule wires WebsocketDispatcher to SocketIODispatcher (the whole-server test
 // overrides WebsocketDispatcher with a stand-in, so this checks the real DI binding directly).
+import './persistence/whole-server-env.spec' // first: empties what a local .env holds, so this runs the same on every machine
 import { Test } from '@nestjs/testing'
 import { AppModule } from './app.module'
 import { PrismaService } from './services/prisma/prisma.service'
@@ -29,26 +30,6 @@ jest.mock('src/integrations/bullMQ/bullMQ.module', () => {
 })
 
 describe('AppModule WebsocketDispatcher binding (row 439)', () => {
-  const originalEnv = { ...process.env }
-
-  beforeEach(() => {
-    Object.assign(process.env, {
-      NODE_ENV: 'test',
-      DB_URL: 'postgresql://nobody:nobody@127.0.0.1:1/none',
-      REDIS_URL: 'redis://127.0.0.1:1',
-      JWT_SECRET_KEY: 'test-login-secret',
-      JWT_REFRESH_SECRET_KEY: 'test-refresh-secret',
-      JWT_EXPIRATION: '1h',
-      JWT_REFRESH_EXPIRATION: '1h',
-      BCRYPT_SALT: '4',
-      WEBHOOK_SECRET_KEY: 'test-webhook-secret-test-webhook-secret',
-    })
-  })
-
-  afterEach(() => {
-    process.env = { ...originalEnv }
-  })
-
   it('provides WebsocketDispatcher as an instance of SocketIODispatcher', async () => {
     // Only external clients (database and Redis) are stood in for; WebsocketDispatcher is the real one.
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
@@ -60,5 +41,6 @@ describe('AppModule WebsocketDispatcher binding (row 439)', () => {
 
     const dispatcher = moduleRef.get(WebsocketDispatcher)
     expect(dispatcher).toBeInstanceOf(SocketIODispatcher)
+    await moduleRef.close()
   }, 60000)
 })
