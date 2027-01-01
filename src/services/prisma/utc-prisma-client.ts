@@ -5,14 +5,20 @@ import { config as loadEnv } from 'dotenv'
 // or with NOW(), Postgres reads the stored time in the connection's own zone. On a server set to Greek time that is two
 // or three hours wrong, so every connection says UTC itself and never relies on the server (scope row 303).
 
+// The second setting of every connection (row 440). Prisma asks the same statement many times, and after the fifth time
+// Postgres may stop looking at the values and keep one general plan. For the busy rule that plan reads every delivery ever
+// made, because it cannot know that the statuses asked for are the rare ones. This makes it plan for the real values each
+// time, which costs a fraction of a millisecond.
+const PLAN_FOR_THE_VALUES = '-c plan_cache_mode=force_custom_plan'
+
 // `options` is Postgres's own way to give a connection its settings when it opens. Any already there are kept, and ours
-// goes last because the last one wins.
-function withUtc(address: string): string {
+// go last because the last one wins.
+function withOurSettings(address: string): string {
   // The address may hold a password, so the error never repeats it.
   if (!URL.canParse(address)) throw new Error('DB_URL is not a database address')
   const url = new URL(address)
   const settings = url.searchParams.get('options')
-  url.searchParams.set('options', [settings, '-c TimeZone=UTC'].filter(Boolean).join(' '))
+  url.searchParams.set('options', [settings, PLAN_FOR_THE_VALUES, '-c TimeZone=UTC'].filter(Boolean).join(' '))
   return url.toString()
 }
 
@@ -32,7 +38,7 @@ export class UtcPrismaClient extends PrismaClient {
   constructor(options: Prisma.PrismaClientOptions = {}) {
     // "postgres" is the datasource's name in schema.prisma.
     const address = options.datasources?.postgres?.url ?? addressFromEnv()
-    super({ ...options, datasources: { postgres: { url: withUtc(address) } } })
+    super({ ...options, datasources: { postgres: { url: withOurSettings(address) } } })
   }
 
   // We ask for UTC in the address, but something between us and Postgres, such as a connection pooler, may drop that.
