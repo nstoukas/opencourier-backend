@@ -130,43 +130,6 @@
                     }
                   },
                   "response": []
-                },
-                {
-                  "name": "Get ably token",
-                  "protocolProfileBehavior": {
-                    "disableBodyPruning": true
-                  },
-                  "request": {
-                    "auth": {
-                      "type": "bearer",
-                      "bearer": [
-                        {
-                          "key": "token",
-                          "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjbHk1dXJoa2kwMDAwYzk4YXU1bnVrZ29zIiwiZW1haWwiOiJoZWxsb0BleGFtcGxlLmNvbSIsInJvbGUiOlsiQ09VUklFUiJdLCJpYXQiOjE3MjAwMTU3MzIsImV4cCI6MTcyMzE2OTMzMn0.8z50K4PLWF5A2v9tMqP2WfJTn-oFVkP_NZnK3h08DBw",
-                          "type": "string"
-                        }
-                      ]
-                    },
-                    "method": "GET",
-                    "header": [],
-                    "body": {
-                      "mode": "raw",
-                      "raw": "{\n    \"firstName\": \"Johnny\",\n    \"lastName\": \"Doey\",\n    \"email\": \"hello2@example.com\",\n    \"password\": \"Qatest12\"\n}",
-                      "options": {
-                        "raw": {
-                          "language": "json"
-                        }
-                      }
-                    },
-                    "url": {
-                      "raw": "http://localhost:3000/api/courier/v1/auth/ably-token",
-                      "protocol": "http",
-                      "host": ["localhost"],
-                      "port": "3000",
-                      "path": ["api", "courier", "v1", "auth", "ably-token"]
-                    }
-                  },
-                  "response": []
                 }
               ]
             },
@@ -269,40 +232,6 @@
                       "host": ["localhost"],
                       "port": "3000",
                       "path": ["api", "courier", "v1", "deliveries", "123123123"]
-                    }
-                  },
-                  "response": []
-                },
-                {
-                  "name": "Report issue",
-                  "request": {
-                    "auth": {
-                      "type": "bearer",
-                      "bearer": [
-                        {
-                          "key": "token",
-                          "value": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjbHk1dXJoa2kwMDAwYzk4YXU1bnVrZ29zIiwiZW1haWwiOiJoZWxsb0BleGFtcGxlLmNvbSIsInJvbGUiOlsiQ09VUklFUiJdLCJpYXQiOjE3MjAwMTU3MzIsImV4cCI6MTcyMzE2OTMzMn0.8z50K4PLWF5A2v9tMqP2WfJTn-oFVkP_NZnK3h08DBw",
-                          "type": "string"
-                        }
-                      ]
-                    },
-                    "method": "PATCH",
-                    "header": [],
-                    "body": {
-                      "mode": "raw",
-                      "raw": "{\n\n    \"undeliverableAction\": \"NOT_WANT\",\n    \"undeliverableReason\": \"TEST\",\n    \"test\": \"test\"\n}",
-                      "options": {
-                        "raw": {
-                          "language": "json"
-                        }
-                      }
-                    },
-                    "url": {
-                      "raw": "http://localhost:3000/api/courier/v1/deliveries/123123123/report-issue",
-                      "protocol": "http",
-                      "host": ["localhost"],
-                      "port": "3000",
-                      "path": ["api", "courier", "v1", "deliveries", "123123123", "report-issue"]
                     }
                   },
                   "response": []
@@ -796,30 +725,6 @@
                   "response": []
                 }
               ]
-            },
-            {
-              "name": "Check courier app version",
-              "request": {
-                "method": "POST",
-                "header": [],
-                "body": {
-                  "mode": "raw",
-                  "raw": "{\n    \"version\": \"1.2.0\"\n}",
-                  "options": {
-                    "raw": {
-                      "language": "json"
-                    }
-                  }
-                },
-                "url": {
-                  "raw": "http://localhost:3000/api/courier/v1/config/app-version",
-                  "protocol": "http",
-                  "host": ["localhost"],
-                  "port": "3000",
-                  "path": ["api", "courier", "v1", "config", "app-version"]
-                }
-              },
-              "response": []
             }
           ]
         },

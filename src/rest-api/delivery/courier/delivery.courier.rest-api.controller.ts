@@ -12,7 +12,6 @@ import { CurrentUserCourier } from 'src/decorators/currentUserCourier.decorator'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { DeliveryCourierDto } from './dtos/delivery.courier.dto'
 import { DeliveryRestApiCourierService } from './delivery.courier.rest-api.service'
-import { ReportDeliveryIssueCourierInput } from './queries/report-delivery-issue.courier.input'
 import { MarkDeliveryAsDeliveredCourierInput } from './queries/mark-delivery-as-delivered.courier.input'
 import { DeliveryIssueCreateCourierInput } from './queries/delivery-issue-create.courier.input'
 import { ProductReportCreateCourierInput } from './queries/product-report-create.courier.input'
@@ -153,33 +152,6 @@ export class DeliveryCourierRestApiController {
     return dto
   }
 
-  @common.Patch(':deliveryId/report-issue')
-  @swagger.ApiBody({
-    type: ReportDeliveryIssueCourierInput,
-  })
-  @swagger.ApiCreatedResponse({
-    type: DeliveryCourierDto,
-  })
-  @swagger.ApiForbiddenResponse({
-    type: errors.ForbiddenException,
-  })
-  @swagger.ApiOperation({ summary: 'Report an issue with the delivery' })
-  @Roles(EnumUserRole.COURIER)
-  async reportDeliveryIssue(
-    @common.Param('deliveryId') deliveryId: string,
-    @common.Body() input: ReportDeliveryIssueCourierInput,
-    @CurrentUserCourier() courier: CourierEntity
-  ): Promise<DeliveryCourierDto> {
-    const deliveries = await this.deliveryRestApiCourierService.reportIssueWithTheDelivery(
-      deliveryId,
-      courier.id,
-      input
-    )
-
-    const dto = new DeliveryCourierDto(deliveries)
-    return dto
-  }
-
   @common.Post(':deliveryId/issues')
   @swagger.ApiBody({ type: DeliveryIssueCreateCourierInput })
   @swagger.ApiCreatedResponse({ type: DeliveryIssueCourierDto })
@@ -191,8 +163,7 @@ export class DeliveryCourierRestApiController {
     @common.Body() input: DeliveryIssueCreateCourierInput,
     @CurrentUserCourier() courier: CourierEntity
   ): Promise<DeliveryIssueCourierDto> {
-    // Stored as its own row for the admin to read (decision 66.11); nothing the restaurant set is
-    // touched, unlike the older report-issue route above.
+    // Stored as its own row for the admin to read (decision 66.11); nothing the restaurant set is touched.
     const issue = await this.deliveryRestApiCourierService.reportIssue(deliveryId, courier.id, input)
     return new DeliveryIssueCourierDto(issue)
   }
@@ -252,25 +223,6 @@ export class DeliveryCourierRestApiController {
     @CurrentUserCourier() courier: CourierEntity
   ): Promise<DeliveryCourierDto> {
     const deliveries = await this.deliveryRestApiCourierService.rejectDelivery(deliveryId, courier.id)
-
-    const dto = new DeliveryCourierDto(deliveries)
-    return dto
-  }
-
-  @common.Patch(':deliveryId/cancel')
-  @swagger.ApiCreatedResponse({
-    type: DeliveryCourierDto,
-  })
-  @swagger.ApiForbiddenResponse({
-    type: errors.ForbiddenException,
-  })
-  @swagger.ApiOperation({ summary: 'Cancel a delivery' })
-  @Roles(EnumUserRole.COURIER)
-  async cancelDelivery(
-    @common.Param('deliveryId') deliveryId: string,
-    @CurrentUserCourier() courier: CourierEntity
-  ): Promise<DeliveryCourierDto> {
-    const deliveries = await this.deliveryRestApiCourierService.cancelDelivery(deliveryId, courier.id)
 
     const dto = new DeliveryCourierDto(deliveries)
     return dto
@@ -387,24 +339,6 @@ export class DeliveryCourierRestApiController {
   ): Promise<DeliveryCourierDto> {
     const deliveries = await this.deliveryRestApiCourierService.markAsDelivered(deliveryId, courier.id, input)
 
-    const dto = new DeliveryCourierDto(deliveries)
-    return dto
-  }
-
-  @common.Post(':deliveryId/mark-as-on-the-way')
-  @swagger.ApiCreatedResponse({
-    type: DeliveryCourierDto,
-  })
-  @swagger.ApiForbiddenResponse({
-    type: errors.ForbiddenException,
-  })
-  @swagger.ApiOperation({ summary: 'Mark as on the way' })
-  @Roles(EnumUserRole.COURIER)
-  async markAsOnTheWay(
-    @common.Param('deliveryId') deliveryId: string,
-    @CurrentUserCourier() courier: CourierEntity
-  ): Promise<DeliveryCourierDto> {
-    const deliveries = await this.deliveryRestApiCourierService.markAsOnTheWay(deliveryId, courier.id)
     const dto = new DeliveryCourierDto(deliveries)
     return dto
   }

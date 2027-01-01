@@ -5,7 +5,6 @@ import {
   EnumDeliveryIssueReason,
   EnumDeliveryStatus,
   EnumLocationNoteActor,
-  EnumUndeliverableAction,
 } from '@prisma/types'
 import { DeliveryIssueDomainService } from 'src/domains/delivery-issue/delivery-issue.domain.service'
 import {
@@ -20,7 +19,6 @@ import { DeliveryRepository } from 'src/persistence/repositories/delivery.reposi
 import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
 import { DeliveryWhereArgs } from 'src/domains/delivery/types/delivery-where-args.type'
-import { IDeliveryReportIssue } from 'src/domains/delivery/interfaces/IDeliveryReportIssue'
 import { IDeliveryMarkAsDelivered } from 'src/domains/delivery/interfaces/IDeliveryMarkAsDelivered'
 import {
   AddressNoteStop,
@@ -180,21 +178,6 @@ export class DeliveryRestApiCourierService {
     return delivery
   }
 
-  async reportIssueWithTheDelivery(deliveryId: string, courierId: string, input: IDeliveryReportIssue) {
-    const delivery = await this.deliveryDomainService.getById(deliveryId, { courierId })
-
-    if (!delivery) {
-      throw new DeliveryNotFoundException('Delivery not found')
-    }
-
-    const updatedDelivery = await this.deliveryDomainService.update(deliveryId, {
-      undeliverableAction: input.undeliverableAction as EnumUndeliverableAction,
-      undeliverableReason: input.undeliverableReason,
-    })
-
-    return updatedDelivery
-  }
-
   // A rider may report only on a delivery assigned to them; anything else answers 404, so a
   // rider cannot learn whether someone else's delivery exists (decision 66.11).
   async reportIssue(
@@ -223,20 +206,6 @@ export class DeliveryRestApiCourierService {
       input,
       courier.id
     )
-  }
-
-  // Spec 0015 (decision 32.14): a rider cannot cancel a job. Cancelling now pays the rider and can
-  // charge the restaurant, so it must come from whoever asked for it (the restaurant, or the co-op
-  // through an admin). The app never called this; a rider who cannot finish reports an issue or
-  // calls dispatch. The route stays so an old client gets a clear answer instead of a 404.
-  async cancelDelivery(deliveryId: string, courierId: string): Promise<never> {
-    const delivery = await this.deliveryDomainService.getById(deliveryId, { courierId })
-
-    if (!delivery) {
-      throw new DeliveryNotFoundException('Delivery not found')
-    }
-
-    throw new ConflictException('A rider cannot cancel a job. Report an issue or call dispatch.')
   }
 
   async markAsDispatched(deliveryId: string, courierId: string, step: CourierJobStepCourierInput = {}) {
@@ -360,17 +329,5 @@ export class DeliveryRestApiCourierService {
       }
       throw error
     }
-  }
-
-  async markAsOnTheWay(deliveryId: string, courierId: string) {
-    const delivery = await this.deliveryDomainService.getById(deliveryId, { courierId })
-
-    if (!delivery) {
-      throw new DeliveryNotFoundException('Delivery not found')
-    }
-
-    const updatedDelivery = await this.deliveryDomainService.markAsOnTheWay(deliveryId)
-
-    return updatedDelivery
   }
 }

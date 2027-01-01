@@ -979,27 +979,6 @@ export class DeliveryDomainService {
     return this.deliveryRepository.findByIdOrThrow(deliveryId)
   }
 
-  async markAsOnTheWay(deliveryId: string) {
-    const delivery = await this.deliveryRepository.findByIdOrThrow(deliveryId)
-
-    if (delivery.status !== EnumDeliveryStatus.PICKED_UP) {
-      throw new CantUpdateDeliveryStatusError(
-        `Delivery ${deliveryId} can not be marked as on the way, it hasn't been picked up. On status ${delivery.status}`
-      )
-    }
-
-    await this.deliveryEventService.processDeliveryEvent({
-      deliveryId: delivery.id,
-      type: EnumDeliveryEventType.ON_THE_WAY,
-      actor: EnumEventActor.COURIER,
-      courierId: delivery.courierId,
-      source: EnumDeliveryEventSource.OPENCOURIER,
-      ...eventText('MARKED_ON_THE_WAY', { deliveryId: delivery.id, courierId: delivery.courierId }),
-    })
-
-    return delivery
-  }
-
   async updateDeliveryStatus(deliveryId: string, status: EnumDeliveryStatus) {
     const delivery = await this.deliveryRepository.findByIdOrThrow(deliveryId)
 

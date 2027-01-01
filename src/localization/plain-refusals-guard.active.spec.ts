@@ -45,7 +45,7 @@ interface PlainRefusals {
 }
 
 // Every `plain` below, added up. It may only go down.
-const PLAIN_IN_ALL = 262
+const PLAIN_IN_ALL = 258
 
 const PLAIN: Record<string, PlainRefusals> = {
   'decorators/refuseIfNotSentAsBoolean.decorator.ts': { plain: 1, why: 'shape check for a hand made request' },
@@ -166,8 +166,8 @@ const PLAIN: Record<string, PlainRefusals> = {
     why: '"not found" answers: NOT_FOUND has no words (not in row 387)',
   },
   'rest-api/delivery/courier/delivery.courier.rest-api.service.ts': {
-    plain: 11,
-    why: `"not found" answers: NOT_FOUND has no words (not in row 387); a rider's cancel, which no screen offers`,
+    plain: 7,
+    why: '"not found" answers: NOT_FOUND has no words (not in row 387)',
   },
   'rest-api/delivery/courier/dropoff-point.courier.service.ts': {
     plain: 2,

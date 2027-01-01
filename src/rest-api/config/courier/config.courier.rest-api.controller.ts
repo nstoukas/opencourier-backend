@@ -2,10 +2,7 @@ import * as swagger from '@nestjs/swagger'
 import * as common from '@nestjs/common'
 import { COURIER_API_V1_PREFIX } from '../../../constants'
 import { ConfigDomainService } from '../../../domains/config/config.domain.service'
-import { AppVersionCustomerInput } from './queries/app-version.courier.input'
-import { AppVersionCustomerDto } from './dtos/app-version.courier.dto'
 import { ContactCourierDto } from './dtos/contact.courier.dto'
-import { Public } from '../../../decorators/public.decorator'
 import { EnumPrivacyNoticeAudience, EnumUserRole } from '@prisma/types'
 import { CurrentUser } from '../../../decorators/currentUser.decorator'
 import { Roles } from '../../../decorators/roles.decorator'
@@ -21,17 +18,6 @@ export class ConfigCourierRestApiController {
     private readonly configDomainService: ConfigDomainService,
     private readonly privacyNoticeService: PrivacyNoticeService
   ) {}
-
-  @Public()
-  @common.Post('app-version')
-  @swagger.ApiBody({
-    type: AppVersionCustomerInput,
-  })
-  @swagger.ApiOkResponse({ type: AppVersionCustomerDto })
-  async checkAppVersion(@common.Body() data: AppVersionCustomerInput): Promise<AppVersionCustomerDto> {
-    const result = await this.configDomainService.checkCourierAppVersion(data)
-    return new AppVersionCustomerDto(result)
-  }
 
   // Signed in riders only (no @Public): the number a rider calls from the job screen (row 72) and the
   // arrival radius the app detects arrivals with (spec 0021). The app already fetches this every ten
