@@ -23,6 +23,12 @@ export class ConfigRepository extends EntityRepository implements IConfigReposit
     return assign(this.toDomain(result))
   }
 
+  // Row 440: every setting, read in one query at one moment. Use it for one read and let it go: kept any longer, it would
+  // be a cache, and these settings decide pay.
+  async snapshot(): Promise<ConfigRepository> {
+    return new ConfigSnapshot(this.prisma, await this.prisma.config.findMany())
+  }
+
   // `tx`: the transaction to write in (spec 0038, AC-12: a whole settings save is one transaction).
   // Left out, the write stands on its own, as before.
   async saveByKey(
@@ -61,5 +67,27 @@ export class ConfigRepository extends EntityRepository implements IConfigReposit
 
   private toDomainMany(data: Config[]) {
     return data.map((d) => this.toDomain(d))
+  }
+}
+
+// A ConfigRepository that answers `getByKey` from rows already read. `extends` gives it everything the parent has, so
+// whoever reads settings cannot tell the two apart.
+class ConfigSnapshot extends ConfigRepository {
+  // Map: a lookup table, here from a setting's key to its row.
+  private readonly rows: Map<string, Config>
+
+  constructor(prisma: PrismaService, rows: Config[]) {
+    super(prisma)
+    this.rows = new Map(rows.map((row) => [row.key, row]))
+  }
+
+  // The answer is already here, but a promise is still given back, because that is what the parent's callers wait for.
+  getByKey(key: ConfigKey): Promise<ConfigEntity> {
+    const row = this.rows.get(key)
+    if (row) return Promise.resolve(new ConfigEntity(row))
+    // The name isRecordNotFoundError looks for, so a missing row still means "use the default".
+    const missing = new Error(`No Config found for the key ${key}`)
+    missing.name = 'NotFoundError'
+    return Promise.reject(missing)
   }
 }

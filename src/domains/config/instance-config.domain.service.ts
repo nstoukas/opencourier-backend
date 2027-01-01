@@ -655,9 +655,16 @@ export class InstanceConfigDomainService {
     private settingChangeRepository?: SettingChangeRepository
   ) {}
 
+  // Row 440: all the settings, from one query instead of about 85. The getters below run unchanged on a second copy of
+  // this service whose repository answers from the rows just read, and both are forgotten once the answer is given.
   async getInstanceConfigSettings(): Promise<InstanceConfigSettings> {
-    // Row 399: read first. If a save lands while the rest is read, the stamp is the old one, so the worst is one needless
-    // refusal; read later, old values could carry the new stamp and be written back unnoticed.
+    const stored = await this.configRepository.snapshot()
+    return new InstanceConfigDomainService(stored, this.fileConfigService, this.settingChangeRepository).readSettings()
+  }
+
+  private async readSettings(): Promise<InstanceConfigSettings> {
+    // Row 399: the stamp of the last save, which the next save is checked against. It comes from the same query as the
+    // values, so old values can never carry a newer stamp and be written back unnoticed.
     const updatedAt = await this.getUpdatedAt()
     // Instance settings
     const courierMatcherType = await this.getCourierMatcherTypeSetting()
