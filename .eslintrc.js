@@ -27,5 +27,5 @@ module.exports = {
     sourceType: 'module',
     tsconfigRootDir: __dirname,
   },
-  ignorePatterns: ['gen-eoa.js', '.eslintrc.js', '*.config.js', '*.config.ts', '**/*.spec.ts'],
+  ignorePatterns: ['.eslintrc.js', '*.config.js', '*.config.ts', '**/*.spec.ts'],
 }

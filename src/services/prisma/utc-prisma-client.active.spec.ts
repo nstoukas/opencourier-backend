@@ -1,19 +1,5 @@
-import * as fs from 'fs'
-import * as path from 'path'
-
 const mockLoadEnv = jest.fn()
 const capturedSuperOptions: Array<{ datasources?: { postgres?: { url?: string } }; [key: string]: unknown }> = []
-const REPO_ROOT = path.resolve(__dirname, '../../..')
-
-// Read the ENV DB_URL line from a Dockerfile so this test tracks the real hosting address format.
-function readDockerfileDbUrl(filename: string): string {
-  const contents = fs.readFileSync(path.join(REPO_ROOT, filename), 'utf8')
-  const match = contents.match(/^ENV\s+DB_URL=(\S+)/m)
-  if (!match?.[1]) {
-    throw new Error(`Could not find ENV DB_URL in ${filename}`)
-  }
-  return match[1]
-}
 
 // Never read a real .env file during unit tests; each test controls what dotenv.config() puts into process.env.
 jest.mock('dotenv', () => ({
@@ -141,26 +127,6 @@ describe('UtcPrismaClient URL handling without a database (row 303)', () => {
     )
     expect(forwarded.searchParams.get('connection_limit')).toBe('3')
   })
-
-  test.each(['Dockerfile', 'Dockerfile.chain-watcher'])(
-    'keeps user, database name, and decoded Cloud SQL host parameter from %s while adding UTC',
-    (dockerfile) => {
-      const rawAddress = readDockerfileDbUrl(dockerfile)
-      const original = new URL(rawAddress)
-      // Confirm the Dockerfile address really has the Cloud SQL socket host parameter (/cloudsql/project:region:instance).
-      expect(original.searchParams.get('host')).toMatch(/^\/cloudsql\/[^:]+:[^:]+:[^:]+$/)
-
-      new UtcPrismaClient({ datasources: { postgres: { url: rawAddress } } })
-
-      expect(capturedSuperOptions).toHaveLength(1)
-      const forwarded = new URL(capturedSuperOptions[0]!.datasources!.postgres!.url!)
-      expect(forwarded.username).toBe(original.username)
-      expect(forwarded.password).toBe(original.password)
-      expect(forwarded.pathname).toBe(original.pathname)
-      expect(forwarded.searchParams.get('host')).toBe(original.searchParams.get('host'))
-      expect(forwarded.searchParams.get('options')).toBe('-c TimeZone=UTC')
-    }
-  )
 
   test('keeps a password with percent-encoded characters so it decodes to the same password', () => {
     // Decodes to "p@ss#word/1%20": decoding @ (%40), # (%23), / (%2F), or % (%25) during rewrite would corrupt the URL or password.

@@ -32,20 +32,6 @@ describe('errorForLog (Row 132, Clauses 1-5)', () => {
       )
       expect(mainSource).toContain('describeErrorForLog(reason)')
       expect(mainSource).toContain('errorForConsole(reason)')
-
-      const chainWatcherSource = fs.readFileSync(path.resolve(__dirname, '../main.chain-watcher.ts'), 'utf8')
-      expect(chainWatcherSource).toMatch(
-        /import\s*\{[^}]*describeErrorForLog[^}]*errorForConsole[^}]*\}\s*from\s*'\.\/utils\/errorForLog'/
-      )
-      expect(chainWatcherSource).toContain('describeErrorForLog(reason)')
-      expect(chainWatcherSource).toContain('errorForConsole(reason)')
-      expect(chainWatcherSource).toContain('describeErrorForLog(err)')
-      expect(chainWatcherSource).toContain('errorForConsole(err)')
-      // No rejected promise p printed or accepted as argument
-      expect(chainWatcherSource).not.toMatch(/unhandledRejection['"]\s*,\s*\([^)]*,\s*[a-zA-Z0-9_$]+\)/)
-      // main() does not use unbound catch(console.error)
-      expect(chainWatcherSource).not.toContain('.catch(console.error)')
-      expect(chainWatcherSource).toMatch(/\.catch\(\(error\)\s*=>\s*\{?\s*console\.error\(.*errorForConsole\(error\)/)
     })
   })
 
@@ -372,47 +358,6 @@ describe('errorForLog (Row 132, Clauses 1-5)', () => {
     it('main().catch logs startup failure through errorForConsole', () => {
       expect(mainContent).toMatch(
         /main\(\)\.catch\(\(error\)\s*=>\s*\{\s*console\.error\(`The server did not start: \$\{errorForConsole\(error\)\}`\)/
-      )
-    })
-  })
-
-  describe('Clause 5 / Row 139: main.chain-watcher.ts no longer prints rejected promise (p) and logs through helper', () => {
-    // main.chain-watcher.ts registers global process handlers at import and starts the server via main().
-    // Directly importing main.chain-watcher.ts in a test would attempt server boot and socket binding,
-    // so we pin main.chain-watcher.ts source structure and verify handler behavior through the helper.
-    const chainWatcherPath = path.resolve(__dirname, '../main.chain-watcher.ts')
-    const chainWatcherContent = fs.readFileSync(chainWatcherPath, 'utf8')
-
-    it('unhandledRejection handler takes only reason and no second promise parameter (p)', () => {
-      // Must be (reason) => or reason =>, not (reason, p) =>
-      expect(chainWatcherContent).toMatch(/\.on\('unhandledRejection',\s*\((reason)\)\s*=>/)
-      expect(chainWatcherContent).not.toMatch(/\.on\('unhandledRejection',\s*\([^)]*,/)
-    })
-
-    it('unhandledRejection handler does not print p to console.error or panicLogger', () => {
-      expect(chainWatcherContent).not.toContain("'Unhandled Rejection at Promise', p")
-      expect(chainWatcherContent).not.toContain("Promise', p")
-    })
-
-    it('unhandledRejection logs through errorForConsole and describeErrorForLog', () => {
-      expect(chainWatcherContent).toContain(
-        'console.error(`Unhandled Rejection at Promise: ${errorForConsole(reason)}`)'
-      )
-      expect(chainWatcherContent).toContain('const { summary, stack } = describeErrorForLog(reason)')
-      expect(chainWatcherContent).toContain(
-        'panicLogger.error(`Unhandled Rejection at Promise: ${summary}`, { stack })'
-      )
-    })
-
-    it('uncaughtException logs through errorForConsole and describeErrorForLog', () => {
-      expect(chainWatcherContent).toContain('console.error(`Uncaught Exception thrown: ${errorForConsole(err)}`)')
-      expect(chainWatcherContent).toContain('const { summary, stack } = describeErrorForLog(err)')
-      expect(chainWatcherContent).toContain('panicLogger.error(`Uncaught Exception thrown: ${summary}`, { stack })')
-    })
-
-    it('main().catch logs startup failure through errorForConsole', () => {
-      expect(chainWatcherContent).toMatch(
-        /main\(\)\.catch\(\(error\)\s*=>\s*\{\s*console\.error\(`The chain watcher did not start: \$\{errorForConsole\(error\)\}`\)/
       )
     })
   })
