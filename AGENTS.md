@@ -25,7 +25,7 @@ REST and GraphQL. Every other component talks to it.
 
 ## Commands
 
-Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepack, Node 20.
+Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepack. `.nvmrc` says which Node line everything runs on (24), and `engines` says the same.
 
 ## Gotchas
 

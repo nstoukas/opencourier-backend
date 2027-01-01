@@ -16,7 +16,7 @@ Ensure you read through this whole README before starting backend development.
 
 ### Prerequisites
 
-Make sure you have Node.js 20.x, yarn, and [Docker](https://www.docker.com/products/docker-desktop/) installed.
+Make sure you have Node.js 24 (the line `.nvmrc` names), yarn, and [Docker](https://www.docker.com/products/docker-desktop/) installed.
 
 ### Local development setup
 

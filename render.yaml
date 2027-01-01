@@ -15,5 +15,3 @@ services:
         value: 10000
       - key: NODE_ENV
         value: production
-      - key: NODE_VERSION
-        value: 20.x
