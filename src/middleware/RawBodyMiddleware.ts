@@ -1,21 +1,8 @@
-import { Response } from 'express'
 import { json } from 'body-parser'
 
-import { Request } from 'express'
-
-export interface RequestWithRawBody extends Request {
-  rawBody: Buffer
-}
-
+// Reads the JSON body of every request (main.ts puts it in front of the whole app). Without it a POST arrives empty.
 function rawBodyMiddleware() {
-  return json({
-    verify: (request: RequestWithRawBody, response: Response, buffer: Buffer) => {
-      if (request.url === '/stripe/webhooks' && Buffer.isBuffer(buffer)) {
-        request.rawBody = Buffer.from(buffer)
-      }
-      return true
-    },
-  })
+  return json()
 }
 
 export default rawBodyMiddleware

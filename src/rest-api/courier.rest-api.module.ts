@@ -4,7 +4,6 @@ import { AuthCourierRestApiModule } from './auth/courier/auth.courier.rest-api.m
 import { DeliveryCourierRestApiModule } from './delivery/courier/delivery.courier.rest-api.module'
 import { LocationNoteCourierRestApiModule } from './location-note/courier/location-note.courier.rest-api.module'
 import { CourierCourierRestApiModule } from './courier/courier/courier.courier.rest-api.module'
-import { PayoutCourierRestApiModule } from './payout/courier/payouts.courier.rest-api.module'
 import { CourierSettingCourierRestApiModule } from './courier-setting/courier/courier-setting.courier.rest-api.module'
 import { CourierDeviceCourierRestApiModule } from './courier-device/courier/courier-device.courier.rest-api.module'
 import { CourierLoginCourierRestApiModule } from './courier-login/courier/courier-login.courier.rest-api.module'
@@ -28,7 +27,6 @@ import { ComplaintCourierRestApiModule } from './complaint/courier/complaint.cou
     LocationNoteCourierRestApiModule,
     CourierCourierRestApiModule,
     CourierSettingCourierRestApiModule,
-    PayoutCourierRestApiModule,
     CourierDeviceCourierRestApiModule,
     // The phones signed in to the rider's account (spec 0117).
     CourierLoginCourierRestApiModule,

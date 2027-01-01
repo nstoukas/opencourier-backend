@@ -1,5 +1,5 @@
 import { BullModule } from '@nestjs/bullmq'
-import { MiddlewareConsumer, Module, ModuleMetadata, NestModule, RequestMethod } from '@nestjs/common'
+import { MiddlewareConsumer, Module, ModuleMetadata, NestModule } from '@nestjs/common'
 import { ConfigModule, ConfigService } from '@nestjs/config'
 import { EventEmitterModule } from '@nestjs/event-emitter'
 import { ThrottlerModule } from '@nestjs/throttler'
@@ -20,19 +20,16 @@ import { DeliveryCalculationModule } from './services/delivery-calculation/deliv
 import { EventBusModule } from './services/eventBus/eventBus.module'
 import { PrismaModule } from './services/prisma/prisma.module'
 import { RedisModule } from './services/redis/redis.module'
-import { WebsocketModule } from './services/websocket/websocket.module'
 
 // Guards
 
 // Middleware
 import { AuthMiddleware } from './middleware/AuthMiddleware'
 import { HttpLoggerMiddleware } from './middleware/HttpLoggingMiddleware'
-import { NgrokMiddleware } from './middleware/NgrokMiddleware'
 import { QueryMiddleware } from './middleware/QueryMiddleware'
 import { ResponseFormatMiddleware } from './middleware/ResponseFormatMiddleware'
 
 // Integrations:
-import { StorageModule } from './services/storage/storage.module'
 import { TaskBusModule } from './services/taskBus/taskBus.module'
 
 import { BullMQModule } from './integrations/bullMQ/bullMQ.module'
@@ -55,7 +52,6 @@ import { DeliveryQuoteDomainModule } from './domains/delivery-quote/delivery-quo
 import { DeliveryDomainModule } from './domains/delivery/delivery.domain.module'
 import { LocationNoteDomainModule } from './domains/location-note/location-note.domain.module'
 import { PartnerDomainModule } from './domains/partner/partner.domain.module'
-import { PayoutDomainModule } from './domains/payout/partner.domain.module'
 import { ChatDomainModule } from './domains/chat/chat.domain.module'
 import { SavedCustomerDomainModule } from './domains/saved-customer/saved-customer.domain.module'
 import { UserDomainModule } from './domains/user/user.domain.module'
@@ -82,7 +78,6 @@ const DOMAIN_MODULES: ModuleMetadata['imports'] = [
   DeliveryQuoteDomainModule,
   PartnerDomainModule,
   DeliveryEventDomainModule,
-  PayoutDomainModule,
   SavedCustomerDomainModule,
   // Spec 0034 (chat): imported here too so its daily retention job is scheduled at startup.
   ChatDomainModule,
@@ -102,7 +97,6 @@ const REST_API_MODULES: ModuleMetadata['imports'] = [
 const INFRASTRUCTURE_MODULES: ModuleMetadata['imports'] = [
   EventBusModule,
   TaskBusModule,
-  StorageModule,
   CancellationSweepModule,
   // Spec 0061: offers again an order whose timer was lost (a Redis outage), each minute.
   WaitingOrderSweepModule,
@@ -112,7 +106,6 @@ const INFRASTRUCTURE_MODULES: ModuleMetadata['imports'] = [
 
 const INTEGRATION_MODULES: ModuleMetadata['imports'] = [
   BullMQModule,
-  WebsocketModule,
   DeliveryCalculationModule,
   GeoCalculationModule,
   PartnerWebhookModule,
@@ -201,7 +194,5 @@ export class AppModule implements NestModule {
       .forRoutes('*')
       .apply(QueryMiddleware)
       .forRoutes('*')
-      .apply(NgrokMiddleware)
-      .forRoutes({ path: '/stripe/webhooks*', method: RequestMethod.POST })
   }
 }
