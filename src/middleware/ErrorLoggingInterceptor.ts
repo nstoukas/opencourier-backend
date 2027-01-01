@@ -17,7 +17,7 @@ function routeOf(context: ExecutionContext): string {
   return `${request.method ?? ''} ${request.route?.path ?? '(no route)'}`
 }
 
-// Without this interceptor a lot of logs do not end up in GCP Logging.
+// Without this interceptor a lot of logs do not end up in the log.
 // The downside is that we need to filter out errors that aren't important, like retuning 404
 // when there is no cart.
 @Injectable()

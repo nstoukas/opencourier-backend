@@ -112,7 +112,6 @@ const INFRASTRUCTURE_MODULES: ModuleMetadata['imports'] = [
 
 const INTEGRATION_MODULES: ModuleMetadata['imports'] = [
   BullMQModule,
-  //GcpTaskModule,
   WebsocketModule,
   DeliveryCalculationModule,
   GeoCalculationModule,
@@ -123,12 +122,6 @@ const INTEGRATION_MODULES: ModuleMetadata['imports'] = [
   // How offers and delivery updates reach the courier app live.
   SocketIOModule,
 ]
-
-if (process.env.NODE_ENV === 'development') {
-  // INTEGRATION_MODULES.push(GcpStorageModule)
-} else {
-  // INTEGRATION_MODULES.push(GcpStorageModule)
-}
 
 @Module({
   imports: [

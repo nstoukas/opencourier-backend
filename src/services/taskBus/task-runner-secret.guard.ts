@@ -4,7 +4,7 @@ import { createHash, timingSafeEqual } from 'crypto'
 import { TASK_RUNNER_SECRET } from '../../constants'
 import { UnauthorizedException } from '../../errors'
 
-// The header an outside task runner (Google Cloud Tasks, `integrations/gcpTask`) sends with each call.
+// The header an outside task runner sends with each call. No such runner exists today (row 439 removed Google's).
 export const TASK_RUNNER_SECRET_HEADER = 'x-task-secret'
 export const TASK_RUNNER_REFUSAL = 'Only the task runner may call this'
 // A shorter configured secret counts as unset (closed), so a placeholder like "x" is never a working credential.
