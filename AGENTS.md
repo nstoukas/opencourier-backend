@@ -42,6 +42,8 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   The server and the four privacy scripts ask once as they start and stop on another zone (`refuseUnlessOnUtc`).
   The `yarn test:db` server runs on Greek time on purpose, so a lost UTC fails there. Migrations don't go through it
   (`prisma migrate` connects by itself): one that writes a time into a `timestamp` column uses `now() AT TIME ZONE 'UTC'`.
+  The same place sets `plan_cache_mode=force_custom_plan` (row 440): without it Postgres keeps a general plan after five
+  runs of a statement, and the busy rule reads every order again, index or not.
 - `data-copy.active.spec.ts` reads a PDF's text back with the system program `pdftotext` (package `poppler-utils`); without it those tests fail.
 - An event with no legal transition from the current status is dropped with only a log warning.
 - A delivery's pay, fee, fee % and total come from its stored `DeliveryQuote`, never from the
@@ -83,8 +85,9 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   of the no rider record (`eventText`'s third argument, which no sentence says). A status change by an admin or by Last
   call's end goes to the phone through `CourierStatusNoticeService.afterChange`, called right after `changeStatus`; a
   new caller with those causes calls it too (a guard test lists them).
-- Matching SQL (`courier.repository.ts`) is still tested mostly as text, so a wrong `AND`/`OR` inside it can pass the suite
-  (decision 61.20). `courier.repository.db.spec.ts` covers only the box a rider holds (row 303); the other 16 calls come next.
+- Matching SQL (`courier.repository.ts`): `courier.repository.db.spec.ts` runs every query of it on a real Postgres (row 351).
+  Compare `"Delivery"."status"` as the status itself (`deliveryStatusIn`), never `"status"::text`, or the index on it is not
+  used and each question reads every order ever made (row 440). `scripts/measureMatching.ts` measures it.
 - Riders exist only through admin `POST /api/admin/v1/courier` (or seeds and dev scripts); there is no public sign up. A
   password set by an admin stamps `User.credentialsChangedAt`, and every token issued before it is refused with 401 in
   `AuthMiddleware` (both branches) and the socket handshake. A new place that turns a token into a user must call
