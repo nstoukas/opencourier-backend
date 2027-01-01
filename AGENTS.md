@@ -87,7 +87,7 @@ Listed in the workspace rulebook under `opencourier-backend`. Yarn 4 via Corepac
   new caller with those causes calls it too (a guard test lists them).
 - Matching SQL (`courier.repository.ts`): `courier.repository.db.spec.ts` runs every query of it on a real Postgres (row 351).
   Compare `"Delivery"."status"` as the status itself (`deliveryStatusIn`), never `"status"::text`, or the index on it is not
-  used and each question reads every order ever made (row 440). `scripts/measureMatching.ts` measures it.
+  used: the matchers then read every order a rider ever had, the Dispatch board every one ever made (row 440). `scripts/measureMatching.ts` measures it.
 - Riders exist only through admin `POST /api/admin/v1/courier` (or seeds and dev scripts); there is no public sign up. A
   password set by an admin stamps `User.credentialsChangedAt`, and every token issued before it is refused with 401 in
   `AuthMiddleware` (both branches) and the socket handshake. A new place that turns a token into a user must call
