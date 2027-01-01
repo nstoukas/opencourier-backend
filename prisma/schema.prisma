@@ -670,6 +670,11 @@ model Delivery {
   @@index([waitPayOwedAt])
   // Spec 0078: the nightly eraser reads only the deliveries not erased yet.
   @@index([customerErasedAt])
+  // Row 440: who is offered what.
+  @@index([matchedCourierId])
+  // Row 440: the few live orders among all the ended ones: who is busy, what is in a rider's box, the Dispatch board.
+  // Raw SQL uses it only when it compares the status itself, never status::text (deliveryStatusIn in courier.repository.ts).
+  @@index([status])
 }
 
 model DeliveryEvent {

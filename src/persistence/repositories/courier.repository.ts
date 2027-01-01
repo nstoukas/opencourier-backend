@@ -35,6 +35,14 @@ import { BOX_HELD_STATUSES, RIDER_BOX_UNITS } from 'src/domains/delivery/box'
 import { ACTIVE_SOS_WHERE } from 'src/domains/sos/sos-incident-state'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
 
+// Whether a delivery is in one of these statuses (row 440). The status itself is compared, each value turned into the
+// database's own status type, and never its text ("status"::text): Postgres can use the index on status only this way, and
+// without it every question below reads all the deliveries ever made.
+function deliveryStatusIn(statuses: EnumDeliveryStatus[]): Prisma.Sql {
+  const values = statuses.map((status) => Prisma.sql`CAST(${status} AS "EnumDeliveryStatus")`)
+  return Prisma.sql`"Delivery"."status" IN (${Prisma.join(values, ', ')})`
+}
+
 // A rider is busy, and gets no new offer, while any delivery of theirs is in one of
 // DELIVERY_ONGOING_STATUSES (accepted, dispatched, arrived at pickup, picked up, on the way,
 // arrived at drop off), or while they hold an open offer they have not answered yet (a delivery
@@ -60,7 +68,7 @@ export function busyCourierDeliverySubQuery(): Prisma.Sql {
 export function liveDeliveriesWhere(riderId: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`(
         "Delivery"."courierId" = ${riderId}
-        AND "Delivery"."status"::text IN (${Prisma.join(DELIVERY_ONGOING_STATUSES, ',')})
+        AND ${deliveryStatusIn(DELIVERY_ONGOING_STATUSES)}
       ) OR (
         "Delivery"."matchedCourierId" = ${riderId}
         -- agy review of row 80: an accept writes courierId first, while the status is still ASSIGNING_COURIER,
@@ -68,7 +76,7 @@ export function liveDeliveriesWhere(riderId: Prisma.Sql): Prisma.Sql {
         -- Counted in that moment too, as heldBoxDeliveriesWhere does, or the rider looks free and the limit
         -- of two can be passed by a hand offer.
         AND ("Delivery"."courierId" IS NULL OR "Delivery"."courierId" = ${riderId})
-        AND "Delivery"."status"::text = ${EnumDeliveryStatus.ASSIGNING_COURIER}
+        AND ${deliveryStatusIn([EnumDeliveryStatus.ASSIGNING_COURIER])}
       )`
 }
 
@@ -85,17 +93,17 @@ export const RETURN_TRIP_HELD_HOURS = 24
 export function heldBoxDeliveriesWhere(riderId: Prisma.Sql): Prisma.Sql {
   return Prisma.sql`(
         "Delivery"."courierId" = ${riderId}
-        AND "Delivery"."status"::text IN (${Prisma.join(BOX_HELD_STATUSES, ',')})
+        AND ${deliveryStatusIn(BOX_HELD_STATUSES)}
       ) OR (
         "Delivery"."matchedCourierId" = ${riderId}
         -- agy review: an accept writes courierId first, while the status is still ASSIGNING_COURIER,
         -- and the status moves a moment later; counted in that moment too, or the box looks emptier.
         AND ("Delivery"."courierId" IS NULL OR "Delivery"."courierId" = ${riderId})
-        AND "Delivery"."status"::text = ${EnumDeliveryStatus.ASSIGNING_COURIER}
+        AND ${deliveryStatusIn([EnumDeliveryStatus.ASSIGNING_COURIER])}
       ) OR (
         "Delivery"."courierId" = ${riderId}
         -- A cancelled delivery can still be marked FAILED later; the food is in the box either way (review fix).
-        AND "Delivery"."status"::text IN (${EnumDeliveryStatus.CANCELED}, ${EnumDeliveryStatus.FAILED})
+        AND ${deliveryStatusIn([EnumDeliveryStatus.CANCELED, EnumDeliveryStatus.FAILED])}
         AND "Delivery"."cancelledFromStatus"::text IN (${Prisma.join(DELIVERY_PICKED_UP_STATUSES, ',')})
         AND "Delivery"."foodOutcome" IS NULL
         -- ::int: a bound number arrives as bigint, and make_interval takes only int (found live on dev).
@@ -610,7 +618,7 @@ export class CourierRepository extends EntityRepository implements ICourierRepos
         SELECT "Delivery"."id" AS "jobId"
         FROM "Delivery"
         WHERE "Delivery"."courierId" = "Courier"."id"
-          AND "Delivery"."status"::text IN (${Prisma.join(jobStatuses, ',')})
+          AND ${deliveryStatusIn(jobStatuses)}
           ${restaurantCondition}
         LIMIT 1
       ) AS "job" ON TRUE
