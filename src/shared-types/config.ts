@@ -157,12 +157,6 @@ export type InstanceDetails = {
   privacyPolicyUrl: string
 }
 
-export type InstanceCourierDefaults = {
-  defaultCourierPayRate: number | null
-  defaultMaxWorkingHours: number | null
-  defaultDietaryRestrictions: EnumCourierDietaryRestrictions | null
-}
-
 export type InstanceConfigSettingOptions = {
   courierMatcherType: EnumCourierMatcherType[]
   quoteCalculationType: EnumQuoteCalculationType[]
@@ -278,10 +272,6 @@ export const FALLBACK_REASSIGNMENT_PAYOUT_POLICIES: Record<string, number> = {
 export const FALLBACK_REASSIGNMENT_PAYOUT_DEFAULT_POLICY = 'FULL_COMPENSATION'
 // Spec 0015: a cancelled job pays in full until the co-op votes otherwise (value 4).
 export const FALLBACK_CANCELLATION_PAYOUT_POLICY = 'FULL_COMPENSATION'
-
-export type ConfigMap = {
-  [key in ConfigKey]?: string | number | boolean | null | InstanceDetails | string[]
-}
 
 // Spec 0054 (AC-7): one chat preset in Greek and English. One may be empty (not written yet); the reader
 // then sees the other (chatPresetText).

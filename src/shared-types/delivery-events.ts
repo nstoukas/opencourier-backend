@@ -400,18 +400,6 @@ export type DeliveryEvent =
   | DeliveryTipChangedEvent
   | DeliveryChargeCorrectionEvent
 
-export interface ResolvedPendingKeyRotation {
-  accountKeys: []
-}
-
-export interface DeliveryStatusUpdateEvent {
-  deliveryId: string
-  oldStatus: EnumDeliveryStatus
-  status: EnumDeliveryStatus
-  event: DeliveryEvent
-  courierId?: string
-}
-
 export const ACTIVE_STATUSES: EnumDeliveryStatus[] = [
   EnumDeliveryStatus.CREATED,
   EnumDeliveryStatus.DISPATCHED,
