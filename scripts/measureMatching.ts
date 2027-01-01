@@ -317,10 +317,12 @@ async function measure(prisma: PrismaService, client: Client, heard: LoggedQuery
     'open offers of one rider': () => couriers.findOpenOffersFor(riderId(12)),
     'late offers': () => deliveries.findLateOffers(NOW, 100),
     'orders waiting for a rider': () => deliveries.findWaitingForCourier(),
-    'position of an Offline rider': () => couriers.updateCurrentLocationById(riderId(19), place),
+    // Rider 20 here and 6 below hold no job: "nothing found" is the answer that costs a full search.
+    'one order by its id': () => prisma.delivery.findUnique({ where: { id: 'old-5' } }),
+    'position of an Offline rider': () => couriers.updateCurrentLocationById(riderId(20), place),
     'position sweep, all riders': () => couriers.clearLocationIfOfflineAndFree(),
     'position sweep, one rider': () => couriers.clearLocationIfOfflineAndFree(riderId(19)),
-    'rider goes Offline': () => couriers.changeStatus(riderId(10), EnumCourierStatus.OFFLINE, 'RIDER'),
+    'rider goes Offline': () => couriers.changeStatus(riderId(6), EnumCourierStatus.OFFLINE, 'RIDER'),
   }
   const table = ['| Question | Median of the app, ms | Custom plan | Generic plan |', '| --- | --- | --- | --- |']
   const plans: string[] = []
