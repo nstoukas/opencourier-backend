@@ -33,10 +33,6 @@ export function languageOf(value: string | null | undefined): Language {
   return value === 'en' || value === 'el' ? value : DEFAULT_LANGUAGE
 }
 
-export function isLanguage(value: unknown): value is Language {
-  return value === 'en' || value === 'el'
-}
-
 // Each language's word for the last "and" of a list ("a, b and c"; no comma before it in either). What
 // Intl.ListFormat gives for en-GB and el, written out because this project's TypeScript lib predates it.
 const LIST_AND: Record<Language, string> = { el: 'και', en: 'and' }

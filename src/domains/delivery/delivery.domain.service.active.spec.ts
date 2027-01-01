@@ -874,12 +874,6 @@ describe('DeliveryDomainService', () => {
         .mockResolvedValueOnce(initialDelivery as any)
         .mockResolvedValueOnce(unchangedDelivery as any)
 
-      // First getOrDefault: read before add ('courier-old' not present)
-      // Second getOrDefault: read before remove ('courier-old' now present alongside 'courier-other')
-      mockCacheService.getOrDefault
-        .mockResolvedValueOnce(['courier-other'])
-        .mockResolvedValueOnce(['courier-other', 'courier-old'])
-
       mockDeliveryEventService.hasSuccessfulReassignedWithMessage.mockResolvedValueOnce(false)
 
       await expect(

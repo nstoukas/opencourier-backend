@@ -10,7 +10,6 @@ import {
   ABOUT_ALLOWED_FOR,
   COMPLAINT_CATEGORIES,
   COMPLAINT_FINDINGS,
-  COMPLAINT_OPEN_STATUSES,
   COMPLAINT_TEXT_MAX,
   RESTAURANT_COMPLAINT_STATUSES,
   categoryFits,
@@ -105,14 +104,7 @@ describe('ComplaintRules (Spec 0052, AC-1, AC-3, AC-5, cross check 6)', () => {
     })
   })
 
-  describe('COMPLAINT_OPEN_STATUSES & RESTAURANT_COMPLAINT_STATUSES (AC-3, AC-5)', () => {
-    it('treats OPEN and AWAITING_REPLY as open statuses', () => {
-      expect(COMPLAINT_OPEN_STATUSES).toEqual([
-        EnumComplaintStatus.OPEN,
-        EnumComplaintStatus.AWAITING_REPLY,
-      ])
-    })
-
+  describe('RESTAURANT_COMPLAINT_STATUSES (AC-3, AC-5)', () => {
     it('allows restaurants to file only on DROPPED_OFF or CANCELED deliveries', () => {
       expect(RESTAURANT_COMPLAINT_STATUSES).toEqual([
         EnumDeliveryStatus.DROPPED_OFF,

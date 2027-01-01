@@ -14,11 +14,6 @@ export interface SlotTimes {
   endMinute: number
 }
 
-// The Athens date of an instant, YYYY-MM-DD.
-export function athensDate(instant: Date): string {
-  return dayjs(instant).tz(INSTANCE_TIMEZONE).format('YYYY-MM-DD')
-}
-
 // The 14 Athens dates starting today.
 export function scheduleDates(now: Date): string[] {
   const today = dayjs(now).tz(INSTANCE_TIMEZONE).startOf('day')

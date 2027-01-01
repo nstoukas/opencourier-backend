@@ -621,21 +621,6 @@ describe('SplitRequestService (spec 0047)', () => {
   })
 
   // ---------------------------------------------------------------------------------------------
-  describe('refuseIfSplitOpen (cross check 6: Picked up and leave wait are 409 while OPEN)', () => {
-    it('throws 409 with the given sentence while a request is open', async () => {
-      const { service } = setup({ splitRequest: [openRequest()] })
-      await expect(service.refuseIfSplitOpen(DELIVERY_ID, SPLIT_SENTENCES.pickupBlocked)).rejects.toThrow(
-        new ConflictException(SPLIT_SENTENCES.pickupBlocked)
-      )
-    })
-
-    it('does nothing when the request was answered', async () => {
-      const { service } = setup({ splitRequest: [openRequest({ status: EnumSplitRequestStatus.REFUSED, openFor: null })] })
-      await expect(service.refuseIfSplitOpen(DELIVERY_ID, SPLIT_SENTENCES.pickupBlocked)).resolves.toBeUndefined()
-    })
-  })
-
-  // ---------------------------------------------------------------------------------------------
   describe('refuse: "It fits" (AC-4, AC-7, cross check 1)', () => {
     const now = minutesAfterFlag(4)
 

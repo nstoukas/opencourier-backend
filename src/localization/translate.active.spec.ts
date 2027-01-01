@@ -7,10 +7,10 @@
 // - day/when: relative time formatting on Athens time
 // - $t(...): nested key lookup
 // - languageOf: safe fallback to 'el'
-import { isLanguage, languageOf, renderEventMessage, translate } from './translate'
+import { languageOf, renderEventMessage, translate } from './translate'
 
 describe('translate and formatting helpers (Spec 0054, AC-3)', () => {
-  describe('languageOf and isLanguage', () => {
+  describe('languageOf', () => {
     test('languageOf returns valid languages directly', () => {
       expect(languageOf('el')).toBe('el')
       expect(languageOf('en')).toBe('en')
@@ -21,13 +21,6 @@ describe('translate and formatting helpers (Spec 0054, AC-3)', () => {
       expect(languageOf(undefined)).toBe('el')
       expect(languageOf('fr')).toBe('el')
       expect(languageOf('')).toBe('el')
-    })
-
-    test('isLanguage recognizes valid Language values', () => {
-      expect(isLanguage('el')).toBe(true)
-      expect(isLanguage('en')).toBe(true)
-      expect(isLanguage('de')).toBe(false)
-      expect(isLanguage(null)).toBe(false)
     })
   })
 

@@ -158,11 +158,6 @@ export class SplitRequestService {
     await this.deliveryEventService.processDeliveryEvent(cancel)
   }
 
-  // Cross check 6: while a split request is open, the rider's Picked up and spec 0033's leave wait are 409.
-  async refuseIfSplitOpen(deliveryId: string, sentence: string): Promise<void> {
-    if (await this.splitRequestRepository.findOpenForDelivery(deliveryId)) throw new ConflictException(sentence)
-  }
-
   // --- The admin's side ---------------------------------------------------------------------
 
   async listOpen(): Promise<SplitRequestForQueue[]> {

@@ -4,7 +4,6 @@ import {
   PAUSE_MINUTES,
   availabilityOf,
   disabledSentence,
-  partnerAvailabilityRefusal,
   pauseInForce,
 } from './partner-availability'
 
@@ -56,66 +55,6 @@ describe('partner-availability rules (spec 0029)', () => {
 
     test('provides a fallback when reason is null', () => {
       expect(disabledSentence(null)).toBe('The co-op has disabled this restaurant: no reason given')
-    })
-  })
-
-  describe('partnerAvailabilityRefusal (AC-4, AC-6)', () => {
-    test('returns disabled sentence when disabledAt is set', () => {
-      const partner = {
-        busyExtraMinutes: null,
-        pausedUntil: null,
-        disabledAt: NOW,
-        disabledReason: 'Health inspection pending',
-      }
-      expect(partnerAvailabilityRefusal(partner, NOW)).toBe(
-        'The co-op has disabled this restaurant: Health inspection pending'
-      )
-    })
-
-    test('disabled check comes before pause check: returns disabled sentence even if pause is also active', () => {
-      const future = new Date(NOW.getTime() + 30 * 60_000)
-      const partner = {
-        busyExtraMinutes: null,
-        pausedUntil: future,
-        disabledAt: NOW,
-        disabledReason: 'Co-op assembly decision',
-      }
-      expect(partnerAvailabilityRefusal(partner, NOW)).toBe(
-        'The co-op has disabled this restaurant: Co-op assembly decision'
-      )
-    })
-
-    test('returns paused sentence formatted in Athens time when pausedUntil is in the future', () => {
-      // 12:30 UTC = 14:30 Athens time.
-      const until = new Date('2026-11-09T12:30:00.000Z')
-      const partner = {
-        busyExtraMinutes: null,
-        pausedUntil: until,
-        disabledAt: null,
-        disabledReason: null,
-      }
-      expect(partnerAvailabilityRefusal(partner, NOW)).toBe('Ordering is paused until 14:30.')
-    })
-
-    test('returns null when pause has expired by the clock', () => {
-      const expired = new Date(NOW.getTime() - 5 * 60_000)
-      const partner = {
-        busyExtraMinutes: null,
-        pausedUntil: expired,
-        disabledAt: null,
-        disabledReason: null,
-      }
-      expect(partnerAvailabilityRefusal(partner, NOW)).toBeNull()
-    })
-
-    test('returns null when restaurant is accepting orders (busy mode does not refuse orders)', () => {
-      const partner = {
-        busyExtraMinutes: 15,
-        pausedUntil: null,
-        disabledAt: null,
-        disabledReason: null,
-      }
-      expect(partnerAvailabilityRefusal(partner, NOW)).toBeNull()
     })
   })
 

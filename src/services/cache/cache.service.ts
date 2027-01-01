@@ -65,11 +65,6 @@ export class CacheService {
     return result === 'OK'
   }
 
-  public async getOrDefault<T>(key: string, defValue: T): Promise<T> {
-    const value = await this.redisClient.get(key)
-    return value === null ? defValue : JSON.parse(value) // might throw an exception if not valid JSON
-  }
-
   // Row 148: sets whose members each count for their own time (a delivery's skip list). Adds the member
   // until `endsAtMs`, in one step in Redis (spec 0060: each act adds a member of its own).
   public async addWithOwnExpiry(key: string, member: string, nowMs: number, endsAtMs: number): Promise<void> {

@@ -1,4 +1,4 @@
-import { haversineDistanceInMetres, haversineDistanceInMiles } from './distance'
+import { haversineDistanceInMetres } from './distance'
 
 describe('haversineDistanceInMetres (Spec 0016)', () => {
   it('returns 0 for the exact same point', () => {
@@ -20,16 +20,5 @@ describe('haversineDistanceInMetres (Spec 0016)', () => {
     // 0.001 deg longitude at latitude 39.36 (Volos) is approx 86 m
     const lonDist = haversineDistanceInMetres(39.36, 22.94, 39.36, 22.941)
     expect(Math.round(lonDist)).toBe(86)
-  })
-
-  it('matches haversineDistanceInMiles converted to metres', () => {
-    const lat1 = 39.3622
-    const lon1 = 22.9425
-    const lat2 = 39.3645
-    const lon2 = 22.948
-    const metres = haversineDistanceInMetres(lat1, lon1, lat2, lon2)
-    const miles = haversineDistanceInMiles(lat1, lon1, lat2, lon2)
-    const metresFromMiles = (miles / 0.621371) * 1000
-    expect(metres).toBeCloseTo(metresFromMiles, 5)
   })
 })

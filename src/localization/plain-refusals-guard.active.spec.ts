@@ -45,7 +45,7 @@ interface PlainRefusals {
 }
 
 // Every `plain` below, added up. It may only go down.
-const PLAIN_IN_ALL = 255
+const PLAIN_IN_ALL = 254
 
 const PLAIN: Record<string, PlainRefusals> = {
   'decorators/refuseIfNotSentAsBoolean.decorator.ts': { plain: 1, why: 'shape check for a hand made request' },
@@ -280,7 +280,7 @@ const PLAIN: Record<string, PlainRefusals> = {
     why: 'SOS_NOT_ACTIVE: the phone acts on the code and shows its own words',
   },
   'services/split-request/split-request.service.ts': {
-    plain: 8,
+    plain: 7,
     why: 'split refusals with a value or in a variable, and "not found": not in row 387',
   },
   'services/statement/statement.service.ts': { plain: 4, why: 'statement month and format refusals: not in row 387' },

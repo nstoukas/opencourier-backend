@@ -139,14 +139,6 @@ describe('CacheService (Spec 0039 row 17: increment, take, setIfAbsent for passw
       mockRedisClient.get.mockResolvedValue(null)
       expect(await cacheService.get('key')).toBeNull()
     })
-
-    test('getOrDefault returns default value when key does not exist', async () => {
-      mockRedisClient.get.mockResolvedValue(null)
-      expect(await cacheService.getOrDefault('key', 42)).toBe(42)
-
-      mockRedisClient.get.mockResolvedValue('100')
-      expect(await cacheService.getOrDefault('key', 42)).toBe(100)
-    })
   })
 
   describe('Row 148 & Spec 0060: Sorted set skip list operations', () => {

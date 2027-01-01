@@ -1,7 +1,6 @@
 import {
   SHIFT_SCHEDULE_DAYS,
   athensClock,
-  athensDate,
   athensInstant,
   clockText,
   dropDeadline,
@@ -84,13 +83,6 @@ describe('shift occurrences (spec 0027, AC-2 times)', () => {
       expect(spring[1]).toBe('2027-03-28')
       expect(spring[2]).toBe('2027-03-29')
       expect(new Set(spring).size).toBe(14)
-    })
-  })
-
-  describe('athensDate', () => {
-    it('is the Athens calendar date of an instant', () => {
-      expect(athensDate(new Date('2026-11-03T21:59:00.000Z'))).toBe('2026-11-03')
-      expect(athensDate(new Date('2026-11-03T22:00:00.000Z'))).toBe('2026-11-04')
     })
   })
 

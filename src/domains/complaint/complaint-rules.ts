@@ -53,12 +53,6 @@ export function startingStatus(about: EnumComplaintAbout): EnumComplaintStatus {
   return about === EnumComplaintAbout.RIDER ? EnumComplaintStatus.AWAITING_REPLY : EnumComplaintStatus.OPEN
 }
 
-// Open = still waiting for someone (the rider's reply or an admin). DECIDED and WITHDRAWN are closed.
-export const COMPLAINT_OPEN_STATUSES: readonly EnumComplaintStatus[] = [
-  EnumComplaintStatus.OPEN,
-  EnumComplaintStatus.AWAITING_REPLY,
-]
-
 // AC-3: a restaurant files about the rider of a delivered or cancelled order only.
 export const RESTAURANT_COMPLAINT_STATUSES: readonly EnumDeliveryStatus[] = [
   EnumDeliveryStatus.DROPPED_OFF,

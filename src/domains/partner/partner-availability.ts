@@ -49,11 +49,6 @@ export function partnerAvailabilitySentence(partner: AvailabilityFields, now: Da
     : null
 }
 
-// The same, as the English sentence only.
-export function partnerAvailabilityRefusal(partner: AvailabilityFields, now: Date): string | null {
-  return partnerAvailabilitySentence(partner, now)?.message ?? null
-}
-
 // The six fields of AC-7 (and the sentence's code, spec 0054), the same for a restaurant and for an admin.
 export function availabilityOf(partner: AvailabilityFields, now: Date) {
   const refusal = partnerAvailabilitySentence(partner, now)
