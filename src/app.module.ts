@@ -89,7 +89,6 @@ const REST_API_MODULES: ModuleMetadata['imports'] = [
   AdminRestApiModule,
   CourierRestApiModule,
   PartnerRestApiModule,
-  TestingRestApiModule,
   PublicRestApiModule,
 ]
 
@@ -152,6 +151,10 @@ const INTEGRATION_MODULES: ModuleMetadata['imports'] = [
     RedisModule,
     ...DOMAIN_MODULES,
     ...REST_API_MODULES,
+    // Row 441: the admin testing routes send real offers to riders, so production does not have them. The check is here and
+    // not in the lists above, because ConfigModule.forRoot, first in this list, is what reads NODE_ENV from .env.
+    // `...(condition ? [] : [X])` adds X to the list, or nothing.
+    ...(process.env.NODE_ENV === 'production' ? [] : [TestingRestApiModule]),
     ...INFRASTRUCTURE_MODULES,
     ...INTEGRATION_MODULES,
   ],
