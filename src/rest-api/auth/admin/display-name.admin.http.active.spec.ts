@@ -53,7 +53,6 @@ describe('PUT admin/v1/auth/display-name over HTTP (row 268)', () => {
       {} as never,
       {} as never,
       {} as never,
-      {} as never,
       {} as never
     )
 

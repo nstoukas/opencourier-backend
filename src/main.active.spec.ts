@@ -97,7 +97,6 @@ describe('src/main.ts startup failure handling without a database (row 303)', ()
     mockCreate.mockReset()
     delete process.env.TRUST_PROXY
     delete process.env.SENTRY_DSN
-    delete process.env.WEBSOCKET_DISPATCHER
   })
 
   afterEach(() => {

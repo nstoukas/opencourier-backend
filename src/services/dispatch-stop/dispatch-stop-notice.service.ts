@@ -15,8 +15,7 @@ import { errorSummaryForLog } from 'src/utils/errorForLog'
 export class DispatchStopNoticeService {
   private readonly logger = new Logger(DispatchStopNoticeService.name)
 
-  // Nest's dependency injection hands each of these in; the dispatcher is Socket.IO's or Ably's, whichever this
-  // instance runs (both implement WebsocketDispatcher).
+  // Nest's dependency injection hands each of these in; the dispatcher is Socket.IO's (SocketIODispatcher).
   constructor(
     private readonly courierRepository: CourierRepository,
     private readonly websocketDispatcher: WebsocketDispatcher,

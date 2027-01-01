@@ -178,7 +178,6 @@ describe('Request limit helpers, constants, and auth route markers (Spec 0065 AC
       ['courier refresh-tokens', AuthCourierRestApiController.prototype.refreshTokens],
       ['courier me', AuthCourierRestApiController.prototype.getMe],
       ['courier change-password', AuthCourierRestApiController.prototype.changePassword],
-      ['courier ably-token', AuthCourierRestApiController.prototype.getAblyToken],
       ['courier status update (logout path)', CourierCourierRestApiController.prototype.updateStatus],
       ['partner me', AuthPartnerRestApiController.prototype.getMe],
       ['partner language', AuthPartnerRestApiController.prototype.setLanguage],

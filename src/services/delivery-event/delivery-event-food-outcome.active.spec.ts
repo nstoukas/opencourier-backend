@@ -12,7 +12,6 @@ import { ConfigDomainService } from 'src/domains/config/config.domain.service'
 import { BullMQService } from 'src/integrations/bullMQ/bullMQ.service'
 import { CacheService } from '../cache/cache.service'
 import { SocketIODispatcher } from '../socketio/socketio.dispatcher'
-import { AblyDispatcher } from 'src/integrations/ably/ably.dispatcher'
 import {
   FoodOutcomeByDispatchMessage,
   NotificationEventType,
@@ -20,7 +19,7 @@ import {
 } from 'src/shared-types/notification'
 
 // Spec 0081 (AC-5, AC-7, AC-13): DeliveryEventService helpers for recording cancelled food outcome
-// and sending the quiet rider notice (live + push), plus the SocketIO and Ably dispatchers.
+// and sending the quiet rider notice (live + push), plus the SocketIO dispatcher.
 describe('DeliveryEventService food-outcome helpers & dispatchers (Spec 0081, AC-5, AC-7, AC-13)', () => {
   let service: DeliveryEventService
   let websocketDispatcher: any
@@ -176,7 +175,7 @@ describe('DeliveryEventService food-outcome helpers & dispatchers (Spec 0081, AC
     })
   })
 
-  describe('AC-13: SocketIODispatcher and AblyDispatcher sendFoodOutcomeByDispatch', () => {
+  describe('AC-13: SocketIODispatcher sendFoodOutcomeByDispatch', () => {
     const extraNote = 'SECRET_ADMIN_NOTE_NEVER_LOG_81'
     const extraAdminName = 'Nikos Dispatchakis'
     // Extra fields added at run time prove a logger that stringifies the whole message would leak them.
@@ -218,23 +217,6 @@ describe('DeliveryEventService food-outcome helpers & dispatchers (Spec 0081, AC
         NotificationEventType.FOOD_OUTCOME_BY_DISPATCH,
         messageWithExtras
       )
-      const logged = readLogs()
-      expect(logged).toContain(messageWithExtras.deliveryId)
-      expect(logged).not.toContain(messageWithExtras.outcome)
-      expect(logged).not.toContain(extraNote)
-      expect(logged).not.toContain(extraAdminName)
-    })
-
-    test('AblyDispatcher publishes FOOD_OUTCOME_BY_DISPATCH on courier channel and logs only deliveryId', async () => {
-      const publish = jest.fn().mockResolvedValue(undefined)
-      const ablyService = { getChannel: jest.fn().mockReturnValue({ publish }) }
-      const dispatcher = new AblyDispatcher(ablyService as any)
-      const readLogs = spyAllLogs()
-
-      await dispatcher.sendFoodOutcomeByDispatch('user-courier-81', messageWithExtras)
-
-      expect(ablyService.getChannel).toHaveBeenCalledWith(courierNotificationChannel('user-courier-81'))
-      expect(publish).toHaveBeenCalledWith(NotificationEventType.FOOD_OUTCOME_BY_DISPATCH, messageWithExtras)
       const logged = readLogs()
       expect(logged).toContain(messageWithExtras.deliveryId)
       expect(logged).not.toContain(messageWithExtras.outcome)

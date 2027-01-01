@@ -65,9 +65,7 @@ async function main() {
   app.useGlobalInterceptors(new SentryInterceptor({ request: false }))
   app.use(rawBodyMiddleware())
 
-  if (process.env.WEBSOCKET_DISPATCHER !== 'ably') {
-    app.useWebSocketAdapter(new SocketIOAdapter(app, app.get(ConfigService)))
-  }
+  app.useWebSocketAdapter(new SocketIOAdapter(app, app.get(ConfigService)))
 
   // This somehow breaks the Middleware
   //app.setGlobalPrefix('v1', { exclude: ['v0(.*)', '(.*)/v1/(.*)'] })

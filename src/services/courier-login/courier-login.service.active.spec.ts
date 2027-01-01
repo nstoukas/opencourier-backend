@@ -598,7 +598,6 @@ describe('Spec 0117 Parts 2f & 2g: CourierLoginService, routes, and limits', () 
           refreshTokenEnd: (now: Date) => new Date(now.getTime() + 1000),
           createEmailAuthSession: jest.fn().mockResolvedValue({ accessToken: 'a', refreshToken: 'r' }),
         } as any,
-        {} as any,
         undefined,
         loginsRepo as any
       )

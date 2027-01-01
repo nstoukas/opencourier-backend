@@ -63,7 +63,7 @@ import { AuthApiKeyGuard } from './guards/auth-api-key.guard'
 import { AuthHttpGuard } from './guards/auth-http.guard'
 import { AuthRefreshHttpGuard } from './guards/auth-refresh-http.guard'
 import { RolesGuard } from './guards/roles.guard'
-import { selectWebsocketDispatcherModule } from './services/websocket/select-websocket-dispatcher-module'
+import { SocketIOModule } from './services/socketio/socketio.module'
 import { PersistenceModule } from './persistence/persistence.module'
 import { DeliveryMatchingModule } from './services/delivery-matching/delivery-matching.module'
 import { GeoCalculationModule } from './services/geo-calculation/geo-calculation.module'
@@ -120,6 +120,8 @@ const INTEGRATION_MODULES: ModuleMetadata['imports'] = [
   DeliveryMatchingModule,
   // Offer push to riders' phones (spec 0003); off unless FIREBASE_SERVICE_ACCOUNT_PATH is set.
   PushNotificationModule,
+  // How offers and delivery updates reach the courier app live.
+  SocketIOModule,
 ]
 
 if (process.env.NODE_ENV === 'development') {
@@ -127,8 +129,6 @@ if (process.env.NODE_ENV === 'development') {
 } else {
   // INTEGRATION_MODULES.push(GcpStorageModule)
 }
-
-INTEGRATION_MODULES.push(selectWebsocketDispatcherModule(process.env.WEBSOCKET_DISPATCHER))
 
 @Module({
   imports: [

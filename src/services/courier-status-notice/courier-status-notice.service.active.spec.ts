@@ -14,8 +14,6 @@ import {
 import { COURIER_STATUS_NOTICE_WAIT_MS, PUSH_DEFAULT_TTL_SECONDS } from 'src/constants'
 import { CourierEntity } from 'src/domains/courier/entities/courier.entity'
 import { DeliveryDomainService } from 'src/domains/delivery/delivery.domain.service'
-import { AblyDispatcher } from 'src/integrations/ably/ably.dispatcher'
-import { AblyService } from 'src/integrations/ably/ably.service'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { CourierAccountService } from 'src/services/courier-account/courier-account.service'
 import { DeliveryEventService } from 'src/services/delivery-event/delivery-event.service'
@@ -38,7 +36,7 @@ import { CourierStatusNoticeService, STATUS_NOTICE_CAUSES } from './courier-stat
 // - Never sends for RIDER, SYSTEM_START, CUT_OFF, DEACTIVATED, or unchanged status.
 // - Never throws; a failing dispatcher or push is logged and the other copy is still sent.
 // - OfferPushService.sendCourierStatusChanged sends string data payload with default TTL.
-// - SocketIODispatcher and AblyDispatcher publish COURIER_STATUS_CHANGED on COURIER:<userId> and log status only.
+// - SocketIODispatcher publishes COURIER_STATUS_CHANGED on COURIER:<userId> and logs status only.
 // - Every ADMIN / LAST_CALL_ACCEPTED caller of changeStatus calls afterChange, enforced by an AST guard over src/.
 describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spec 0066, AC-6)', () => {
   const changedAt = new Date('2026-12-04T02:15:00.000Z')
@@ -397,7 +395,7 @@ describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spe
     })
   })
 
-  describe('SocketIODispatcher and AblyDispatcher publish COURIER_STATUS_CHANGED (AC-6)', () => {
+  describe('SocketIODispatcher publishes COURIER_STATUS_CHANGED (AC-6)', () => {
     const message: CourierStatusChangedMessage = {
       status: EnumCourierStatus.OFFLINE,
       changedAt: changedAtIso,
@@ -421,22 +419,6 @@ describe('CourierStatusNoticeService, dispatchers, push, callers, and guard (Spe
       expect(logSpy).toHaveBeenCalledWith('emitting COURIER_STATUS_CHANGED (OFFLINE)')
       const logged = logSpy.mock.calls.map((c) => String(c[0])).join('\n')
       expect(logged).not.toContain('user-sio-1')
-      expect(logged).not.toContain(changedAtIso)
-    })
-
-    it('AblyDispatcher publishes COURIER_STATUS_CHANGED on COURIER:<userId> and logs status only', async () => {
-      const mockChannel = { publish: jest.fn().mockResolvedValue(undefined) }
-      const mockAblyService = { getChannel: jest.fn().mockReturnValue(mockChannel) } as unknown as AblyService
-      const dispatcher = new AblyDispatcher(mockAblyService)
-      const logSpy = jest.spyOn((dispatcher as any).logger, 'log').mockImplementation(() => undefined)
-
-      await dispatcher.sendCourierStatusChanged('user-ably-1', message)
-
-      expect(mockAblyService.getChannel).toHaveBeenCalledWith(courierNotificationChannel('user-ably-1'))
-      expect(mockChannel.publish).toHaveBeenCalledWith(NotificationEventType.COURIER_STATUS_CHANGED, message)
-      expect(logSpy).toHaveBeenCalledWith('emitting COURIER_STATUS_CHANGED (OFFLINE)')
-      const logged = logSpy.mock.calls.map((c) => String(c[0])).join('\n')
-      expect(logged).not.toContain('user-ably-1')
       expect(logged).not.toContain(changedAtIso)
     })
   })

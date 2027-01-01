@@ -11,14 +11,12 @@ import { assertJwtSecretsDiffer, jwtRefreshSecretFactory, jwtSecretFactory } fro
 import { UserDomainModule } from '../user/user.domain.module'
 import { CourierDomainModule } from '../courier/courier.domain.module'
 import { JwtRefreshStrategy } from './jwt/jwt-refresh.strategy'
-import { AblyModule } from 'src/integrations/ably/ably.module'
 import { PartnerDomainModule } from '../partner/partner.domain.module'
 import { ConfigDomainModule } from '../config/config.domain.module'
 
 @Global()
 @Module({
   imports: [
-    AblyModule, // Required to import ably service when global socket dispatcher is socketio.
     PassportModule,
     UserDomainModule,
     CourierDomainModule,

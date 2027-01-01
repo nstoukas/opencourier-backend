@@ -12,7 +12,6 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
   let mockPartnerDomainService: any
   let mockPasswordService: any
   let mockTokenService: any
-  let mockAblyService: any
   let mockCourierLoginRepository: any
 
   const makeUser = (overrides: Partial<UserEntity> = {}): UserEntity =>
@@ -64,9 +63,6 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
       createEmailAuthSession: jest.fn(),
       refreshTokenEnd: jest.fn((now: Date) => new Date(now.getTime() + 30 * 24 * 3600 * 1000)),
     }
-    mockAblyService = {
-      createToken: jest.fn(),
-    }
     mockCourierLoginRepository = {
       // Spec 0117: every rider pass names a CourierLogin row that exists unless a test says otherwise.
       exists: jest.fn().mockResolvedValue(true),
@@ -80,7 +76,6 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
       mockPartnerDomainService,
       mockPasswordService,
       mockTokenService,
-      mockAblyService,
       undefined,
       mockCourierLoginRepository
     )
@@ -693,7 +688,6 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
         mockPartnerDomainService,
         mockPasswordService,
         mockTokenService,
-        mockAblyService,
         mockConfigDomainService as any
       )
 
@@ -714,7 +708,6 @@ describe('AuthDomainService (Spec 0013 AC-5, AC-7, AC-8)', () => {
         mockPartnerDomainService,
         mockPasswordService,
         mockTokenService,
-        mockAblyService,
         mockConfigDomainService as any
       )
 

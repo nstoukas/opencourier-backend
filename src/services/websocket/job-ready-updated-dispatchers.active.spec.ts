@@ -1,11 +1,10 @@
 import { Logger } from '@nestjs/common'
 import { SocketIODispatcher } from 'src/services/socketio/socketio.dispatcher'
-import { AblyDispatcher } from 'src/integrations/ably/ably.dispatcher'
 import { NotificationEventType } from 'src/shared-types/notification'
 
-// Spec 0023, AC-6: both live connection implementations send JOB_READY_UPDATED on the rider's own
-// channel, and log the delivery id only (the message carries a business name and times).
-describe('sendJobReadyUpdated on both dispatchers (spec 0023, AC-6)', () => {
+// Spec 0023, AC-6: the live connection sends JOB_READY_UPDATED on the rider's own
+// channel, and logs the delivery id only (the message carries a business name and times).
+describe('sendJobReadyUpdated (spec 0023, AC-6)', () => {
   const message = {
     deliveryId: 'del-ready-1',
     restaurantName: 'R73 Kitchen',
@@ -52,19 +51,6 @@ describe('sendJobReadyUpdated on both dispatchers (spec 0023, AC-6)', () => {
       message
     )
     expect(NotificationEventType.JOB_READY_UPDATED).toBe('JOB_READY_UPDATED')
-    expectIdOnlyLogged()
-  })
-
-  test('Ably publishes JOB_READY_UPDATED with the message on COURIER:<userId>, logging the delivery id only', async () => {
-    const publish = jest.fn().mockResolvedValue(undefined)
-    const ablyService = { getChannel: jest.fn().mockReturnValue({ publish }) }
-    const dispatcher = new AblyDispatcher(ablyService as any)
-
-    await dispatcher.sendJobReadyUpdated('user-courier-1', message)
-
-    expect(ablyService.getChannel).toHaveBeenCalledWith('COURIER:user-courier-1')
-    expect(publish).toHaveBeenCalledTimes(1)
-    expect(publish).toHaveBeenCalledWith(NotificationEventType.JOB_READY_UPDATED, message)
     expectIdOnlyLogged()
   })
 })

@@ -15,7 +15,6 @@ import {
   LoginClosedException,
   SignedOutException,
 } from 'src/errors'
-import { AblyDispatcher } from 'src/integrations/ably/ably.dispatcher'
 import { AuthMiddleware, REFRESH_TOKENS_PATH } from 'src/middleware/AuthMiddleware'
 import { CourierLoginRepository } from 'src/persistence/repositories/courier-login.repository'
 import { CourierRepository } from 'src/persistence/repositories/courier.repository'
@@ -114,7 +113,6 @@ describe('Spec 0117 Part 2d: The three doors (AC-6, AC-15)', () => {
         {} as any,
         {} as any,
         tokenService as any,
-        {} as any,
         undefined,
         courierLoginRepository as any
       )
@@ -559,15 +557,6 @@ describe('Spec 0117 Part 2d: The three doors (AC-6, AC-15)', () => {
       expect(otherRider.disconnect).not.toHaveBeenCalled()
       // Admin namespace is NEVER touched by disconnectOtherLogins.
       expect(adminGateway.disconnectUser).not.toHaveBeenCalled()
-    })
-
-    test('AblyDispatcher.disconnectOtherLogins logs a warning and does not throw', () => {
-      const ablyDispatcher = new AblyDispatcher({} as any)
-      const warnSpy = jest.spyOn((ablyDispatcher as any).logger as Logger, 'warn').mockImplementation(() => {})
-
-      expect(() => ablyDispatcher.disconnectOtherLogins('user-1')).not.toThrow()
-      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('user-1'))
-      warnSpy.mockRestore()
     })
   })
 })

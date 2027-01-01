@@ -2,7 +2,6 @@ import { Injectable, Logger } from '@nestjs/common'
 import { Language } from 'src/localization/translate'
 import { EnumUserRole } from '@prisma/types'
 import { assign } from 'lodash'
-import { AblyService } from 'src/integrations/ably/ably.service'
 import * as errors from '../../errors'
 import { isRecordNotFoundError } from '../../prisma.util'
 import { CourierDomainService } from '../courier/courier.domain.service'
@@ -36,7 +35,6 @@ export class AuthDomainService {
     private partnerDomainService: PartnerDomainService,
     private passwordService: PasswordService,
     private tokenService: TokenService,
-    private ablyService: AblyService,
     // Spec 0051. Optional (`?`) only so tests that build this service by hand keep compiling; Nest always
     // injects it. Without it, the deactivated message says "contact the co-op".
     private configDomainService?: ConfigDomainService,
@@ -348,10 +346,6 @@ export class AuthDomainService {
     }
 
     return user
-  }
-
-  async getAblyToken(user: UserEntity) {
-    return this.ablyService.createToken(user)
   }
 
   private async validateUser(password: string, email: string) {

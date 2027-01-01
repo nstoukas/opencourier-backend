@@ -36,7 +36,7 @@ function build() {
     findUserWithEmailIgnoringCase: jest.fn().mockResolvedValue(null),
   }
   // The real service's check of a closed login; only the session is a stand in.
-  const auth = new AuthDomainService({} as any, {} as any, {} as any, {} as any, {} as any, {} as any)
+  const auth = new AuthDomainService({} as any, {} as any, {} as any, {} as any, {} as any)
   const createSession = jest.spyOn(auth, 'createSessionForUser').mockResolvedValue({ session: 'new', user: me } as any)
   const passwords = {
     hash: jest.fn(async (plain: string) => `hash:${plain}`),

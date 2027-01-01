@@ -66,7 +66,6 @@ describe('AuthCourierRestApiController', () => {
       refreshTokens: jest.fn(),
       registerCourier: jest.fn(),
       getMeWithCourier: jest.fn(),
-      getAblyToken: jest.fn(),
     } as unknown as jest.Mocked<AuthDomainService>
 
     const mockPasswordResetService = {

@@ -165,8 +165,6 @@ export function wholeServer(database: FreshDatabase): WholeServer {
           throw new Error('not used here')
         },
       })
-      .overrideProvider('ablyClient')
-      .useValue({ close: () => undefined })
       // Request limits are counted per minute, and these tests ask a lot in one.
       .overrideProvider(RequestLimitGuard)
       .useValue({ canActivate: () => true })

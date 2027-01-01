@@ -25,7 +25,7 @@ describe('a closed login at each door', () => {
     createEmailAuthSession: jest.fn(),
   }
   const passwords = { compare: jest.fn(async (plain: string) => plain === 'right') }
-  const service = new AuthDomainService(users as any, {} as any, {} as any, passwords as any, tokens as any, {} as any)
+  const service = new AuthDomainService(users as any, {} as any, {} as any, passwords as any, tokens as any)
 
   test.each([
     [

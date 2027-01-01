@@ -78,7 +78,6 @@ function buildAccountService(prisma: PrismaService) {
         refreshToken: 'fresh-refresh',
       }),
     } as any,
-    {} as any,
     undefined,
     new CourierLoginRepository(prisma)
   )
