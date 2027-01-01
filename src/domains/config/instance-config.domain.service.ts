@@ -655,7 +655,7 @@ export class InstanceConfigDomainService {
     private settingChangeRepository?: SettingChangeRepository
   ) {}
 
-  // Row 440: all the settings, from one query instead of about 85. The getters below run unchanged on a second copy of
+  // Row 440: all the settings, from one query instead of 80. The getters below run unchanged on a second copy of
   // this service whose repository answers from the rows just read, and both are forgotten once the answer is given.
   async getInstanceConfigSettings(): Promise<InstanceConfigSettings> {
     const stored = await this.configRepository.snapshot()

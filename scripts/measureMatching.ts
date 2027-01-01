@@ -75,30 +75,32 @@ async function addFinishedDeliveries(prisma: PrismaService, parents: { partnerId
 
 const TIED_RIDERS = [riderId(17), riderId(18)]
 
+const AT_HOME_FROM = 24
+
+function statusOf(number: number): EnumCourierStatus {
+  if (number === 7) return EnumCourierStatus.LAST_CALL
+  const isOffline = number === 19 || number === 20 || number >= AT_HOME_FROM
+  return isOffline ? EnumCourierStatus.OFFLINE : EnumCourierStatus.ONLINE
+}
+
 // 40 riders. 1 to 23 cover every case the matchers tell apart; the rest are Offline at home.
 async function addRiders(prisma: PrismaService) {
   for (let number = 1; number <= 40; number++) {
     // No two stand at the same distance from anything, except 17 and 18: same place, same join time, and the most senior.
     const place = number === 18 ? 17 : number
-    const isOffline = number === 19 || number === 20 || number > 23
+    const position = {
+      latitude: 39.36 + (((place * 37) % 100) - 50) / 1000 + place * 0.0000131,
+      longitude: 22.94 + (((place * 61) % 100) - 50) / 900 + place * 0.0000173,
+    }
+    const hasPosition = number < AT_HOME_FROM
     await addRider(prisma, {
       id: riderId(number),
       firstName: `Rider ${number}`,
-      status: isOffline
-        ? EnumCourierStatus.OFFLINE
-        : number === 7
-        ? EnumCourierStatus.LAST_CALL
-        : EnumCourierStatus.ONLINE,
+      status: statusOf(number),
       createdAt: new Date(Date.UTC(place === 17 ? 2020 : 2022, 0, 1 + ((place * 17) % 41), 0, place)),
       deactivatedAt: number === 16 ? minutesAgo(600) : null,
-      currentLocationAt: number > 23 ? null : number === 15 ? minutesAgo(180) : NOW,
-      position:
-        number > 23
-          ? undefined
-          : {
-              latitude: 39.36 + (((place * 37) % 100) - 50) / 1000 + place * 0.0000131,
-              longitude: 22.94 + (((place * 61) % 100) - 50) / 900 + place * 0.0000173,
-            },
+      currentLocationAt: hasPosition ? minutesAgo(number === 15 ? 180 : 0) : null,
+      position: hasPosition ? position : undefined,
     })
   }
   await addSos(prisma, { courierId: riderId(14), startedAt: NOW })
