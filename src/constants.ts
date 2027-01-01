@@ -36,7 +36,6 @@ export const MINIO_BUCKET_COMPLAINTS = 'MINIO_BUCKET_COMPLAINTS'
 export const JWT_SECRET_KEY = 'JWT_SECRET_KEY'
 export const JWT_REFRESH_SECRET_KEY = 'JWT_REFRESH_SECRET_KEY'
 export const JWT_EXPIRATION = 'JWT_EXPIRATION'
-export const JWT_REFRESH_EXPIRATION = 'JWT_REFRESH_EXPIRATOPM'
 
 //Used by config service for modules in the /integrations folder
 //chowly
@@ -443,9 +442,6 @@ export const OWN_PASSWORD_THROTTLE: Parameters<typeof Throttle>[0] = {
     ttl: 60000,
   },
 }
-
-// Minutes to wait between order confirmation and us force fulfilling order due to restaurants being lazy
-export const PICKUP_ORDER_FORCED_FULFILL_DELAY_MINUTES = 90
 
 // Minutes to wait to cancel order in cases when order can still be recovered
 export const ORDER_PAYMENT_CANCELLATION_DELAY_MINUTES = 60

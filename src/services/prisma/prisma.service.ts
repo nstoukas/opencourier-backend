@@ -1,4 +1,4 @@
-import { Injectable, OnModuleInit, INestApplication, OnModuleDestroy } from '@nestjs/common'
+import { Injectable, OnModuleInit, OnModuleDestroy } from '@nestjs/common'
 import { UtcPrismaClient } from './utc-prisma-client'
 
 @Injectable()
@@ -28,11 +28,5 @@ export class PrismaService extends UtcPrismaClient implements OnModuleInit, OnMo
 
   async onModuleDestroy(): Promise<void> {
     await this.$disconnect()
-  }
-
-  enableShutdownHooks(app: INestApplication): void {
-    process.on('beforeExit', async () => {
-      await app.close()
-    })
   }
 }

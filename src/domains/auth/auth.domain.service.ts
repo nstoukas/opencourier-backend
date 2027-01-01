@@ -67,16 +67,6 @@ export class AuthDomainService {
     if (user.closedAt) throw new errors.LoginClosedException(status)
   }
 
-  async verifyUniqueEmailInput(email: string) {
-    const result = await this.userDomainService.findUserWithEmail(email)
-
-    if (result) {
-      throw new errors.UserExistsException('A user with this email already exists')
-    }
-
-    return { body: 'valid' }
-  }
-
   async loginWithEmail(input: IEmailLogin) {
     const user = await this.proveByPassword(input)
 
@@ -361,19 +351,5 @@ export class AuthDomainService {
       }
       throw error
     }
-  }
-
-  private async validateUserByUsername(password: string, username: string) {
-    try {
-      const user = await this.userDomainService.findByUsername(username)
-
-      if (user.password && (await this.passwordService.compare(password, user.password))) {
-        return user
-      }
-    } catch {
-      return null
-    }
-
-    return null
   }
 }

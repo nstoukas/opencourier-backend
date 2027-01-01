@@ -44,7 +44,6 @@ import type {
 import { orderCodeOf } from 'src/shared-types/notification'
 import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common'
 import { OsrmRoutingService } from 'src/services/osrm/osrm-routing.service'
-import { OnEvent } from '@nestjs/event-emitter'
 import { ConfigService } from '@nestjs/config'
 import {
   EnumCourierStatus,
@@ -96,7 +95,6 @@ import {
   OfferEndedReason,
   STATE_MACHINE,
 } from 'src/shared-types/index'
-import { NEST_DELIVERY_EVENT_NAME } from './delivery-event.type'
 import { runAsAdmin } from 'src/services/acting-admin/acting-admin'
 import {
   CantUpdateDeliveryStatusError,
@@ -109,7 +107,6 @@ import {
 import {
   DEFAULT_HAND_BACK_SECONDS,
   OFFER_EXPIRY_GRACE_SECONDS,
-  PICKUP_ORDER_FORCED_FULFILL_DELAY_MINUTES,
   STACK_ACCEPT_GIVE_UP_MS,
 } from '../../constants'
 import { isRecordNotFoundError } from '../../prisma.util'
@@ -167,10 +164,6 @@ import { returnTripPay } from 'src/domains/delivery/return-trip-pay'
 import { EventText, eventPart, eventText, storedEventText } from 'src/domains/delivery-event/event-text'
 import { EventPart } from 'src/shared-types/event-messages'
 import { describeErrorForLog, errorNoteForRecord, errorSummaryForLog } from 'src/utils/errorForLog'
-
-interface ForcePickupFulfillmentPayload {
-  deliveryId: string
-}
 
 // Spec 0002 jobs. They run on the existing BullMQ `messageBus` queue, so they survive a restart.
 // The payload of an offer-expiry job names the exact offer it was made for, so a job left over
@@ -370,13 +363,6 @@ export class DeliveryEventService {
     this.taskBusService.registerTaskHandler<NoCourierRetryJobPayload>('no-courier-retry', (payload) =>
       this.handleNoCourierRetryJob(payload)
     )
-
-    // this.taskBusService.registerTaskHandler(
-    //   'schedule-force-pickup-fulfillment',
-    //   (payload: ForcePickupFulfillmentPayload) => {
-    //     return this.processForcePickupFulfillment(payload.deliveryId)
-    //   }
-    // )
   }
 
   // When a rider's job step happened, for a step the phone sent `tapAgeMs` after the tap (spec 0009,
@@ -4572,11 +4558,6 @@ export class DeliveryEventService {
     }
   }
 
-  @OnEvent(NEST_DELIVERY_EVENT_NAME)
-  private async handleDeliveryUpdateEvent(event: DeliveryEvent) {
-    await this.processDeliveryEvent(event)
-  }
-
   private async updateDeliveryAndSendNotifications(
     deliveryEvent: DeliveryEvent,
     newStatus: EnumDeliveryStatus,
@@ -5109,15 +5090,6 @@ export class DeliveryEventService {
         )
       }
     }
-  }
-
-  async schedulePickupDeliveryFulfillAndCapture(deliveryId: string) {
-    const date = new Date(Date.now() + PICKUP_ORDER_FORCED_FULFILL_DELAY_MINUTES * 60 * 1000)
-
-    this.logger.log(`Scheduling ${deliveryId} order pickup fulfillment ${date}`)
-    await this.taskScheduler.scheduleTask<ForcePickupFulfillmentPayload>('schedule-force-pickup-fulfillment', date, {
-      deliveryId,
-    })
   }
 }
 

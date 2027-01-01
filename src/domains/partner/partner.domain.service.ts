@@ -24,10 +24,6 @@ export class PartnerDomainService {
     return partner
   }
 
-  async getFirst() {
-    return this.partnerRepository.findFirst()
-  }
-
   async getPickupPoints() {
     return this.partnerRepository.findPickupPoints()
   }

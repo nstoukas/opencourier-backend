@@ -1777,10 +1777,6 @@ export class InstanceConfigDomainService {
     return Array.isArray(parsedRegistries) ? (parsedRegistries as string[]) : []
   }
 
-  async setRegisteredRegistries(registries: string[]): Promise<void> {
-    await this.configRepository.saveByKey(ConfigKey.REGISTERED_REGISTRIES, JSON.stringify(registries))
-  }
-
   // Spec 0109 (AC-4, AC-6): what `key` was at a past moment. `current` must be read before this is called: a save
   // landing in between is then seen as a change, with the right old value. A failed read throws, so whoever pays writes
   // nothing and tries again, rather than paying at a guessed rate.

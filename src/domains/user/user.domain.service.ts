@@ -89,10 +89,6 @@ export class UserDomainService {
     return await this.userRepository.findByEmail(email)
   }
 
-  async findByUsername(username: string) {
-    return await this.userRepository.findByUsername(username)
-  }
-
   // Spec 0054: the language a person reads the apps in, saved from the courier app's Settings or a web
   // app's header switch.
   async setLanguage(userId: string, language: Language): Promise<void> {

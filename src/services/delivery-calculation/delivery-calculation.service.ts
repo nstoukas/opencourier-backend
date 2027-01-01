@@ -160,17 +160,6 @@ export class DeliveryCalculationService implements IDeliveryCalculationService {
     )
   }
 
-  async calculateDeliveryQuoteDeliveryPickupDuration(input: IDeliveryCalculationsInput) {
-    const { pickupLocation, dropoffLocation } = input
-
-    return Promise.resolve(
-      this.deliveryDurationCalculationModule.calculateDeliveryDuration({
-        pickupLocation: pickupLocation,
-        dropoffLocation: dropoffLocation,
-      })
-    )
-  }
-
   async calculateDropoffEta(input: IDeliveryQuoteDropoffEtaCalculationInput) {
     const { pickupReadyAt, duration } = input
 

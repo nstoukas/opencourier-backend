@@ -30,7 +30,6 @@ jest.mock('src/integrations/bullMQ/bullMQ.module', () => {
   const { Global, Module } = jest.requireActual<typeof import('@nestjs/common')>('@nestjs/common')
   const { BullMQService } = jest.requireActual('src/integrations/bullMQ/bullMQ.service')
   const { TaskBusScheduler } = jest.requireActual('src/services/taskBus/models/TaskBusScheduler')
-  const { EventBusSubscriber } = jest.requireActual('src/services/eventBus/models/EventBusSubscriber')
   const nothing = async () => undefined
   const none = async () => []
   const queue = {
@@ -41,9 +40,8 @@ jest.mock('src/integrations/bullMQ/bullMQ.module', () => {
     removeDelayedJobs: none,
     removeDelayedJobsWithIdPrefix: none,
     scheduleTask: nothing,
-    cancelPendingTasks: nothing,
   }
-  const tokens = [BullMQService, TaskBusScheduler, EventBusSubscriber]
+  const tokens = [BullMQService, TaskBusScheduler]
   class BullMQModule {}
   Global()(BullMQModule)
   Module({ providers: tokens.map((provide) => ({ provide, useValue: queue })), exports: tokens })(BullMQModule)

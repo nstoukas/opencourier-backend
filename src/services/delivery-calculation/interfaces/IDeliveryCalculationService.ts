@@ -8,7 +8,6 @@ export interface IDeliveryCalculationService {
   calculateDeliveryQuoteDistance(input: IDeliveryCalculationsInput): Promise<number>
   calculateDeliveryQuoteExpiration(input: IDeliveryCalculationsInput): Promise<Date>
   calculateDeliveryQuoteDeliveryDuration(input: IDeliveryCalculationsInput): Promise<number>
-  calculateDeliveryQuoteDeliveryPickupDuration(input: IDeliveryCalculationsInput): Promise<number>
   calculateDropoffEta(input: IDeliveryCalculationsInput): Promise<Date | null>
   calculateDeliveryAmountsForMatchedCourier(
     input: IDeliveryAmountsCalculationsInput

@@ -45,7 +45,7 @@ interface PlainRefusals {
 }
 
 // Every `plain` below, added up. It may only go down.
-const PLAIN_IN_ALL = 258
+const PLAIN_IN_ALL = 255
 
 const PLAIN: Record<string, PlainRefusals> = {
   'decorators/refuseIfNotSentAsBoolean.decorator.ts': { plain: 1, why: 'shape check for a hand made request' },
@@ -56,7 +56,7 @@ const PLAIN: Record<string, PlainRefusals> = {
   },
   'decorators/streetAsList.decorator.ts': { plain: 2, why: 'shape check for a hand made request' },
   'domains/auth/auth.domain.service.ts': {
-    plain: 9,
+    plain: 8,
     why: 'sign in, token and login refusals: the apps word them from the status',
   },
   'domains/auth/jwt/jwt-refresh.strategy.ts': {
@@ -68,7 +68,7 @@ const PLAIN: Record<string, PlainRefusals> = {
     why: 'sign in, token and login refusals: the apps word them from the status',
   },
   'domains/auth/token.service.ts': {
-    plain: 2,
+    plain: 1,
     why: 'sign in, token and login refusals: the apps word them from the status',
   },
   'domains/chat/chat.domain.service.ts': { plain: 7, why: 'chat tags, lengths and unknown threads: not in row 387' },
@@ -98,10 +98,6 @@ const PLAIN: Record<string, PlainRefusals> = {
     why: 'sign in, token and login refusals: the apps word them from the status',
   },
   'middleware/QueryMiddleware.ts': { plain: 1, why: 'shape check for a hand made request' },
-  'persistence/repositories/courier-setting.repository.ts': {
-    plain: 1,
-    why: '"not found" answers: NOT_FOUND has no words (not in row 387)',
-  },
   'persistence/repositories/courier.repository.ts': {
     plain: 1,
     why: '"not found" answers: NOT_FOUND has no words (not in row 387)',

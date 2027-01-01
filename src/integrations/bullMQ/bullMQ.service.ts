@@ -141,19 +141,6 @@ export class BullMQService implements OnModuleInit {
     return [...new Set(ids)]
   }
 
-  async getAllJobs() {
-    return this.queue.getJobs()
-  }
-
-  async getFailedJobs() {
-    return this.queue.getJobs('failed')
-  }
-
-  async removeAllJobs() {
-    const failedJobs = await this.getAllJobs()
-    await Promise.all(failedJobs.map((job) => job.remove()))
-  }
-
   async removeDelayedJobs<T>(filter: (job: Job<T, unknown, string>) => boolean) {
     return this.withinBound(async () => {
       // A job removed while the list is read comes back undefined (row 141 review), whatever the type says.
@@ -168,11 +155,6 @@ export class BullMQService implements OnModuleInit {
   // is delayed too, and is removed: right for the no courier retry, which a fresh timer replaces.
   async removeDelayedJobsWithIdPrefix(prefix: string) {
     return this.removeDelayedJobs((job) => typeof job.id === 'string' && job.id.startsWith(prefix))
-  }
-
-  async removeFailedJobs() {
-    const failedJobs = await this.getFailedJobs()
-    await Promise.all(failedJobs.map((job) => job.remove()))
   }
 }
 

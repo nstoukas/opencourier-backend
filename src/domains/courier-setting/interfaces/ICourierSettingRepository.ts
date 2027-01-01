@@ -5,6 +5,5 @@ import { Exact } from 'src/types'
 export interface ICourierSettingRepository {
   findByCourierId(courierId: string): Promise<CourierSettingEntity | null>
   findByCourierIdOrThrow(courierId: string): Promise<CourierSettingEntity>
-  updateByCourierId(courierId: string, data: Exact<ICourierSettingUpdate>): Promise<CourierSettingEntity>
   updateOrCreateByCourierId(courierId: string, data: Exact<ICourierSettingUpdate>): Promise<CourierSettingEntity>
 }

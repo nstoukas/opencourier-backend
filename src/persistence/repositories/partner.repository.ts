@@ -102,11 +102,6 @@ export class PartnerRepository extends EntityRepository implements IPartnerRepos
     return this.toDomain(result)
   }
 
-  async findFirst() {
-    const result = await this.prisma.partner.findFirst()
-    return result ? this.toDomain(result) : null
-  }
-
   // Every restaurant's pickup point, by name, for the courier app's restaurant layer (spec 0018,
   // AC-4). Only the name and the point: nothing else about a restaurant reaches a rider here.
   async findPickupPoints() {

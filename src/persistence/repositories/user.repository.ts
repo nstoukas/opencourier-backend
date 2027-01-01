@@ -185,26 +185,6 @@ export class UserRepository extends EntityRepository implements IUserRepository 
     return this.toDomain(result)
   }
 
-  async findByUsername(username: string) {
-    const result = await this.prisma.user.findUnique({
-      where: {
-        username,
-      },
-    })
-    if (!result) {
-      throw new Error('No User found')
-    }
-    return this.toDomain(result)
-  }
-
-  findByCustomerPhone(number: string) {
-    throw new Error('Not implemented')
-  }
-
-  findByGroupId(groupId: string) {
-    throw new Error('Not implemented')
-  }
-
   // Spec 0054 (AC-1, AC-2): the language a person chose. Only this column, nothing else from a request.
   // The data goes through a plain record because the generated client learns the column only at the
   // `prisma generate` after its migration; until then the typed input has no `language` field.

@@ -233,12 +233,6 @@ export class DeliveryDomainService {
     return views
   }
 
-  async getManyWithIncludes(args: DeliveryWhereArgs, page?: number, perPage?: number) {
-    const deliveries = await this.deliveryRepository.findManyPaginated(args, page, perPage)
-
-    return deliveries
-  }
-
   async update(deliveryId: string, input: IDeliveryUpdate) {
     const delivery = await this.deliveryRepository.update(deliveryId, input)
 
@@ -977,16 +971,6 @@ export class DeliveryDomainService {
     })
 
     return this.deliveryRepository.findByIdOrThrow(deliveryId)
-  }
-
-  async updateDeliveryStatus(deliveryId: string, status: EnumDeliveryStatus) {
-    const delivery = await this.deliveryRepository.findByIdOrThrow(deliveryId)
-
-    const updatedDelivery = await this.deliveryRepository.update(delivery.id, {
-      status,
-    })
-
-    return updatedDelivery
   }
 
   // Row 144: the co-op's skip time (offerSkipMinutes) in seconds, the unit the skip list's Redis key expires in.
