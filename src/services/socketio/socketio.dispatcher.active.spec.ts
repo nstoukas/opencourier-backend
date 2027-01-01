@@ -7,6 +7,7 @@ import {
   NotificationEventType,
   DispatchStopNoticeMessage,
   JobEditedMessage,
+  OfferEndedMessage,
   courierNotificationChannel,
 } from 'src/shared-types/index'
 
@@ -149,6 +150,35 @@ describe('SocketIODispatcher (Spec 0013 / Spec 0034 review fix / Row 139)', () =
         sentAt: '2026-07-15T09:00:00.000Z',
       })
     ).resolves.toBeUndefined()
+    expect(loggerErrorSpy).toHaveBeenCalledTimes(1)
+  })
+
+  test('sendOfferEnded publishes OFFER_ENDED on COURIER:<userId> and swallows publish errors (Row 439)', async () => {
+    const loggerLogSpy = jest.spyOn((dispatcher as any).logger, 'log').mockImplementation(() => {})
+    const socketPublishSpy = jest.spyOn(socketIOService, 'publishMessage').mockImplementation(() => {})
+
+    const msg: OfferEndedMessage = {
+      deliveryId: 'del-ended-439',
+      reason: 'EXPIRED',
+      offeredAt: '2027-01-01T00:00:00.000Z',
+    }
+
+    await dispatcher.sendOfferEnded('rider-user-439', msg)
+
+    expect(socketPublishSpy).toHaveBeenCalledTimes(1)
+    expect(socketPublishSpy).toHaveBeenCalledWith(
+      'COURIER:rider-user-439',
+      NotificationEventType.OFFER_ENDED,
+      msg
+    )
+    const logged = loggerLogSpy.mock.calls.map((c) => String(c[0])).join('\n')
+    expect(logged).toContain('del-ended-439')
+    expect(logged).toContain('COURIER:rider-user-439')
+
+    socketPublishSpy.mockImplementationOnce(() => {
+      throw new Error('socket down')
+    })
+    await expect(dispatcher.sendOfferEnded('rider-user-439', msg)).resolves.toBeUndefined()
     expect(loggerErrorSpy).toHaveBeenCalledTimes(1)
   })
 })

@@ -179,20 +179,25 @@ describe('Websocket dispatchers log no contact details (row 95)', () => {
       expect(allLogs()).toContain(`${EnumDeliveryStatus.ASSIGNING_COURIER} -> ${EnumDeliveryStatus.ACCEPTED}`)
     })
 
-    test('chat methods log ids only and never the message body (spec 0034)', async () => {
+    test('chat methods emit on COURIER:<userId> and log ids only, never the message body (spec 0034, row 439)', async () => {
       const SECRET_BODY = 'CONFIDENTIAL_DISPATCHER_CHAT_BODY_12345'
-      await dispatcher.sendChatMessageToCourier(USER_ID, {
+      const toCourier = {
         message: {
           id: 'msg-chat-1',
           threadId: 'th-chat-1',
-          senderKind: 'DISPATCH',
+          senderKind: 'DISPATCH' as const,
           senderName: 'Dispatch',
           body: SECRET_BODY,
           createdAt: new Date().toISOString(),
           deliveryId: null,
           clientMessageId: 'cli-1',
         },
-      })
+      }
+      const readByDispatch = {
+        dispatchLastReadAt: new Date().toISOString(),
+      }
+
+      await dispatcher.sendChatMessageToCourier(USER_ID, toCourier)
       dispatcher.sendChatMessageToDispatch({
         threadId: 'th-chat-1',
         message: {
@@ -208,13 +213,15 @@ describe('Websocket dispatchers log no contact details (row 95)', () => {
           readByDispatch: false,
         },
       })
-      await dispatcher.sendChatReadByDispatch(USER_ID, {
-        dispatchLastReadAt: new Date().toISOString(),
-      })
+      await dispatcher.sendChatReadByDispatch(USER_ID, readByDispatch)
       dispatcher.sendChatThreadRead({
         threadId: 'th-chat-1',
-        dispatchLastReadAt: new Date().toISOString(),
+        dispatchLastReadAt: readByDispatch.dispatchLastReadAt,
       })
+
+      expect(riderSocket.emit).toHaveBeenCalledTimes(2)
+      expect(riderSocket.emit).toHaveBeenNthCalledWith(1, NotificationEventType.CHAT_MESSAGE, toCourier)
+      expect(riderSocket.emit).toHaveBeenNthCalledWith(2, NotificationEventType.CHAT_READ_BY_DISPATCH, readByDispatch)
 
       const logs = allLogs()
       expect(logs).not.toContain(SECRET_BODY)

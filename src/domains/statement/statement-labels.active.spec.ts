@@ -2,7 +2,6 @@ import { EnumCourierCompensationReason } from '@prisma/types'
 import { EnumJobEndLabel } from 'src/domains/time-worked/worked-shifts'
 import {
   STATEMENT_LABELS,
-  STATEMENT_LANGS,
   formatAmount,
   formatMoney,
   langOf,
@@ -30,7 +29,6 @@ function allWords(value: unknown): string[] {
 
 describe('statement labels (spec 0050 AC-6)', () => {
   test('there are exactly two languages, Greek and English', () => {
-    expect([...STATEMENT_LANGS].sort()).toEqual(['el', 'en'])
     expect(Object.keys(STATEMENT_LABELS).sort()).toEqual(['el', 'en'])
   })
 
@@ -39,7 +37,7 @@ describe('statement labels (spec 0050 AC-6)', () => {
     expect(keyPaths(STATEMENT_LABELS.el).length).toBeGreaterThan(40)
   })
 
-  test.each(STATEMENT_LANGS)('%s: no label is empty', (lang) => {
+  test.each(['el', 'en'] as const)('%s: no label is empty', (lang) => {
     for (const word of allWords(STATEMENT_LABELS[lang])) {
       expect(word.trim()).not.toBe('')
     }
@@ -50,13 +48,13 @@ describe('statement labels (spec 0050 AC-6)', () => {
     for (const word of allWords(STATEMENT_LABELS.en)) expect(word).not.toMatch(/[Ͱ-Ͽ]/)
   })
 
-  test.each(STATEMENT_LANGS)('cross check 8: %s names every compensation type', (lang) => {
+  test.each(['el', 'en'] as const)('cross check 8: %s names every compensation type', (lang) => {
     expect(Object.keys(STATEMENT_LABELS[lang].reasons).sort()).toEqual(
       Object.values(EnumCourierCompensationReason).sort()
     )
   })
 
-  test.each(STATEMENT_LANGS)('cross check 13: %s names every way a job can end, and Delivered', (lang) => {
+  test.each(['el', 'en'] as const)('cross check 13: %s names every way a job can end, and Delivered', (lang) => {
     expect(Object.keys(STATEMENT_LABELS[lang].ends).sort()).toEqual(
       [...Object.values(EnumJobEndLabel), 'DELIVERED'].sort()
     )
@@ -146,7 +144,7 @@ describe('statement labels (spec 0050 AC-6)', () => {
   })
 
   // Value 5, cross check 16: a statement never compares the rider with anyone.
-  test.each(STATEMENT_LANGS)(
+  test.each(['el', 'en'] as const)(
     'cross check 16 (value 5): %s has no word for an average, a rank or other riders',
     (lang) => {
       const words = allWords(STATEMENT_LABELS[lang]).join(' | ')

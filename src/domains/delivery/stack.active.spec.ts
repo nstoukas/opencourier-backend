@@ -1,4 +1,5 @@
 import { EnumDeliveryStatus } from '@prisma/types'
+import { eventPart, eventText } from 'src/domains/delivery-event/event-text'
 import {
   POINT,
   StackCandidate,
@@ -11,6 +12,7 @@ import {
   stackPairBlockKey,
   stackRefusal,
   stackStopsOf,
+  stopParts,
 } from './stack'
 
 // Spec 0048 (row 80): pure functions for stacked orders.
@@ -256,6 +258,28 @@ describe('Stacked orders pure domain rules (spec 0048, row 80)', () => {
         { deliveryId: '9876543210ab', stop: 'DROPOFF' },
       ])
       expect(formatted).toBe('pickup 123456, pickup 3210ab, drop off 123456, drop off 3210ab')
+    })
+  })
+
+  // Row 439: word-for-word English stored record produced by stopParts (the live replacement for describeStops).
+  describe('stopParts (word-for-word stored English record, row 439)', () => {
+    it('formats 4 stops in STACK_PAIRED using each delivery order code word for word', () => {
+      const stops = stopParts([
+        { deliveryId: 'abcdef123456', stop: 'PICKUP' },
+        { deliveryId: '9876543210ab', stop: 'PICKUP' },
+        { deliveryId: 'abcdef123456', stop: 'DROPOFF' },
+        { deliveryId: '9876543210ab', stop: 'DROPOFF' },
+      ])
+
+      const text = eventText('OFFERED', {
+        courierId: 'c-1',
+        deadline: eventPart('OFFER_NO_DEADLINE', {}),
+        extras: [eventPart('STACK_PAIRED', { otherDeliveryId: '9876543210ab', stops })],
+      })
+
+      expect(text.message).toBe(
+        'Offered to courier c-1, no deadline; offered together with delivery 9876543210ab, stops: pickup 123456, pickup 3210ab, drop off 123456, drop off 3210ab'
+      )
     })
   })
 

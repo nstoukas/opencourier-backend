@@ -15,6 +15,7 @@ import {
   legPayload,
   missingLegNumbers,
   siblingConflict,
+  siblingConflictSentence,
 } from './legs'
 import { OFFER_CARD_PAYLOAD_KEYS, buildOfferCardPayload } from './offer-card-payload'
 import { UNKNOWN_OFFER_TRIP } from './offer-trip'
@@ -184,6 +185,31 @@ describe('Multi leg orders (spec 0046)', () => {
 
     test('a single delivery with the same reference (no labels) is not a sibling', () => {
       expect(siblingConflict({ legNumber: 1, legCount: 2 }, [{ legNumber: null, legCount: null }])).toBeNull()
+    })
+  })
+
+  // Row 439: word-for-word coded sentence from siblingConflictSentence (the live replacement for siblingConflict).
+  describe('key invariants: siblingConflictSentence (word-for-word, row 439)', () => {
+    test('returns null when there are no conflicting siblings', () => {
+      expect(siblingConflictSentence({ legNumber: 1, legCount: 2 }, [])).toBeNull()
+      expect(siblingConflictSentence({ legNumber: 2, legCount: 2 }, [{ legNumber: 1, legCount: 2 }])).toBeNull()
+      expect(siblingConflictSentence({ legNumber: 1, legCount: 2 }, [{ legNumber: null, legCount: null }])).toBeNull()
+    })
+
+    test('returns LEG_TAKEN with exact English sentence when the leg number is already sent', () => {
+      expect(siblingConflictSentence({ legNumber: 1, legCount: 2 }, [{ legNumber: 1, legCount: 2 }])).toEqual({
+        code: 'LEG_TAKEN',
+        params: { legNumber: 1, legCount: 2 },
+        message: 'Leg 1 of 2 of this order was already sent.',
+      })
+    })
+
+    test('returns LEG_COUNT_MISMATCH with exact English sentence when legCount differs from an existing sibling', () => {
+      expect(siblingConflictSentence({ legNumber: 2, legCount: 3 }, [{ legNumber: 1, legCount: 2 }])).toEqual({
+        code: 'LEG_COUNT_MISMATCH',
+        params: { sentCount: 2, legNumber: 2, legCount: 3 },
+        message: 'This order was sent as 2 legs; leg 2 of 3 does not match.',
+      })
     })
   })
 

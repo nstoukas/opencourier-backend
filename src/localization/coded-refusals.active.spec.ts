@@ -15,7 +15,6 @@ import {
   DeliveryCantBeAcceptedException,
   DispatchStoppedError,
   ErrorCode,
-  GenericException,
   ORDER_CHANGED_WHILE_OFFERING_MESSAGE,
   ORDER_HAS_RIDER_MESSAGE,
   SosClosedException,
@@ -116,7 +115,8 @@ describe('row 387: words for three codes the server already sent', () => {
   })
 
   test.each([ErrorCode.FORBIDDEN, ErrorCode.UNAUTHORIZED])('%s is never replaced, the apps sign out on it', (code) => {
-    expect(answer(new GenericException(code, ORDER_HAS_RIDER_MESSAGE)).body.code).toBe(code)
+    const status = code === ErrorCode.UNAUTHORIZED ? 401 : 403
+    expect(answer(new ApiException(code, ORDER_HAS_RIDER_MESSAGE, status)).body.code).toBe(code)
   })
 })
 

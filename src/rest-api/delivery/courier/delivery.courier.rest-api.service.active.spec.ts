@@ -35,7 +35,6 @@ describe('DeliveryRestApiCourierService', () => {
   beforeEach(() => {
     mockDeliveryDomainService = {
       getById: jest.fn(),
-      update: jest.fn(),
       submitDeliveryEvent: jest.fn(),
       markAsDispatched: jest.fn(),
       courierArrivedAtPickup: jest.fn(),
@@ -48,6 +47,7 @@ describe('DeliveryRestApiCourierService', () => {
     } as unknown as jest.Mocked<DeliveryDomainService>
 
     mockDeliveryEventService = {
+      processDeliveryEvent: jest.fn(),
       offerAnswerTargets: jest.fn(),
       tellPhonesOfferAnswered: jest.fn(),
     } as unknown as jest.Mocked<DeliveryEventService>
@@ -67,6 +67,8 @@ describe('DeliveryRestApiCourierService', () => {
         dropoffCorrectedLatitude: null,
         dropoffCorrectedLongitude: null,
       }),
+      update: jest.fn(),
+      updateIfMatches: jest.fn(),
     }
 
     mockDeliveryIssueDomainService = {
@@ -148,9 +150,21 @@ describe('DeliveryRestApiCourierService', () => {
 
       await service.reportIssue(deliveryId, courierId, input)
 
-      // Must NOT call update or submitDeliveryEvent on deliveryDomainService
-      expect(mockDeliveryDomainService.update).not.toHaveBeenCalled()
+      // Must NOT call any live delivery write, event service, or repository write
       expect(mockDeliveryDomainService.submitDeliveryEvent).not.toHaveBeenCalled()
+      expect(mockDeliveryDomainService.markAsDispatched).not.toHaveBeenCalled()
+      expect(mockDeliveryDomainService.courierArrivedAtPickup).not.toHaveBeenCalled()
+      expect(mockDeliveryDomainService.markAsPickedUp).not.toHaveBeenCalled()
+      expect(mockDeliveryDomainService.courierArrivedAtDropOff).not.toHaveBeenCalled()
+      expect(mockDeliveryDomainService.markAsDelivered).not.toHaveBeenCalled()
+      expect(mockDeliveryDomainService.cancelDelivery).not.toHaveBeenCalled()
+      expect(mockDeliveryDomainService.acceptDelivery).not.toHaveBeenCalled()
+      expect(mockDeliveryDomainService.rejectDelivery).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.processDeliveryEvent).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.offerAnswerTargets).not.toHaveBeenCalled()
+      expect(mockDeliveryEventService.tellPhonesOfferAnswered).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.update).not.toHaveBeenCalled()
+      expect(mockDeliveryRepository.updateIfMatches).not.toHaveBeenCalled()
     })
   })
 

@@ -1,4 +1,5 @@
 import { EnumDeliveryStatus } from '@prisma/types'
+import { eventPart, eventText } from 'src/domains/delivery-event/event-text'
 import { EnumAddOnMoment } from 'src/shared-types/stacking'
 import { DELIVERY_ONGOING_STATUSES } from 'src/shared-types/stateMachine'
 import {
@@ -8,6 +9,7 @@ import {
   addOnJobIdOf,
   addOnJobStatuses,
   addOnMomentAllows,
+  addOnPart,
   addOnRefusal,
   bestAddOnSequence,
   describeAddOn,
@@ -436,6 +438,55 @@ describe('Add-on pure domain rules (spec 0048, row 81)', () => {
     it('describes when free rider was found under whenever it fits (decision 81.16)', () => {
       const description = describeAddOn('job-1', mockSequence, false, true)
       expect(description).toContain('; a free rider was found, and the co-op offers an add on whenever it fits')
+    })
+  })
+
+  // Row 439: word-for-word English stored record produced by addOnPart (the live replacement for describeAddOn).
+  describe('addOnPart (word-for-word stored English record, row 439)', () => {
+    const mockSequence = {
+      stops: [
+        { deliveryId: 'abcdef123456', stop: 'PICKUP' as const },
+        { deliveryId: '9876543210ab', stop: 'PICKUP' as const },
+        { deliveryId: 'abcdef123456', stop: 'DROPOFF' as const },
+        { deliveryId: '9876543210ab', stop: 'DROPOFF' as const },
+      ],
+      delaySeconds: { abcdef123456: 120, '9876543210ab': 180 },
+      totalSeconds: 600,
+      extraSeconds: 420,
+      extraMetres: 2100,
+      secondsToNewPickup: 150,
+    }
+
+    const storedOfferMessage = (sequence: typeof mockSequence, carryingFood: boolean, freeRiderFound: boolean) =>
+      eventText('OFFERED', {
+        courierId: 'c-1',
+        deadline: eventPart('OFFER_NO_DEADLINE', {}),
+        extras: [addOnPart('abcdef123456', sequence, carryingFood, freeRiderFound)],
+      }).message
+
+    it('renders base add-on offer (not carrying food, no free rider found) word for word', () => {
+      expect(storedOfferMessage(mockSequence, false, false)).toBe(
+        'Offered to courier c-1, no deadline; offered as one more order on the way, added to the job of delivery abcdef123456 (+2.1 km, +7 min), stops: pickup 123456, pickup 3210ab, drop off 123456, drop off 3210ab; no free rider was found'
+      )
+    })
+
+    it('renders calm notice word for word when the rider is carrying food', () => {
+      expect(storedOfferMessage(mockSequence, true, false)).toBe(
+        'Offered to courier c-1, no deadline; offered as one more order on the way, added to the job of delivery abcdef123456 (+2.1 km, +7 min), stops: pickup 123456, pickup 3210ab, drop off 123456, drop off 3210ab; the rider carries food, so twice the time to answer and no insistent ring; no free rider was found'
+      )
+    })
+
+    it('renders whenever-it-fits reason word for word when a free rider was found', () => {
+      expect(storedOfferMessage(mockSequence, false, true)).toBe(
+        'Offered to courier c-1, no deadline; offered as one more order on the way, added to the job of delivery abcdef123456 (+2.1 km, +7 min), stops: pickup 123456, pickup 3210ab, drop off 123456, drop off 3210ab; a free rider was found, and the co-op offers an add on whenever it fits'
+      )
+    })
+
+    it('omits figures when extra distance and time are unknown (null)', () => {
+      const noFigures = { ...mockSequence, extraMetres: null as unknown as number, extraSeconds: null as unknown as number }
+      expect(storedOfferMessage(noFigures, false, false)).toBe(
+        'Offered to courier c-1, no deadline; offered as one more order on the way, added to the job of delivery abcdef123456, stops: pickup 123456, pickup 3210ab, drop off 123456, drop off 3210ab; no free rider was found'
+      )
     })
   })
 

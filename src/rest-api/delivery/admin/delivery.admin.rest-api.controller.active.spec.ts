@@ -108,10 +108,10 @@ describe('DeliveryAdminRestApiController', () => {
       getOrderLegs: jest.fn().mockResolvedValue({ legs: [], missingLegNumbers: [] }),
       offeredRiderHasJob: jest.fn().mockResolvedValue(null),
       getMany: jest.fn(),
-      update: jest.fn(),
       submitDeliveryEvent: jest.fn(),
       withdrawOffer: jest.fn(),
       finishForRider: jest.fn(),
+      recordFoodOutcomeForRider: jest.fn(),
       reassignDelivery: jest.fn(),
       getOfferViews: jest.fn(),
     } as unknown as jest.Mocked<DeliveryDomainService>
@@ -245,10 +245,14 @@ describe('DeliveryAdminRestApiController', () => {
 
       await controller.getDeliveryEvents(mockDeliveryId)
 
-      // Verify read-only contract: no state update or event submission methods were invoked
-      expect(mockDeliveryDomainService.update).toHaveBeenCalledTimes(0)
+      // Verify read-only contract: no live write method on any injected service was invoked
       expect(mockDeliveryDomainService.submitDeliveryEvent).toHaveBeenCalledTimes(0)
       expect(mockDeliveryDomainService.reassignDelivery).toHaveBeenCalledTimes(0)
+      expect(mockDeliveryDomainService.withdrawOffer).toHaveBeenCalledTimes(0)
+      expect(mockDeliveryDomainService.finishForRider).toHaveBeenCalledTimes(0)
+      expect(mockDeliveryDomainService.recordFoodOutcomeForRider).toHaveBeenCalledTimes(0)
+      expect(mockDeliveryIssueDomainService.report).toHaveBeenCalledTimes(0)
+      expect(mockDeliveryIssueDomainService.markHandled).toHaveBeenCalledTimes(0)
     })
   })
 
@@ -350,9 +354,13 @@ describe('DeliveryAdminRestApiController', () => {
 
       await controller.getDeliveryIssues(mockDeliveryId)
 
-      expect(mockDeliveryDomainService.update).toHaveBeenCalledTimes(0)
       expect(mockDeliveryDomainService.submitDeliveryEvent).toHaveBeenCalledTimes(0)
       expect(mockDeliveryDomainService.reassignDelivery).toHaveBeenCalledTimes(0)
+      expect(mockDeliveryDomainService.withdrawOffer).toHaveBeenCalledTimes(0)
+      expect(mockDeliveryDomainService.finishForRider).toHaveBeenCalledTimes(0)
+      expect(mockDeliveryDomainService.recordFoodOutcomeForRider).toHaveBeenCalledTimes(0)
+      expect(mockDeliveryIssueDomainService.report).toHaveBeenCalledTimes(0)
+      expect(mockDeliveryIssueDomainService.markHandled).toHaveBeenCalledTimes(0)
     })
   })
 

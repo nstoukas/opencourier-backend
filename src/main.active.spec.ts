@@ -37,7 +37,8 @@ jest.mock('./middleware/RawBodyMiddleware', () => ({
 jest.mock('./middleware/ErrorLoggingInterceptor', () => ({
   ErrorLoggingInterceptor: class FakeErrorLoggingInterceptor {},
 }))
-jest.mock('./services/socketio/socketio.adapter', () => ({ SocketIOAdapter: class FakeSocketIOAdapter {} }))
+class FakeSocketIOAdapter {}
+jest.mock('./services/socketio/socketio.adapter', () => ({ SocketIOAdapter: FakeSocketIOAdapter }))
 jest.mock('@nestjs/config', () => ({ ConfigService: class FakeConfigService {} }))
 
 function makeFakeApp(listen: jest.Mock = jest.fn().mockResolvedValue(undefined)) {
@@ -150,5 +151,21 @@ describe('src/main.ts startup failure handling without a database (row 303)', ()
     for (const tracingOption of ['tracesSampleRate', 'tracesSampler', 'enableTracing', 'integrations']) {
       expect(options).not.toHaveProperty(tracingOption)
     }
+  })
+
+  // Row 439: Ably is gone, so main.ts always installs SocketIOAdapter regardless of WEBSOCKET_DISPATCHER.
+  test.each([
+    ['unset', undefined],
+    ['set to ably', 'ably'],
+  ])('row 439: sets SocketIOAdapter when WEBSOCKET_DISPATCHER is %s', async (_label, value) => {
+    const fakeApp = makeFakeApp()
+    mockCreate.mockResolvedValue(fakeApp)
+    if (value === undefined) delete process.env.WEBSOCKET_DISPATCHER
+    else process.env.WEBSOCKET_DISPATCHER = value
+
+    await runMain()
+
+    expect(fakeApp.useWebSocketAdapter).toHaveBeenCalledTimes(1)
+    expect(fakeApp.useWebSocketAdapter.mock.calls[0]?.[0]).toBeInstanceOf(FakeSocketIOAdapter)
   })
 })

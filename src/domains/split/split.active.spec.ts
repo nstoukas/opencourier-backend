@@ -1,4 +1,5 @@
 import { BoxSize } from '@prisma/types'
+import { eventPart, eventText } from 'src/domains/delivery-event/event-text'
 import {
   SPLIT_SENTENCES,
   cleanLegs,
@@ -80,6 +81,46 @@ describe('split at pickup rules (spec 0047)', () => {
           { boxSize: BoxSize.SMALL },
         ])
       ).toBe('4 boxes: Large, Medium, Small and Small')
+    })
+  })
+
+  // Row 439: word-for-word English stored record produced by split event parts (the live replacement for legsText).
+  describe('split event parts (word-for-word stored English record, row 439)', () => {
+    const boxes = (sizes: BoxSize[]) => sizes.map((size) => eventPart('BOX', { size }))
+
+    it('words SPLIT_REQUESTED with two boxes word for word', () => {
+      const text = eventText('SPLIT_REQUESTED', {
+        count: 2,
+        sizes: boxes([BoxSize.LARGE, BoxSize.SMALL]),
+        splitId: 'split-1',
+      })
+      expect(text.message).toBe('Rider asked to split the order: 2 boxes: Large and Small (split split-1)')
+    })
+
+    it('words SPLIT_REQUESTED with four boxes using commas and one "and" word for word', () => {
+      const text = eventText('SPLIT_REQUESTED', {
+        count: 4,
+        sizes: boxes([BoxSize.LARGE, BoxSize.MEDIUM, BoxSize.SMALL, BoxSize.SMALL]),
+        splitId: 'split-4',
+      })
+      expect(text.message).toBe(
+        'Rider asked to split the order: 4 boxes: Large, Medium, Small and Small (split split-4)'
+      )
+    })
+
+    it('words SPLIT_CONFIRMED with box parts word for word', () => {
+      const text = eventText('SPLIT_CONFIRMED', {
+        adminId: 'admin-1',
+        splitId: 'split-4',
+        count: 4,
+        sizes: boxes([BoxSize.LARGE, BoxSize.MEDIUM, BoxSize.SMALL, BoxSize.SMALL]),
+        legNumber: 1,
+        legCount: 4,
+        newLegIds: 'del-2, del-3, del-4',
+      })
+      expect(text.message).toBe(
+        'Admin admin-1 split the order (split split-4): 4 boxes: Large, Medium, Small and Small; this is leg 1 of 4, new legs del-2, del-3, del-4'
+      )
     })
   })
 

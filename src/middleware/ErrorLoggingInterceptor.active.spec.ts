@@ -3,12 +3,12 @@ import { throwError, lastValueFrom } from 'rxjs'
 import { ErrorLoggingInterceptor } from './ErrorLoggingInterceptor'
 import {
   ApiException,
+  BadRequestException,
   DeliveryNotFoundException,
   ErrorCode,
   ForbiddenException,
   NotFoundException,
   PersonalDataWarningException,
-  VerificationCodeException,
 } from '../errors'
 import { Prisma } from '@prisma/types'
 
@@ -189,13 +189,13 @@ describe('ErrorLoggingInterceptor (Row 121, AC-4)', () => {
 
   describe('Other errors are logged with logger.error (AC-4, Row 132 summary and frames)', () => {
     it('logs non-404 ApiException with logger.error (e.g. 400)', async () => {
-      const err = new VerificationCodeException('Verification code is invalid')
+      const err = new BadRequestException('Input is invalid')
       await expect(runInterceptor(err)).rejects.toThrow(err)
 
       expect(loggerWarnSpy).not.toHaveBeenCalled()
       expect(loggerErrorSpy).toHaveBeenCalledTimes(1)
       expect(loggerErrorSpy).toHaveBeenCalledWith(
-        'Endpoint returned error: POST /api/courier/v1/deliveries/:deliveryId/accept VerificationCodeException VERIFICATION_CODE: Verification code is invalid',
+        'Endpoint returned error: POST /api/courier/v1/deliveries/:deliveryId/accept BadRequestException BAD_REQUEST: Input is invalid',
         { stack: expect.stringMatching(/^\s+at\s/) }
       )
     })
