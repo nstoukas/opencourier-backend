@@ -1,12 +1,10 @@
-import { DocumentBuilder, OpenAPIObject, SwaggerCustomOptions, SwaggerModule } from '@nestjs/swagger'
+import { DocumentBuilder, OpenAPIObject, SwaggerModule } from '@nestjs/swagger'
 import { INestApplication } from '@nestjs/common'
 import basicAuth from 'express-basic-auth'
 import { AdminRestApiModule } from './rest-api/admin.rest-api.module'
 import { CourierRestApiModule } from './rest-api/courier.rest-api.module'
 import { PartnerRestApiModule } from './rest-api/partner.rest-api.module'
 import { setupRedocDocs } from './redoc'
-
-export const swaggerPath = 'api'
 
 export const swaggerDocumentBuilder = new DocumentBuilder()
   .setTitle('OPENCOURIER-API')
@@ -15,14 +13,6 @@ export const swaggerDocumentBuilder = new DocumentBuilder()
   .addBearerAuth()
 
 export const swaggerDocumentOptions = swaggerDocumentBuilder.build()
-
-export const swaggerSetupOptions: SwaggerCustomOptions = {
-  swaggerOptions: {
-    persistAuthorization: true,
-  },
-  customCssUrl: '../swagger/swagger.css',
-  customSiteTitle: 'OPENCOURIER-API',
-}
 
 export function setupLegacyDocs(app: INestApplication) {
   app.use(

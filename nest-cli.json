@@ -1,7 +1,6 @@
 {
   "sourceRoot": "src",
   "compilerOptions": {
-    "builder": "webpack",
-    "assets": ["swagger"]
+    "builder": "webpack"
   }
 }

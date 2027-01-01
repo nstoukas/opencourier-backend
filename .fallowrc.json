@@ -4,9 +4,6 @@
   "supportEntry": [
     "scripts/**/*.ts" // run by hand with ts-node, never imported by the server
   ],
-  "dynamicallyLoaded": [
-    "src/swagger/swagger.css" // src/swagger.ts gives its URL to the API docs page (customCssUrl)
-  ],
   "ignoreDependencies": [
     "@prisma/client", // the generated client in prisma/client (not in git) loads its runtime
     "@types/multer", // gives the global type Express.Multer.File, used with no import
