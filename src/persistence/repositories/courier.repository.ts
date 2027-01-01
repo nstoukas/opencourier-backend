@@ -36,8 +36,8 @@ import { ACTIVE_SOS_WHERE } from 'src/domains/sos/sos-incident-state'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
 
 // Whether a delivery is in one of these statuses (row 440). The status itself is compared, each value turned into the
-// database's own status type, and never its text ("status"::text): Postgres can use the index on status only this way, and
-// without it every question below reads all the deliveries ever made.
+// database's own status type, and never its text ("status"::text): Postgres can use the index on status only this way.
+// Without it the matchers read every delivery a rider ever had, and the Dispatch board every one ever made.
 function deliveryStatusIn(statuses: EnumDeliveryStatus[]): Prisma.Sql {
   const values = statuses.map((status) => Prisma.sql`CAST(${status} AS "EnumDeliveryStatus")`)
   return Prisma.sql`"Delivery"."status" IN (${Prisma.join(values, ', ')})`

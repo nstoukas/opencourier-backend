@@ -427,7 +427,7 @@ async function run(state: string, folder: string) {
       `)
       const answers = await allAnswers(prisma)
       const [{ version }] = (await client.query<{ version: string }>('SELECT version()')).rows as [{ version: string }]
-      const heading = `# ${state}: ${FINISHED_DELIVERIES} finished orders and 20 live ones, 40 riders\n\n${version}\n`
+      const heading = `# ${state}: ${FINISHED_DELIVERIES} finished orders, 17 live ones and 2 cancelled with the food still out, 40 riders\n\n${version}\n`
       writeFileSync(join(folder, `${state}.numbers.md`), [heading, ...numbers].join('\n'))
       writeFileSync(join(folder, `${state}.answers.txt`), answers.join('\n') + '\n')
       writeFileSync(join(folder, `${state}.ties.txt`), ties.join('\n') + '\n')
