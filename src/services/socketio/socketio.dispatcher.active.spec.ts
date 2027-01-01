@@ -5,9 +5,12 @@ import { SocketWithAuth } from './types/socket-with-auth.type'
 import { describeErrorForLog, errorSummaryForLog } from 'src/utils/errorForLog'
 import {
   NotificationEventType,
+  CourierStatusChangedMessage,
   DispatchStopNoticeMessage,
   JobEditedMessage,
   OfferEndedMessage,
+  RemovalRequestDecidedMessage,
+  SplitRequestDecidedMessage,
   courierNotificationChannel,
 } from 'src/shared-types/index'
 
@@ -180,6 +183,123 @@ describe('SocketIODispatcher (Spec 0013 / Spec 0034 review fix / Row 139)', () =
     })
     await expect(dispatcher.sendOfferEnded('rider-user-439', msg)).resolves.toBeUndefined()
     expect(loggerErrorSpy).toHaveBeenCalledTimes(1)
+  })
+
+  // Registers a fake connected rider socket listening on room COURIER:<userId>.
+  function connectRiderSocket(userId: string, socketId: string): SocketWithAuth {
+    const socket = {
+      id: socketId,
+      userId,
+      channelNames: [`COURIER:${userId}`],
+      emit: jest.fn(),
+      disconnect: jest.fn(),
+    } as unknown as SocketWithAuth
+    socketIOService.handleConnection(socket)
+    return socket
+  }
+
+  test('sendSplitRequestDecided emits SPLIT_REQUEST_DECIDED with the payload only to the rider in COURIER:<userId> (Row 439)', async () => {
+    const loggerLogSpy = jest.spyOn((dispatcher as any).logger, 'log').mockImplementation(() => {})
+    jest.spyOn((socketIOService as any).logger, 'log').mockImplementation(() => {})
+
+    const riderSocket = connectRiderSocket('rider-split-1', 'sock-split-1')
+    const otherRiderSocket = connectRiderSocket('rider-split-2', 'sock-split-2')
+
+    const message: SplitRequestDecidedMessage = {
+      deliveryId: 'del-split-439',
+      outcome: 'REFUSED',
+      adminNote: 'Private admin sentence',
+      legNumber: null,
+      legCount: null,
+      boxSize: null,
+    }
+
+    await dispatcher.sendSplitRequestDecided('rider-split-1', message)
+
+    expect(riderSocket.emit).toHaveBeenCalledTimes(1)
+    expect(riderSocket.emit).toHaveBeenCalledWith(NotificationEventType.SPLIT_REQUEST_DECIDED, message)
+    expect(otherRiderSocket.emit).not.toHaveBeenCalled()
+
+    // Spec 0047: delivery id is logged, never the admin's sentence.
+    const logged = loggerLogSpy.mock.calls.map((c) => String(c[0])).join('\n')
+    expect(logged).toContain('del-split-439')
+    expect(logged).not.toContain('Private admin sentence')
+
+    // Failure case: an emit error is caught and logged instead of throwing to the caller.
+    ;(riderSocket.emit as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('socket write failed')
+    })
+    await expect(dispatcher.sendSplitRequestDecided('rider-split-1', message)).resolves.toBeUndefined()
+    expect(loggerErrorSpy).toHaveBeenCalledTimes(1)
+    expect(otherRiderSocket.emit).not.toHaveBeenCalled()
+  })
+
+  test('sendRemovalRequestDecided emits REMOVAL_REQUEST_DECIDED with the payload only to the rider in COURIER:<userId> (Row 439)', async () => {
+    const loggerLogSpy = jest.spyOn((dispatcher as any).logger, 'log').mockImplementation(() => {})
+    jest.spyOn((socketIOService as any).logger, 'log').mockImplementation(() => {})
+
+    const riderSocket = connectRiderSocket('rider-removal-1', 'sock-removal-1')
+    const otherRiderSocket = connectRiderSocket('rider-removal-2', 'sock-removal-2')
+
+    const message: RemovalRequestDecidedMessage = {
+      deliveryId: 'del-removal-439',
+      outcome: 'APPROVED',
+      decisionNote: 'Private dispatch sentence',
+      paid: true,
+      payAmount: 350,
+      currencyCode: 'EUR',
+    }
+
+    await dispatcher.sendRemovalRequestDecided('rider-removal-1', message)
+
+    expect(riderSocket.emit).toHaveBeenCalledTimes(1)
+    expect(riderSocket.emit).toHaveBeenCalledWith(NotificationEventType.REMOVAL_REQUEST_DECIDED, message)
+    expect(otherRiderSocket.emit).not.toHaveBeenCalled()
+
+    // Spec 0035: delivery id is logged, never dispatch's sentence.
+    const logged = loggerLogSpy.mock.calls.map((c) => String(c[0])).join('\n')
+    expect(logged).toContain('del-removal-439')
+    expect(logged).not.toContain('Private dispatch sentence')
+
+    // Failure case: an emit error is caught and logged instead of throwing to the caller.
+    ;(riderSocket.emit as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('socket write failed')
+    })
+    await expect(dispatcher.sendRemovalRequestDecided('rider-removal-1', message)).resolves.toBeUndefined()
+    expect(loggerErrorSpy).toHaveBeenCalledTimes(1)
+    expect(otherRiderSocket.emit).not.toHaveBeenCalled()
+  })
+
+  test('sendCourierStatusChanged emits COURIER_STATUS_CHANGED with the payload only to the rider in COURIER:<userId> (Row 439)', async () => {
+    const loggerLogSpy = jest.spyOn((dispatcher as any).logger, 'log').mockImplementation(() => {})
+    jest.spyOn((socketIOService as any).logger, 'log').mockImplementation(() => {})
+
+    const riderSocket = connectRiderSocket('rider-status-1', 'sock-status-1')
+    const otherRiderSocket = connectRiderSocket('rider-status-2', 'sock-status-2')
+
+    const message: CourierStatusChangedMessage = {
+      status: 'OFFLINE',
+      changedAt: '2027-01-01T01:00:00.000Z',
+    }
+
+    await dispatcher.sendCourierStatusChanged('rider-status-1', message)
+
+    expect(riderSocket.emit).toHaveBeenCalledTimes(1)
+    expect(riderSocket.emit).toHaveBeenCalledWith(NotificationEventType.COURIER_STATUS_CHANGED, message)
+    expect(otherRiderSocket.emit).not.toHaveBeenCalled()
+
+    // Spec 0066: status is logged, never the rider's user id.
+    const logged = loggerLogSpy.mock.calls.map((c) => String(c[0])).join('\n')
+    expect(logged).toContain('OFFLINE')
+    expect(logged).not.toContain('rider-status-1')
+
+    // Failure case: an emit error is caught and logged instead of throwing to the caller.
+    ;(riderSocket.emit as jest.Mock).mockImplementationOnce(() => {
+      throw new Error('socket write failed')
+    })
+    await expect(dispatcher.sendCourierStatusChanged('rider-status-1', message)).resolves.toBeUndefined()
+    expect(loggerErrorSpy).toHaveBeenCalledTimes(1)
+    expect(otherRiderSocket.emit).not.toHaveBeenCalled()
   })
 })
 
