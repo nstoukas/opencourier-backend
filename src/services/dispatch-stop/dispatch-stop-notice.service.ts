@@ -46,7 +46,7 @@ export class DispatchStopNoticeService {
     }
 
     // allSettled waits for every rider and never rejects, so one rider's failure does not skip the others.
-    // Both dispatchers and the push catch their own errors; this is the last guard.
+    // The dispatcher and the push catch their own errors; this is the last guard.
     const sends = Promise.allSettled(
       riders.flatMap((rider) => [
         Promise.resolve().then(() => this.websocketDispatcher.sendDispatchStopNotice(rider.userId, message)),
