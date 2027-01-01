@@ -22,7 +22,7 @@ interface RawSql {
 }
 
 // Every `untested` below, added up. It may only go down.
-const UNTESTED_IN_ALL = 45
+const UNTESTED_IN_ALL = 44
 
 const RAW_SQL: Record<string, RawSql> = {
   'persistence/repositories/case-text-erasure.repository.ts': { calls: 3, untested: 3 },
@@ -35,7 +35,7 @@ const RAW_SQL: Record<string, RawSql> = {
   'persistence/repositories/data-request.repository.ts': { calls: 3, untested: 3 },
   'persistence/repositories/data-subject.repository.ts': { calls: 6, untested: 6 },
   'persistence/repositories/delivery.repository.ts': { calls: 9, untested: 5 },
-  'persistence/repositories/dispatch-board.repository.ts': { calls: 1, untested: 1 },
+  'persistence/repositories/dispatch-board.repository.ts': { calls: 1, untested: 0 },
   'persistence/repositories/dispatch-stop.repository.ts': { calls: 1, untested: 1 },
   'persistence/repositories/former-people-erasure.repository.ts': { calls: 4, untested: 4 },
   'persistence/repositories/location-note.repository.ts': { calls: 1, untested: 1 },

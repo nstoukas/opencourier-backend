@@ -10,7 +10,8 @@ import { foldSearchText } from 'src/rest-api/common/search-fold'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { freshDatabase, waitForLockWaiter } from '../test-database.spec'
 import { addDelivery, addLocation, addRestaurant, addRider, addSos, addUser } from '../test-rows.spec'
-import { CourierRepository } from './courier.repository'
+import { busyCourierDeliverySubQuery, CourierRepository, heldBoxDeliveriesWhere } from './courier.repository'
+import { DispatchBoardRepository } from './dispatch-board.repository'
 
 // Scope row 303 & spec 0080: heldBoxDeliveriesWhere compares Delivery.cancelledAt (stored as UTC without a time zone)
 // with Postgres's bare NOW(). The test server runs on Europe/Athens on purpose (2 h ahead in winter, 3 h in summer), so
@@ -1258,4 +1259,294 @@ describe('Row 351: riders by name across scripts', () => {
 
     expect(await search(typed)).toEqual([rider.id])
   })
+})
+
+// Row 440: matching stays fast as orders pile up. Runs on a real Postgres so the indexes, query plans and every
+// EnumDeliveryStatus branch of the busy/box rules are verified against the real database, never by comparing SQL text.
+describe('Row 440: matching indexes, query plan and status-by-status busy rule', () => {
+  const database = freshDatabase()
+  const repository = () => new CourierRepository(database.prisma)
+  const board = () => new DispatchBoardRepository(database.prisma)
+
+  const ALL_DELIVERY_STATUSES: EnumDeliveryStatus[] = [
+    EnumDeliveryStatus.CREATED,
+    EnumDeliveryStatus.ASSIGNING_COURIER,
+    EnumDeliveryStatus.ACCEPTED,
+    EnumDeliveryStatus.DISPATCHED,
+    EnumDeliveryStatus.COURIER_ARRIVED_AT_PICKUP_LOCATION,
+    EnumDeliveryStatus.PICKED_UP,
+    EnumDeliveryStatus.ON_THE_WAY,
+    EnumDeliveryStatus.COURIER_ARRIVED_AT_DROPOFF_LOCATION,
+    EnumDeliveryStatus.DROPPED_OFF,
+    EnumDeliveryStatus.CANCELED,
+    EnumDeliveryStatus.FAILED,
+  ]
+
+  // Inserts many finished deliveries in one statement so Postgres statistics see finished orders as the vast majority.
+  async function seedFinishedHistory(prisma: PrismaService, riderId: string, count: number) {
+    const partnerId = (await addRestaurant(prisma)).id
+    const locationId = (await addLocation(prisma)).id
+    await prisma.$executeRaw`
+      INSERT INTO "DeliveryQuote" ("id", "quoteRangeFrom", "quoteRangeTo", "baseFee", "distanceFee", "currency",
+        "duration", "distance", "updatedAt", "pickupLocationId", "dropoffLocationId", "partnerId")
+      SELECT 'hist-q-' || n, 350, 350, 250, 100, 'EUR', 10, 2, NOW(), ${locationId}, ${locationId}, ${partnerId}
+      FROM generate_series(1, ${count}::int) AS n
+    `
+    await prisma.$executeRaw`
+      INSERT INTO "Delivery" ("id", "pickupName", "pickupPhoneNumber", "pickupBusinessName", "dropoffName",
+        "dropoffPhoneNumber", "dropoffNotes", "boxSize", "boxUnits", "currencyCode", "pickupLocationId",
+        "dropoffLocationId", "partnerId", "deliveryQuoteId", "orderReference", "status", "courierId",
+        "matchedCourierId", "createdAt", "updatedAt")
+      SELECT 'hist-d-' || n, 'Kitchen', '+302421000000', 'Kitchen', 'Customer', '+306900000000',
+        '', 'SMALL', 25, 'EUR', ${locationId}, ${locationId}, ${partnerId}, 'hist-q-' || n, 'H ' || n,
+        'DROPPED_OFF'::"EnumDeliveryStatus", ${riderId}, ${riderId}, NOW(), NOW()
+      FROM generate_series(1, ${count}::int) AS n
+    `
+    await prisma.$executeRawUnsafe('ANALYZE "Delivery"')
+    await prisma.$executeRawUnsafe('ANALYZE "Courier"')
+  }
+
+  test('pg_indexes lists both new Delivery indexes (status and matchedCourierId)', async () => {
+    const rows = await database.prisma.$queryRaw<Array<{ indexname: string; indexdef: string }>>`
+      SELECT "indexname", "indexdef"
+      FROM pg_indexes
+      WHERE "schemaname" = 'public' AND "tablename" = 'Delivery'
+      ORDER BY "indexname"
+    `
+    const byName = new Map(rows.map((row) => [row.indexname, row.indexdef]))
+
+    expect(byName.get('Delivery_status_idx')).toContain('(status)')
+    expect(byName.get('Delivery_matchedCourierId_idx')).toContain('("matchedCourierId")')
+  })
+
+  test('the query plan of the busy lookup and box lookup uses Delivery_status_idx with enable_seqscan off', async () => {
+    const { prisma } = database
+    const rider = await addFreeRider(prisma)
+    await seedFinishedHistory(prisma, rider.id, 200)
+
+    const { busyPlan, boxPlan } = await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off')
+      const busyRows = await tx.$queryRaw<Array<{ 'QUERY PLAN': string }>>(Prisma.sql`
+        EXPLAIN SELECT "Courier"."id" FROM "Courier" WHERE EXISTS (${busyCourierDeliverySubQuery()})
+      `)
+      const boxRows = await tx.$queryRaw<Array<{ 'QUERY PLAN': string }>>(Prisma.sql`
+        EXPLAIN SELECT COALESCE(SUM("Delivery"."boxUnits"), 0)::int
+        FROM "Delivery"
+        WHERE ${heldBoxDeliveriesWhere(Prisma.sql`${rider.id}`)}
+      `)
+      return {
+        busyPlan: busyRows.map((row) => row['QUERY PLAN']).join('\n'),
+        boxPlan: boxRows.map((row) => row['QUERY PLAN']).join('\n'),
+      }
+    })
+
+    // Comparing "Delivery"."status" directly (not "status"::text) lets Postgres scan Delivery_status_idx.
+    expect(busyPlan).toContain('Delivery_status_idx')
+    expect(boxPlan).toContain('Delivery_status_idx')
+  })
+
+  test('gives the exact same ordered offers and counts with and without both new indexes', async () => {
+    const { prisma } = database
+    const joined = (day: number) => new Date(Date.UTC(2024, 0, day, 10, 0, 0))
+    const nearFree = await addFreeRider(prisma, { position: kmFromPickup(0.5), createdAt: joined(5) })
+    const midFree = await addFreeRider(prisma, { position: kmFromPickup(1.5), createdAt: joined(2) })
+    const farFree = await addFreeRider(prisma, { position: kmFromPickup(2.5), createdAt: joined(1) })
+    const busyJob = await addFreeRider(prisma, { position: kmFromPickup(0.2), createdAt: joined(3) })
+    const busyOffer = await addFreeRider(prisma, { position: kmFromPickup(0.3), createdAt: joined(4) })
+    const staleRider = await addFreeRider(prisma, {
+      position: kmFromPickup(0.4),
+      currentLocationAt: await minutesBeforePostgresNow(prisma, 15),
+    })
+    const returnFood = await addFreeRider(prisma, { position: kmFromPickup(2.0), createdAt: joined(6) })
+    const addOnRider = await addFreeRider(prisma, { position: kmFromPickup(1.0), createdAt: joined(7) })
+
+    await addDelivery(prisma, { courierId: busyJob.id, status: EnumDeliveryStatus.ON_THE_WAY, boxUnits: 30 })
+    await addDelivery(prisma, {
+      matchedCourierId: busyOffer.id,
+      status: EnumDeliveryStatus.ASSIGNING_COURIER,
+      boxUnits: 20,
+    })
+    await addReturnTrip(prisma, returnFood.id, { boxUnits: 60 })
+    await addDelivery(prisma, { courierId: addOnRider.id, status: EnumDeliveryStatus.ACCEPTED, boxUnits: 25 })
+    // Finished orders carrying matchedCourierId must not disturb any free rider.
+    for (const rider of [nearFree, midFree, farFree]) {
+      await addDelivery(prisma, {
+        courierId: rider.id,
+        matchedCourierId: rider.id,
+        status: EnumDeliveryStatus.DROPPED_OFF,
+        boxUnits: 40,
+      })
+    }
+
+    const riders = [nearFree, midFree, farFree, busyJob, busyOffer, staleRider, returnFood, addOnRider]
+    const askAll = async () => ({
+      nearest: (await repository().findNearestAvailableCandidates(ORDER, 20)).map((one) => one.courierId),
+      senior: (await repository().findMostSeniorAvailableCourier(ORDER))?.courier.id ?? null,
+      addOns: (await repository().findAddOnCandidates(ORDER, 20)).map((one) => ({
+        courierId: one.courierId,
+        jobId: one.jobId,
+      })),
+      leftOut: await repository().countLeftOutForPosition(ORDER),
+      held: await Promise.all(
+        riders.map(async (rider) => ({
+          id: rider.id,
+          box: await repository().heldBoxUnits(rider.id),
+          live: await repository().liveDeliveryCount(rider.id),
+          held: await repository().heldDeliveryCount(rider.id),
+        }))
+      ),
+      board: (await board().findWorkingCouriers(10))
+        .map((one) => ({ id: one.id, busy: one.busy, reachable: one.reachable }))
+        .sort((a, b) => a.id.localeCompare(b.id)),
+    })
+
+    const withIndexes = await askAll()
+
+    await prisma.$executeRawUnsafe('DROP INDEX "Delivery_status_idx"')
+    await prisma.$executeRawUnsafe('DROP INDEX "Delivery_matchedCourierId_idx"')
+
+    const withoutIndexes = await askAll()
+
+    expect(withIndexes.nearest).toEqual([nearFree.id, midFree.id, farFree.id])
+    expect(withIndexes.senior).toBe(farFree.id)
+    expect(withIndexes.leftOut).toBe(1)
+    expect(withoutIndexes).toEqual(withIndexes)
+  })
+
+  test('covers every single value of EnumDeliveryStatus', () => {
+    expect([...ALL_DELIVERY_STATUSES].sort()).toEqual([...Object.values(EnumDeliveryStatus)].sort())
+  })
+
+  describe('each EnumDeliveryStatus one by one, holding a delivery as courierId only', () => {
+    test.each(ALL_DELIVERY_STATUSES)('%s', async (status) => {
+      const { prisma } = database
+      const expectedBusy = ON_A_JOB.includes(status)
+      const rider = await addFreeRider(prisma)
+      const staleRider = await addFreeRider(prisma, {
+        currentLocationAt: await minutesBeforePostgresNow(prisma, 15),
+      })
+
+      // cancelledFromStatus is null so CANCELED/FAILED here represents a non-return-trip order.
+      await addDelivery(prisma, { courierId: rider.id, matchedCourierId: null, status, boxUnits: 25 })
+      await addDelivery(prisma, { courierId: staleRider.id, matchedCourierId: null, status, boxUnits: 25 })
+
+      const nearest = await repository().findNearestAvailableCandidates(ORDER, 10)
+      const senior = await repository().findMostSeniorAvailableCourier(ORDER)
+      const leftOut = await repository().countLeftOutForPosition(ORDER)
+      const boxUnits = await repository().heldBoxUnits(rider.id)
+      const liveCount = await repository().liveDeliveryCount(rider.id)
+      const boardRow = (await board().findWorkingCouriers(10)).find((one) => one.id === rider.id)
+
+      expect(nearest.map((one) => one.courierId)).toEqual(expectedBusy ? [] : [rider.id])
+      expect(senior?.courier.id ?? null).toBe(expectedBusy ? null : rider.id)
+      expect(leftOut).toBe(expectedBusy ? 0 : 1)
+      expect(boxUnits).toBe(expectedBusy ? 25 : 0)
+      expect(liveCount).toBe(expectedBusy ? 1 : 0)
+      expect(boardRow?.busy).toBe(expectedBusy)
+    })
+  })
+
+  describe('each EnumDeliveryStatus one by one, delivery only offered as matchedCourierId', () => {
+    test.each(ALL_DELIVERY_STATUSES)('%s', async (status) => {
+      const { prisma } = database
+      const expectedBusy = status === EnumDeliveryStatus.ASSIGNING_COURIER
+      const rider = await addFreeRider(prisma)
+      const staleRider = await addFreeRider(prisma, {
+        currentLocationAt: await minutesBeforePostgresNow(prisma, 15),
+      })
+
+      await addDelivery(prisma, { courierId: null, matchedCourierId: rider.id, status, boxUnits: 25 })
+      await addDelivery(prisma, { courierId: null, matchedCourierId: staleRider.id, status, boxUnits: 25 })
+
+      const nearest = await repository().findNearestAvailableCandidates(ORDER, 10)
+      const senior = await repository().findMostSeniorAvailableCourier(ORDER)
+      const leftOut = await repository().countLeftOutForPosition(ORDER)
+      const boxUnits = await repository().heldBoxUnits(rider.id)
+      const liveCount = await repository().liveDeliveryCount(rider.id)
+      const boardRow = (await board().findWorkingCouriers(10)).find((one) => one.id === rider.id)
+
+      expect(nearest.map((one) => one.courierId)).toEqual(expectedBusy ? [] : [rider.id])
+      expect(senior?.courier.id ?? null).toBe(expectedBusy ? null : rider.id)
+      expect(leftOut).toBe(expectedBusy ? 0 : 1)
+      expect(boxUnits).toBe(expectedBusy ? 25 : 0)
+      expect(liveCount).toBe(expectedBusy ? 1 : 0)
+      expect(boardRow?.busy).toBe(expectedBusy)
+    })
+  })
+
+  test('all statuses side by side: nearest, most senior, left out, box units and board busy all match the rule', async () => {
+    const { prisma } = database
+    const heldRiders: Array<{ status: EnumDeliveryStatus; id: string; busy: boolean }> = []
+    const offeredRiders: Array<{ status: EnumDeliveryStatus; id: string; busy: boolean }> = []
+
+    // One fresh rider per status as courierId and one per status as matchedCourierId, at strictly increasing distances
+    // and strictly increasing join times so nearest and most senior have deterministic expected winners.
+    for (let index = 0; index < ALL_DELIVERY_STATUSES.length; index++) {
+      const status = ALL_DELIVERY_STATUSES[index]!
+      const heldRider = await addFreeRider(prisma, {
+        position: kmFromPickup(0.1 + index * 0.1),
+        createdAt: new Date(Date.UTC(2024, 0, 1 + index)),
+      })
+      await addDelivery(prisma, { courierId: heldRider.id, matchedCourierId: null, status, boxUnits: 20 })
+      heldRiders.push({ status, id: heldRider.id, busy: ON_A_JOB.includes(status) })
+
+      const offeredRider = await addFreeRider(prisma, {
+        position: kmFromPickup(2.0 + index * 0.1),
+        createdAt: new Date(Date.UTC(2024, 1, 1 + index)),
+      })
+      await addDelivery(prisma, { courierId: null, matchedCourierId: offeredRider.id, status, boxUnits: 20 })
+      offeredRiders.push({ status, id: offeredRider.id, busy: status === EnumDeliveryStatus.ASSIGNING_COURIER })
+
+      // Stale-position counterparts to verify countLeftOutForPosition across every status at once.
+      const staleHeld = await addFreeRider(prisma, {
+        position: kmFromPickup(0.1),
+        currentLocationAt: await minutesBeforePostgresNow(prisma, 15),
+      })
+      await addDelivery(prisma, { courierId: staleHeld.id, matchedCourierId: null, status, boxUnits: 20 })
+      const staleOffered = await addFreeRider(prisma, {
+        position: kmFromPickup(0.1),
+        currentLocationAt: await minutesBeforePostgresNow(prisma, 15),
+      })
+      await addDelivery(prisma, { courierId: null, matchedCourierId: staleOffered.id, status, boxUnits: 20 })
+    }
+
+    const expectedFreeFresh = [...heldRiders, ...offeredRiders].filter((one) => !one.busy).map((one) => one.id)
+    const nearest = await repository().findNearestAvailableCandidates(ORDER, 50)
+    const senior = await repository().findMostSeniorAvailableCourier(ORDER)
+    const leftOut = await repository().countLeftOutForPosition(ORDER)
+    const boardRows = new Map((await board().findWorkingCouriers(10)).map((one) => [one.id, one]))
+
+    // 5 free held statuses (CREATED, ASSIGNING_COURIER, DROPPED_OFF, CANCELED, FAILED) + 10 free offered statuses = 15.
+    expect(expectedFreeFresh).toHaveLength(15)
+    expect(nearest.map((one) => one.courierId)).toEqual(expectedFreeFresh)
+    expect(senior?.courier.id).toBe(heldRiders[0]!.id) // CREATED joined first and is free.
+    expect(leftOut).toBe(15)
+
+    for (const rider of [...heldRiders, ...offeredRiders]) {
+      expect(await repository().heldBoxUnits(rider.id)).toBe(rider.busy ? 20 : 0)
+      expect(boardRows.get(rider.id)?.busy).toBe(rider.busy)
+    }
+  })
+
+  test.each([EnumDeliveryStatus.DROPPED_OFF, EnumDeliveryStatus.CANCELED, EnumDeliveryStatus.FAILED])(
+    'a finished %s order that still carries matchedCourierId never makes a rider busy',
+    async (status) => {
+      const { prisma } = database
+      const withBothIds = await addFreeRider(prisma, { position: kmFromPickup(0.5) })
+      const withMatchedOnly = await addFreeRider(prisma, { position: kmFromPickup(1.0) })
+      await addDelivery(prisma, { courierId: withBothIds.id, matchedCourierId: withBothIds.id, status, boxUnits: 30 })
+      await addDelivery(prisma, { courierId: null, matchedCourierId: withMatchedOnly.id, status, boxUnits: 30 })
+
+      const nearest = await repository().findNearestAvailableCandidates(ORDER, 10)
+      const boardRows = new Map((await board().findWorkingCouriers(10)).map((one) => [one.id, one]))
+
+      expect(nearest.map((one) => one.courierId)).toEqual([withBothIds.id, withMatchedOnly.id])
+      expect(await repository().heldBoxUnits(withBothIds.id)).toBe(0)
+      expect(await repository().heldBoxUnits(withMatchedOnly.id)).toBe(0)
+      expect(await repository().liveDeliveryCount(withBothIds.id)).toBe(0)
+      expect(await repository().liveDeliveryCount(withMatchedOnly.id)).toBe(0)
+      expect(boardRows.get(withBothIds.id)?.busy).toBe(false)
+      expect(boardRows.get(withMatchedOnly.id)?.busy).toBe(false)
+    }
+  )
 })

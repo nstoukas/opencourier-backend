@@ -80,7 +80,7 @@ describe('UtcPrismaClient URL handling without a database (row 303)', () => {
     expect(capturedSuperOptions).toHaveLength(1)
     const forwarded = new URL(capturedSuperOptions[0]!.datasources!.postgres!.url!)
     expect(forwarded.pathname).toBe('/from_dotenv')
-    expect(forwarded.searchParams.get('options')).toBe('-c TimeZone=UTC')
+    expect(forwarded.searchParams.get('options')).toBe('-c plan_cache_mode=force_custom_plan -c TimeZone=UTC')
   })
 
   test('does not call dotenv when DB_URL is already present in process.env', () => {
@@ -91,7 +91,7 @@ describe('UtcPrismaClient URL handling without a database (row 303)', () => {
     expect(mockLoadEnv).not.toHaveBeenCalled()
     const forwarded = new URL(capturedSuperOptions[0]!.datasources!.postgres!.url!)
     expect(forwarded.pathname).toBe('/from_env')
-    expect(forwarded.searchParams.get('options')).toBe('-c TimeZone=UTC')
+    expect(forwarded.searchParams.get('options')).toBe('-c plan_cache_mode=force_custom_plan -c TimeZone=UTC')
   })
 
   test('an address passed in options wins over DB_URL in process.env', () => {
@@ -109,7 +109,7 @@ describe('UtcPrismaClient URL handling without a database (row 303)', () => {
     expect(forwarded.pathname).toBe('/explicit_db')
     expect(forwarded.username).toBe('explicit_user')
     expect(forwarded.searchParams.get('connection_limit')).toBe('5')
-    expect(forwarded.searchParams.get('options')).toBe('-c TimeZone=UTC')
+    expect(forwarded.searchParams.get('options')).toBe('-c plan_cache_mode=force_custom_plan -c TimeZone=UTC')
   })
 
   test('keeps existing options before appending -c TimeZone=UTC at the end so UTC wins', () => {
@@ -123,7 +123,7 @@ describe('UtcPrismaClient URL handling without a database (row 303)', () => {
 
     const forwarded = new URL(capturedSuperOptions[0]!.datasources!.postgres!.url!)
     expect(forwarded.searchParams.get('options')).toBe(
-      '-c statement_timeout=7000 -c TimeZone=Europe/Athens -c TimeZone=UTC'
+      '-c statement_timeout=7000 -c TimeZone=Europe/Athens -c plan_cache_mode=force_custom_plan -c TimeZone=UTC'
     )
     expect(forwarded.searchParams.get('connection_limit')).toBe('3')
   })
@@ -146,6 +146,6 @@ describe('UtcPrismaClient URL handling without a database (row 303)', () => {
     expect(decodeURIComponent(forwarded.password)).toBe(decodeURIComponent(original.password))
     expect(decodeURIComponent(forwarded.password)).toBe('p@ss#word/1%20')
     expect(forwarded.searchParams.get('host')).toBe('/cloudsql/proj:reg:inst')
-    expect(forwarded.searchParams.get('options')).toBe('-c TimeZone=UTC')
+    expect(forwarded.searchParams.get('options')).toBe('-c plan_cache_mode=force_custom_plan -c TimeZone=UTC')
   })
 })

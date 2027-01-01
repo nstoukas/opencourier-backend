@@ -13,6 +13,7 @@ import {
 describe('quoteCalculationType setting and startup replacement (Spec 0074, AC-2, AC-3, AC-3b, AC-6)', () => {
   let service: InstanceConfigDomainService
   let configRepository: {
+    snapshot: () => Promise<unknown>
     getByKey: jest.Mock
     saveByKey: jest.Mock
     inTransaction: jest.Mock
@@ -37,6 +38,8 @@ describe('quoteCalculationType setting and startup replacement (Spec 0074, AC-2,
     }
 
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFoundError),
       saveByKey: jest.fn().mockResolvedValue({}),
       inTransaction: jest.fn().mockImplementation(async (callback: (tx: typeof mockTx) => unknown) => callback(mockTx)),

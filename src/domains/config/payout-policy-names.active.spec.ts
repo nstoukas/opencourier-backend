@@ -42,6 +42,8 @@ describe('payout policy names (row 390)', () => {
       privacyNoticeVersion: { count: jest.fn(async () => 0) },
     }
     const repository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => repository,
       getByKey: async (key: string) => {
         const row = stored.get(key)
         if (!row) throw Object.assign(new Error('No row'), { name: 'NotFoundError' })

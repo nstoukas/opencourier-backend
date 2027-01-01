@@ -208,6 +208,8 @@ describe('chat-quick-replies and chat config settings (spec 0034, AC-13, AC-18)'
 
     beforeEach(() => {
       mockConfigRepository = {
+        // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+        snapshot: async (): Promise<unknown> => mockConfigRepository,
         getByKey: jest.fn(),
         saveByKey: jest.fn(),
       } as unknown as jest.Mocked<ConfigRepository>
@@ -309,6 +311,8 @@ describe('chat-quick-replies and chat config settings (spec 0034, AC-13, AC-18)'
     beforeEach(() => {
       mockTx = { $executeRaw: jest.fn(), settingChange: { create: jest.fn() } }
       configRepository = {
+        // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+        snapshot: async (): Promise<unknown> => configRepository,
         getByKey: jest.fn().mockRejectedValue(notFoundError),
         saveByKey: jest.fn(),
         inTransaction: jest.fn((callback) => callback(mockTx)),

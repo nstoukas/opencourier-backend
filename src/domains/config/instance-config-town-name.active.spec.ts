@@ -30,6 +30,8 @@ describe('InstanceConfigDomainService — townName setting (Spec 0072 AC-6)', ()
       settingChange: { create: jest.fn() },
     }
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFoundError),
       saveByKey: jest.fn(),
       inTransaction: jest.fn((callback) => callback(mockTx)),

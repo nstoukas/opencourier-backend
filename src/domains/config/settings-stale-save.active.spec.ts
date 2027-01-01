@@ -37,6 +37,8 @@ describe('saving settings that changed meanwhile (row 399)', () => {
       privacyNoticeVersion: { count: jest.fn(async () => approvedNotices) },
     }
     const repository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => repository,
       getByKey: async (key: string) => {
         reads.push(key)
         const value = stored.get(key)

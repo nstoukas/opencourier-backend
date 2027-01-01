@@ -25,6 +25,7 @@ import { positionMaxAgeOrOff } from './position-max-age'
 describe('positionMaxAgeMinutes setting and positionMaxAgeOrOff (Spec 0066, AC-1 & AC-2)', () => {
   let service: InstanceConfigDomainService
   let configRepository: {
+    snapshot: () => Promise<unknown>
     getByKey: jest.Mock
     saveByKey: jest.Mock
     inTransaction: jest.Mock
@@ -49,6 +50,8 @@ describe('positionMaxAgeMinutes setting and positionMaxAgeOrOff (Spec 0066, AC-1
       settingChange: { create: jest.fn().mockResolvedValue({ id: 'change-1' }) },
     }
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFound),
       saveByKey: jest.fn().mockResolvedValue({}),
       inTransaction: jest.fn().mockImplementation(async (work: (tx: typeof mockTx) => unknown) => work(mockTx)),

@@ -206,4 +206,41 @@ describe('UtcPrismaClient and PrismaService connection settings (row 303)', () =
       })
     })
   })
+
+  describe('plan_cache_mode=force_custom_plan (row 440)', () => {
+    test('the server defaults to auto while UtcPrismaClient and PrismaService both answer force_custom_plan', async () => {
+      const serverUrl = testDatabaseAddress().toString()
+
+      // Confirm the server itself is on Postgres's default (auto), so this test cannot pass accidentally.
+      const pgClient = new Client({ connectionString: serverUrl })
+      await pgClient.connect()
+      try {
+        const serverMode = await pgClient.query<{ plan_cache_mode: string }>('SHOW plan_cache_mode')
+        expect(serverMode.rows).toEqual([{ plan_cache_mode: 'auto' }])
+      } finally {
+        await pgClient.end()
+      }
+
+      const utcClient = makeClient(serverUrl)
+      const prismaService = track(new PrismaService({ datasources: { postgres: { url: serverUrl } } }))
+
+      expect(await utcClient.$queryRaw`SHOW plan_cache_mode`).toEqual([{ plan_cache_mode: 'force_custom_plan' }])
+      expect(await prismaService.$queryRaw`SHOW plan_cache_mode`).toEqual([{ plan_cache_mode: 'force_custom_plan' }])
+    })
+
+    test('overrides an earlier plan_cache_mode option in the URL while keeping unrelated options and UTC', async () => {
+      const address = testDatabaseAddress()
+      address.searchParams.set('options', '-c statement_timeout=7000 -c plan_cache_mode=force_generic_plan')
+      const client = makeClient(address.toString())
+
+      const [row] = await client.$queryRaw<Array<{ timeout: string; mode: string; tz: string }>>`
+        SELECT
+          current_setting('statement_timeout') AS "timeout",
+          current_setting('plan_cache_mode') AS "mode",
+          current_setting('TimeZone') AS "tz"
+      `
+
+      expect(row).toEqual({ timeout: '7s', mode: 'force_custom_plan', tz: 'UTC' })
+    })
+  })
 })

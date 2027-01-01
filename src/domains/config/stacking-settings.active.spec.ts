@@ -33,6 +33,8 @@ describe('Stacking co-op settings (spec 0048, AC-1)', () => {
     // Saves run in a single transaction that also writes the settings record (spec 0038).
     const tx = { $executeRaw: jest.fn().mockResolvedValue(1), settingChange: { create: jest.fn().mockResolvedValue({ id: 'change-1' }) } }
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFound),
       saveByKey: jest.fn().mockResolvedValue({}),
       inTransaction: jest.fn().mockImplementation(async (callback: any) => callback(tx)),

@@ -33,6 +33,8 @@ describe('InstanceConfigDomainService - Offer Timing Settings (Spec 0031: AC-1)'
     }
 
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFoundError),
       saveByKey: jest.fn().mockResolvedValue(undefined),
       inTransaction: jest.fn((callback) => callback(mockTx)),

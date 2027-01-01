@@ -37,6 +37,8 @@ describe('the offerSkipMinutes setting (row 144, Clauses 2, 3, 5, 6)', () => {
       settingChange: { create: jest.fn().mockResolvedValue({ id: 'change-1' }) },
     }
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFound),
       saveByKey: jest.fn().mockResolvedValue({}),
       inTransaction: jest.fn().mockImplementation(async (callback: any) => callback(mockTx)),

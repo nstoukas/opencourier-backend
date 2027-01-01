@@ -92,6 +92,8 @@ class Statement {
       return value instanceof Date ? value.getTime() : value
     }
     if ((match = /^'([^']*)'$/.exec(text))) return match[1]
+    // A value turned into one of the database's own types: here it stays the text it is.
+    if ((match = /^CAST\((\$\d+) AS "\w+"\)$/.exec(text))) return this.value(match[1] ?? '', scope)
     if ((match = /^"(\w+)"\."(\w+)"$/.exec(text))) return this.column(match[2] ?? '', scope, match[1])
     if ((match = /^"(\w+)"$/.exec(text))) return this.column(match[1] ?? '', scope)
     if ((match = /^"(\w+)"->>'(\w+)'$/.exec(text))) {

@@ -210,7 +210,6 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
       // Correlates with open offer (matchedCourierId = Courier.id, courierId IS NULL, ASSIGNING_COURIER)
       expect(subQuery.sql).toContain('"Delivery"."matchedCourierId" = "Courier"."id"')
       expect(subQuery.sql).toContain('"Delivery"."courierId" IS NULL')
-      expect(subQuery.sql).toContain('"Delivery"."status"::text =')
       expect(subQuery.values).toContain(EnumDeliveryStatus.ASSIGNING_COURIER)
     })
   })

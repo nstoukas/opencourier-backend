@@ -41,6 +41,8 @@ describe('Fairness Settings (Spec 0044: AC-5)', () => {
     }
 
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFoundError),
       saveByKey: jest.fn(),
       inTransaction: jest.fn((callback) => callback(mockTx)),

@@ -38,6 +38,8 @@ describe('The privacy periods (spec 0078)', () => {
     }
     // A settings table in memory: a row that is missing throws, as the real read does.
     const repository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => repository,
       getByKey: async (key: string) => {
         const value = stored.get(key)
         if (value === undefined) throw Object.assign(new Error('No row'), { name: 'NotFoundError' })

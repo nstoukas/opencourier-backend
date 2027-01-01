@@ -31,6 +31,8 @@ describe('Box Model: Instance Configuration Settings (AC-2)', () => {
     }
 
     mockConfigRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => mockConfigRepository,
       getByKey: jest.fn().mockRejectedValue(notFoundError),
       saveByKey: jest.fn().mockResolvedValue({}),
       inTransaction: jest.fn().mockImplementation(async (callback: any) => callback(mockTx)),

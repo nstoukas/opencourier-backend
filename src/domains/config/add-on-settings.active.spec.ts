@@ -34,6 +34,8 @@ describe('Add-on co-op settings (spec 0048, AC-1, row 81)', () => {
       settingChange: { create: jest.fn().mockResolvedValue({ id: 'change-1' }) },
     }
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFound),
       saveByKey: jest.fn().mockResolvedValue({}),
       inTransaction: jest.fn().mockImplementation(async (callback: any) => callback(tx)),

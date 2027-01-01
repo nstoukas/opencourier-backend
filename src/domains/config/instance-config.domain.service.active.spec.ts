@@ -1,4 +1,4 @@
-import { BadRequestException, ValidationPipe } from '@nestjs/common'
+import { BadRequestException, Logger, ValidationPipe } from '@nestjs/common'
 import {
   InstanceConfigDomainService,
   NUMERIC_SETTING_RULES,
@@ -52,6 +52,8 @@ describe('InstanceConfigDomainService', () => {
     }
 
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn(),
       saveByKey: jest.fn(),
       inTransaction: jest.fn((callback) => callback(mockTx)),
@@ -1225,7 +1227,7 @@ describe('InstanceConfigDomainService', () => {
 
       // Verify getInstanceConfigSettings output with missing row
       it('returns restaurantHistoryDays: 30 in getInstanceConfigSettings with no row and logs no "Missing variable \'restaurantHistoryDays\'" warning', async () => {
-        const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation()
+        const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation()
         configRepository.getByKey.mockImplementation(async () => {
           throw notFoundError
         })
@@ -1415,7 +1417,7 @@ describe('InstanceConfigDomainService', () => {
       })
 
       it('returns sosLocationRetentionDays: 30 in getInstanceConfigSettings with no row and logs no missing variable warning', async () => {
-        const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation()
+        const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation()
         configRepository.getByKey.mockImplementation(async () => {
           throw notFoundError
         })
@@ -1644,7 +1646,7 @@ describe('InstanceConfigDomainService', () => {
       })
 
       it('returns handBackSeconds: 60 in getInstanceConfigSettings with no row and logs no "Missing variable \'handBackSeconds\'" warning', async () => {
-        const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation()
+        const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation()
         configRepository.getByKey.mockImplementation(async () => {
           throw notFoundError
         })
@@ -1879,7 +1881,7 @@ describe('InstanceConfigDomainService', () => {
       })
 
       it('returns arrivalRadiusMetres: 50 in getInstanceConfigSettings with no row and logs no warning', async () => {
-        const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation()
+        const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation()
         configRepository.getByKey.mockImplementation(async () => {
           throw notFoundError
         })
@@ -2271,7 +2273,7 @@ describe('InstanceConfigDomainService', () => {
 
     // Requirement 4: getInstanceConfigSettings returns null and logs no missing variable warning for dispatchPhoneNumber
     it('returns dispatchPhoneNumber: null in getInstanceConfigSettings with no dispatchPhoneNumber row and logs no "Missing variable \'dispatchPhoneNumber\'" warning', async () => {
-      const warnSpy = jest.spyOn(service['logger'], 'warn').mockImplementation()
+      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation()
 
       // All keys reject with notFoundError, simulating missing configuration rows
       configRepository.getByKey.mockImplementation(async () => {

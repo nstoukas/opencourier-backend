@@ -33,6 +33,7 @@ import { InstanceConfigDomainService, NUMERIC_SETTING_RULES } from './instance-c
 describe('offerStuckMinutes setting and Spec 0069 copy (AC-6 & AC-7)', () => {
   let service: InstanceConfigDomainService
   let configRepository: {
+    snapshot: () => Promise<unknown>
     getByKey: jest.Mock
     saveByKey: jest.Mock
     inTransaction: jest.Mock
@@ -57,6 +58,8 @@ describe('offerStuckMinutes setting and Spec 0069 copy (AC-6 & AC-7)', () => {
       settingChange: { create: jest.fn().mockResolvedValue({ id: 'change-1' }) },
     }
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFound),
       saveByKey: jest.fn().mockResolvedValue({}),
       inTransaction: jest.fn().mockImplementation(async (work: (tx: typeof mockTx) => unknown) => work(mockTx)),

@@ -38,6 +38,8 @@ describe('fairnessWeightShift, the co-op setting (spec 0049: AC-1, cross check 5
   beforeEach(() => {
     mockTx = { $executeRaw: jest.fn(), settingChange: { create: jest.fn() } }
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFoundError),
       saveByKey: jest.fn(),
       inTransaction: jest.fn((callback) => callback(mockTx)),

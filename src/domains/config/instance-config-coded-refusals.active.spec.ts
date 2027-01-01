@@ -45,6 +45,8 @@ describe('InstanceConfigDomainService coded refusals (Row 251)', () => {
     }
 
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFoundError),
       saveByKey: jest.fn(),
       inTransaction: jest.fn((callback) => callback(mockTx)),
@@ -341,6 +343,8 @@ describe('InstanceConfigDomainService remaining coded refusals (Row 252)', () =>
     }
 
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFoundError),
       saveByKey: jest.fn(),
       inTransaction: jest.fn((callback) => callback(mockTx)),

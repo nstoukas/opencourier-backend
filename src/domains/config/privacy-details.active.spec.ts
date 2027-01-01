@@ -135,6 +135,8 @@ describe('the co-op details (spec 0078, AC-23)', () => {
         privacyNoticeVersion: { count: jest.fn(async () => approvedNotices) },
       }
       const repository = {
+        // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+        snapshot: async (): Promise<unknown> => repository,
         getByKey: async (key: string) => {
           const value = stored.get(key)
           if (value === undefined) throw Object.assign(new Error('No row'), { name: 'NotFoundError' })

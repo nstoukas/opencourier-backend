@@ -131,3 +131,229 @@ describe('DeliveryRepository.claimOfferWithinBox with freeRiderOnly on a real Po
     expect(outcome).toBe('CLAIMED')
   })
 })
+
+// Row 440: claim limits (third delivery and full box) run against a real Postgres using the updated deliveryStatusIn SQL.
+describe('DeliveryRepository claim limits on a real Postgres (row 440)', () => {
+  const database = freshDatabase()
+  const repository = () => new DeliveryRepository(database.prisma)
+
+  const waitingOrder = (boxUnits = 25) =>
+    addDelivery(database.prisma, { status: EnumDeliveryStatus.ASSIGNING_COURIER, boxUnits })
+
+  const claimWhere = {
+    status: EnumDeliveryStatus.ASSIGNING_COURIER,
+    matchedCourierId: null,
+    courierId: null,
+  }
+
+  test.each<
+    [
+      string,
+      (riderId: string) => Array<{ courierId?: string | null; matchedCourierId?: string | null; status: EnumDeliveryStatus }>
+    ]
+  >([
+    [
+      'two ongoing jobs',
+      (id) => [
+        { courierId: id, matchedCourierId: id, status: EnumDeliveryStatus.ACCEPTED },
+        { courierId: id, matchedCourierId: id, status: EnumDeliveryStatus.PICKED_UP },
+      ],
+    ],
+    [
+      'one ongoing job and one open offer',
+      (id) => [
+        { courierId: id, matchedCourierId: id, status: EnumDeliveryStatus.ON_THE_WAY },
+        { courierId: null, matchedCourierId: id, status: EnumDeliveryStatus.ASSIGNING_COURIER },
+      ],
+    ],
+    [
+      'two open offers',
+      (id) => [
+        { courierId: null, matchedCourierId: id, status: EnumDeliveryStatus.ASSIGNING_COURIER },
+        { courierId: null, matchedCourierId: id, status: EnumDeliveryStatus.ASSIGNING_COURIER },
+      ],
+    ],
+    [
+      'one ongoing job and one taken offer not yet ACCEPTED',
+      (id) => [
+        { courierId: id, matchedCourierId: id, status: EnumDeliveryStatus.DISPATCHED },
+        { courierId: id, matchedCourierId: id, status: EnumDeliveryStatus.ASSIGNING_COURIER },
+      ],
+    ],
+  ])('refuses a third delivery with TWO_HELD when the rider holds %s, and writes nothing', async (_what, held) => {
+    const rider = await addRider(database.prisma)
+    for (const delivery of held(rider.id)) {
+      await addDelivery(database.prisma, { ...delivery, boxUnits: 10 })
+    }
+    const third = await waitingOrder(10)
+
+    const outcome = await repository().claimOfferWithinBox(
+      third.id,
+      rider.id,
+      claimWhere,
+      { matchedCourierId: rider.id, offeredAt: NOW },
+      false
+    )
+    // Even an admin override (allowOverCapacity: true) cannot bypass the limit of two live deliveries.
+    const adminAttempt = await repository().claimForRiderWithinBox(
+      third.id,
+      rider.id,
+      claimWhere,
+      { matchedCourierId: rider.id, offeredAt: NOW },
+      true
+    )
+
+    expect(outcome).toBe('TWO_HELD')
+    expect(adminAttempt.outcome).toBe('TWO_HELD')
+    const after = await database.prisma.delivery.findUniqueOrThrow({ where: { id: third.id } })
+    expect(after.matchedCourierId).toBeNull()
+    expect(after.offeredAt).toBeNull()
+  })
+
+  test('refuses a delivery with BOX_FULL when held box units plus the order exceed 100, and writes nothing', async () => {
+    const rider = await addRider(database.prisma)
+    await addDelivery(database.prisma, {
+      courierId: rider.id,
+      matchedCourierId: rider.id,
+      status: EnumDeliveryStatus.PICKED_UP,
+      boxUnits: 60,
+    })
+    const tooBig = await waitingOrder(41)
+
+    const result = await repository().claimForRiderWithinBox(
+      tooBig.id,
+      rider.id,
+      claimWhere,
+      { matchedCourierId: rider.id, offeredAt: NOW },
+      false
+    )
+
+    expect(result).toEqual({ outcome: 'BOX_FULL', heldUnits: 60, deliveryUnits: 41 })
+    const after = await database.prisma.delivery.findUniqueOrThrow({ where: { id: tooBig.id } })
+    expect(after.matchedCourierId).toBeNull()
+    expect(after.offeredAt).toBeNull()
+  })
+
+  test('counts open-offer box units and return-trip food toward BOX_FULL, and allows exactly 100 units', async () => {
+    const { prisma } = database
+    const riderWithOffer = await addRider(prisma)
+    await addDelivery(prisma, {
+      matchedCourierId: riderWithOffer.id,
+      courierId: null,
+      status: EnumDeliveryStatus.ASSIGNING_COURIER,
+      boxUnits: 60,
+    })
+    const exactFit = await waitingOrder(40)
+    const oneTooMany = await waitingOrder(41)
+
+    expect(
+      await repository().claimOfferWithinBox(
+        oneTooMany.id,
+        riderWithOffer.id,
+        claimWhere,
+        { matchedCourierId: riderWithOffer.id, offeredAt: NOW },
+        false
+      )
+    ).toBe('BOX_FULL')
+
+    expect(
+      await repository().claimOfferWithinBox(
+        exactFit.id,
+        riderWithOffer.id,
+        claimWhere,
+        { matchedCourierId: riderWithOffer.id, offeredAt: NOW },
+        false
+      )
+    ).toBe('CLAIMED')
+
+    // Return-trip food (cancelled after pickup with no food outcome yet) also fills the box.
+    const riderReturningFood = await addRider(prisma)
+    await addDelivery(prisma, {
+      courierId: riderReturningFood.id,
+      status: EnumDeliveryStatus.CANCELED,
+      cancelledFromStatus: EnumDeliveryStatus.PICKED_UP,
+      cancelledAt: new Date(),
+      foodOutcome: null,
+      boxUnits: 70,
+    })
+    const overBox = await waitingOrder(35)
+
+    const result = await repository().claimForRiderWithinBox(
+      overBox.id,
+      riderReturningFood.id,
+      claimWhere,
+      { matchedCourierId: riderReturningFood.id, offeredAt: NOW },
+      false
+    )
+    expect(result).toEqual({ outcome: 'BOX_FULL', heldUnits: 70, deliveryUnits: 35 })
+
+    // Admin override (allowOverCapacity: true) claims past 100 units and reports the locked totals.
+    const override = await repository().claimForRiderWithinBox(
+      overBox.id,
+      riderReturningFood.id,
+      claimWhere,
+      { matchedCourierId: riderReturningFood.id, offeredAt: NOW },
+      true
+    )
+    expect(override).toEqual({ outcome: 'CLAIMED', heldUnits: 70, deliveryUnits: 35 })
+  })
+
+  test('finished orders with matchedCourierId set do not count toward TWO_HELD or BOX_FULL', async () => {
+    const rider = await addRider(database.prisma)
+    for (const status of [EnumDeliveryStatus.DROPPED_OFF, EnumDeliveryStatus.CANCELED, EnumDeliveryStatus.FAILED]) {
+      await addDelivery(database.prisma, {
+        courierId: rider.id,
+        matchedCourierId: rider.id,
+        status,
+        boxUnits: 80,
+      })
+    }
+    const next = await waitingOrder(50)
+
+    const outcome = await repository().claimOfferWithinBox(
+      next.id,
+      rider.id,
+      claimWhere,
+      { matchedCourierId: rider.id, offeredAt: NOW },
+      false
+    )
+
+    expect(outcome).toBe('CLAIMED')
+  })
+
+  test('claimStackWithinBox enforces both TWO_HELD and BOX_FULL on a real Postgres', async () => {
+    const { prisma } = database
+    const busyRider = await addRider(prisma)
+    await addDelivery(prisma, { courierId: busyRider.id, status: EnumDeliveryStatus.ACCEPTED, boxUnits: 10 })
+    const first = await waitingOrder(20)
+    const second = await waitingOrder(20)
+
+    expect(
+      await repository().claimStackWithinBox(
+        busyRider.id,
+        { deliveryId: first.id, data: { matchedCourierId: busyRider.id, offeredAt: NOW } },
+        { deliveryId: second.id, data: { matchedCourierId: busyRider.id, offeredAt: NOW } }
+      )
+    ).toBe('TWO_HELD')
+
+    const freeRider = await addRider(prisma)
+    const heavyA = await waitingOrder(60)
+    const heavyB = await waitingOrder(41)
+
+    expect(
+      await repository().claimStackWithinBox(
+        freeRider.id,
+        { deliveryId: heavyA.id, data: { matchedCourierId: freeRider.id, offeredAt: NOW } },
+        { deliveryId: heavyB.id, data: { matchedCourierId: freeRider.id, offeredAt: NOW } }
+      )
+    ).toBe('BOX_FULL')
+
+    expect(
+      await repository().claimStackWithinBox(
+        freeRider.id,
+        { deliveryId: first.id, data: { matchedCourierId: freeRider.id, offeredAt: NOW } },
+        { deliveryId: second.id, data: { matchedCourierId: freeRider.id, offeredAt: NOW } }
+      )
+    ).toBe('CLAIMED')
+  })
+})

@@ -41,6 +41,8 @@ describe('the stackPairBlockMinutes setting (row 147, Clauses 2, 3, 4, 5)', () =
       settingChange: { create: jest.fn().mockResolvedValue({ id: 'change-1' }) },
     }
     configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFound),
       saveByKey: jest.fn().mockResolvedValue({}),
       inTransaction: jest.fn().mockImplementation(async (callback: any) => callback(mockTx)),

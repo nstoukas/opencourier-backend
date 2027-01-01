@@ -26,6 +26,8 @@ describe('takeSettingsLock: the one lock the settings save and the privacy notic
     // No setting row exists yet, which the repository reports as a not found error (as the config tests do).
     const notFound = Object.assign(new Error('Record not found in config table'), { name: 'NotFoundError' })
     const configRepository = {
+      // The full read asks for all the rows at once (row 440); this fake answers for them itself.
+      snapshot: async (): Promise<unknown> => configRepository,
       getByKey: jest.fn().mockRejectedValue(notFound),
       saveByKey: jest.fn(),
       inTransaction: jest.fn((callback) => callback(tx)),
