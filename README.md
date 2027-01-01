@@ -2,27 +2,6 @@
 
 Ensure you read through this whole README before starting backend development.
 
-# Generate your own EOA using Metamask/viem/ethers
-
-from the apps/backend directory run:
-
-```sh
-node gen-eoa.js
-```
-
-View the logs and copy your private key as your API key for your Paymaster in your env.
-
-Then, you can get Base Sepolia ETH [here](https://www.alchemy.com/faucets/base-sepolia) with your address.
-And Base Sepolia USDC [here](https://faucet.circle.com/) with your address.
-Add Base Sepolia ETH [here](https://base-sepolia.degenchest.com/)
-
-You can also use these values:
-
-```json
-Address: 0x9b0a1C6706561cd43b2F1F46e9280Aae0E4eDCf6
-Private Key: 0xb10ea9d1aebd39f4c256ac9229b1d0d50cd435fc16f80af8d45910e5ba6f4492
-```
-
 # Stack
 
 - [NestJS](https://nestjs.com/) - A progressive Node.js framework for building efficient, reliable and scalable server-side applications.
@@ -58,17 +37,8 @@ Note that you can use `yarn run prisma:seed` to insert testing courier data in t
 Now that this initial setup is complete, going forward you can use `npm run dev` to start the database and server in development mode.
 **IMPORTANT NOTE:** if you make any changes to DTOs or the Prisma schema, you must regenerate your prisma client with `npm run prisma:generate` before starting the server.
 
-### Alternative: Docker Compose setup
-
-In the `server` subdirectory, run:
-
-```sh
-yarn compose:up
-```
-
 ## Known errors:
 
-- [ ] ✘ Network nosh-backend_default w/ npm run compose:down - has to do with pgAdmin config.
 - [ ] ! db The requested image's platform (linux/amd64) does not match the detected host platform (linux/arm64/v8) and no specific platform was requested 0.0s. Issue with M1 and M2 chips running local docker container with [PostGIS image](https://registry.hub.docker.com/r/postgis/postgis/tags?page=1&name=12-3.3)
 
 ## Available Scripts
@@ -174,14 +144,6 @@ pgAdmin is configured out of the box in the docker compose file for this project
         - **create nested related_entity without entity input**: Handles the creation of a related_entity without requiring an entity input.
         - **updated nested related_entity without entity input**: Handles the update of a nested related_entity without requiring an entity input.
 
-## Google Cloud
-
-Pushes to the `develop` branch automatically build and deploy a Docker image of the server built from source.
-The containerized server is built with Cloud Build, stored on the Artifact Registry, and deployed to Cloud Run.
-
-The database is hosted on Cloud SQL.
-If you need to connect to the Cloud database directly, use Cloud SQL Proxy.
-
 ## Environment Variables (work in progress):
 
 | Environment          | Description                              | Value                                                      |
@@ -198,60 +160,6 @@ If you need to connect to the Cloud database directly, use Cloud SQL Proxy.
 | JWT_EXPIRATION       | JWT expiration in days                   | 2d                                                         |
 
 \*db-provider - the prisma DB provider (for example: for postgres is postgresql)
-
-## Integrations
-
-This server integrates with a variety of logistics, menu management, and point-of-sale systems. Many of these systems send webhooks to the server to do things like update the status of an order.
-
-### external api components
-
-- apiFactory
-- service(s)
-- module
-
-### external api providers
-
-- chowly
-- checkmate
-- shipday
-- stripe
-
-### creating new integrations
-
-- Creating an ApiClient for the service.
-- Adding an option in the database for the event source property in the OrderEvent table.
-
-### deploying a new integration
-
-- for the integration to work in the development server, there needs to be an associated .env entry for the api key in the google cloud environment. Please coordinate with the relevant team member to ensure the integration
-
-### tools
-
-#### Ngrok for http tunneling (used for webhook local testing)
-
-- [ngrok](https://ngrok.com/docs) is used to test webhooks locally.
-- see NgrokMiddleware for logic.
-  - install ngrok with homebrew `brew install ngrok/ngrok/ngrok`
-  - get authtoken from mike
-  - configure auth token by running `ngrok config add-authtoken TOKEN`
-  - run `ngrok http --domain=ac3b48ee3bd3-5274774505558921742.ngrok-free.app 3000` to open an http tunnel for webhook forwarding to localhost:3000
-  - the /util/middleware/NgrokMiddleware is applied to POST routes for certain endpoints that we expect to receive webhooks from
-  - webhooks that are sent to the development server will be forwarded to localhost:3000 for testing
-
-#### Gcloud CLI (used for interfacing with hosted db)
-
-Details on installing gcloud CLI are [here](https://cloud.google.com/sql/docs/postgres/connect-instance-auth-proxy#mac-m1) but you can just follow this.
-
-Install [gcloud CLI](https://dl.google.com/dl/cloudsdk/channels/rapid/downloads/google-cloud-cli-439.0.0-darwin-x86_64.tar.gz)
-
-- Unzip and run install.sh
-
-In your terminal:
-
-```sh
-yarn gcloud
-```
-
 
 # Setup on MacOS
 
