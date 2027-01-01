@@ -12,7 +12,7 @@ import {
 } from '@prisma/types'
 import { DeliveryEventService } from './delivery-event.service'
 import { WebsocketDispatcher } from '../websocket/models/WebsocketDispatcher'
-import { CourierRepository, busyCourierDeliverySubQuery } from 'src/persistence/repositories/courier.repository'
+import { CourierRepository } from 'src/persistence/repositories/courier.repository'
 import { DeliveryRepository } from 'src/persistence/repositories/delivery.repository'
 import { DeliveryEventRepository } from 'src/persistence/repositories/delivery-event.repository'
 import { TaskBusScheduler } from '../taskBus/models/TaskBusScheduler'
@@ -202,15 +202,6 @@ describe('Offer Expiry - Review Fixes Regressions (Scope row 61 review)', () => 
       expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenCalledTimes(1)
       expect(mockDeliveryMatchingService.findCourierForDelivery).toHaveBeenCalledWith('del-wait-1')
       expect(mockWebsocketDispatcher.sendOfferToCourier).toHaveBeenCalledTimes(1)
-    })
-
-    it('busyCourierDeliverySubQuery contains open offer clause to exclude riders with unanswered offers', () => {
-      const subQuery = busyCourierDeliverySubQuery()
-
-      // Correlates with open offer (matchedCourierId = Courier.id, courierId IS NULL, ASSIGNING_COURIER)
-      expect(subQuery.sql).toContain('"Delivery"."matchedCourierId" = "Courier"."id"')
-      expect(subQuery.sql).toContain('"Delivery"."courierId" IS NULL')
-      expect(subQuery.values).toContain(EnumDeliveryStatus.ASSIGNING_COURIER)
     })
   })
 

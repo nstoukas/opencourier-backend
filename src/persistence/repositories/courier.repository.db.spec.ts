@@ -10,7 +10,7 @@ import { foldSearchText } from 'src/rest-api/common/search-fold'
 import { PrismaService } from 'src/services/prisma/prisma.service'
 import { freshDatabase, waitForLockWaiter } from '../test-database.spec'
 import { addDelivery, addLocation, addRestaurant, addRider, addSos, addUser } from '../test-rows.spec'
-import { busyCourierDeliverySubQuery, CourierRepository, heldBoxDeliveriesWhere } from './courier.repository'
+import { CourierRepository } from './courier.repository'
 import { DispatchBoardRepository } from './dispatch-board.repository'
 
 // Scope row 303 & spec 0080: heldBoxDeliveriesWhere compares Delivery.cancelledAt (stored as UTC without a time zone)
@@ -1319,30 +1319,89 @@ describe('Row 440: matching indexes, query plan and status-by-status busy rule',
     expect(byName.get('Delivery_matchedCourierId_idx')).toContain('("matchedCourierId")')
   })
 
-  test('the query plan of the busy lookup and box lookup uses Delivery_status_idx with enable_seqscan off', async () => {
+  interface ExplainPlanNode {
+    'Relation Name'?: string
+    'Index Name'?: string
+    Plans?: ExplainPlanNode[]
+    [key: string]: unknown
+  }
+
+  // Collects every node in a JSON EXPLAIN tree that scans `table` (or one of its indexes, since Postgres's
+  // Bitmap Index Scan reports Index Name without Relation Name), stripping nested children so Courier filters stay separate.
+  function nodesForTable(node: ExplainPlanNode, table: string): ExplainPlanNode[] {
+    const matches = node['Relation Name'] === table || node['Index Name']?.startsWith(`${table}_`) === true
+    const own = matches ? [{ ...node, Plans: undefined }] : []
+    const children = (node.Plans ?? []).flatMap((child) => nodesForTable(child, table))
+    return [...own, ...children]
+  }
+
+  // Runs a real CourierRepository method through a thin Proxy that records the exact Prisma.Sql sent to $queryRaw,
+  // then asks Postgres for its EXPLAIN plan (text and JSON) with seqscan off — never a hand-copied query.
+  async function explainRepositoryQuery(
+    prisma: PrismaService,
+    run: (repo: CourierRepository) => Promise<unknown>
+  ): Promise<{ text: string; deliveryNodes: ExplainPlanNode[] }> {
+    let captured: Prisma.Sql | undefined
+    const capturingPrisma = new Proxy(prisma, {
+      get(target, prop, receiver) {
+        if (prop === '$queryRaw') {
+          return (first: Prisma.Sql | TemplateStringsArray, ...rest: unknown[]) => {
+            captured = Array.isArray(first) ? Prisma.sql(first as TemplateStringsArray, ...rest) : (first as Prisma.Sql)
+            return target.$queryRaw(captured)
+          }
+        }
+        const value = Reflect.get(target, prop, receiver)
+        return typeof value === 'function' ? value.bind(target) : value
+      },
+    })
+
+    await run(new CourierRepository(capturingPrisma))
+    if (!captured) throw new Error('Expected the repository method to send a raw SQL query')
+
+    return prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off')
+      const textRows = await tx.$queryRaw<Array<{ 'QUERY PLAN': string }>>(Prisma.sql`EXPLAIN ${captured}`)
+      const jsonRows = await tx.$queryRaw<Array<{ 'QUERY PLAN': Array<{ Plan: ExplainPlanNode }> }>>(
+        Prisma.sql`EXPLAIN (FORMAT JSON) ${captured}`
+      )
+      const rootPlan = jsonRows[0]?.['QUERY PLAN']?.[0]?.Plan
+      if (!rootPlan) throw new Error('Postgres returned no JSON query plan')
+      return {
+        text: textRows.map((row) => row['QUERY PLAN']).join('\n'),
+        deliveryNodes: nodesForTable(rootPlan, 'Delivery'),
+      }
+    })
+  }
+
+  test('the real query plans of the busy lookup, box lookup and findAddOnCandidates use Delivery_status_idx and never compare Delivery.status as text', async () => {
     const { prisma } = database
     const rider = await addFreeRider(prisma)
     await seedFinishedHistory(prisma, rider.id, 200)
 
-    const { busyPlan, boxPlan } = await prisma.$transaction(async (tx) => {
-      await tx.$executeRawUnsafe('SET LOCAL enable_seqscan = off')
-      const busyRows = await tx.$queryRaw<Array<{ 'QUERY PLAN': string }>>(Prisma.sql`
-        EXPLAIN SELECT "Courier"."id" FROM "Courier" WHERE EXISTS (${busyCourierDeliverySubQuery()})
-      `)
-      const boxRows = await tx.$queryRaw<Array<{ 'QUERY PLAN': string }>>(Prisma.sql`
-        EXPLAIN SELECT COALESCE(SUM("Delivery"."boxUnits"), 0)::int
-        FROM "Delivery"
-        WHERE ${heldBoxDeliveriesWhere(Prisma.sql`${rider.id}`)}
-      `)
-      return {
-        busyPlan: busyRows.map((row) => row['QUERY PLAN']).join('\n'),
-        boxPlan: boxRows.map((row) => row['QUERY PLAN']).join('\n'),
-      }
-    })
+    // Busy lookup: liveDeliveriesWhere directly (liveDeliveryCount) and correlated inside the matcher (findNearestAvailableCandidates).
+    const liveCountPlan = await explainRepositoryQuery(prisma, (repo) => repo.liveDeliveryCount(rider.id))
+    const nearestBusyPlan = await explainRepositoryQuery(prisma, (repo) =>
+      repo.findNearestAvailableCandidates({ ...ORDER, boxUnits: undefined }, 10)
+    )
+    // Box lookup: all three branches of heldBoxDeliveriesWhere (heldBoxUnits).
+    const boxPlan = await explainRepositoryQuery(prisma, (repo) => repo.heldBoxUnits(rider.id))
+    // Add-on lookup: the LATERAL Delivery job filter plus liveDeliveryCountSql and boxRoomCondition.
+    const addOnPlan = await explainRepositoryQuery(prisma, (repo) => repo.findAddOnCandidates(ORDER, 10))
 
-    // Comparing "Delivery"."status" directly (not "status"::text) lets Postgres scan Delivery_status_idx.
-    expect(busyPlan).toContain('Delivery_status_idx')
-    expect(boxPlan).toContain('Delivery_status_idx')
+    // Single-table Delivery queries must not cast status to text anywhere in their plan.
+    expect(liveCountPlan.text).toContain('Delivery_status_idx')
+    expect(liveCountPlan.text).not.toContain('(status)::text')
+    expect(boxPlan.text).toContain('Delivery_status_idx')
+    expect(boxPlan.text).not.toContain('(status)::text')
+
+    // For every query (including multi-table joins where Courier.status is separate), every Delivery scan node
+    // must use Delivery_status_idx and never compare Delivery.status as text.
+    for (const { deliveryNodes } of [liveCountPlan, nearestBusyPlan, boxPlan, addOnPlan]) {
+      expect(deliveryNodes.length).toBeGreaterThan(0)
+      const serialized = JSON.stringify(deliveryNodes)
+      expect(serialized).toContain('Delivery_status_idx')
+      expect(serialized).not.toContain('(status)::text')
+    }
   })
 
   test('gives the exact same ordered offers and counts with and without both new indexes', async () => {

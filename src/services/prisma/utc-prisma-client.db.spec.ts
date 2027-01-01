@@ -242,5 +242,41 @@ describe('UtcPrismaClient and PrismaService connection settings (row 303)', () =
 
       expect(row).toEqual({ timeout: '7s', mode: 'force_custom_plan', tz: 'UTC' })
     })
+
+    describe('plansForTheValues on a single-connection pool', () => {
+      // Limit the pool to a single connection so SET plan_cache_mode applies to the exact session plansForTheValues reads.
+      async function clientWithPlanCacheMode(mode: string): Promise<UtcPrismaClient> {
+        const address = testDatabaseAddress()
+        address.searchParams.set('connection_limit', '1')
+        const client = makeClient(address.toString())
+        await client.$connect()
+        await client.$executeRawUnsafe(`SET plan_cache_mode TO '${mode}'`)
+        return client
+      }
+
+      test('answers true through a normal UtcPrismaClient and PrismaService', async () => {
+        const serverUrl = testDatabaseAddress().toString()
+        const utcClient = makeClient(serverUrl)
+        const prismaService = track(new PrismaService({ datasources: { postgres: { url: serverUrl } } }))
+
+        await expect(utcClient.plansForTheValues()).resolves.toBe(true)
+        await expect(prismaService.plansForTheValues()).resolves.toBe(true)
+      })
+
+      test.each(['auto', 'force_generic_plan'])(
+        'answers false after the session is set to %s',
+        async (mode) => {
+          const client = await clientWithPlanCacheMode(mode)
+
+          await expect(client.plansForTheValues()).resolves.toBe(false)
+        }
+      )
+
+      test('answers true when the session is explicitly set to force_custom_plan', async () => {
+        const client = await clientWithPlanCacheMode('force_custom_plan')
+
+        await expect(client.plansForTheValues()).resolves.toBe(true)
+      })
+    })
   })
 })

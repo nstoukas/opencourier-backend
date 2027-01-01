@@ -1,3 +1,4 @@
+import { Logger } from '@nestjs/common'
 import { testDatabaseAddress } from 'src/persistence/test-database.spec'
 import { PrismaService } from './prisma.service'
 
@@ -91,5 +92,61 @@ describe('PrismaService startup UTC check on a real Postgres (row 303)', () => {
     await service.$executeRaw`SET TimeZone TO 'Europe/London'`
 
     await expect(service.onModuleInit()).rejects.toThrow('The database connection is on Europe/London, not UTC')
+  })
+})
+
+// Scope row 440: PrismaService.onModuleInit warns (without refusing startup) if plan_cache_mode was dropped,
+// logs nothing when force_custom_plan is intact, and still lets the UTC refusal reject first.
+describe('PrismaService startup plan_cache_mode check on a real Postgres (row 440)', () => {
+  const clientsToClose: Array<{ $disconnect(): Promise<void> }> = []
+
+  afterEach(async () => {
+    jest.restoreAllMocks()
+    while (clientsToClose.length > 0) {
+      const client = clientsToClose.pop()
+      await client?.$disconnect()
+    }
+  })
+
+  function track<T extends { $disconnect(): Promise<void> }>(client: T): T {
+    clientsToClose.push(client)
+    return client
+  }
+
+  test('onModuleInit resolves and logs no warning when plan_cache_mode is force_custom_plan', async () => {
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {})
+    const service = track(new PrismaService({ datasources: { postgres: { url: testDatabaseAddress().toString() } } }))
+
+    await expect(service.onModuleInit()).resolves.toBeUndefined()
+    expect(warnSpy).not.toHaveBeenCalled()
+  })
+
+  test('onModuleInit logs exactly one warning and still resolves when the session plan_cache_mode is auto', async () => {
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {})
+    const address = testDatabaseAddress()
+    // Limit the pool to a single connection so SET plan_cache_mode applies to the exact session onModuleInit inspects.
+    address.searchParams.set('connection_limit', '1')
+    const service = track(new PrismaService({ datasources: { postgres: { url: address.toString() } } }))
+
+    await service.$connect()
+    await service.$executeRaw`SET plan_cache_mode TO 'auto'`
+
+    await expect(service.onModuleInit()).resolves.toBeUndefined()
+    expect(warnSpy).toHaveBeenCalledTimes(1)
+    expect(String(warnSpy.mock.calls[0]?.[0])).toContain('plan_cache_mode')
+  })
+
+  test('onModuleInit rejects with the time zone error first and logs no warning when both TimeZone and plan_cache_mode are wrong', async () => {
+    const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => {})
+    const address = testDatabaseAddress()
+    address.searchParams.set('connection_limit', '1')
+    const service = track(new PrismaService({ datasources: { postgres: { url: address.toString() } } }))
+
+    await service.$connect()
+    await service.$executeRaw`SET TimeZone TO 'Europe/Athens'`
+    await service.$executeRaw`SET plan_cache_mode TO 'auto'`
+
+    await expect(service.onModuleInit()).rejects.toThrow('The database connection is on Europe/Athens, not UTC')
+    expect(warnSpy).not.toHaveBeenCalled()
   })
 })

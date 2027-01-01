@@ -54,7 +54,7 @@ const RAW_SQL: Record<string, RawSql> = {
   'persistence/repositories/weather-supplement.repository.ts': { calls: 1, untested: 0 },
   'persistence/settings-lock.ts': { calls: 1, untested: 1 },
   'rest-api/health/health.service.ts': { calls: 1, untested: 1 },
-  'services/prisma/utc-prisma-client.ts': { calls: 1, untested: 0 },
+  'services/prisma/utc-prisma-client.ts': { calls: 2, untested: 0 },
   'services/split-request/split-request.service.ts': { calls: 1, untested: 1 },
 }
 
