@@ -12,7 +12,6 @@ import {
   addOnPart,
   addOnRefusal,
   bestAddOnSequence,
-  describeAddOn,
   isAddOnOffer,
   isCarryingFood,
 } from './add-on'
@@ -405,43 +404,7 @@ describe('Add-on pure domain rules (spec 0048, row 81)', () => {
     })
   })
 
-  describe('describeAddOn (Value 1, cross check 2, decision 81.16)', () => {
-    const mockSequence = {
-      stops: [
-        { deliveryId: 'job-1', stop: 'PICKUP' as const },
-        { deliveryId: 'new-2', stop: 'PICKUP' as const },
-        { deliveryId: 'job-1', stop: 'DROPOFF' as const },
-        { deliveryId: 'new-2', stop: 'DROPOFF' as const },
-      ],
-      delaySeconds: { 'job-1': 120, 'new-2': 180 },
-      totalSeconds: 600,
-      extraSeconds: 420,
-      extraMetres: 2100,
-      secondsToNewPickup: 150,
-    }
-
-    it('describes add on with job ID, figures, stops, and no free rider found when not carrying food', () => {
-      const description = describeAddOn('job-1', mockSequence, false, false)
-      expect(description).toContain('offered as one more order on the way, added to the job of delivery job-1')
-      expect(description).toContain('(+2.1 km, +7 min)')
-      expect(description).not.toContain('twice the time to answer')
-      expect(description).toContain('; no free rider was found')
-    })
-
-    it('includes calm notice when carrying food (cross check 2)', () => {
-      const description = describeAddOn('job-1', mockSequence, true, false)
-      expect(description).toContain('offered as one more order on the way, added to the job of delivery job-1')
-      expect(description).toContain('; the rider carries food, so twice the time to answer and no insistent ring')
-      expect(description).toContain('; no free rider was found')
-    })
-
-    it('describes when free rider was found under whenever it fits (decision 81.16)', () => {
-      const description = describeAddOn('job-1', mockSequence, false, true)
-      expect(description).toContain('; a free rider was found, and the co-op offers an add on whenever it fits')
-    })
-  })
-
-  // Row 439: word-for-word English stored record produced by addOnPart (the live replacement for describeAddOn).
+  // Row 439: word-for-word English stored record produced by addOnPart.
   describe('addOnPart (word-for-word stored English record, row 439)', () => {
     const mockSequence = {
       stops: [

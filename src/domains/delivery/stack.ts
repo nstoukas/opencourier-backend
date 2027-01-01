@@ -192,14 +192,9 @@ function toStop(point: number, firstId: string, secondId: string): StackStop {
   }
 }
 
-// "pickup A, pickup B, drop off B, drop off A", with each order's code, for the OFFERED
-// event's message (value 1: members can read the order of stops on the record). Ids only, no address.
-export function describeStops(stops: StackStop[]): string {
-  return stops.map((s) => `${s.stop === 'PICKUP' ? 'pickup' : 'drop off'} ${orderCodeOf(s.deliveryId)}`).join(', ')
-}
-
-// Spec 0054: the same stops as parts of an event message, so each app can say them in its reader's language
-// (they render as describeStops in English, joined by `{{stops, comma}}`).
+// The stops as parts of the OFFERED event's message (value 1: members can read their order on the record), so each app
+// can say them in its reader's language (spec 0054). In English, joined by `{{stops, comma}}`: "pickup A, pickup B, drop
+// off B, drop off A", with each order's code. Ids only, no address.
 export function stopParts(stops: StackStop[]): EventPart[] {
   return stops.map((s) =>
     eventPart(s.stop === 'PICKUP' ? 'STOP_PICKUP' : 'STOP_DROPOFF', { shortId: orderCodeOf(s.deliveryId) })

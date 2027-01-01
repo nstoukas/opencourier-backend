@@ -41,12 +41,8 @@ export type OrderLeg = {
 export type SiblingLeg = { legNumber: number | null; legCount: number | null }
 
 // Key invariants and cross check 2: a new leg must agree with the legs already sent for its order.
-// Returns the sentence for a 409, or null. The unique index catches two creates racing for one number.
-export function siblingConflict(newLeg: { legNumber: number; legCount: number }, siblings: SiblingLeg[]): string | null {
-  return siblingConflictSentence(newLeg, siblings)?.message ?? null
-}
-
-// The same check, as a code with values plus the English sentence (spec 0054, AC-6), for the 409.
+// Returns a code with values plus the English sentence for a 409 (spec 0054, AC-6), or null. The unique index catches
+// two creates racing for one number.
 export function siblingConflictSentence(
   newLeg: { legNumber: number; legCount: number },
   siblings: SiblingLeg[]
@@ -66,7 +62,7 @@ export function siblingConflictSentence(
   return null
 }
 
-export const LEG_TAKEN_SENTENCE = (legNumber: number, legCount: number) =>
+const LEG_TAKEN_SENTENCE = (legNumber: number, legCount: number) =>
   `Leg ${legNumber} of ${legCount} of this order was already sent.`
 
 export function legTakenSentence(legNumber: number, legCount: number): CodedSentence {

@@ -5,7 +5,6 @@ import {
   StackCandidate,
   StackSequenceInput,
   bestStackSequence,
-  describeStops,
   isSameRestaurant,
   isStopDone,
   pairStillTogether,
@@ -249,19 +248,7 @@ describe('Stacked orders pure domain rules (spec 0048, row 80)', () => {
     })
   })
 
-  describe('describeStops (value 1: transparency on record)', () => {
-    it('formats 4 stops using the order code (last 6 characters) of each delivery id', () => {
-      const formatted = describeStops([
-        { deliveryId: 'abcdef123456', stop: 'PICKUP' },
-        { deliveryId: '9876543210ab', stop: 'PICKUP' },
-        { deliveryId: 'abcdef123456', stop: 'DROPOFF' },
-        { deliveryId: '9876543210ab', stop: 'DROPOFF' },
-      ])
-      expect(formatted).toBe('pickup 123456, pickup 3210ab, drop off 123456, drop off 3210ab')
-    })
-  })
-
-  // Row 439: word-for-word English stored record produced by stopParts (the live replacement for describeStops).
+  // Row 439: word-for-word English stored record produced by stopParts.
   describe('stopParts (word-for-word stored English record, row 439)', () => {
     it('formats 4 stops in STACK_PAIRED using each delivery order code word for word', () => {
       const stops = stopParts([

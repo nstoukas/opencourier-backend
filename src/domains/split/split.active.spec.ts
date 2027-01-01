@@ -4,7 +4,6 @@ import {
   SPLIT_SENTENCES,
   cleanLegs,
   legNumbersAfterSplit,
-  legsText,
   orderReferenceForSplit,
   splitLeaveFrom,
   splitLegsProblem,
@@ -67,24 +66,7 @@ describe('split at pickup rules (spec 0047)', () => {
     })
   })
 
-  describe('legsText (the proposal named on the record, AC-1)', () => {
-    it('words two boxes as "2 boxes: Large and Small"', () => {
-      expect(legsText([{ boxSize: BoxSize.LARGE }, { boxSize: BoxSize.SMALL }])).toBe('2 boxes: Large and Small')
-    })
-
-    it('words four boxes with commas and one "and"', () => {
-      expect(
-        legsText([
-          { boxSize: BoxSize.LARGE },
-          { boxSize: BoxSize.MEDIUM },
-          { boxSize: BoxSize.SMALL },
-          { boxSize: BoxSize.SMALL },
-        ])
-      ).toBe('4 boxes: Large, Medium, Small and Small')
-    })
-  })
-
-  // Row 439: word-for-word English stored record produced by split event parts (the live replacement for legsText).
+  // Row 439: word-for-word English stored record produced by split event parts.
   describe('split event parts (word-for-word stored English record, row 439)', () => {
     const boxes = (sizes: BoxSize[]) => sizes.map((size) => eventPart('BOX', { size }))
 

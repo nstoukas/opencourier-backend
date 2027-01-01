@@ -7,7 +7,7 @@
 import { EnumDeliveryStatus } from '@prisma/types'
 import { DELIVERY_ONGOING_STATUSES, DELIVERY_PICKED_UP_STATUSES } from 'src/shared-types/stateMachine'
 import { EnumAddOnMoment } from 'src/shared-types/stacking'
-import { POINT, StackCandidate, StackStop, describeStops, stackRefusal, stackStopsOf, stopParts } from './stack'
+import { POINT, StackCandidate, StackStop, stackRefusal, stackStopsOf, stopParts } from './stack'
 import { eventPart } from 'src/domains/delivery-event/event-text'
 import { EventPart } from 'src/shared-types/event-messages'
 
@@ -240,25 +240,7 @@ export function addOnFigures(
 // what it added and the stops). Ids only, never an address.
 // Review fix (row 81, value 1): it also says why a rider on a job got it rather than a free rider: under
 // WHENEVER_FITS with a free rider found, the add on went first (decision 81.3); otherwise no free rider was found.
-export function describeAddOn(
-  jobId: string,
-  sequence: AddOnSequence,
-  carryingFood: boolean,
-  freeRiderFound: boolean
-): string {
-  const figures = addOnFigures(sequence.extraMetres, sequence.extraSeconds)
-  const adds = figures ? ` (+${figures.extraKm} km, +${figures.extraMinutes} min)` : ''
-  const calm = carryingFood ? '; the rider carries food, so twice the time to answer and no insistent ring' : ''
-  const why = freeRiderFound
-    ? '; a free rider was found, and the co-op offers an add on whenever it fits'
-    : '; no free rider was found'
-  return `offered as one more order on the way, added to the job of delivery ${jobId}${adds}, stops: ${describeStops(
-    sequence.stops
-  )}${calm}${why}`
-}
-
-// Spec 0054: describeAddOn as a part of the OFFERED record, so each app can say it in its reader's
-// language. In English it renders as "; " followed by describeAddOn's sentence, word for word.
+// A part of the record, so each app can say it in its reader's language (spec 0054).
 export function addOnPart(
   jobId: string,
   sequence: AddOnSequence,

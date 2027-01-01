@@ -6,8 +6,6 @@ import { EnumJobEndLabel } from 'src/domains/time-worked/worked-shifts'
 
 export type StatementLang = 'el' | 'en'
 
-export const STATEMENT_LANGS: StatementLang[] = ['el', 'en']
-
 export interface StatementLabels {
   title: string
   rider: string

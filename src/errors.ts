@@ -10,7 +10,6 @@ export const DEFAULT_HTTP_CODE = 418 // I'm a teapot.
 
 export enum ErrorCode {
   UNIQUE_CONSTRAINT = 'UNIQUE_CONSTRAINT',
-  VERIFICATION_CODE = 'VERIFICATION_CODE',
   NOT_FOUND = 'NOT_FOUND',
   BAD_REQUEST = 'BAD_REQUEST',
   UNKNOWN = 'UNKNOWN',
@@ -104,12 +103,6 @@ export class ApiException extends common.HttpException {
     this.message = message
     this.statusCode = statusCode
     if (params) this.params = params
-  }
-}
-
-export class VerificationCodeException extends ApiException {
-  constructor(message: string, options?: HttpExceptionOptions) {
-    super(ErrorCode.VERIFICATION_CODE, message, 400, options)
   }
 }
 
@@ -391,12 +384,6 @@ export class PartnerChargesWaivedException extends common.ConflictException {
 export class PartnerBillAlreadyUndoneException extends common.ConflictException {
   constructor() {
     super({ code: ErrorCode.NOT_ALLOWED, message: 'This bill is already undone.', statusCode: 409 })
-  }
-}
-
-export class GenericException extends ApiException {
-  constructor(code: ErrorCode, message: string, options?: HttpExceptionOptions) {
-    super(code, message, DEFAULT_HTTP_CODE, options)
   }
 }
 

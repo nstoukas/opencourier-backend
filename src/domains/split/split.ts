@@ -27,14 +27,6 @@ export function cleanLegs(legs: SplitLeg[]): SplitLeg[] {
   return legs.map((leg) => ({ boxSize: leg.boxSize }))
 }
 
-// "2 boxes: Large and Small", for event messages and the admin queue.
-const WORD: Record<BoxSize, string> = { SMALL: 'Small', MEDIUM: 'Medium', LARGE: 'Large' }
-export function legsText(legs: SplitLeg[]): string {
-  const words = legs.map((leg) => WORD[leg.boxSize])
-  const list = words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}` : words.join('')
-  return `${legs.length} boxes: ${list}`
-}
-
 // AC-3: whole minutes from the flag to the answer (or leaving), rounded down, never below 0.
 export function splitWaitMinutes(flaggedAt: Date, endedAt: Date): number {
   return Math.max(0, Math.floor((endedAt.getTime() - flaggedAt.getTime()) / 60_000))

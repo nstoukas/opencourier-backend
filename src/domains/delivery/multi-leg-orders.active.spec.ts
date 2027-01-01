@@ -7,14 +7,12 @@ import { DeliveryEntity } from './entities/delivery.entity'
 import { DeliveryWithLocationsEntity } from './entities/delivery-with-locations.entity'
 import {
   LEG_LABELS_LOCKED_SENTENCE,
-  LEG_TAKEN_SENTENCE,
   MAX_LEG_COUNT,
   MIN_LEG_COUNT,
   SIBLING_LEG_HELD_SENTENCE,
   legLabelsProblem,
   legPayload,
   missingLegNumbers,
-  siblingConflict,
   siblingConflictSentence,
 } from './legs'
 import { OFFER_CARD_PAYLOAD_KEYS, buildOfferCardPayload } from './offer-card-payload'
@@ -161,34 +159,7 @@ describe('Multi leg orders (spec 0046)', () => {
   // ==========================================================================
   // Key invariants, cross check 2: a new leg agrees with the legs already sent
   // ==========================================================================
-  describe('key invariants: siblingConflict', () => {
-    test('no siblings: no conflict', () => {
-      expect(siblingConflict({ legNumber: 1, legCount: 2 }, [])).toBeNull()
-    })
-
-    test('a different number of the same count: no conflict', () => {
-      expect(siblingConflict({ legNumber: 2, legCount: 2 }, [{ legNumber: 1, legCount: 2 }])).toBeNull()
-    })
-
-    test('the same number again is a conflict naming the leg', () => {
-      expect(siblingConflict({ legNumber: 1, legCount: 2 }, [{ legNumber: 1, legCount: 2 }])).toBe(
-        'Leg 1 of 2 of this order was already sent.'
-      )
-      expect(LEG_TAKEN_SENTENCE(1, 2)).toBe('Leg 1 of 2 of this order was already sent.')
-    })
-
-    test('cross check 2: a count that differs from a sibling is a conflict, even for a free number', () => {
-      expect(siblingConflict({ legNumber: 2, legCount: 3 }, [{ legNumber: 1, legCount: 2 }])).toBe(
-        'This order was sent as 2 legs; leg 2 of 3 does not match.'
-      )
-    })
-
-    test('a single delivery with the same reference (no labels) is not a sibling', () => {
-      expect(siblingConflict({ legNumber: 1, legCount: 2 }, [{ legNumber: null, legCount: null }])).toBeNull()
-    })
-  })
-
-  // Row 439: word-for-word coded sentence from siblingConflictSentence (the live replacement for siblingConflict).
+  // Row 439: word-for-word coded sentence from siblingConflictSentence.
   describe('key invariants: siblingConflictSentence (word-for-word, row 439)', () => {
     test('returns null when there are no conflicting siblings', () => {
       expect(siblingConflictSentence({ legNumber: 1, legCount: 2 }, [])).toBeNull()

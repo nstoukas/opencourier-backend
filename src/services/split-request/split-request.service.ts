@@ -653,7 +653,7 @@ export class SplitRequestService {
 }
 
 // Spec 0054: the boxes of a split as parts of an event message (`{{sizes, list}}`): "Small and Large" in
-// English, as legsText wrote them, and each app's own words for the sizes.
+// English, and each app's own words for the sizes.
 function boxParts(legs: { boxSize: BoxSize }[]): EventPart[] {
   return legs.map((leg) => eventPart('BOX', { size: leg.boxSize }))
 }
