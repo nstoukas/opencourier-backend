@@ -67,6 +67,8 @@ Use the `ConfigDomainService.instanceConfig.setInstanceConfigSettings` method to
 
 The default courierMatcherType if the config settings key doesn't exist is under the .env file: `DEFAULT_COURIER_MATCHER_TYPE`
 
+`STATIC` is for testing only. With `NODE_ENV=production` the settings page does not offer it, a save with it is refused, and a stored one is replaced by `FAIRNESS` when the server starts.
+
 If you have the admin-web setup:
 
 - Go to `Instance configuration`

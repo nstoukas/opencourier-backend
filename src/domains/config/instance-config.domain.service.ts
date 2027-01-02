@@ -177,6 +177,7 @@ import { TOWN_NAME_TOO_LONG_MESSAGE, normalizeTownName } from './town-name'
 import { emptiedPrivacyDetail, privacyDetailInUseRefusal, privacyDetailsToSave } from './privacy-details'
 import { DETAIL_MARKERS, DetailMarker } from 'src/domains/privacy/notice-markers'
 import { payoutPolicyNamesOrNull, POLICY_NAME_MAX_LENGTH } from './payout-policy-names'
+import { courierMatcherChoices, isRefusedCourierMatcher, MATCHER_INSTEAD_OF_STATIC } from './courier-matcher-choices'
 import { checkChatQuickReplies, storedChatQuickReplies } from './chat-quick-replies'
 import { SettingChangeRepository, writeSettingChange } from 'src/persistence/repositories/setting-change.repository'
 import { settingValueAt } from './setting-value-at'
@@ -842,7 +843,8 @@ export class InstanceConfigDomainService {
 
   getInstanceConfigSettingsOptions(): InstanceConfigSettingOptions {
     return {
-      courierMatcherType: Object.values(EnumCourierMatcherType),
+      // Row 449: without the test matcher in production.
+      courierMatcherType: courierMatcherChoices(),
       quoteCalculationType: Object.values(EnumQuoteCalculationType),
       geoCalculationType: Object.values(EnumGeoCalculationType),
       deliveryDurationCalculationType: Object.values(EnumDeliveryDurationCalculationType),
@@ -1050,6 +1052,11 @@ export class InstanceConfigDomainService {
     }
     if (data.offerExpiryEnabled !== undefined && typeof data.offerExpiryEnabled !== 'boolean') {
       throw settingRefusal('SETTING_NOT_BOOLEAN', { setting: 'offerExpiryEnabled' }, 'offerExpiryEnabled must be true or false')
+    }
+    // Row 449: the DTO's @IsEnum lets STATIC through, because on a dev machine it is a real choice.
+    if (isRefusedCourierMatcher(data.courierMatcherType)) {
+      const choices = courierMatcherChoices().join(', ')
+      throw settingRefusal('SETTING_NOT_A_CHOICE', { setting: 'courierMatcherType', choices }, `courierMatcherType must be one of: ${choices}`)
     }
     // Spec 0043: repeats the DTO's @IsEnum for any caller that does not come through the ValidationPipe.
     if (data.boxDefaultSize !== undefined && !Object.values(BoxSize).includes(data.boxDefaultSize)) {
@@ -1428,9 +1435,14 @@ export class InstanceConfigDomainService {
       }
       // Spec 0074 (AC-3b): the reader answers BY_DISTANCE for a stored SURGE, which would make the
       // startup replacement look like no change and leave no history row. Record what is really stored.
-      const storedQuoteCalculationType = await this.getStoredQuoteCalculationType()
+      const storedQuoteCalculationType = await this.getStoredValue(ConfigKey.QUOTE_CALCULATION_TYPE)
       if (storedQuoteCalculationType !== null) {
         before.quoteCalculationType = storedQuoteCalculationType
+      }
+      // Row 449: the same for a stored STATIC, which production reads as another matcher.
+      const storedCourierMatcherType = await this.getStoredValue(ConfigKey.COURIER_MATCHER_TYPE)
+      if (storedCourierMatcherType !== null) {
+        before.courierMatcherType = storedCourierMatcherType
       }
       // Spec 0041 (AC-2 to AC-5): the fee % may not end up above the ceiling. Checked here, after the
       // lock and before any write, against the values in effect after this save (what it sends, else
@@ -1519,7 +1531,32 @@ export class InstanceConfigDomainService {
       this.fileConfigService.get(DEFAULT_COURIER_MATCHER_TYPE).toString()
     )
 
-    return courierMatcherType.value as EnumCourierMatcherType
+    // Row 449: a STATIC stored before the move to production, or left in .env, must not run there. Silent on
+    // purpose: the warning is logged once at startup (replaceRefusedCourierMatcherType), not on every order.
+    return isRefusedCourierMatcher(courierMatcherType.value)
+      ? MATCHER_INSTEAD_OF_STATIC
+      : (courierMatcherType.value as EnumCourierMatcherType)
+  }
+
+  // Row 449, run once at startup, the same way as replaceUnsupportedQuoteCalculationType below: a stored STATIC
+  // is replaced in production through the normal settings save, so the settings history says what runs from now on.
+  // A STATIC that is only in .env is warned about: nothing is stored, so nothing is written.
+  async replaceRefusedCourierMatcherType(): Promise<void> {
+    const stored = await this.getStoredValue(ConfigKey.COURIER_MATCHER_TYPE)
+    if (stored !== null) {
+      if (!isRefusedCourierMatcher(stored)) return
+      await this.setInstanceConfigSettings(
+        { courierMatcherType: MATCHER_INSTEAD_OF_STATIC },
+        null,
+        'The test matcher cannot run in production'
+      )
+      this.logger.warn(`courierMatcherType STATIC cannot run in production; replaced by ${MATCHER_INSTEAD_OF_STATIC}`)
+      return
+    }
+
+    if (isRefusedCourierMatcher(this.fileConfigService.get(DEFAULT_COURIER_MATCHER_TYPE))) {
+      this.logger.warn(`DEFAULT_COURIER_MATCHER_TYPE STATIC cannot run in production; using ${MATCHER_INSTEAD_OF_STATIC}`)
+    }
   }
 
   // Spec 0074 (AC-3): the one reader of the pricing type. A value no longer supported (a stored or env
@@ -1539,10 +1576,10 @@ export class InstanceConfigDomainService {
       : EnumQuoteCalculationType.BY_DISTANCE
   }
 
-  // The pricing type exactly as stored, unsupported values included; null when no row exists.
-  private async getStoredQuoteCalculationType(): Promise<string | number | boolean | null> {
+  // A setting exactly as stored, values the app no longer accepts included; null when no row exists.
+  private async getStoredValue(key: ConfigKey): Promise<string | number | boolean | null> {
     try {
-      const config = await this.configRepository.getByKey(ConfigKey.QUOTE_CALCULATION_TYPE)
+      const config = await this.configRepository.getByKey(key)
       return config.normalizedValue
     } catch (error) {
       if (error instanceof Error && isRecordNotFoundError(error)) return null
@@ -1555,7 +1592,7 @@ export class InstanceConfigDomainService {
   // no admin as its author), and one warning says why. An unsupported env default is only warned about:
   // nothing is stored, so nothing is written.
   async replaceUnsupportedQuoteCalculationType(): Promise<void> {
-    const stored = await this.getStoredQuoteCalculationType()
+    const stored = await this.getStoredValue(ConfigKey.QUOTE_CALCULATION_TYPE)
     if (stored !== null) {
       if (isSupportedQuoteCalculationType(stored)) return
       // The reason names what was really stored, as the warning below does. The history's reason column

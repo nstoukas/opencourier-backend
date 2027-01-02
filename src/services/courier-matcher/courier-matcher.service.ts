@@ -3,16 +3,27 @@ import { EnumCourierMatcherType } from 'src/shared-types/index'
 import { ICourierMatcherInput } from './interfaces/ICourierMatcherInput'
 import { ICourierMatcherResult } from './interfaces/ICourierMatcherResult'
 import { ICourierMatcherService } from './interfaces/ICourierMatcherService'
-import { Injectable, Logger } from '@nestjs/common'
+import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { errorSummaryForLog } from 'src/utils/errorForLog'
 
 @Injectable()
-export class CourierMatcherService implements ICourierMatcherService {
+export class CourierMatcherService implements ICourierMatcherService, OnModuleInit {
   private readonly logger = new Logger(CourierMatcherService.name)
 
   private static staticMatcherType: EnumCourierMatcherType | null = null
 
   constructor(private readonly moduleRef: ModuleRef, private readonly configDomainService: ConfigDomainService) {}
+
+  // Row 449: Nest calls this once at startup. In production a stored STATIC (the test matcher) is replaced, on the
+  // record. A failure only logs: the setting's reader already refuses STATIC, so the server must still start.
+  async onModuleInit(): Promise<void> {
+    try {
+      await this.configDomainService.instanceConfig.replaceRefusedCourierMatcherType()
+    } catch (error) {
+      this.logger.error(`Could not check the stored courierMatcherType at startup: ${errorSummaryForLog(error)}`)
+    }
+  }
 
   async findCourierForDelivery(
     input: ICourierMatcherInput,
