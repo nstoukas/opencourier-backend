@@ -1306,7 +1306,7 @@ describe('Row 440: matching indexes, query plan and status-by-status busy rule',
     await prisma.$executeRawUnsafe('ANALYZE "Courier"')
   }
 
-  test('pg_indexes lists both new Delivery indexes (status and matchedCourierId)', async () => {
+  test('pg_indexes keeps Delivery_status_idx on status and has no index on matchedCourierId', async () => {
     const rows = await database.prisma.$queryRaw<Array<{ indexname: string; indexdef: string }>>`
       SELECT "indexname", "indexdef"
       FROM pg_indexes
@@ -1316,7 +1316,9 @@ describe('Row 440: matching indexes, query plan and status-by-status busy rule',
     const byName = new Map(rows.map((row) => [row.indexname, row.indexdef]))
 
     expect(byName.get('Delivery_status_idx')).toContain('(status)')
-    expect(byName.get('Delivery_matchedCourierId_idx')).toContain('("matchedCourierId")')
+    // Check index definitions rather than only the dropped name, so the same index under another name also fails.
+    const matchedCourierIndexes = rows.filter((row) => /\bmatchedCourierId\b/i.test(row.indexdef))
+    expect(matchedCourierIndexes).toEqual([])
   })
 
   interface ExplainPlanNode {
@@ -1404,7 +1406,7 @@ describe('Row 440: matching indexes, query plan and status-by-status busy rule',
     }
   })
 
-  test('gives the exact same ordered offers and counts with and without both new indexes', async () => {
+  test('gives the exact same ordered offers and counts with and without the status index', async () => {
     const { prisma } = database
     const joined = (day: number) => new Date(Date.UTC(2024, 0, day, 10, 0, 0))
     const nearFree = await addFreeRider(prisma, { position: kmFromPickup(0.5), createdAt: joined(5) })
@@ -1459,17 +1461,16 @@ describe('Row 440: matching indexes, query plan and status-by-status busy rule',
         .sort((a, b) => a.id.localeCompare(b.id)),
     })
 
-    const withIndexes = await askAll()
+    const withIndex = await askAll()
 
     await prisma.$executeRawUnsafe('DROP INDEX "Delivery_status_idx"')
-    await prisma.$executeRawUnsafe('DROP INDEX "Delivery_matchedCourierId_idx"')
 
-    const withoutIndexes = await askAll()
+    const withoutIndex = await askAll()
 
-    expect(withIndexes.nearest).toEqual([nearFree.id, midFree.id, farFree.id])
-    expect(withIndexes.senior).toBe(farFree.id)
-    expect(withIndexes.leftOut).toBe(1)
-    expect(withoutIndexes).toEqual(withIndexes)
+    expect(withIndex.nearest).toEqual([nearFree.id, midFree.id, farFree.id])
+    expect(withIndex.senior).toBe(farFree.id)
+    expect(withIndex.leftOut).toBe(1)
+    expect(withoutIndex).toEqual(withIndex)
   })
 
   test('covers every single value of EnumDeliveryStatus', () => {
