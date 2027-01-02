@@ -4,7 +4,7 @@
 //
 //   corepack yarn ts-node -r tsconfig-paths/register scripts/measureMatching.ts <state> <folder>
 //
-// <state> is which of row 440's two indexes exist: none, matched, status or both (what the migration makes). It writes three
+// <state> is which of row 440's two indexes exist: none, matched, status (what the app has) or both. It writes three
 // files in <folder>: <state>.answers.txt (the same in every state, or the matching changed), <state>.ties.txt (riders with
 // equal claims, whose order no rule sets) and <state>.numbers.md (times and query plans).
 import { EnumCourierStatus, EnumDeliveryStatus, Prisma } from '@prisma/types'
