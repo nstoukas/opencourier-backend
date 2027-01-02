@@ -1542,13 +1542,20 @@ export class InstanceConfigDomainService {
   // is replaced in production through the normal settings save, so the settings history says what runs from now on.
   // A STATIC that is only in .env is warned about: nothing is stored, so nothing is written.
   async replaceRefusedCourierMatcherType(): Promise<void> {
+    // Where STATIC is allowed there is nothing to look for.
+    if (!isRefusedCourierMatcher(EnumCourierMatcherType.STATIC)) return
+
+    // Read before the matcher and given to the save: if someone saves the settings in between, this save is refused,
+    // so it can never undo a matcher an admin just chose.
+    const updatedAt = (await this.getStoredValue(ConfigKey.UPDATED_AT)) as string | null
     const stored = await this.getStoredValue(ConfigKey.COURIER_MATCHER_TYPE)
     if (stored !== null) {
       if (!isRefusedCourierMatcher(stored)) return
       await this.setInstanceConfigSettings(
         { courierMatcherType: MATCHER_INSTEAD_OF_STATIC },
         null,
-        'The test matcher cannot run in production'
+        'The test matcher cannot run in production',
+        updatedAt
       )
       this.logger.warn(`courierMatcherType STATIC cannot run in production; replaced by ${MATCHER_INSTEAD_OF_STATIC}`)
       return

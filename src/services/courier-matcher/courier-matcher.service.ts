@@ -5,6 +5,7 @@ import { ICourierMatcherResult } from './interfaces/ICourierMatcherResult'
 import { ICourierMatcherService } from './interfaces/ICourierMatcherService'
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common'
 import { ConfigDomainService } from 'src/domains/config/config.domain.service'
+import { isRefusedCourierMatcher, MATCHER_INSTEAD_OF_STATIC } from 'src/domains/config/courier-matcher-choices'
 import { errorSummaryForLog } from 'src/utils/errorForLog'
 
 @Injectable()
@@ -37,6 +38,11 @@ export class CourierMatcherService implements ICourierMatcherService, OnModuleIn
   private async resolveMatcher(courierMatcherType?: EnumCourierMatcherType): Promise<ICourierMatcherService> {
     if (!courierMatcherType) {
       courierMatcherType = await this.getMatcherType()
+    }
+
+    // Row 449: the last look before a matcher runs, for a caller that names STATIC itself.
+    if (isRefusedCourierMatcher(courierMatcherType)) {
+      courierMatcherType = MATCHER_INSTEAD_OF_STATIC
     }
 
     this.logger.log(`Resolving matcher: ${courierMatcherType}`)
