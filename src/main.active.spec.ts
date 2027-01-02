@@ -1,8 +1,8 @@
 // Scope row 303: when src/main.ts fails to start (for example, PrismaService.onModuleInit refuses a non-UTC session),
 // it must print the reason and end the process with exit code 1 rather than staying alive without listening.
 
-// Marks this file as an ES module so its top-level variables never collide with other spec files in TypeScript.
-export {}
+import * as http from 'http'
+import { QUIET_CONNECTION_MS } from './utils/keepQuietConnections'
 
 const mockCreate = jest.fn()
 const mockSentryInit = jest.fn()
@@ -41,7 +41,10 @@ class FakeSocketIOAdapter {}
 jest.mock('./services/socketio/socketio.adapter', () => ({ SocketIOAdapter: FakeSocketIOAdapter }))
 jest.mock('@nestjs/config', () => ({ ConfigService: class FakeConfigService {} }))
 
-function makeFakeApp(listen: jest.Mock = jest.fn().mockResolvedValue(undefined)) {
+function makeFakeApp(
+  listen: jest.Mock = jest.fn().mockResolvedValue(undefined),
+  httpServer: http.Server = http.createServer()
+) {
   return {
     set: jest.fn(),
     useGlobalInterceptors: jest.fn(),
@@ -50,6 +53,7 @@ function makeFakeApp(listen: jest.Mock = jest.fn().mockResolvedValue(undefined))
     useGlobalPipes: jest.fn(),
     useGlobalFilters: jest.fn(),
     get: jest.fn().mockReturnValue({ httpAdapter: {} }),
+    getHttpServer: jest.fn().mockReturnValue(httpServer),
     listen,
   }
 }
@@ -167,5 +171,28 @@ describe('src/main.ts startup failure handling without a database (row 303)', ()
 
     expect(fakeApp.useWebSocketAdapter).toHaveBeenCalledTimes(1)
     expect(fakeApp.useWebSocketAdapter.mock.calls[0]?.[0]).toBeInstanceOf(FakeSocketIOAdapter)
+  })
+
+  // Row 448: main.ts must extend keepAliveTimeout on the app's own HTTP server before it starts listening,
+  // so kept mobile connections stay open past the phone's 10-second idle check.
+  test('row 448: applies keepQuietConnections to app.getHttpServer() before app.listen()', async () => {
+    const httpServer = http.createServer()
+    expect(httpServer.keepAliveTimeout).toBeLessThanOrEqual(10_000)
+
+    let timeoutAtListen: number | undefined
+    const listen = jest.fn().mockImplementation(async () => {
+      timeoutAtListen = httpServer.keepAliveTimeout
+    })
+    const fakeApp = makeFakeApp(listen, httpServer)
+    mockCreate.mockResolvedValue(fakeApp)
+
+    const { exits, errors } = await runMain()
+
+    expect(exits).toEqual([])
+    expect(errors).toEqual([])
+    expect(fakeApp.getHttpServer).toHaveBeenCalledTimes(1)
+    expect(listen).toHaveBeenCalledTimes(1)
+    expect(timeoutAtListen).toBeGreaterThan(10_000)
+    expect(timeoutAtListen).toBe(QUIET_CONNECTION_MS)
   })
 })
