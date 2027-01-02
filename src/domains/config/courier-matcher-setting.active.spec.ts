@@ -1,4 +1,4 @@
-import { BadRequestException, Logger } from '@nestjs/common'
+import { BadRequestException, ConflictException, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { ModuleRef } from '@nestjs/core'
 import { DEFAULT_COURIER_MATCHER_TYPE, DEFAULT_FEE_PERCENTAGE_AMOUNT } from 'src/constants'
@@ -160,17 +160,59 @@ describe('STATIC courierMatcherType restriction in production (Row 449)', () => 
       }
     )
 
-    test('startup replacement leaves a stored STATIC untouched outside production', async () => {
-      setNodeEnv('development')
-      configRepository.getByKey.mockImplementation(storedMatcher(EnumCourierMatcherType.STATIC))
-      const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+    test.each(['development', 'test', undefined])(
+      'NODE_ENV=%s: findCourierForDelivery with explicit STATIC or temporarilySetStaticMatcher(STATIC) runs STATIC',
+      async (env) => {
+        setNodeEnv(env)
+        jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+        const staticFind = jest.fn().mockResolvedValue({ courierId: 'test-courier' })
+        const fairnessFind = jest.fn().mockResolvedValue({ courierId: 'fair-courier' })
+        const resolve = jest.fn().mockImplementation(async (type: EnumCourierMatcherType) => ({
+          findCourierForDelivery: type === EnumCourierMatcherType.STATIC ? staticFind : fairnessFind,
+        }))
+        const matcherService = makeMatcherService(resolve)
+        const input = { pickupLocation: { latitude: 39.36, longitude: 22.94 } } as never
 
-      await service.replaceRefusedCourierMatcherType()
+        // Explicit STATIC argument runs the STATIC matcher outside production.
+        const directResult = await matcherService.findCourierForDelivery(input, EnumCourierMatcherType.STATIC)
+        expect(resolve).toHaveBeenCalledWith(EnumCourierMatcherType.STATIC)
+        expect(staticFind).toHaveBeenCalledWith(input)
+        expect(fairnessFind).not.toHaveBeenCalled()
+        expect(directResult).toEqual({ courierId: 'test-courier' })
 
-      expect(configRepository.inTransaction).not.toHaveBeenCalled()
-      expect(configRepository.saveByKey).not.toHaveBeenCalled()
-      expect(warnSpy).not.toHaveBeenCalled()
-    })
+        // temporarilySetStaticMatcher(STATIC) also runs STATIC outside production.
+        resolve.mockClear()
+        staticFind.mockClear()
+        let tempResult: unknown
+        await matcherService.temporarilySetStaticMatcher(EnumCourierMatcherType.STATIC, async () => {
+          tempResult = await matcherService.findCourierForDelivery(input)
+        })
+        expect(resolve).toHaveBeenCalledWith(EnumCourierMatcherType.STATIC)
+        expect(staticFind).toHaveBeenCalledWith(input)
+        expect(fairnessFind).not.toHaveBeenCalled()
+        expect(tempResult).toEqual({ courierId: 'test-courier' })
+      }
+    )
+
+    test.each(['development', 'test', undefined])(
+      'NODE_ENV=%s: startup replacement reads nothing and writes nothing',
+      async (env) => {
+        setNodeEnv(env)
+        configRepository.getByKey.mockImplementation(storedMatcher(EnumCourierMatcherType.STATIC))
+        fileConfigService.get.mockImplementation((key: string) =>
+          key === DEFAULT_COURIER_MATCHER_TYPE ? EnumCourierMatcherType.STATIC : '10'
+        )
+        const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+
+        await service.replaceRefusedCourierMatcherType()
+
+        expect(configRepository.getByKey).not.toHaveBeenCalled()
+        expect(fileConfigService.get).not.toHaveBeenCalled()
+        expect(configRepository.inTransaction).not.toHaveBeenCalled()
+        expect(configRepository.saveByKey).not.toHaveBeenCalled()
+        expect(warnSpy).not.toHaveBeenCalled()
+      }
+    )
   })
 
   describe('reading and startup replacement in production', () => {
@@ -266,6 +308,124 @@ describe('STATIC courierMatcherType restriction in production (Row 449)', () => 
 
       await expect(makeMatcherService().onModuleInit()).resolves.toBeUndefined()
       expect(errorSpy).toHaveBeenCalledTimes(1)
+    })
+
+    test('findCourierForDelivery with explicit STATIC or temporarilySetStaticMatcher(STATIC) runs FAIRNESS in production', async () => {
+      jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined)
+      const staticFind = jest.fn().mockResolvedValue({ courierId: 'test-courier' })
+      const fairnessFind = jest.fn().mockResolvedValue({ courierId: 'fair-courier' })
+      const nearestFind = jest.fn().mockResolvedValue({ courierId: 'near-courier' })
+      const resolve = jest.fn().mockImplementation(async (type: EnumCourierMatcherType) => {
+        if (type === EnumCourierMatcherType.STATIC) return { findCourierForDelivery: staticFind }
+        if (type === EnumCourierMatcherType.NEAREST_COURIER) return { findCourierForDelivery: nearestFind }
+        return { findCourierForDelivery: fairnessFind }
+      })
+      const matcherService = makeMatcherService(resolve)
+      const input = { pickupLocation: { latitude: 39.36, longitude: 22.94 } } as never
+
+      // Calling with STATIC directly must still resolve FAIRNESS in production.
+      const directResult = await matcherService.findCourierForDelivery(input, EnumCourierMatcherType.STATIC)
+      expect(resolve).toHaveBeenCalledWith(EnumCourierMatcherType.FAIRNESS)
+      expect(resolve).not.toHaveBeenCalledWith(EnumCourierMatcherType.STATIC)
+      expect(fairnessFind).toHaveBeenCalledWith(input)
+      expect(staticFind).not.toHaveBeenCalled()
+      expect(directResult).toEqual({ courierId: 'fair-courier' })
+
+      // Calling inside temporarilySetStaticMatcher(STATIC) must also resolve FAIRNESS in production.
+      resolve.mockClear()
+      fairnessFind.mockClear()
+      let tempResult: unknown
+      await matcherService.temporarilySetStaticMatcher(EnumCourierMatcherType.STATIC, async () => {
+        tempResult = await matcherService.findCourierForDelivery(input)
+      })
+      expect(resolve).toHaveBeenCalledWith(EnumCourierMatcherType.FAIRNESS)
+      expect(resolve).not.toHaveBeenCalledWith(EnumCourierMatcherType.STATIC)
+      expect(fairnessFind).toHaveBeenCalledWith(input)
+      expect(staticFind).not.toHaveBeenCalled()
+      expect(tempResult).toEqual({ courierId: 'fair-courier' })
+
+      // Another explicit matcher (NEAREST_COURIER) is still allowed in production.
+      resolve.mockClear()
+      const nearestResult = await matcherService.findCourierForDelivery(input, EnumCourierMatcherType.NEAREST_COURIER)
+      expect(resolve).toHaveBeenCalledWith(EnumCourierMatcherType.NEAREST_COURIER)
+      expect(nearestFind).toHaveBeenCalledWith(input)
+      expect(nearestResult).toEqual({ courierId: 'near-courier' })
+    })
+
+    test.each([
+      ['with an existing updatedAt stamp', '2026-01-01T00:00:00.000Z'],
+      ['when updatedAt was initially unset', null],
+    ])(
+      'if an admin saves NEAREST_COURIER between startup reading STATIC and writing (%s), NEAREST_COURIER stays with no startup history row or warning',
+      async (_label, initialUpdatedAt) => {
+        const initial: [string, string][] = [[ConfigKey.COURIER_MATCHER_TYPE, EnumCourierMatcherType.STATIC]]
+        if (initialUpdatedAt !== null) initial.push([ConfigKey.UPDATED_AT, initialUpdatedAt])
+        const store = memoryStore(initial)
+        const baseGetByKey = configRepository.getByKey.getMockImplementation()!
+        let adminSavedInBetween = false
+
+        // Simulate an admin saving NEAREST_COURIER right after startup reads STATIC and before startup writes.
+        configRepository.getByKey.mockImplementation(async (key: string) => {
+          const entity = await baseGetByKey(key)
+          if (key === ConfigKey.COURIER_MATCHER_TYPE && !adminSavedInBetween) {
+            adminSavedInBetween = true
+            store.set(ConfigKey.COURIER_MATCHER_TYPE, EnumCourierMatcherType.NEAREST_COURIER)
+            store.set(ConfigKey.UPDATED_AT, '2026-01-02T00:00:00.000Z')
+          }
+          return entity
+        })
+
+        const warnSpy = jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+        const errorSpy = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)
+
+        // Direct call refuses with ConflictException (SETTINGS_CHANGED) and writes nothing.
+        await expect(service.replaceRefusedCourierMatcherType()).rejects.toBeInstanceOf(ConflictException)
+        expect(store.get(ConfigKey.COURIER_MATCHER_TYPE)).toBe(EnumCourierMatcherType.NEAREST_COURIER)
+        expect(mockTx.settingChange.create).not.toHaveBeenCalled()
+        expect(warnSpy.mock.calls.filter((c) => String(c[0]).includes('replaced by'))).toHaveLength(0)
+        expect(warnSpy.mock.calls.filter((c) => String(c[0]).includes('STATIC'))).toHaveLength(0)
+
+        // Through onModuleInit, the conflict is caught cleanly so startup still finishes with NEAREST_COURIER intact.
+        store.set(ConfigKey.COURIER_MATCHER_TYPE, EnumCourierMatcherType.STATIC)
+        if (initialUpdatedAt !== null) store.set(ConfigKey.UPDATED_AT, initialUpdatedAt)
+        else store.delete(ConfigKey.UPDATED_AT)
+        adminSavedInBetween = false
+        warnSpy.mockClear()
+        errorSpy.mockClear()
+        mockTx.settingChange.create.mockClear()
+
+        await expect(makeMatcherService().onModuleInit()).resolves.toBeUndefined()
+        expect(store.get(ConfigKey.COURIER_MATCHER_TYPE)).toBe(EnumCourierMatcherType.NEAREST_COURIER)
+        expect(mockTx.settingChange.create).not.toHaveBeenCalled()
+        expect(warnSpy.mock.calls.filter((c) => String(c[0]).includes('replaced by'))).toHaveLength(0)
+        expect(warnSpy.mock.calls.filter((c) => String(c[0]).includes('STATIC'))).toHaveLength(0)
+        expect(errorSpy).toHaveBeenCalledTimes(1)
+      }
+    )
+
+    test('an admin saving FAIRNESS while STATIC is still stored leaves a SettingChange with oldValue STATIC and that admin', async () => {
+      jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined)
+      const store = memoryStore([[ConfigKey.COURIER_MATCHER_TYPE, EnumCourierMatcherType.STATIC]])
+
+      await service.setInstanceConfigSettings({ courierMatcherType: EnumCourierMatcherType.FAIRNESS }, 'admin-42')
+
+      expect(store.get(ConfigKey.COURIER_MATCHER_TYPE)).toBe(EnumCourierMatcherType.FAIRNESS)
+      expect(mockTx.settingChange.create).toHaveBeenCalledTimes(1)
+      expect(mockTx.settingChange.create).toHaveBeenCalledWith({
+        data: {
+          key: ConfigKey.COURIER_MATCHER_TYPE,
+          subject: null,
+          oldValue: EnumCourierMatcherType.STATIC,
+          newValue: EnumCourierMatcherType.FAIRNESS,
+          changedByUserId: 'admin-42',
+          reason: null,
+        },
+      })
+
+      // Saving FAIRNESS again once FAIRNESS is stored records no duplicate history line.
+      mockTx.settingChange.create.mockClear()
+      await service.setInstanceConfigSettings({ courierMatcherType: EnumCourierMatcherType.FAIRNESS }, 'admin-42')
+      expect(mockTx.settingChange.create).not.toHaveBeenCalled()
     })
   })
 })
