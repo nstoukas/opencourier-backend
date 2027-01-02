@@ -9,6 +9,10 @@ Everything below sits on top of upstream `main` on the branch `chore/aiflow-pipe
 (192 commits, 25 July to 2 November 2026). Each entry names its commit, and the commit
 message has the full reasoning and verification notes.
 
+Scope row 449 (the test matcher cannot be chosen in production, GA) was built on the branch `fix/no-test-matcher-in-production` on 2 January 2027. No migration. `STATIC` sends every order to one test rider written in the code. With `NODE_ENV=production` it is no longer offered, a save with it is refused, and the matcher never runs it. One that is already stored is replaced by `FAIRNESS` when the server starts, and the settings history says so. If an admin saves the settings at that moment, their choice stays. Elsewhere nothing changes, and past orders still show that it matched them.
+
+Scope row 448 (small rider app faults found in January, the backend's part) was built on the branch `fix/keep-phone-connections-open` on 2 January 2027. The server now keeps a quiet connection open for 65 seconds (`src/utils/keepQuietConnections.ts`). Node closed it after about 5, and the phone checks one only after 10, so a complaint with a photo sent in between failed with "no connection" and never reached the server. Behind a host's proxy the number must be longer than the proxy's own.
+
 Scope row 443 (Node is moved to a supported version) was built on the branch `chore/node-24` on 1 January 2027. **Install Node 24** (`nvm install 24`); nothing needs a new `yarn install`. Node 20 had its last security fix in March 2026; 24 gets them until 30 April 2028. `.nvmrc` names the line, and GitHub's checks read it there. No package, no amount and no date changes. To go back: `.nvmrc` to `20` and `engines` to `>=20 <21`.
 
 Scope row 441 (testing routes are off in production) was built on the branch `chore/testing-routes-off` on 1 January 2027. With `NODE_ENV=production` the two admin testing routes, `testing/match-delivery-to-courier` and `testing/create-test-delivery`, do not exist and answer 404: both could send a real rider a real offer. Anywhere else they work as before. No migration.
