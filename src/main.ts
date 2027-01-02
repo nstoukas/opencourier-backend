@@ -15,6 +15,7 @@ import { ErrorLoggingInterceptor } from './middleware/ErrorLoggingInterceptor'
 import { SocketIOAdapter } from './services/socketio/socketio.adapter'
 import { ConfigService } from '@nestjs/config'
 import { describeErrorForLog, errorForConsole, errorSummaryForLog } from './utils/errorForLog'
+import { keepQuietConnections } from 'src/utils/keepQuietConnections'
 
 const { PORT = 4000 } = process.env
 
@@ -93,6 +94,7 @@ async function main() {
   // registered) keeps its errors and the catch all gets only the rest, logged without their data.
   app.useGlobalFilters(new UnknownErrorsFilter(), new HttpExceptionFilter(httpAdapter))
 
+  keepQuietConnections(app.getHttpServer())
   await app.listen(PORT)
   logger.info(`Started server on port ${PORT}`)
 
